@@ -1,0 +1,34 @@
+package marten.spike
+
+import java.sql.SQLException
+
+/** Marten's `MartenCommandException`: the catch-all wrap of a driver failure, carrying the failing SQL. */
+class CommandException(
+    message: String,
+    cause: Throwable?,
+    /** The composite, or the attributed statement when known (#5914 / statement 23). */
+    val sql: String? = null,
+    /** 0-based index of the statement that raised the error, -1 when it could not be attributed. */
+    val statementIndex: Int = -1,
+) : RuntimeException(message, cause)
+
+/** Domain failures an operation adds to the failure list instead of throwing (baseline §2.4). */
+open class DomainException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+class ConcurrencyException(message: String) : DomainException(message)
+class DocumentAlreadyExistsException(message: String, cause: Throwable?) : DomainException(message, cause)
+class EventStreamUnexpectedMaxEventIdException(message: String, cause: Throwable?) : DomainException(message, cause)
+class ConcurrentUpdateException(message: String, cause: Throwable?) : DomainException(message, cause)
+
+/** More than one domain failure in a unit of work: Marten's `AggregateException`. Never empty in practice. */
+class AggregateFailureException(val failures: List<Throwable>) :
+    RuntimeException("${failures.size} failures in one unit of work: ${failures.joinToString { it.message ?: it.javaClass.simpleName }}") {
+    init { failures.forEach { addSuppressed(it) } }
+}
+
+/** #5578/#5583: a session-held transaction already failed; later commands report the first cause, not 25P02. */
+class SessionTransactionUnusableException(cause: Throwable) :
+    RuntimeException("The session's transaction already failed and cannot be used: ${cause.message}", cause)
+
+/** A wrap of an exception that is NOT a driver exception (e.g. a postprocess bug); retryable like Marten's wrap. */
+internal fun SQLException.isServerError(): Boolean =
+    this is org.postgresql.util.PSQLException && this.serverErrorMessage != null

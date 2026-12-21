@@ -1,0 +1,29 @@
+# Spike 1 infrastructure. Ports deliberately avoid 5432 (Marten's own container).
+#   pg     : PostgreSQL latest, direct on 15432
+#   pg15   : PostgreSQL 15 (CI's floor), direct on 15433
+#   toxiproxy: API on 18474; proxies 16432 -> pg:5432, 16433 -> pg15:5432 (see toxiproxy/config.json)
+services:
+  pg:
+    image: postgres:latest
+    container_name: spike-pg
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: spike
+    command: ["postgres", "-c", "max_connections=200", "-c", "max_prepared_transactions=0"]
+    ports: ["15432:5432"]
+  pg15:
+    image: postgres:15
+    container_name: spike-pg15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: spike
+    ports: ["15433:5432"]
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    container_name: spike-toxiproxy
+    command: ["-host=0.0.0.0", "-config=/config/config.json"]
+    volumes: ["./toxiproxy:/config:ro"]
+    ports: ["18474:8474", "16432:16432", "16433:16433"]
+    depends_on: [pg, pg15]

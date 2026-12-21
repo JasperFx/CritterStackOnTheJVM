@@ -1,0 +1,275 @@
+package marten.spike
+
+import java.sql.PreparedStatement
+import java.sql.Types
+import java.util.UUID
+
+/**
+ * The JVM counterpart of Weasel's `ICommandBuilder` / `BatchBuilder`, targeting ONE pgJDBC `PreparedStatement`
+ * that holds a `;`-separated composite (jvm_options §1(a)).
+ *
+ * - Placeholders are JDBC `?`, numbered 1..N across the whole composite. pgJDBC renumbers them `$1..$k` per
+ *   sub-statement on the wire, so statement 1 of the baseline ("N restarts at 1 per statement") holds on the wire,
+ *   and [parameterCount] reports the per-statement count Weasel's `ParameterCount` does.
+ * - A literal `?` operator (jsonb `?`, `?|`, `?&`) must be written `??` through [appendQuestionMarkOperator].
+ * - Pending parameters live in parallel arrays: a type tag, a `long` slot and a reference slot. No `List<Any>`, no
+ *   boxing, no varargs. [bind] calls the typed setters.
+ * - The builder is reused: [reset] keeps every array's capacity and the StringBuilder's.
+ *
+ * Not thread-safe; one per unit of work page.
+ */
+class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
+    private val sql = StringBuilder(initialSql)
+    private var types = ByteArray(initialParameters)
+    private var longs = LongArray(initialParameters)
+    private var refs = arrayOfNulls<Any>(initialParameters)
+
+    /** Total `?` in the composite, the number pgJDBC checks against 65,535. */
+    var totalParameterCount = 0
+        private set
+
+    /** Parameters in the current statement only; resets at [startNewCommand] (Weasel `ParameterCount`). */
+    var parameterCount = 0
+        private set
+
+    /** Statements opened so far. A statement opens on the first append after [startNewCommand]. */
+    var statementCount = 0
+        private set
+
+    private var statementOpen = false
+
+    /** Rough request size: SQL chars plus parameter payload bytes, for the page byte cap. */
+    var estimatedBytes = 0L
+        private set
+
+    val sqlLength: Int get() = sql.length
+
+    // ---- SQL text ----
+
+    fun append(text: String): CommandBuilder {
+        open()
+        sql.append(text)
+        return this
+    }
+
+    fun append(c: Char): CommandBuilder {
+        open()
+        sql.append(c)
+        return this
+    }
+
+    fun append(value: Int): CommandBuilder {
+        open(); sql.append(value); return this
+    }
+
+    /** jsonb's `?` operator. pgJDBC treats `??` as a literal `?` (Parser.java:129-131). */
+    fun appendQuestionMarkOperator(): CommandBuilder = append("??")
+
+    /**
+     * Weasel's `AppendWithParameters(text, '?')` for cached SQL: the text already carries `?` placeholders, and the
+     * caller binds them in order with the typed `bind*` overloads below. No split, no array.
+     * Opens the statement first, so parameterless text is never dropped (weasel#526).
+     */
+    fun appendTemplate(template: String): CommandBuilder {
+        open()
+        sql.append(template)
+        return this
+    }
+
+    /**
+     * Close the current statement. The next append opens a new one. Two calls in a row do not produce an empty
+     * statement, and text appended before any parameter is kept (weasel#526).
+     */
+    fun startNewCommand() {
+        if (statementOpen) {
+            sql.append(';')
+            statementOpen = false
+            parameterCount = 0
+        }
+    }
+
+    private fun open() {
+        if (!statementOpen) {
+            statementOpen = true
+            statementCount++
+            parameterCount = 0
+        }
+    }
+
+    // ---- parameters: each writes '?' and records the value ----
+
+    fun appendParameter(value: Long): CommandBuilder { bindLong(value); sql.append('?'); return this }
+    fun appendParameter(value: Int): CommandBuilder { bindInt(value); sql.append('?'); return this }
+    fun appendParameter(value: Boolean): CommandBuilder { bindBoolean(value); sql.append('?'); return this }
+    fun appendParameter(value: UUID?): CommandBuilder { bindUuid(value); sql.append('?'); return this }
+    fun appendParameter(value: String?): CommandBuilder { bindString(value); sql.append('?'); return this }
+
+    /** jsonb from a String: `?::jsonb`, bound with setString (pgJDBC sends it as text, the server casts). */
+    fun appendJsonb(json: String?): CommandBuilder { bindString(json); sql.append("?::jsonb"); return this }
+
+    /** A pooled array, bound with exactly its `count` elements. jsonb[] goes as text[] plus `::jsonb[]`. */
+    fun appendParameter(array: PooledArray): CommandBuilder { bindObject(array); sql.append('?'); return this }
+    fun appendJsonbArray(array: PooledStringArray): CommandBuilder { bindObject(array); sql.append("?::jsonb[]"); return this }
+
+    /** An exact-size `long[]`; pgJDBC binary-encodes it (ArrayEncoding). */
+    fun appendParameter(values: LongArray): CommandBuilder { bindObject(values); sql.append('?'); return this }
+
+    /** An exact-size `String[]` as `text[]`. */
+    fun appendParameter(values: Array<String?>): CommandBuilder { bindObject(values); sql.append('?'); return this }
+
+    // ---- bind without writing a placeholder, for appendTemplate ----
+
+    fun bindLong(v: Long) = add(T_LONG, v, null, 8)
+    fun bindInt(v: Int) = add(T_INT, v.toLong(), null, 4)
+    fun bindBoolean(v: Boolean) = add(T_BOOL, if (v) 1 else 0, null, 1)
+    fun bindUuid(v: UUID?) = if (v == null) add(T_NULL, Types.OTHER.toLong(), null, 0) else add(T_UUID, 0, v, 16)
+    fun bindString(v: String?) = if (v == null) add(T_NULL, Types.VARCHAR.toLong(), null, 0) else add(T_STRING, 0, v, v.length)
+    fun bindObject(v: Any) = add(T_OBJECT, 0, v, estimate(v))
+    fun bindNull(sqlType: Int) = add(T_NULL, sqlType.toLong(), null, 0)
+
+    private fun estimate(v: Any): Int = when (v) {
+        is PooledLongArray -> 20 + 12 * v.count
+        is PooledUuidArray -> 20 + 20 * v.count
+        is PooledStringArray -> { var n = 20; for (i in 0 until v.count) n += 4 + (v.values[i]?.length ?: 0); n }
+        is LongArray -> 20 + 12 * v.size
+        is Array<*> -> { var n = 20; for (s in v) n += 4 + ((s as? String)?.length ?: 0); n }
+        else -> 16
+    }
+
+    private fun add(type: Byte, l: Long, ref: Any?, bytes: Int) {
+        open()
+        val i = totalParameterCount
+        if (i == types.size) grow()
+        types[i] = type
+        longs[i] = l
+        refs[i] = ref
+        totalParameterCount = i + 1
+        parameterCount++
+        estimatedBytes += bytes + 4
+    }
+
+    private fun grow() {
+        val n = types.size * 2
+        types = types.copyOf(n); longs = longs.copyOf(n); refs = refs.copyOf(n)
+    }
+
+    /** Bind every pending parameter to [ps] with the typed setters. Callable again for a retry: values are kept. */
+    fun bind(ps: PreparedStatement) {
+        val t = types; val l = longs; val r = refs
+        for (i in 0 until totalParameterCount) {
+            val idx = i + 1
+            when (t[i]) {
+                T_LONG -> ps.setLong(idx, l[i])
+                T_INT -> ps.setInt(idx, l[i].toInt())
+                T_BOOL -> ps.setBoolean(idx, l[i] != 0L)
+                T_UUID -> ps.setObject(idx, r[i])
+                T_STRING -> ps.setString(idx, r[i] as String)
+                T_OBJECT -> ps.setObject(idx, r[i])
+                T_NULL -> ps.setNull(idx, l[i].toInt())
+            }
+        }
+    }
+
+    // ---- marks, for paging: write an operation, and take it back if it overflows the page ----
+
+    private var markSql = 0
+    private var markParams = 0
+    private var markStatements = 0
+    private var markOpen = false
+    private var markBytes = 0L
+    private var markParamCount = 0
+
+    fun mark() {
+        markSql = sql.length; markParams = totalParameterCount; markStatements = statementCount
+        markOpen = statementOpen; markBytes = estimatedBytes; markParamCount = parameterCount
+    }
+
+    fun rewindToMark() {
+        sql.setLength(markSql)
+        for (i in markParams until totalParameterCount) refs[i] = null
+        totalParameterCount = markParams; statementCount = markStatements
+        statementOpen = markOpen; estimatedBytes = markBytes; parameterCount = markParamCount
+    }
+
+    /** The composite SQL, interned through [cache] so a repeating shape hands pgJDBC the same String instance. */
+    fun compose(cache: CompositeCache?): String =
+        if (cache == null) sql.toString() else cache.intern(sql)
+
+    /** Clear for reuse, keeping capacity. References are dropped so a pooled builder retains nothing. */
+    fun reset() {
+        sql.setLength(0)
+        java.util.Arrays.fill(refs, 0, totalParameterCount, null)
+        totalParameterCount = 0; parameterCount = 0; statementCount = 0; statementOpen = false; estimatedBytes = 0
+    }
+
+    /** For tests and diagnostics. Allocates. */
+    fun sqlText(): String = sql.toString()
+
+    fun parameterValue(index: Int): Any? = when (types[index]) {
+        T_LONG -> longs[index]; T_INT -> longs[index].toInt(); T_BOOL -> longs[index] != 0L
+        T_NULL -> null; else -> refs[index]
+    }
+
+    companion object {
+        /** pgJDBC refuses more than this many parameters in ONE PreparedStatement, composite total (§1(g)). */
+        const val MAX_PARAMETERS = 65_535
+        private const val T_LONG: Byte = 1
+        private const val T_INT: Byte = 2
+        private const val T_BOOL: Byte = 3
+        private const val T_UUID: Byte = 4
+        private const val T_STRING: Byte = 5
+        private const val T_OBJECT: Byte = 6
+        private const val T_NULL: Byte = 7
+    }
+}
+
+/**
+ * Canonicalises composite SQL per shape: the same text always comes back as the same `String` instance, so pgJDBC's
+ * per-connection statement cache (keyed by the SQL String) hits, its execute count reaches `prepareThreshold`, and the
+ * hash is cached. Lookup is by a 64-bit FNV-1a hash of the builder's chars, verified with `contentEquals`, so a hit
+ * allocates nothing.
+ *
+ * Lock-free reads over an immutable-entry open-addressing table. Bounded: once [capacity] shapes are cached, new
+ * shapes are returned as fresh Strings and counted in [overflows] (a varying workload must not grow memory without
+ * limit, the same reason pgJDBC bounds its own cache).
+ */
+class CompositeCache(val capacity: Int = 1024) {
+    private class Entry(@JvmField val hash: Long, @JvmField val sql: String)
+
+    private val size = Integer.highestOneBit(capacity * 2 - 1) * 2
+    private val table = java.util.concurrent.atomic.AtomicReferenceArray<Entry?>(size)
+    private val count = java.util.concurrent.atomic.AtomicInteger()
+
+    @Volatile var hits = 0L; private set
+    @Volatile var misses = 0L; private set
+    @Volatile var overflows = 0L; private set
+
+    val shapes: Int get() = count.get()
+
+    fun intern(text: CharSequence): String {
+        val h = fnv(text)
+        val mask = size - 1
+        var slot = (h xor (h ushr 32)).toInt() and mask
+        var probes = 0
+        while (probes < size) {
+            val e = table.get(slot)
+            if (e == null) {
+                if (count.get() >= capacity) { overflows++; return text.toString() }
+                val s = text.toString()
+                if (table.compareAndSet(slot, null, Entry(h, s))) { count.incrementAndGet(); misses++; return s }
+                continue // lost the race; re-read this slot
+            }
+            if (e.hash == h && e.sql.contentEquals(text)) { hits++; return e.sql }
+            slot = (slot + 1) and mask
+            probes++
+        }
+        overflows++
+        return text.toString()
+    }
+
+    private fun fnv(s: CharSequence): Long {
+        var h = -0x340d631b7bdddcdbL
+        for (i in 0 until s.length) { h = h xor s[i].code.toLong(); h *= 0x100000001b3L }
+        return h
+    }
+}
