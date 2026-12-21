@@ -34,6 +34,7 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 - **Retries:** a hand-written Kotlin `inline` loop, 0 B/op. Go beyond Marten on .NET wherever the JVM can prove an attempt left nothing behind (`WriteRetryRules.BeyondMarten`, the default), and keep the "Better than Marten on .NET" list with evidence.
 - **Transactions:** the store owns its transaction by default. Joining a Spring-managed transaction is opt-in (spike 2, `docs/spikes/02-transaction-ownership/FINDINGS.md`). The outbox, when built, commits in the store's own transaction (mode A); namastack-outbox and Spring Modulith are reserved for the Spring-joined modes.
 - **Concurrency model:** blocking core on JDK 25 virtual threads. No `ThreadLocal` pooling.
+- **Projections (spike 3, `docs/spikes/03-conventional-projections/FINDINGS.md`):** an explicit `evolve` / `evolveAsync` is the path everyone has and the only one Java needs (plain `javac`, no KSP, no Kotlin). Kotlin may also use conventional `create` / `apply` / `shouldDelete` through the KSP processor (`projections-ksp`). An explicit `evolve`'s event set is declared (a sealed event type, or `@Handles`), never scanned from its body; no compiler plugin.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
 - **Store-owned outbox:** a later follow-up, out of the initial phase entirely (confirmed by Jeremy). When built it copies Wolverine's design with a single commit; namastack-outbox and Spring Modulith are options.
@@ -62,6 +63,8 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | `./gradlew :test` | the core: spike 1 (builder, execution, error matrix, classifiers, retries, composite caching) and spike 2 Q1 (handler pipeline) |
 | `./gradlew :spring:test` | the `spring/` module: spike 2 modes B and C, Modulith, cost per command, the footgun guard |
 | `./gradlew :test :spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
+| `./gradlew :projections-ksp:test :projections-subjects:test :projections-plainjava:test` | spike 3: the KSP processor's ported generator tests (kctfork, in-process), Gradle-built subjects, and the plain-`javac` Java path. No database |
+| `./gradlew :projections-subjects:jmh` | spike 3's dispatch benchmark (generated vs hand-written `when`) |
 | `./gradlew jmh` | every JMH benchmark with `-prof gc`. Filter with `-Pjmh.includes=Builder`; `-Pjmh.fork`, `-Pjmh.wi`, `-Pjmh.i`, `-Pjmh.jvmArgsAppend="-XX:-DoEscapeAnalysis"`, `-Pjmh.profilers="gc\|async:libPath=…;event=alloc"`, `-Pjmh.resultsFile=…` |
 | `./gradlew :spring:test --tests '*ModulithAllocationProfile*' -Pasprof=/path/to/libasyncProfiler.dylib` | the Spring allocation profile, written to `profiles/spring-alloc.collapsed` and read with `tools/alloc_attribution_spring.py` |
 
@@ -75,5 +78,7 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
   and recreates the Marten-shaped tables.
 
 **Layout:** the core library is `src/main/kotlin/marten/spike` (no Spring dependency). The Spring integration is the
-`spring/` module. Shared test fixtures (`Db`, `Toxi`, `WireCounter`, `Results`, `Accounts`) live in
+`spring/` module. Spike 3's projection API is `projections/` (pure Java, package `critterstack.projections`), with
+`projections-kotlin/` (suspend evolvers), `projections-ksp/` (the processor), `projections-subjects/` and
+`projections-plainjava/`. Shared test fixtures (`Db`, `Toxi`, `WireCounter`, `Results`, `Accounts`) live in
 `src/testFixtures`, and the benchmarks in `src/jmh`. `tools/` holds the allocation-attribution scripts.
