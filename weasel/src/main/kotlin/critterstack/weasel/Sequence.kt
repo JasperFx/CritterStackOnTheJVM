@@ -1,6 +1,10 @@
 package critterstack.weasel
 
 import critterstack.weasel.schema.Migrator
+import critterstack.weasel.schema.IntrospectionResults
+import critterstack.weasel.schema.SchemaObjectDelta
+import critterstack.weasel.schema.SchemaPatchDifference
+import critterstack.weasel.schema.SimpleSchemaObjectDelta
 import critterstack.weasel.schema.SchemaObject
 import critterstack.weasel.schema.SchemaUtils
 
@@ -33,6 +37,17 @@ class Sequence @JvmOverloads constructor(identifier: DbObjectName, var startWith
         val column = requireNotNull(ownerColumn) { "Sequence ${identifier.qualifiedName} has an owner table but no owner column" }
         writer.append("ALTER SEQUENCE ").appendIdentifier(identifier).append(" OWNED BY ").appendIdentifier(ownerTable)
             .append(".").appendIdentifier(Identifier.of(column)).append(";").appendLine()
+    }
+
+    /** Whether the sequence exists: Weasel's `Sequence.ConfigureQueryCommand`. */
+    override fun configureQueryCommand(builder: CommandBuilder) {
+        builder.append("select count(*) from information_schema.sequences where sequence_schema = ")
+            .appendParameter(identifier.schema.value).append(" and sequence_name = ").appendParameter(identifier.name.value)
+    }
+
+    override fun createDelta(results: IntrospectionResults): SchemaObjectDelta {
+        val exists = results.next().use { rs -> rs.next() && rs.getLong(1) > 0 }
+        return SimpleSchemaObjectDelta(this, if (exists) SchemaPatchDifference.NONE else SchemaPatchDifference.CREATE)
     }
 
     override fun writeDropStatement(migrator: Migrator, writer: SqlText) {

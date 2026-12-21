@@ -1,5 +1,9 @@
 package critterstack.weasel.schema
 
+import critterstack.weasel.Identifier
+import critterstack.weasel.SqlText
+import java.sql.Connection
+
 /** How DDL is laid out: Weasel's `SqlFormatting`. */
 enum class SqlFormatting { PRETTY, CONCISE }
 
@@ -13,8 +17,7 @@ enum class SecurityRights { INVOKER, DEFINER }
 enum class CascadeAction { NO_ACTION, RESTRICT, CASCADE, SET_NULL, SET_DEFAULT }
 
 /**
- * The rules DDL is written under: the DDL half of Weasel's `Migrator`. Applying changes, diffing and introspection
- * are issue #6.
+ * The rules DDL is written under, and how a [SchemaMigration] is applied: Weasel's `Migrator`.
  */
 open class Migrator(
     @JvmField var formatting: SqlFormatting = SqlFormatting.PRETTY,
@@ -23,6 +26,71 @@ open class Migrator(
     @JvmField var role: String? = null,
     @JvmField var isTransactional: Boolean = true,
 ) {
+    /** Refuse a migration that would drop and recreate an object: Weasel's `RefuseDestructiveChanges`. */
+    @JvmField var refuseDestructiveChanges: Boolean = false
+
+    /** Write one delta's update, if it differs: Weasel's `WriteUpdate`. Returns whether anything was written. */
+    fun writeUpdate(writer: SqlText, delta: SchemaObjectDelta): Boolean {
+        if (delta.difference == SchemaPatchDifference.NONE) return false
+        delta.writeUpdate(this, writer)
+        return true
+    }
+
+    /** `create schema if not exists …` for each schema: Weasel's `WriteSchemaCreationSql`. */
+    open fun writeSchemaCreationSql(schemaNames: Iterable<String>, writer: SqlText) {
+        for (schema in schemaNames) {
+            writer.append("create schema if not exists ").appendIdentifier(Identifier.of(schema)).append(";").appendLine()
+        }
+    }
+
+    /** `drop schema if exists … cascade` for each schema: Weasel's `WriteSchemaDropSql`. */
+    open fun writeSchemaDropSql(schemaNames: Iterable<String>, writer: SqlText) {
+        for (schema in schemaNames) {
+            writer.append("drop schema if exists ").appendIdentifier(Identifier.of(schema)).append(" cascade;").appendLine()
+        }
+    }
+
+    /**
+     * Apply [migration] on [conn] as [autoCreate] allows: Weasel's `ApplyAllAsync`. Nothing happens for
+     * [AutoCreate.NONE] or a migration with no difference. The schemas the changed objects live in are created
+     * first; each delta's update then runs as its own statement, all in one transaction when [isTransactional].
+     */
+    @JvmOverloads
+    open fun applyAll(conn: Connection, migration: SchemaMigration, autoCreate: AutoCreate, logger: MigrationLogger = MigrationLogger.DEFAULT) {
+        if (autoCreate == AutoCreate.NONE || migration.difference == SchemaPatchDifference.NONE || migration.deltas.isEmpty()) return
+        migration.assertPatchingIsValid(autoCreate)
+
+        val statements = ArrayList<String>()
+        SqlText().also { writeSchemaCreationSql(migration.changedSchemas, it) }.toString().takeIf { it.isNotBlank() }?.let { statements += it }
+        for (delta in migration.deltas) {
+            val sql = SqlText()
+            if (writeUpdate(sql, delta)) statements += sql.toString()
+        }
+        execute(conn, statements, logger)
+    }
+
+    /** Run [statements] in order, in a transaction when [isTransactional]; on failure roll back and rethrow. */
+    protected open fun execute(conn: Connection, statements: List<String>, logger: MigrationLogger) {
+        val wasAutoCommit = conn.autoCommit
+        if (isTransactional) conn.autoCommit = false
+        try {
+            for (sql in statements) {
+                logger.sqlExecuted(sql)
+                try {
+                    conn.createStatement().use { it.execute(sql) } // sql-gate: DDL written by the schema model (SqlText)
+                } catch (e: java.sql.SQLException) {
+                    logger.onFailure(sql, e)
+                }
+            }
+            if (isTransactional) conn.commit()
+        } catch (e: Throwable) {
+            if (isTransactional) runCatching { conn.rollback() }
+            throw e
+        } finally {
+            if (isTransactional) conn.autoCommit = wasAutoCommit
+        }
+    }
+
     companion object {
         /** Template token for the object's schema: Weasel's `Migrator.SCHEMA`. */
         const val SCHEMA: String = "%SCHEMA%"

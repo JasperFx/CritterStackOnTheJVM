@@ -1,6 +1,13 @@
 package critterstack.weasel
 
 import critterstack.weasel.schema.toCreateSql
+import org.junit.jupiter.api.Assertions.assertEquals
+import critterstack.weasel.testing.Db
+import critterstack.weasel.schema.AutoCreate
+import critterstack.weasel.schema.PostgresqlMigrator
+import critterstack.weasel.schema.SchemaMigration
+import critterstack.weasel.schema.SchemaPatchDifference
+import critterstack.weasel.schema.findDelta
 import critterstack.weasel.tables.Table
 import critterstack.weasel.tables.TestSchemas
 import org.junit.jupiter.api.AfterAll
@@ -48,6 +55,32 @@ class SequenceTester {
 
         TestSchemas.dropObject(theSequence)
         assertFalse(TestSchemas.sequenceExists(SCHEMA, "mysequence"))
+    }
+
+    @Test
+    fun determine_that_it_is_missing() {
+        val delta = Db.connect().use { theSequence.findDelta(it) }
+        assertEquals(SchemaPatchDifference.CREATE, delta.difference)
+    }
+
+    /** Both rows run, as they do after weasel#720; the mixed-case name is the one worth having. */
+    @ParameterizedTest
+    @ValueSource(strings = ["seq1", "seq1UpErCaSe"])
+    fun determine_that_it_is_already_there(sequenceName: String) {
+        can_create_sequence_without_blowing_up(sequenceName)
+        val delta = Db.connect().use { Sequence(DbObjectName(SCHEMA, sequenceName)).findDelta(it) }
+        assertEquals(SchemaPatchDifference.NONE, delta.difference)
+    }
+
+    /** Not in Weasel's class: the migration that delta drives creates it, and then there is nothing to do. */
+    @Test
+    fun applying_the_creation_delta_creates_the_sequence() {
+        Db.connect().use { c ->
+            val migration = SchemaMigration.determine(c, theSequence)
+            assertEquals(SchemaPatchDifference.CREATE, migration.difference)
+            PostgresqlMigrator().applyAll(c, migration, AutoCreate.CREATE_OR_UPDATE)
+            assertEquals(SchemaPatchDifference.NONE, SchemaMigration.determine(c, theSequence).difference)
+        }
     }
 
     /** Not in Weasel's class: the DDL, increment and owner included. */
