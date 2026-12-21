@@ -64,7 +64,7 @@ its KDoc. Tests that are not in the C# class are marked "Not in Weasel's class" 
 | `object_name_normalization_conformance` | all 7, PostgreSQL row | |
 | `primary_key_order_is_honoured_by_every_provider` | all, PostgreSQL row | |
 | `table_identifier_coverage_conformance` | all 4, PostgreSQL row | |
-| `IdentifierValidationTests` | not ported | Weasel's `IdentifierValidation.FindProblem` rejects `;`, `'`, line breaks and leading or trailing whitespace, because Weasel quoted by heuristics. The port quotes every name like `quote_ident` and refuses only an empty name, a NUL and more than 63 bytes. The fuzz round trip in `IdentifierTests` (issue #1) covers this. Whether to also refuse leading or trailing whitespace as a typo guard is open; see "Open questions". |
+| `IdentifierValidationTests` | not ported | Weasel's `IdentifierValidation.FindProblem` rejects `;`, `'`, line breaks and leading or trailing whitespace, because Weasel quoted by heuristics. The port quotes every name like `quote_ident` and refuses only an empty name, a NUL and more than 63 bytes. The fuzz round trip in `IdentifierTests` (issue #1) covers this. Leading or trailing whitespace is accepted, as `quote_ident` does (Jeremy, 2026-12-21). |
 | `referencing_tables_first` | not ported | `ReferencingTablesFirst` orders managed tenant partitions for data removal (weasel#890): the partitioning and tenancy port. |
 | `CharacterColumnLengthTests` | not ported | Column widening in deltas, issue #6. |
 | `Sequences/*` (HiLo) | not in this area | HiLo id generation is the storage (Marten) layer's. |

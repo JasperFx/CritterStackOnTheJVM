@@ -51,7 +51,7 @@ own test run, on PostgreSQL latest and 15.
   An index builds concurrently only if it is also marked concurrent, so CREATE TABLE scripts don't emit every index
   concurrently. Weasel's "the caller decides" form is `buildCreateSql(parent, concurrently)`, for #6's migrator.
 
-## Open question (Jeremy)
+## Decided (Jeremy, 2026-12-21)
 
-Weasel refuses names with leading or trailing whitespace, as a typo guard. The port accepts them, as `quote_ident`
-does: they round-trip, but they are almost certainly mistakes. Refuse them in `Identifier.of`?
+Names with leading or trailing whitespace: "accept whitespace names like quote_ident". `Identifier.of` accepts them
+and quotes them exactly as `quote_ident` does. Weasel's typo guard is not carried over.
