@@ -46,8 +46,15 @@ class RetryPolicy @JvmOverloads constructor(
             if (ctx.timeoutReplays >= rules.maxTimeoutReplays) return false
             ctx.timeoutReplays++
         }
+        if (o == Outcome.StaleSnapshot && unsafeReplayStaleSnapshot) return attempt < maxAttempts
         return attempt < maxAttempts && WriteRetryClassifier.isRetryable(o)
     }
+
+    /**
+     * Test-only switch reproducing Marten #5528: replay the BUILT batch on 40001. Never on in a real configuration;
+     * it exists for spike 2's negative control.
+     */
+    @JvmField var unsafeReplayStaleSnapshot = false
 
     @PublishedApi
     internal fun shouldRetryRead(e: Throwable, attempt: Int): Boolean =

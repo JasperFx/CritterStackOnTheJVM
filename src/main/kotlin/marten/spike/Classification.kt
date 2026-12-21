@@ -18,6 +18,12 @@ enum class Outcome {
     DiedUncommitted,
     /** 40001: the snapshot the operations were computed from is invalid. Never replay (#5528). */
     StaleSnapshot,
+    /**
+     * Handler level only: the decision was made from state that moved (40001, MT003 expected-version mismatch, an
+     * optimistic ConcurrencyException). Re-running load -> decide -> append from a fresh read is safe; replaying the
+     * built SQL is not.
+     */
+    Conflict,
     /** A replay produces the same error. */
     Deterministic,
     /** The outcome is unknown: a COMMIT may have been in flight. Poisons the batch. */
@@ -123,6 +129,7 @@ object WriteRetryClassifier {
         }
         if (acc.sawStaleSnapshot) return Outcome.StaleSnapshot
         if (acc.sawServerError) return if (acc.everyServerErrorRetryable) Outcome.RolledBack else Outcome.Deterministic
+        if (acc.sawConflict) return Outcome.Conflict
         return if (acc.sawRetryableWrapper) Outcome.RolledBack else Outcome.Deterministic
     }
 
@@ -137,6 +144,10 @@ object WriteRetryClassifier {
         var sawStaleSnapshot = false
         var sawRetryableWrapper = false
         var sawTimeout = false
+        /** Set by the handler-level walk: 40001, MT003 or an optimistic-concurrency domain exception was seen. */
+        var sawConflict = false
+        /** When true, conflicts are classified as Conflict instead of StaleSnapshot / Deterministic. */
+        var handlerLevel = false
     }
 
     internal fun walk(t: Throwable, acc: Acc, depth: Int) {
@@ -152,6 +163,8 @@ object WriteRetryClassifier {
                     val s = t.sqlState
                     if (s in SqlStates.CONNECTION_DEATH || (s != null && s.startsWith("08"))) {
                         acc.sawConnectionDeath = true
+                    } else if (acc.handlerLevel && (s == SqlStates.SERIALIZATION_FAILURE || s == "MT003")) {
+                        acc.sawConflict = true
                     } else {
                         acc.sawServerError = true
                         if (s == SqlStates.SERIALIZATION_FAILURE) acc.sawStaleSnapshot = true
@@ -179,6 +192,8 @@ object WriteRetryClassifier {
             // Marten's MartenCommandException/EventLoaderException: the batch reached the server and came back, and our own
             // result handling threw; the attempt's transaction is rolled back by the executor, so the outcome is known.
             is CommandException -> acc.sawRetryableWrapper = true
+            is ConcurrencyException, is EventStreamUnexpectedMaxEventIdException, is ConcurrentUpdateException ->
+                if (acc.handlerLevel) acc.sawConflict = true
         }
         val c = t.cause
         if (c != null && c !== t) walk(c, acc, depth + 1)

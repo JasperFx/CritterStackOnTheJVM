@@ -1,5 +1,6 @@
 plugins {
     kotlin("jvm") version "2.5.0"
+    `java-test-fixtures`
     id("me.champeau.jmh") version "0.7.4"
 }
 
@@ -16,6 +17,11 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("eu.rekawek.toxiproxy:toxiproxy-java:2.1.11")
+
+    // Shared test infrastructure (Db, Toxi, WireCounter, Results, Fixtures, Matrix), also used by :spring.
+    testFixturesApi("org.postgresql:postgresql:42.7.15")
+    testFixturesApi("com.zaxxer:HikariCP:7.1.0")
+    testFixturesApi("eu.rekawek.toxiproxy:toxiproxy-java:2.1.11")
 
     // Comparators for the retry-overhead benchmark only (never on the library's own path).
     jmh("io.github.resilience4j:resilience4j-retry:2.4.0")

@@ -1,0 +1,35 @@
+// Spike 2: the Spring integration, kept out of the core so the core has no Spring dependency
+// (the eventual -spring / -spring-modulith split).
+plugins {
+    kotlin("jvm")
+}
+
+repositories { mavenCentral() }
+
+kotlin { jvmToolchain(25) }
+
+dependencies {
+    implementation(project(":"))
+    implementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.1"))
+    implementation(platform("org.springframework.modulith:spring-modulith-bom:2.2.0"))
+    implementation("org.springframework:spring-jdbc")
+    implementation("org.springframework:spring-tx")
+    implementation("org.springframework.modulith:spring-modulith-events-api")
+    implementation("org.springframework.modulith:spring-modulith-events-core")
+
+    testImplementation(testFixtures(project(":")))
+    testImplementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.1"))
+    testImplementation(platform("org.springframework.modulith:spring-modulith-bom:2.2.0"))
+    testImplementation("org.springframework.boot:spring-boot-starter-jdbc")
+    testImplementation("org.springframework.modulith:spring-modulith-starter-jdbc")
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
+    maxParallelForks = 1
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+    systemProperty("spike.pg", System.getProperty("spike.pg") ?: "")
+    workingDir = rootProject.projectDir // build/spike-results lands next to spike 1's
+}
