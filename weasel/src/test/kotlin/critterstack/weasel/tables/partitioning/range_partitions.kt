@@ -3,12 +3,13 @@ package critterstack.weasel.tables.partitioning
 import critterstack.weasel.schema.PostgresqlMigrator
 import critterstack.weasel.schema.toCreateSql
 import critterstack.weasel.tables.Table
+import critterstack.weasel.DbObjectName
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** Weasel's range_partitions. Not ported (issue #6): fetch_existing_table, parse_expression. */
+/** Weasel's range_partitions, every test; fetch_existing_table reads back through the #6 seam ([PartitionIntrospection]). */
 class range_partitions {
     private val schema = "part_range"
     private val theTable = Table("part_range.people").apply {
@@ -58,5 +59,28 @@ class range_partitions {
             ),
             PartitionTesting.partitionsOf(theTable.identifier),
         )
+    }
+
+    @Test
+    fun fetch_existing_table() {
+        PartitionTesting.create(theTable)
+
+        val partitioning = PartitionTesting.fetchPartitioning(theTable) as RangePartitioning
+        assertEquals("role", partitioning.columns.single())
+
+        assertEquals(2, partitioning.ranges.size)
+        // Weasel compares with RangePartition("twenties", "'20'", "'29'"): the read-back literals, normalized
+        assertTrue(partitioning.ranges.contains(RangePartition("twenties", 20, 29)))
+        assertTrue(partitioning.ranges.contains(RangePartition("thirties", 30, 39)))
+        assertTrue(partitioning.hasExistingDefault)
+    }
+
+    @Test
+    fun parse_expression() {
+        val range = RangePartition.parse(DbObjectName("partitions", "people"), "people_twenties", "FOR VALUES FROM ('20') TO ('29')")
+
+        assertEquals("twenties", range.suffix)
+        assertEquals("'20'", range.from.toSql())
+        assertEquals("'29'", range.to.toSql())
     }
 }

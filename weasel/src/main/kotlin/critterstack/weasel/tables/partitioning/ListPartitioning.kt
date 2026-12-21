@@ -1,5 +1,6 @@
 package critterstack.weasel.tables.partitioning
 
+import critterstack.weasel.DbObjectName
 import critterstack.weasel.SqlText
 import critterstack.weasel.tables.Table
 
@@ -34,6 +35,14 @@ class ListPartition(suffix: String, values: List<PartitionValue>) : Partition {
     override fun toString(): String = "Values: ${values.joinToString(", ")}, Suffix: $suffix"
 
     companion object {
+        /**
+         * Weasel's `ListPartition.Parse`: a partition read back from the catalog, its suffix taken from the table name
+         * and its values from `FOR VALUES IN (…)` (each through [PartitionValue.fromSqlLiteral]).
+         */
+        @JvmStatic
+        fun parse(parent: DbObjectName, partitionTableName: String, postgresExpression: String): ListPartition =
+            ListPartition(suffixName(parent, partitionTableName), PartitionValue.parenthesizedLiterals(postgresExpression).first.map { PartitionValue.fromSqlLiteral(it) })
+
         /**
          * Weasel's `SanitizeSuffix`: lower-cased, every character outside `[a-z0-9_]` replaced by `_`. Tenant ids are
          * used directly as suffixes and can hold `-` and worse; the partition VALUES keep the exact tenant id, so
@@ -70,6 +79,10 @@ open class ListPartitioning(final override val columns: List<String>) : TablePar
     var partitionManager: ListPartitionManager? = null
         private set
 
+    /** On a partitioning read back from the database: whether it has a DEFAULT partition. Weasel's `HasExistingDefault`. */
+    var hasExistingDefault: Boolean = false
+        internal set
+
     /**
      * Hand the partition set to a manager. Refused when partitions were already declared (the manager would silently
      * ignore them), and turns the default partition off: the manager owns the whole set.
@@ -96,6 +109,42 @@ open class ListPartitioning(final override val columns: List<String>) : TablePar
         }
         partitionList.add(partition)
         return this
+    }
+
+    /**
+     * A partition whose values are SQL literals as PostgreSQL echoes them (`'admin'`, `'20'`): Weasel's
+     * `AddPartitionWithSqlLiterals`, the read-back path. Each literal is read into a value
+     * ([PartitionValue.fromSqlLiteral]); not guarded against a manager, as in Weasel.
+     */
+    internal fun addPartitionWithSqlLiterals(suffix: String, vararg sqlLiterals: String): ListPartitioning {
+        partitionList.add(ListPartition(suffix, sqlLiterals.map { PartitionValue.fromSqlLiteral(it) }))
+        return this
+    }
+
+    /** A partition read back from the database. */
+    internal fun addReadPartition(partition: ListPartition) {
+        partitionList.add(partition)
+    }
+
+    /**
+     * Weasel's `CreateDelta`. Other columns: rebuild. [Table.ignorePartitionsInMigration]: none. The same partitions
+     * (by suffix and values): none. Partitions in the database that are no longer expected: rebuild. Otherwise the
+     * missing ones are added in place (UPDATE).
+     */
+    override fun createDelta(parent: Table, actual: TablePartitioning): PartitionComparison {
+        if (actual !is ListPartitioning) return PartitionComparison.rebuild()
+        val partitions = expectedPartitions()
+        if (columns != actual.columns) return PartitionComparison.rebuild()
+        if (parent.ignorePartitionsInMigration) return PartitionComparison.NONE
+
+        if (partitions.sortedBy { it.suffix } == actual.partitionList.sortedBy { it.suffix }) return PartitionComparison.NONE
+
+        // More partitions in the database than expected, or one no longer expected: a rebalance
+        if (actual.partitionList.size > partitions.size) return PartitionComparison.rebuild()
+        if (actual.partitionList.any { it !in partitions }) return PartitionComparison.rebuild()
+
+        val missing = partitions.filter { it !in actual.partitionList }
+        return if (missing.isNotEmpty()) PartitionComparison.additive(missing) else PartitionComparison.rebuild()
     }
 
     /** No default partition. */

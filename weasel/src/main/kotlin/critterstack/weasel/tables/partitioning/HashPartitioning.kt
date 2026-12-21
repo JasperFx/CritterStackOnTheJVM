@@ -23,6 +23,20 @@ class HashPartition(suffix: String, val modulus: Int, val remainder: Int) : Part
     override fun hashCode(): Int = (suffix.hashCode() * 31 + modulus) * 31 + remainder
 
     override fun toString(): String = "Suffix: $suffix, Modulus: $modulus, Remainder: $remainder"
+
+    companion object {
+        /** Weasel's `HashPartition.Parse`: `FOR VALUES WITH (modulus 3, remainder 0)`. */
+        @JvmStatic
+        fun parse(suffix: String, expression: String): HashPartition {
+            val (parts, _) = PartitionValue.parenthesizedLiterals(expression)
+            fun number(keyword: String): Int {
+                val part = parts.firstOrNull { it.trim().startsWith(keyword, ignoreCase = true) }
+                    ?: throw IllegalArgumentException("No $keyword in hash partition bound: $expression")
+                return part.trim().substring(keyword.length).trim().toInt()
+            }
+            return HashPartition(suffix, number("modulus"), number("remainder"))
+        }
+    }
 }
 
 /**
@@ -64,4 +78,21 @@ open class HashPartitioning @JvmOverloads constructor(
     }
 
     override fun partitionTableNames(parent: Table): List<String> = partitionList.map { partitionTableName(parent, it.suffix).name.value }
+
+    /** A partition read back from the database, in the order the catalog gave it (Weasel's `ReadPartitionsAsync`). */
+    internal fun addReadPartition(partition: HashPartition) {
+        partitionList.add(partition)
+    }
+
+    /**
+     * Weasel's `CreateDelta`: other columns or any other partition set is a rebuild (a hash partitioning cannot be
+     * changed in place). Both sides are sorted by modulus and remainder first: the catalog returns partitions in no
+     * particular order.
+     */
+    override fun createDelta(parent: Table, actual: TablePartitioning): PartitionComparison {
+        if (actual !is HashPartitioning || columns != actual.columns) return PartitionComparison.rebuild()
+        val order = compareBy<HashPartition>({ it.modulus }, { it.remainder })
+        return if (partitionList.sortedWith(order) == actual.partitionList.sortedWith(order)) PartitionComparison.NONE
+        else PartitionComparison.rebuild()
+    }
 }

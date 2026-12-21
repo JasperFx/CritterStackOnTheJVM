@@ -3,15 +3,15 @@ package critterstack.weasel.tables.partitioning
 import critterstack.weasel.schema.PostgresqlMigrator
 import critterstack.weasel.schema.toCreateSql
 import critterstack.weasel.tables.Table
+import critterstack.weasel.DbObjectName
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /**
- * Weasel's list_partitions. Not ported (issue #6): parse_list_partition_by_expression_with_single_value,
- * parse_list_partition_by_expression_with_multiple_values, fetch_the_existing_table,
- * fetch_the_existing_table_when_default_partition_is_off. The create tests also check the catalog's partitions.
+ * Weasel's list_partitions, every test. The create tests also check the catalog's partitions; the fetch tests read
+ * the partitioning back through the #6 seam ([PartitionIntrospection]).
  */
 class list_partitions {
     private val schema = "part_list"
@@ -91,5 +91,89 @@ class list_partitions {
 
         PartitionTesting.create(table)
         assertEquals(names.toSet(), PartitionTesting.partitionsOf(table.identifier).keys)
+    }
+
+    @Test
+    fun parse_list_partition_by_expression_with_single_value() {
+        val partition = ListPartition.parse(DbObjectName("projections", "people"), "people_admin", "FOR VALUES IN ('admin')")
+        assertEquals("admin", partition.suffix)
+        assertEquals("'admin'", partition.values.single().toSql())
+    }
+
+    @Test
+    fun parse_list_partition_by_expression_with_multiple_values() {
+        val partition = ListPartition.parse(DbObjectName("projections", "people"), "people_admin", "FOR VALUES IN ('admin', 'super_user')")
+        assertEquals("admin", partition.suffix)
+        assertEquals(listOf("'admin'", "'super_user'"), partition.values.map { it.toSql() })
+    }
+
+    @Test
+    fun fetch_the_existing_table() {
+        PartitionTesting.create(theTable)
+
+        val partitioning = PartitionTesting.fetchPartitioning(theTable) as ListPartitioning
+        assertEquals("role", partitioning.columns.single())
+
+        assertEquals(3, partitioning.partitions.size)
+        assertTrue(partitioning.partitions.contains(ListPartition("admin", "admin")))
+        assertTrue(partitioning.partitions.contains(ListPartition("super", "super")))
+        assertTrue(partitioning.partitions.contains(ListPartition("special", "special")))
+
+        assertTrue(partitioning.hasExistingDefault)
+    }
+
+    @Test
+    fun fetch_the_existing_table_when_default_partition_is_off() {
+        listing.enableDefaultPartition = false
+        PartitionTesting.create(theTable)
+
+        val partitioning = PartitionTesting.fetchPartitioning(theTable) as ListPartitioning
+        assertEquals("role", partitioning.columns.single())
+
+        assertEquals(3, partitioning.partitions.size)
+        assertTrue(partitioning.partitions.contains(ListPartition("admin", "admin")))
+        assertTrue(partitioning.partitions.contains(ListPartition("super", "super")))
+        assertTrue(partitioning.partitions.contains(ListPartition("special", "special")))
+
+        assertFalse(partitioning.hasExistingDefault)
+    }
+
+    /** Added: a value holding a comma, a quote and a parenthesis reads back as the one value it is. */
+    @Test
+    fun a_value_with_a_comma_a_quote_and_a_parenthesis_reads_back_whole() {
+        val table = Table("part_list.people").apply {
+            addColumn("id", "integer").asPrimaryKey()
+            addColumn("role", "varchar").partitionByListValues().addPartition("odd", "a, b", "O'Brien (x)")
+        }
+        PartitionTesting.create(table)
+
+        val partitioning = PartitionTesting.fetchPartitioning(table) as ListPartitioning
+        assertEquals(listOf(ListPartition("odd", "a, b", "O'Brien (x)")), partitioning.partitions)
+        assertEquals(PartitionComparison.Kind.NONE, PartitionTesting.compare(table).kind)
+    }
+
+    /** Added: the seam appends ONE statement, so it composes with others in one round trip (SchemaMigration.determine). */
+    @Test
+    fun the_partition_read_is_one_statement_of_a_composite() {
+        PartitionTesting.create(theTable)
+        val plain = Table("part_list.plain").apply { addColumn("id", "integer").asPrimaryKey() }
+        PartitionTesting.create(plain)
+
+        val builder = critterstack.weasel.CommandBuilder()
+        PartitionIntrospection.configureQueryCommand(builder, theTable)
+        builder.startNewCommand()
+        PartitionIntrospection.configureQueryCommand(builder, plain)
+        builder.startNewCommand()
+        PartitionIntrospection.configureQueryCommand(builder, theTable)
+
+        critterstack.weasel.testing.Db.connect().use { c ->
+            c.prepareStatement(builder.compose(null)).use { ps ->
+                builder.bind(ps)
+                val results = critterstack.weasel.schema.IntrospectionResults(ps)
+                assertEquals(3, (PartitionIntrospection.read(results, theTable) as ListPartitioning).partitions.size)
+                assertNull(PartitionIntrospection.read(results, plain))
+                assertTrue((PartitionIntrospection.read(results, theTable) as ListPartitioning).hasExistingDefault)
+            }
+        }
     }
 }

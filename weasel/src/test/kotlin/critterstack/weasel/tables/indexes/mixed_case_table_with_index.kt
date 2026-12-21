@@ -6,14 +6,14 @@ import critterstack.weasel.tables.IndexDefinition
 import critterstack.weasel.tables.Table
 import critterstack.weasel.testing.Db
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * Weasel's Tables/mixed_case_table_with_index.cs (weasel#224): a mixed-case table with a unique index. Both Weasel
- * tests are about the second migration run (no delta, no `relation already exists`), which is issue #6; the
- * creation half is ported: the DDL quotes the table, and runs. Schema `idx_mixed_case` (Weasel: `mixed_case`), in a
- * rolled-back transaction.
+ * Weasel's Tables/mixed_case_table_with_index.cs (weasel#224): a mixed-case table with a unique index. The second
+ * migration run (no index change, no `relation already exists`) goes through [IndexSeam], the index half of the
+ * table delta. Schema `idx_mixed_case` (Weasel: `mixed_case`), in a rolled-back transaction.
  */
 class mixed_case_table_with_index {
     private val schema = "idx_mixed_case"
@@ -28,7 +28,7 @@ class mixed_case_table_with_index {
         return table
     }
 
-    /** Partial: the first pass (creation). The delta check on the second pass is issue #6. */
+    /** The first pass creates; the second finds the unique index neither missing nor different. */
     @Test
     fun should_detect_no_delta_after_creating_table_with_unique_index() {
         val table = buildTable()
@@ -46,6 +46,20 @@ class mixed_case_table_with_index {
             assertEquals(1L, IndexDb.scalarLong(conn,
                 "select count(*) from pg_index i join pg_class c on c.oid = i.indexrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname = ? and c.relname = ? and i.indisunique",
                 schema, "ix_test_records_unique"))
+
+            val changes = IndexSeam.changes(table, conn)
+            assertTrue(changes.missing.isEmpty(), "the unique index should be found in the database, not classified as missing")
+            assertTrue(changes.different.isEmpty(), "the unique index should match the expected definition")
+            assertFalse(changes.hasChanges)
+        }
+    }
+
+    @Test
+    fun should_apply_migration_twice_without_error() {
+        IndexDb.inRolledBackTransaction { conn ->
+            IndexDb.recreateSchema(conn, schema)
+            IndexSeam.applyTable(buildTable(), conn)
+            IndexSeam.applyTable(buildTable(), conn)
         }
     }
 }

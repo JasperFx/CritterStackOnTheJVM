@@ -3,6 +3,7 @@ package critterstack.weasel.tables
 import critterstack.weasel.DbObjectName
 import critterstack.weasel.Identifier
 import critterstack.weasel.SqlText
+import critterstack.weasel.tables.indexes.IndexDefinitionParser
 import java.util.Locale
 
 /**
@@ -18,8 +19,9 @@ import java.util.Locale
  *    and [predicate]: SQL by contract, written with [SqlText.appendFragment];
  *  - a storage parameter value is a literal, escaped like `quote_literal`.
  *
- * Parsing an index read back from `pg_indexes`, canonicalising and matching two definitions are introspection and
- * deltas, issue #6, and not here.
+ * Issue #6 adds the read-back half: [parse] reads `pg_get_indexdef`, [canonicizeDdl] normalizes DDL, [matches]
+ * compares an expected index with an actual one (an invalid index never matches, [isValidInDatabase]) and
+ * [writeDropStatement] removes one.
  */
 open class IndexDefinition : TableIndex {
     private var declaredName: Identifier? = null
@@ -316,28 +318,88 @@ open class IndexDefinition : TableIndex {
 
     override fun toString(): String = "IndexDefinition: " + name.value
 
-    // ------------------------------------------------------------------ issue #6 seam (TableDelta calls these)
+    // ------------------------------------------------------------------ issue #6: introspection and deltas
 
     /**
-     * Whether [actual], read back from the database, is this index: Weasel's `IndexDefinition.Matches`. The
-     * indexes/partitioning port of #6 replaces this placeholder with Weasel's canonicalizing comparison.
+     * False when the database holds this index but has marked it invalid (`pg_index.indisvalid`): Weasel's
+     * `IsValidInDatabase`. Only ever set on an index read back from the database; an index in a model is valid by
+     * construction. PostgreSQL leaves an index invalid when `CREATE INDEX CONCURRENTLY` fails partway, and a
+     * partitioned parent index built in three steps is invalid until its last partition's index is attached
+     * (weasel#494, weasel#503). The planner ignores an invalid index, so [matches] reports it as drift.
      */
-    open fun matches(actual: IndexDefinition, parent: Table): Boolean =
-        buildCreateSql(parent, false) == actual.buildCreateSql(parent, false)
+    var isValidInDatabase: Boolean = true
 
-    /** `drop index [concurrently] if exists schema.name;`: what TableDelta writes to remove or replace this index. */
-    open fun writeDropStatement(parent: Table, writer: critterstack.weasel.SqlText) {
-        writer.append("drop index if exists ").appendIdentifier(critterstack.weasel.DbObjectName(parent.identifier.schema, name)).append(";").appendLine()
+    /** The `(columns …)` part of the DDL, as [writeCorrectedExpression] writes it: Weasel's `correctedExpression`. */
+    private fun correctedExpression(parent: Table): String = SqlText().also { writeCorrectedExpression(it, parent) }.toString()
+
+    /**
+     * Whether [actual], read back from the database, is this index: Weasel's `IndexDefinition.Matches`. Both are
+     * written as DDL against [parent] and compared through [canonicizeDdl]. An index the database holds but has
+     * marked invalid never matches ([isValidInDatabase]): the delta drops and recreates it (weasel#503).
+     */
+    open fun matches(actual: IndexDefinition, parent: Table): Boolean {
+        if (!actual.isValidInDatabase) return false
+        alignMask(actual, parent)
+        return canonicizeDdl(this, parent) == canonicizeDdl(actual, parent)
+    }
+
+    /** As [matches], throwing with both canonical forms when they differ: Weasel's `AssertMatches`. */
+    fun assertMatches(actual: IndexDefinition, parent: Table) {
+        alignMask(actual, parent)
+        val expectedSql = canonicizeDdl(this, parent)
+        val actualSql = canonicizeDdl(actual, parent)
+        if (expectedSql != actualSql) {
+            throw AssertionError("Index did not match, expected\n$expectedSql\nbut got:\n$actualSql")
+        }
+    }
+
+    /** Weasel's legacy step in `Matches`: an actual mask equal to the expected expression loses its sort order. */
+    private fun alignMask(actual: IndexDefinition, parent: Table) {
+        val expectedExpression = correctedExpression(parent)
+        if (actual.mask == expectedExpression) actual.mask = IndexDefinitionParser.removeSortOrder(expectedExpression).expression
+    }
+
+    /**
+     * `drop index [concurrently] if exists schema.name;`: Weasel's `WriteDropIndex`, what the table delta writes to
+     * remove or replace this index. Concurrent when [isConcurrent], as Weasel does; a concurrent drop cannot run in a
+     * transaction block, so it is wrapped in [INDEX_CREATION_BEGIN_COMMENT] / [INDEX_CREATION_END_COMMENT] for the
+     * migrator to run it as a command of its own (Weasel wrote it bare). PostgreSQL cannot drop the index of a
+     * partitioned table concurrently, so on one the drop is a plain one.
+     */
+    open fun writeDropStatement(parent: Table, writer: SqlText) {
+        val concurrently = isConcurrent && parent.partitioning == null
+        if (concurrently) writer.append("--WEASEL_INDEX_CREATION_BEGIN").appendLine()
+        writer.append("drop index ")
+        if (concurrently) writer.append("concurrently ")
+        writer.append("if exists ").appendIdentifier(DbObjectName(parent.identifier.schema, name)).append(";").appendLine()
+        if (concurrently) writer.append("--WEASEL_INDEX_CREATION_END").appendLine()
     }
 
     companion object {
         /**
-         * An index read back from `pg_indexes.indexdef` (`CREATE [UNIQUE] INDEX name ON schema.table USING method
-         * (…) …`): Weasel's `IndexDefinition.Parse`. PLACEHOLDER for the indexes/partitioning port of #6.
+         * An index read back from `pg_get_indexdef` (`CREATE [UNIQUE] INDEX name ON [ONLY] schema.table [USING method]
+         * (…) [INCLUDE (…)] [NULLS [NOT] DISTINCT] [WITH (…)] [TABLESPACE …] [WHERE …]`): Weasel's
+         * `IndexDefinition.Parse`. The result is meant for [matches]: its columns are the catalog's expressions,
+         * canonicalized, and are written back as SQL fragments.
          */
         @JvmStatic
-        fun parse(definition: String): IndexDefinition =
-            throw UnsupportedOperationException("IndexDefinition.parse is ported by issue #6's index work")
+        fun parse(definition: String): IndexDefinition = IndexDefinitionParser.parse(definition)
+
+        /**
+         * Weasel's `CanonicizeDdl(index, parent)`: the index's DDL against [parent], normalized for comparison
+         * (schema prefixes, whitespace, parentheses, the casts PostgreSQL adds, case).
+         */
+        @JvmStatic
+        fun canonicizeDdl(index: IndexDefinition, parent: Table): String =
+            canonicizeDdl(index.toDDL(parent), parent.identifier.schema.value)
+
+        /** Weasel's `CanonicizeDdl(sql, schema)`. */
+        @JvmStatic
+        fun canonicizeDdl(sql: String, schema: String): String = IndexDefinitionParser.canonicizeDdl(sql, schema)
+
+        /** Weasel's `CanonicizeCast`: `expr::type` as `CAST(expr as type)`, anything else unchanged. */
+        @JvmStatic
+        fun canonicizeCast(column: String): String = IndexDefinitionParser.canonicizeCast(column)
 
         /** Opens a concurrent build's command in a migration script. */
         const val INDEX_CREATION_BEGIN_COMMENT: String = "--WEASEL_INDEX_CREATION_BEGIN"
