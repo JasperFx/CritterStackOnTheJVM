@@ -38,5 +38,7 @@ jmh {
     (project.findProperty("jmh.fork") as String?)?.let { fork.set(it.toInt()) }
     (project.findProperty("jmh.wi") as String?)?.let { warmupIterations.set(it.toInt()) }
     (project.findProperty("jmh.i") as String?)?.let { iterations.set(it.toInt()) }
-    (project.findProperty("jmh.profilers") as String?)?.let { profilers.set(it.split(";")) }
+    (project.findProperty("jmh.profilers") as String?)?.let { profilers.set(it.split("|")) }
+    (project.findProperty("jmh.jvmArgsAppend") as String?)?.let { jvmArgsAppend.set(it.split(" ")) }
+    (project.findProperty("jmh.resultsFile") as String?)?.let { resultsFile.set(project.file(it)) }
 }

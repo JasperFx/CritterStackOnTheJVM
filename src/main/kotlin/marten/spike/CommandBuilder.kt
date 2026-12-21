@@ -38,6 +38,17 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
 
     private var statementOpen = false
 
+    /**
+     * Shape hash, maintained as text is appended: O(appends), not O(chars), because a String's hashCode is cached in
+     * the String and templates are constants. The cache verifies a hit with String.contentEquals, which compares the
+     * builder's backing array with a vectorised mismatch.
+     */
+    var shapeHash = 0L
+        private set
+
+    private fun mix(v: Long) { var h = (shapeHash xor v) * -0x61c8864680b583ebL; h = h xor (h ushr 29); shapeHash = h }
+    private fun mixString(s: String) = mix((s.hashCode().toLong() shl 32) or s.length.toLong())
+
     /** Rough request size: SQL chars plus parameter payload bytes, for the page byte cap. */
     var estimatedBytes = 0L
         private set
@@ -48,19 +59,22 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
 
     fun append(text: String): CommandBuilder {
         open()
-        sql.append(text)
+        sql.append(text); mixString(text)
         return this
     }
 
     fun append(c: Char): CommandBuilder {
         open()
-        sql.append(c)
+        sql.append(c); mix(c.code.toLong())
         return this
     }
 
     fun append(value: Int): CommandBuilder {
-        open(); sql.append(value); return this
+        open(); sql.append(value); mix(0x100000000L + value); return this
     }
+
+    private fun placeholder(text: String) { sql.append(text); mixString(text) }
+    private fun placeholder() { sql.append('?'); mix('?'.code.toLong()) }
 
     /** jsonb's `?` operator. pgJDBC treats `??` as a literal `?` (Parser.java:129-131). */
     fun appendQuestionMarkOperator(): CommandBuilder = append("??")
@@ -72,7 +86,7 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
      */
     fun appendTemplate(template: String): CommandBuilder {
         open()
-        sql.append(template)
+        sql.append(template); mixString(template)
         return this
     }
 
@@ -82,7 +96,7 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
      */
     fun startNewCommand() {
         if (statementOpen) {
-            sql.append(';')
+            sql.append(';'); mix(';'.code.toLong())
             statementOpen = false
             parameterCount = 0
         }
@@ -98,24 +112,24 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
 
     // ---- parameters: each writes '?' and records the value ----
 
-    fun appendParameter(value: Long): CommandBuilder { bindLong(value); sql.append('?'); return this }
-    fun appendParameter(value: Int): CommandBuilder { bindInt(value); sql.append('?'); return this }
-    fun appendParameter(value: Boolean): CommandBuilder { bindBoolean(value); sql.append('?'); return this }
-    fun appendParameter(value: UUID?): CommandBuilder { bindUuid(value); sql.append('?'); return this }
-    fun appendParameter(value: String?): CommandBuilder { bindString(value); sql.append('?'); return this }
+    fun appendParameter(value: Long): CommandBuilder { bindLong(value); placeholder(); return this }
+    fun appendParameter(value: Int): CommandBuilder { bindInt(value); placeholder(); return this }
+    fun appendParameter(value: Boolean): CommandBuilder { bindBoolean(value); placeholder(); return this }
+    fun appendParameter(value: UUID?): CommandBuilder { bindUuid(value); placeholder(); return this }
+    fun appendParameter(value: String?): CommandBuilder { bindString(value); placeholder(); return this }
 
     /** jsonb from a String: `?::jsonb`, bound with setString (pgJDBC sends it as text, the server casts). */
-    fun appendJsonb(json: String?): CommandBuilder { bindString(json); sql.append("?::jsonb"); return this }
+    fun appendJsonb(json: String?): CommandBuilder { bindString(json); placeholder(JSONB); return this }
 
     /** A pooled array, bound with exactly its `count` elements. jsonb[] goes as text[] plus `::jsonb[]`. */
-    fun appendParameter(array: PooledArray): CommandBuilder { bindObject(array); sql.append('?'); return this }
-    fun appendJsonbArray(array: PooledStringArray): CommandBuilder { bindObject(array); sql.append("?::jsonb[]"); return this }
+    fun appendParameter(array: PooledArray): CommandBuilder { bindObject(array); placeholder(); return this }
+    fun appendJsonbArray(array: PooledStringArray): CommandBuilder { bindObject(array); placeholder(JSONB_ARRAY); return this }
 
     /** An exact-size `long[]`; pgJDBC binary-encodes it (ArrayEncoding). */
-    fun appendParameter(values: LongArray): CommandBuilder { bindObject(values); sql.append('?'); return this }
+    fun appendParameter(values: LongArray): CommandBuilder { bindObject(values); placeholder(); return this }
 
     /** An exact-size `String[]` as `text[]`. */
-    fun appendParameter(values: Array<String?>): CommandBuilder { bindObject(values); sql.append('?'); return this }
+    fun appendParameter(values: Array<String?>): CommandBuilder { bindObject(values); placeholder(); return this }
 
     // ---- bind without writing a placeholder, for appendTemplate ----
 
@@ -205,31 +219,35 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
     private var markOpen = false
     private var markBytes = 0L
     private var markParamCount = 0
+    private var markHash = 0L
 
     /** Total parameters at the last [mark], i.e. before the operation being placed. */
     val markedParameterCount: Int get() = markParams
 
     fun mark() {
         markSql = sql.length; markParams = totalParameterCount; markStatements = statementCount
-        markOpen = statementOpen; markBytes = estimatedBytes; markParamCount = parameterCount
+        markOpen = statementOpen; markBytes = estimatedBytes; markParamCount = parameterCount; markHash = shapeHash
     }
 
     fun rewindToMark() {
         sql.setLength(markSql)
         for (i in markParams until totalParameterCount) refs[i] = null
         totalParameterCount = markParams; statementCount = markStatements
-        statementOpen = markOpen; estimatedBytes = markBytes; parameterCount = markParamCount
+        statementOpen = markOpen; estimatedBytes = markBytes; parameterCount = markParamCount; shapeHash = markHash
     }
 
     /** The composite SQL, interned through [cache] so a repeating shape hands pgJDBC the same String instance. */
-    fun compose(cache: CompositeCache?): String =
-        if (cache == null) sql.toString() else cache.intern(sql)
+    fun compose(cache: CompositeCache?): String = composeEntry(cache).sql
+
+    /** The composite plus facts computed once per shape (whether the text can commit by itself). */
+    fun composeEntry(cache: CompositeCache?): CompositeSql =
+        if (cache == null) CompositeSql.of(sql.toString()) else cache.intern(sql, shapeHash)
 
     /** Clear for reuse, keeping capacity. References are dropped so a pooled builder retains nothing. */
     fun reset() {
         sql.setLength(0)
         java.util.Arrays.fill(refs, 0, totalParameterCount, null)
-        totalParameterCount = 0; parameterCount = 0; statementCount = 0; statementOpen = false; estimatedBytes = 0
+        totalParameterCount = 0; parameterCount = 0; statementCount = 0; statementOpen = false; estimatedBytes = 0; shapeHash = 0
     }
 
     /** For tests and diagnostics. Allocates. */
@@ -243,6 +261,8 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
     companion object {
         /** pgJDBC refuses more than this many parameters in ONE PreparedStatement, composite total (§1(g)). */
         const val MAX_PARAMETERS = 65_535
+        private const val JSONB = "?::jsonb"
+        private const val JSONB_ARRAY = "?::jsonb[]"
         private const val T_LONG: Byte = 1
         private const val T_INT: Byte = 2
         private const val T_BOOL: Byte = 3
@@ -253,21 +273,26 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
     }
 }
 
+/** A composite SQL text and what is known about it, computed once per shape. */
+class CompositeSql private constructor(@JvmField val sql: String, @JvmField val containsTransactionControl: Boolean, @JvmField internal val hash: Long) {
+    companion object {
+        fun of(sql: String, hash: Long = 0): CompositeSql = CompositeSql(sql, TransactionControl.scan(sql), hash)
+    }
+}
+
 /**
- * Canonicalises composite SQL per shape: the same text always comes back as the same `String` instance, so pgJDBC's
- * per-connection statement cache (keyed by the SQL String) hits, its execute count reaches `prepareThreshold`, and the
- * hash is cached. Lookup is by a 64-bit FNV-1a hash of the builder's chars, verified with `contentEquals`, so a hit
- * allocates nothing.
+ * Canonicalises composite SQL per shape: the same text always comes back as the same `String` instance (and the same
+ * [CompositeSql]), so pgJDBC's per-connection statement cache, keyed by the SQL String, hits without re-hashing, its
+ * execute count reaches `prepareThreshold`, and nothing is allocated per unit of work. Lookup is by the builder's
+ * incremental shape hash, verified with `String.contentEquals(StringBuilder)` (a vectorised array compare).
  *
  * Lock-free reads over an immutable-entry open-addressing table. Bounded: once [capacity] shapes are cached, new
- * shapes are returned as fresh Strings and counted in [overflows] (a varying workload must not grow memory without
- * limit, the same reason pgJDBC bounds its own cache).
+ * shapes are returned uncached and counted in [overflows] (a varying workload must not grow memory without limit, the
+ * same reason pgJDBC bounds its own cache).
  */
 class CompositeCache(val capacity: Int = 1024) {
-    private class Entry(@JvmField val hash: Long, @JvmField val sql: String)
-
     private val size = Integer.highestOneBit(capacity * 2 - 1) * 2
-    private val table = java.util.concurrent.atomic.AtomicReferenceArray<Entry?>(size)
+    private val table = java.util.concurrent.atomic.AtomicReferenceArray<CompositeSql?>(size)
     private val count = java.util.concurrent.atomic.AtomicInteger()
 
     @Volatile var hits = 0L; private set
@@ -276,30 +301,23 @@ class CompositeCache(val capacity: Int = 1024) {
 
     val shapes: Int get() = count.get()
 
-    fun intern(text: CharSequence): String {
-        val h = fnv(text)
+    fun intern(text: StringBuilder, hash: Long): CompositeSql {
         val mask = size - 1
-        var slot = (h xor (h ushr 32)).toInt() and mask
+        var slot = (hash xor (hash ushr 32)).toInt() and mask
         var probes = 0
         while (probes < size) {
             val e = table.get(slot)
             if (e == null) {
-                if (count.get() >= capacity) { overflows++; return text.toString() }
-                val s = text.toString()
-                if (table.compareAndSet(slot, null, Entry(h, s))) { count.incrementAndGet(); misses++; return s }
+                if (count.get() >= capacity) { overflows++; return CompositeSql.of(text.toString(), hash) }
+                val created = CompositeSql.of(text.toString(), hash)
+                if (table.compareAndSet(slot, null, created)) { count.incrementAndGet(); misses++; return created }
                 continue // lost the race; re-read this slot
             }
-            if (e.hash == h && e.sql.contentEquals(text)) { hits++; return e.sql }
+            if (e.hash == hash && e.sql.length == text.length && e.sql.contentEquals(text)) { hits++; return e }
             slot = (slot + 1) and mask
             probes++
         }
         overflows++
-        return text.toString()
-    }
-
-    private fun fnv(s: CharSequence): Long {
-        var h = -0x340d631b7bdddcdbL
-        for (i in 0 until s.length) { h = h xor s[i].code.toLong(); h *= 0x100000001b3L }
-        return h
+        return CompositeSql.of(text.toString(), hash)
     }
 }

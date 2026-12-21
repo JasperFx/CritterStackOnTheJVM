@@ -60,14 +60,17 @@ class OperationPage internal constructor(@JvmField val builder: CommandBuilder) 
 class UnitOfWork(val paging: PagingOptions = PagingOptions(), val cache: CompositeCache? = null) {
     val rentals = ArrayRentals()
     private val pagePool = ArrayList<OperationPage>()
-    private var pageCount = 0
+    private var pageCountField = 0
     private val ops = ArrayList<StorageOperation>()
     private var built = false
 
     /** Reused per attempt, cleared at the start of each one (#5585). A thrown aggregate copies it. */
     internal val failures = ArrayList<Throwable>(4)
 
+    /** Allocates a view; use [pageCount] and [page] on hot paths. */
     val pages: List<OperationPage> get() = pagePool.subList(0, pageCount)
+    val pageCount: Int get() = pageCountField
+    fun page(i: Int): OperationPage = pagePool[i]
 
     fun add(op: StorageOperation): UnitOfWork { check(!built) { "already built" }; ops.add(op); return this }
     val operations: List<StorageOperation> get() = ops
@@ -82,21 +85,22 @@ class UnitOfWork(val paging: PagingOptions = PagingOptions(), val cache: Composi
         } else {
             for (i in ops.indices) place(ops[i])
         }
-        for (i in 0 until pageCount) {
+        for (i in 0 until pageCountField) {
             val p = pagePool[i]
-            p.sql = p.builder.compose(cache)
-            p.containsTransactionControl = TransactionControl.scan(p.sql)
+            val composite = p.builder.composeEntry(cache)
+            p.sql = composite.sql
+            p.containsTransactionControl = composite.containsTransactionControl
         }
     }
 
     private fun current(): OperationPage {
-        if (pageCount == 0) newPage()
-        return pagePool[pageCount - 1]
+        if (pageCountField == 0) newPage()
+        return pagePool[pageCountField - 1]
     }
 
     private fun newPage(): OperationPage {
-        if (pageCount == pagePool.size) pagePool.add(OperationPage(CommandBuilder()))
-        val p = pagePool[pageCount++]
+        if (pageCountField == pagePool.size) pagePool.add(OperationPage(CommandBuilder()))
+        val p = pagePool[pageCountField++]
         p.reset()
         return p
     }
@@ -125,8 +129,8 @@ class UnitOfWork(val paging: PagingOptions = PagingOptions(), val cache: Composi
     /** Release rentals exactly once, after the unit of work (success or failure), and make the object reusable. */
     fun reset() {
         rentals.releaseAll()
-        for (i in 0 until pageCount) pagePool[i].reset()
-        pageCount = 0
+        for (i in 0 until pageCountField) pagePool[i].reset()
+        pageCountField = 0
         ops.clear()
         failures.clear()
         built = false
@@ -155,12 +159,15 @@ class BatchExecutor(
     val lastAttempts: Int get() = ctx.attempts
     val lastOutcome: Outcome? get() = ctx.lastOutcome
 
+    /** Benchmark hook: roll back instead of committing, so a benchmark can replay identical units of work. */
+    @JvmField var rollbackInsteadOfCommit = false
+
     /** Test hook, called at each phase boundary of each attempt. */
     @JvmField var phaseHook: ((Phase, Int, Connection?) -> Unit)? = null
 
     fun execute(uow: UnitOfWork, participants: List<TransactionParticipant> = emptyList()) {
         uow.build()
-        if (uow.pages.isEmpty()) return
+        if (uow.pageCount == 0) return
         // #5528: RepeatableRead and above are attempted once.
         val p = if (isolation >= Connection.TRANSACTION_REPEATABLE_READ) RetryPolicy.Once else policy
         ctx.reset(ownsTransaction = true)
@@ -180,17 +187,17 @@ class BatchExecutor(
             ctx.phase = Phase.Execute
             val failures = uow.failures
             failures.clear()
-            val pages = uow.pages
-            for (i in pages.indices) {
-                if (pages[i].containsTransactionControl) ctx.sqlMayCommit = true
+            for (i in 0 until uow.pageCount) {
+                val page = uow.page(i)
+                if (page.containsTransactionControl) ctx.sqlMayCommit = true
                 phaseHook?.invoke(Phase.Execute, attempt, conn)
-                executePage(conn, pages[i], failures)
+                executePage(conn, page, failures)
             }
             if (failures.isNotEmpty()) throw if (failures.size == 1) failures[0] else AggregateFailureException(ArrayList(failures))
             for (i in participants.indices) participants[i].beforeCommit(conn)
             phaseHook?.invoke(Phase.Commit, attempt, conn)
             ctx.phase = Phase.Commit
-            conn.commit()
+            if (rollbackInsteadOfCommit) conn.rollback() else conn.commit()
             ctx.phase = Phase.AfterCommit
         } catch (e: Throwable) {
             if (ctx.phase != Phase.AfterCommit) rollbackQuietly(conn, e)
@@ -251,13 +258,12 @@ class BatchExecutor(
         uow.build()
         ctx.reset(ownsTransaction = false)
         tx.assertUsable()
-        val pages = uow.pages
         try {
             policy.runWrite(ctx) { _ ->
                 ctx.phase = Phase.Execute
                 val failures = uow.failures
                 failures.clear()
-                for (i in pages.indices) executePage(tx.connection, pages[i], failures)
+                for (i in 0 until uow.pageCount) executePage(tx.connection, uow.page(i), failures)
                 if (failures.isNotEmpty()) throw if (failures.size == 1) failures[0] else AggregateFailureException(ArrayList(failures))
             }
         } catch (e: Throwable) {
