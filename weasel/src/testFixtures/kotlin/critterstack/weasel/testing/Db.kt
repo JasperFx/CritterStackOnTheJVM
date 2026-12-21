@@ -21,6 +21,8 @@ object Db {
     val proxyName = if (pg15) "pg15" else "pg"
     val container = if (pg15) "spike-pg15" else "spike-pg"
     val database: String = System.getenv("SPIKE_DATABASE")?.takeIf { it.isNotBlank() } ?: "spike"
+    /** The Compose network the spike containers share: named in docker-compose.yml, or the name in SPIKE_DOCKER_NETWORK. */
+    val network: String = System.getenv("SPIKE_DOCKER_NETWORK")?.takeIf { it.isNotBlank() } ?: "critterstack-spikes"
 
     fun url(proxied: Boolean = false) = "jdbc:postgresql://localhost:${if (proxied) proxiedPort else directPort}/$database"
 

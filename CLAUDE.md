@@ -73,12 +73,17 @@ let's keep a separate test run for the migrations and low level database executi
 docker compose up -d     # PostgreSQL latest on 15432, PostgreSQL 15 on 15433, Toxiproxy API on 18474
 ```
 
+The Compose network is named `critterstack-spikes` (not derived from the checkout folder); `Db.network` reads it,
+overridable with `SPIKE_DOCKER_NETWORK`. `docker compose up -d --wait` returns once both databases accept connections.
+
 The ports deliberately avoid 5432, so the spikes never touch a local Marten database. Toxiproxy proxies 16432 →
 PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests connect as `postgres`/`postgres` to the
 `spike` database.
 
 | Command | What it runs |
 |---|---|
+| `./gradlew databaseLayerTest -PskipDisruptive` | **the database layer's own test run**, CI's first job: the low-level database code (command building, batched execution, retries, migrations). Today that is `:weasel:test`; this name stays when the code moves (the list is `databaseLayerProjects` in the root `build.gradle.kts`) |
+| `./gradlew modulesTest -PskipDisruptive` | every other module's tests, KSP and javac integration modules included: CI's second job |
 | `./gradlew :weasel:test` | weasel: spike 1's command builder and the retry classifiers |
 | `./gradlew :storage:test` | storage: spike 1's execution and retries over Marten-shaped operations, and spike 2 Q1 (handler pipeline) |
 | `./gradlew :spikes:test` | spike-only experiments: the pgJDBC internal-API attribution, composite caching, and the error matrix |
@@ -119,3 +124,27 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | `spikes` | `critterstack.spikes` | spike-only code: the pgJDBC internal-API experiment, composite caching, the error matrix, spike 1's benchmarks |
 
 `tools/` holds the allocation-attribution scripts.
+
+## CI
+
+GitHub Actions, `.github/workflows/ci.yml` (issue #3), on every push to `main`, every pull request and by hand. One
+matrix of four jobs, each on its own runner:
+
+| Job | Runs | PostgreSQL |
+|---|---|---|
+| Database layer (weasel) | `./gradlew databaseLayerTest -PskipDisruptive` | latest, and 15 (`-Dspike.pg=15`) |
+| Modules | `./gradlew modulesTest -PskipDisruptive` | latest, and 15 |
+| SQL injection build gate (#1, placeholder) | nothing yet: replace its step with #1's gate task when #1 lands | none |
+
+- Each job starts the repository's `docker-compose.yml` (`docker compose up -d --wait`), not GitHub service containers:
+  Compose also brings Toxiproxy with its config mounted from `toxiproxy/`, which service containers cannot do, and CI
+  then runs on the same ports and containers as a developer's machine.
+- JDK 25 (Temurin, `actions/setup-java`) and the Gradle wrapper through `gradle/actions/setup-gradle`, which caches
+  Gradle's dependencies and wrapper (read-only on pull requests).
+- **`-PskipDisruptive` always**: the disruptive tests restart containers or inject Toxiproxy faults and never run in CI.
+  Run them locally. **No JMH** in CI.
+- Each job writes a summary of its test counts per module and its failed tests (`.github/scripts/test_summary.py`),
+  and uploads its JUnit XML, HTML reports and `build/spike-results/` as the artifact
+  `test-reports-<job>-pg-<latest|15>` (kept 14 days).
+- To reproduce a CI job locally: `docker compose up -d --wait`, then the job's command above (add `-Dspike.pg=15` for
+  the 15 leg).

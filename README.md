@@ -1,5 +1,7 @@
 # CritterStackOnTheJVM
 
+[![CI](https://github.com/JasperFx/CritterStackOnTheJVM/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JasperFx/CritterStackOnTheJVM/actions/workflows/ci.yml)
+
 An exploratory port of the Critter Stack's storage layer (Marten, with the parts of JasperFx.Events and Weasel it
 needs) to Kotlin on the JVM, on PostgreSQL. Nothing here is a product yet: the code is a set of spikes that answer
 specific design questions with measurements.
@@ -21,6 +23,7 @@ docker compose up -d       # PostgreSQL latest and 15, plus Toxiproxy (ports 154
 ./gradlew :core:test :core-kotlin:test                          # the core event model (#7), no database
 ./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test  # spike 3, no database
 ./gradlew :spikes:jmh :core-ksp-it:jmh                          # the JMH benchmarks
+./gradlew databaseLayerTest modulesTest -PskipDisruptive         # what CI runs (add -Dspike.pg=15 for PostgreSQL 15)
 ```
 
 JDK 25 is required (Gradle toolchain). See [`CLAUDE.md`](CLAUDE.md) for every option, and for the tests that restart

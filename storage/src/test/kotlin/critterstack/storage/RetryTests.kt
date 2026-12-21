@@ -349,7 +349,7 @@ class RetryTests {
         // lock until the SERVER ends it. The replay goes by another route (the direct port).
         Results.line("q4-zombie", "| zombie bound (server side, on the partitioned session) | zombie seen idle in transaction | replay outcome | attempts | time to commit | rows (expected 1) |")
         Results.line("q4-zombie", "|---|---|---|---|---|---|")
-        val net = "marten-jvm-spikes_default"
+        val net = Db.network
         for ((label, zombieOpts, bounded) in listOf(
             Triple("none (each replay has lock_timeout=300ms)", "", false),
             Triple("idle_in_transaction_session_timeout=1500ms", "-c idle_in_transaction_session_timeout=1500", true),
