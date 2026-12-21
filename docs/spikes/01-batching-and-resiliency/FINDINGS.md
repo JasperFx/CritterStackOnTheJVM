@@ -1,8 +1,8 @@
 # Spike 1 findings: batched SQL and resilient execution on the JVM
 
-> Spike 2 (transaction ownership, Spring, Modulith) is in [`FINDINGS-2.md`](FINDINGS-2.md).
+> Spike 2 (transaction ownership, Spring, Modulith) is in [`../02-transaction-ownership/FINDINGS.md`](../02-transaction-ownership/FINDINGS.md).
 
-**Date:** 2026-12-21. **Plan:** `marten/research_notes/JVM batching and resiliency spike/spike_plan.md`.
+**Date:** 2026-12-21. **Plan:** [`spike_plan.md`](spike_plan.md), with its inputs [`dotnet_baseline.md`](dotnet_baseline.md) and [`jvm_options.md`](jvm_options.md).
 **Stack measured:** Temurin 25.0.5.1 (default G1), Kotlin 2.5.0, pgJDBC 42.7.15, HikariCP 7.1.0, PostgreSQL 18
 (`postgres:latest`), Toxiproxy 2.13.0, JMH 1.37, async-profiler 4.6, on an 18-core Apple-silicon Mac.
 

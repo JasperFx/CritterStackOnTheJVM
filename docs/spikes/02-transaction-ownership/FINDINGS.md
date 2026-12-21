@@ -1,7 +1,7 @@
 # Spike 2 findings: transaction ownership, with optional Spring joining
 
-**Date:** 2026-12-21. **Plan:** `marten/research_notes/JVM transaction ownership spike/spike_plan.md`.
-**Builds on:** spike 1 (`FINDINGS.md`).
+**Date:** 2026-12-21. **Plan:** [`spike_plan.md`](spike_plan.md).
+**Builds on:** spike 1 ([`../01-batching-and-resiliency/FINDINGS.md`](../01-batching-and-resiliency/FINDINGS.md)).
 
 **Stack added:** Spring Boot 4.2.1, Spring Framework 7.1.1 (`JdbcTransactionManager`, auto-configured), Spring
 Modulith 2.2.0 with the JDBC event publication registry (schema V2), and Jackson 3 (via Modulith).

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outbox mechanics compared</title>
+<meta name="claude:search" content="A technical comparison of three transactional outbox designs: Wolverine with Marten on PostgreSQL, namastack-outbox for Spring, and Spring Modulith's event publication registry. A scorecard compares send latency, crash recovery, round trips and ordering, followed by a side-by-side table and what each means for a Kotlin event store. Also called an outbox pattern review or messaging reliability comparison.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@800&family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111111,#f3ece8);--soft:light-dark(#555,#b9aea8);--line:light-dark(#e4e0dd,#3a302c);--acc:#ff4a1c;--panel:light-dark(#f6f3f1,#1d1613)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;line-height:1.05;margin:0 0 .4em}
+h1{font-size:clamp(34px,5.5vw,52px);max-width:22ch}
+h2{font-size:clamp(28px,3.6vw,38px)}
+h3{font-size:18px;margin:0 0 .3em}
+p,li{max-width:70ch}
+.lead{font-size:18px;color:var(--ink)}
+.note{font-size:14px;color:var(--soft)}
+a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
+code{font-size:.92em;overflow-wrap:anywhere}
+.hero{background:var(--acc);color:#120d0b}
+.hero .note{color:#3b1206}
+.score{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:2px;margin-top:28px;background:#120d0b;border:2px solid #120d0b}
+.card{background:var(--bg);color:var(--ink);padding:20px}
+.card h3{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-size:28px;font-weight:800}
+.card dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 16px;align-items:baseline}
+.card dt{font-size:14px;color:var(--soft)}
+.card dd{margin:0;font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;font-size:26px;line-height:1.1}
+.card dd small{display:block;font:13px/1.4 "Instrument Sans",sans-serif;color:var(--soft);font-weight:400}
+.bad{color:var(--acc)}
+.nav{display:flex;gap:18px;flex-wrap:wrap;font-size:15px;margin-top:22px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px 48px}
+.grid > div{border-top:3px solid var(--ink);padding-top:12px}
+.grid > div.key{border-top-color:var(--acc)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+thead th{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-size:20px;border-bottom:3px solid var(--ink)}
+tbody th{font-weight:600;width:14%}
+tr.hl td,tr.hl th{background:var(--panel)}
+.issues li{margin-bottom:.6em}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack th,.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;width:auto}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack tbody th{padding-inline-start:0;font-size:15px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<section class="band hero">
+<div class="wrap">
+<h1>Only Wolverine sends at commit, recovers on its own and adds no round trips</h1>
+<p class="lead">namastack-outbox trades latency for strict per-key ordering. Spring Modulith's registry is not an outbox at all: after a crash it delivers nothing until the application resubmits. For a Kotlin store that owns its transaction, the model to copy is Wolverine's, with namastack's ordering as an option.</p>
+<div class="score" id="score"></div>
+<p class="note">Times come from each project's defaults, read from source: Wolverine 7.2, namastack-outbox 2.1.0, Spring Modulith 2.2.0. None of them were measured.</p>
+<nav class="nav scroll" aria-label="Sections"><a href="#port">For the JVM store</a><a href="#table">Side by side</a><a href="#issues">Problems found</a><a href="#caveats">Caveats and sources</a></nav>
+</div>
+</section>
+
+<section class="band" id="port">
+<div class="wrap">
+<h2>What this means for the JVM store</h2>
+<div class="grid">
+<div class="key"><h3>Build the outbox into the store, Wolverine-style</h3><p>The store owns its transaction by default, so outbox rows can ride the same composite statement as the events and documents. Spike 1 showed one Sync for a heterogeneous batch, which makes zero extra round trips achievable. Add an in-process send right after commit and a recovery agent for the rest.</p></div>
+<div class="key"><h3>Offer per-key ordering, which Wolverine's outbox lacks</h3><p>Wolverine guarantees no order in the outbox: recovery reads with no <code>ORDER BY</code>, and failed sends go to the back. namastack orders strictly per key. A sequence column, an ordered recovery read and one sender per key would add it, at the price of head-of-line blocking. That is a candidate for the "better than" list.</p></div>
+<div><h3>Fence stale nodes, which neither does</h3><p>A node that stalls and resumes after its rows were recovered elsewhere can re-send them, in Wolverine's outbox and, by inference, in namastack. Guarding the delete or completion with the claiming owner (<code>WHERE owner_id = :me</code>) narrows the duplicate window. Delivery stays at-least-once either way.</p></div>
+<div><h3>Use namastack and Modulith only in the Spring modes</h3><p>When the store joins a Spring transaction (spike 2's modes B and C), namastack is a reasonable bridge to Kafka, RabbitMQ or SNS, and Modulith's registry covers in-process module listeners. Neither suits being the store's own outbox: both add an unbatched <code>INSERT</code> per handler or listener, and neither supports a second database.</p></div>
+<div><h3>The inbox, scheduling and tenancy have to be built</h3><p>Only Wolverine has a durable inbox with idempotency, scheduled messages, dead letters with replay, and a full table set per tenant database. Nothing on the JVM side supplies them; namastack's sibling project Namastack Once only writes idempotency markers.</p></div>
+<div><h3>Keep the schema convergent</h3><p>The direction is Marten's exact schema, and CritterWatch must be able to read a JVM service. Reusing Wolverine's <code>wolverine_outgoing_envelopes</code> / <code>wolverine_incoming_envelopes</code> / <code>wolverine_dead_letters</code> layout would keep that door open. Whether CritterWatch reads these tables directly or through the wire protocol was not checked.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="table" style="background:var(--panel)">
+<div class="wrap">
+<h2>Side by side</h2>
+<div class="scroll">
+<table class="stack" id="cmp"><thead><tr><th></th><th>Wolverine on Marten</th><th>namastack-outbox 2.1.0</th><th>Spring Modulith 2.2.0</th></tr></thead><tbody></tbody></table>
+</div>
+<p class="note">Highlighted rows are the ones that decide the design.</p>
+</div>
+</section>
+
+<section class="band" id="issues">
+<div class="wrap">
+<h2>Problems found while reading the code</h2>
+<p>None of these were reproduced. Each is an inference from the source, worth a test before anyone acts on it.</p>
+<ul class="issues" id="issues-list"></ul>
+</div>
+</section>
+
+<section class="band" id="caveats" style="background:var(--panel)">
+<div class="wrap">
+<h2>Caveats and sources</h2>
+<ul>
+<li><strong>Wolverine</strong> was read at the 7.2 release (a checkout 21 commits past <code>V7.2.0</code>, none touching durability). Six later changes on <code>main</code> are not covered here, among them set-based inbox recovery claims (GH-6780/6783), a bounded recovery backlog (GH-6779) and cut-offs computed on the database clock (GH-6823).</li>
+<li><strong>namastack-outbox</strong> was read at tag <code>v2.1.0</code> (2026-12-17): Apache-2.0, two maintainers, 432 stars. A commercial "Namastack Pro" with multi-DataSource support is announced but unreleased; nothing public describes it.</li>
+<li><strong>Spring Modulith</strong> was read at tag <code>2.2.0</code> (2026-11-19): Apache-2.0, effectively one maintainer.</li>
+<li>Round-trip counts for namastack and Modulith assume each unbatched <code>INSERT</code> is its own execute on the connection (one round trip each). That is an inference, not a measurement.</li>
+<li>Source notes, with file and line references: <code>wolverine_outbox.md</code> and <code>namastack_and_modulith.md</code> in the same research folder.</li>
+</ul>
+</div>
+</section>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const score=[
+ {n:'Wolverine',rows:[['After commit','≈0 s','sent in-process right away'],['After a crash','≈1 min','leader ejects the dead node, then a 5 s recovery poll'],['Round trips added','0','rows ride the same batch'],['Outbox ordering','None','ordering only on the receive side',1]]},
+ {n:'namastack-outbox',rows:[['After commit','1–8 s','polling only, no send at commit',1],['After a crash','≈30–45 s','partition failover by heartbeat'],['Round trips added','1 per handler','unbatched INSERT',1],['Outbox ordering','Per key','by creation time, not commit order']]},
+ {n:'Spring Modulith',rows:[['After commit','≈0 s','in-process after-commit listener'],['After a crash','Never','unless the application resubmits',1],['Round trips added','1 per listener','unbatched INSERT',1],['Outbox ordering','None','issue #415, open since 2023',1]]}
+];
+document.getElementById('score').innerHTML=score.map(c=>`<div class="card"><h3>${esc(c.n)}</h3><dl>${c.rows.map(r=>`<dt>${esc(r[0])}</dt><dd${r[3]?' class="bad"':''}>${esc(r[1])}<small>${esc(r[2])}</small></dd>`).join('')}</dl></div>`).join('');
+
+const rows=[
+ ['Storage',0,'<code>wolverine_outgoing_envelopes</code>: id, <code>owner_id</code> (node number, 0 = any node), destination, <code>deliver_by</code>, binary envelope body (headers plus message). An incoming table holds received, durable-local and scheduled messages; <code>wolverine_dead_letters</code> holds failures.','<code>outbox_record</code>: one row per payload per matching handler, JSON in <code>TEXT</code>, a string-map context, <code>NEW</code>/<code>COMPLETED</code>/<code>FAILED</code>. Plus <code>outbox_instance</code> (heartbeats) and <code>outbox_partition</code> (256 rows). DDL runs by default.','<code>event_publication</code> (and an archive table): one row per event per transactional listener, the full event JSON in every row, statuses from <code>PUBLISHED</code> to <code>ABANDONED</code>. JDBC, JPA, MongoDB and Neo4j.'],
+ ['Write path',0,'Each durable publish becomes a storage operation queued into the Marten session\'s unit of work. A session listener supplies the before-save and after-commit hooks.','<code>outbox.schedule(payload, key)</code>, <code>scheduleMany</code>, or <code>@OutboxEvent</code> with <code>publishEvent</code>. Throws unless a Spring transaction is active.','<code>publishEvent</code> inside a transaction; the multicaster inserts through <code>JdbcOperations</code>. In <code>outbox</code> mode, <code>@Externalized</code> events are forwarded to namastack.'],
+ ['Round trips added to the commit',1,'<strong>0</strong>. The INSERTs ride the same <code>NpgsqlBatch</code> as documents and events, until a 500-operation page fills.','One <code>INSERT</code> per matching handler, unbatched. <code>scheduleMany</code> batches up to 256.','One <code>INSERT</code> per transactional listener, unbatched. <code>outbox</code> mode adds namastack\'s inserts.'],
+ ['Relay after commit',1,'In-process, immediately, to a single sender per destination. The row is deleted once the transport accepts the send. No polling on the happy path.','Poll only: every 2 s, or adaptive 1–8 s. No send at commit; a LISTEN/NOTIFY wake-up was declined (#418).','Immediate in-process after-commit listener (async with <code>@ApplicationModuleListener</code>). No poller.'],
+ ['Recovery after a crash',1,'One durability agent per database polls unowned rows every 5 s. A dead node\'s rows are released when the leader ejects it after a stale heartbeat (about a minute), or by a 5 s orphan sweep.','The same poller, once the dead instance\'s partitions move to a live owner (about 30–45 s, inferred).','None automatic. The application calls <code>resubmit()</code>; republish-on-restart and the staleness monitor are off by default.'],
+ ['Multi-node claiming',0,'Node-number ownership. Leader by session-scoped advisory lock. Outbox claim <code>UPDATE … WHERE owner_id = 0</code> plus read-back; inbox claim <code>FOR UPDATE SKIP LOCKED</code>.','256 hash partitions owned per instance: heartbeat 5 s, stale after 30 s, rebalance every 10 s, versioned updates. No row claims and no fencing on completion writes.','None. A status-guarded <code>UPDATE</code> on resubmit only; coordinating instances is the application\'s job.'],
+ ['Ordering',1,'None in the outbox. Ordering exists only on the receive side: sequential or strict-ordering listeners, group-id slots, partitioning.','Strict per key, by <code>(created_at, id)</code>: creation order, not commit order. In strict mode a failed head blocks its key.','None (#415, open since 2023). In <code>outbox</code> mode the <code>@Externalized</code> key becomes namastack\'s ordering key.'],
+ ['Delivery guarantee',0,'At-least-once.','At-least-once, with an <code>Idempotency-Key</code> header for consumers.','At-least-once only if the application resubmits; otherwise at-most-once after a crash.'],
+ ['Retries and dead letters',0,'Failure rules: inline retry, scheduled retry, requeue, dead letter. Dead letters live in their own table and can be replayed. Sends trip a circuit breaker after 3 failures.','Automatic backoff, 3 retries by default, fallback handlers. <code>FAILED</code> rows are the dead letters; the Actuator endpoint can only delete them.','No automatic retry (#1439). Manual <code>resubmit</code>; <code>AbandonPolicy</code> marks rows abandoned, never by default.'],
+ ['Inbox and idempotency',1,'Yes. The envelope-id primary key rejects redeliveries while the handled row is kept (5 min). Mark-as-handled rides the handler\'s batch with a handled-elsewhere fence. Optional logical deduplication.','None. Namastack Once writes idempotency markers, not an inbox.','None. <code>in-listener</code> completion makes a local listener\'s work atomic with its completion mark.'],
+ ['Scheduled messages',0,'Yes: incoming rows with status <code>Scheduled</code>, promoted by a 5 s poll under an advisory lock, or native broker scheduling.','<code>notBefore</code> (new in 2.1), whole seconds, bounded by the polling interval.','None.'],
+ ['Tenancy and databases',1,'A full table set per tenant database, written on the tenant session\'s connection, with a durability agent per database.','One DataSource. Multi-DataSource support only in the unreleased commercial edition (#278).','One DataSource; multiple were refused (#683). No metadata column for a tenant id.'],
+ ['Destinations',0,'Every Wolverine transport, plus durable local queues.','In-process handlers; Kafka, RabbitMQ and SNS modules.','Any transactional event listener; externalization to Kafka, AMQP, JMS or Spring Messaging.']
+];
+document.querySelector('#cmp tbody').innerHTML=rows.map(r=>`<tr${r[1]?' class="hl"':''}><th scope="row">${esc(r[0])}</th><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td></tr>`).join('');
+
+const issues=[
+ ['Wolverine','Ungrouped messages may never reach the last partitioned slot: <code>Random.Shared.Next(1, n) - 1</code> picks 0 to n−2 (<code>PartitionedMessagingExtensions.cs:33,56</code>).'],
+ ['Wolverine','The outbox has no fence against a stale node. The inbox has one; a node that resumes after its outgoing rows were recovered elsewhere can still re-send them.'],
+ ['Wolverine','Tenant and ancillary databases rely on the orphan sweep alone. Ejecting a dead node releases its rows only in the main database.'],
+ ['namastack-outbox','An instance that stalls for more than 30 s may finish and complete records that the new partition owner already delivered: completion updates check only the record id.'],
+ ['namastack-outbox','A <code>FAILED</code> record blocks its key in strict mode until someone deletes the row; there is no replay API.'],
+ ['Spring Modulith','In <code>outbox</code> mode, Modulith\'s broker handlers accept every payload, so anything scheduled directly through namastack also gets a failing externalization record (#2027, open). Registry defects #2049, #2062 and #2054 are also open.']
+];
+document.getElementById('issues-list').innerHTML=issues.map(i=>`<li><strong>${esc(i[0])}.</strong> ${i[1]}</li>`).join('');
+}
+</script>
+</body>
+</html>
