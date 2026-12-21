@@ -12,13 +12,13 @@ import critterstack.weasel.schema.PostgresqlMigrator
 import critterstack.weasel.schema.SchemaMigration
 import critterstack.weasel.schema.SchemaPatchDifference
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Disabled
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
 
 /**
  * Weasel's Tables/indexes_in_a_reserved_word_schema.cs: indexes in a reserved-word schema (weasel#750). The Weasel tests read the index back through
  * introspection, check the migration converges and apply it twice. Here (issue #6) the index half goes through
- * [IndexSeam], the read-back and comparison the table delta calls; the primary-key tests need the table delta itself. The schema keeps Weasel's name `order`, the point of the test, and lives only in a rolled-back transaction, so it cannot collide with anything.
+ * [IndexSeam], the read-back and comparison the table delta calls; the primary-key tests go through the table delta. The schema keeps Weasel's name `order`, the point of the test, and lives only in a rolled-back transaction, so it cannot collide with anything.
  */
 class indexes_in_a_reserved_word_schema {
     private val schema = "order"
@@ -71,6 +71,21 @@ class indexes_in_a_reserved_word_schema {
             IndexDb.recreateSchema(conn, schema)
             IndexSeam.applyTable(buildTable(), conn)
             IndexSeam.applyTable(buildTable(), conn)
+        }
+    }
+
+    /** The primary key's declared name comes back from the database (Weasel's `FetchExistingAsync`). */
+    @Test
+    fun a_named_primary_key_constraint_is_read_back() {
+        IndexDb.inRolledBackTransaction { conn ->
+            IndexDb.recreateSchema(conn, schema)
+            val table = { buildTable().also { it.primaryKeyName = "docs_pk" } }
+
+            PostgresqlMigrator().applyAll(conn, SchemaMigration.determine(conn, table()), AutoCreate.CREATE_OR_UPDATE)
+
+            val existing = table().fetchExisting(conn)
+            assertNotNull(existing)
+            assertEquals("docs_pk", existing!!.primaryKeyName)
         }
     }
 

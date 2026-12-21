@@ -5,7 +5,6 @@ import critterstack.weasel.applyChanges
 import critterstack.weasel.existingFunctions
 import critterstack.weasel.findExistingFunction
 import critterstack.weasel.functionExists
-import critterstack.weasel.rollbackAll
 import critterstack.weasel.schema.AutoCreate
 import critterstack.weasel.schema.PostgresqlMigrator
 import critterstack.weasel.schema.SchemaMigration

@@ -9,7 +9,6 @@ import critterstack.weasel.testing.Db
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -65,7 +64,7 @@ class reading_existing_table_from_database {
         assertEquals(listOf("id", "tenant_id"), Deltas.fetchExisting(table)!!.primaryKeyColumns.sorted())
     }
 
-    @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun read_indexes_with_concurrent_index() = readIndexes(true)
+    @Test fun read_indexes_with_concurrent_index() = readIndexes(true)
     @Test fun read_indexes_without_concurrent_index() = readIndexes(false)
 
     private fun states(vararg tenant: Boolean): Table = Table("$SCHEMA.states").apply {
@@ -90,7 +89,7 @@ class reading_existing_table_from_database {
         assertEquals(2, Deltas.fetchExisting(table)!!.indexes.size)
     }
 
-    @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun read_fk_with_concurrent_index() = readFk(true)
+    @Test fun read_fk_with_concurrent_index() = readFk(true)
     @Test fun read_fk_without_concurrent_index() = readFk(false)
 
     private fun readFk(withConcurrentIndex: Boolean) {
@@ -110,7 +109,7 @@ class reading_existing_table_from_database {
         assertEquals(CascadeAction.RESTRICT, fk.onUpdate)
     }
 
-    @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun read_fk_with_multiple_columns_with_concurrent_index() = readFkWithMultipleColumns(true)
+    @Test fun read_fk_with_multiple_columns_with_concurrent_index() = readFkWithMultipleColumns(true)
     @Test fun read_fk_with_multiple_columns_without_concurrent_index() = readFkWithMultipleColumns(false)
 
     private fun readFkWithMultipleColumns(withConcurrentIndex: Boolean) {

@@ -22,7 +22,7 @@ The C# sources are Weasel.Postgresql's `Functions/Function.cs` and `FunctionDelt
 | `types/UserDefinedType.kt` | `UserDefinedType` |
 | `procedures/StoredProcedure.kt` | `StoredProcedure` (with `StoredProcedureBase`) |
 | `Extension.kt` | `Extension` |
-| `SchemaObjects.kt` (`@file:JvmName("SchemaObjects")`) | `SchemaObjectsExtensions`: `applyChanges`, `migrate`, `create`, `drop`, `rollbackAll`, `ensureSchemaExists`, `createSchema`, `dropSchema`, `resetSchema`, `activeSchemaNames`, `existingTables`, `existingFunctions`, `functionExists`, `findExistingFunction`; plus `readBack` (run one object's introspection on its own) and `DropAndCreateDelta` |
+| `SchemaObjects.kt` (`@file:JvmName("SchemaObjects")`) | `SchemaObjectsExtensions`: `applyChanges`, `migrate`, `create`, `drop`, `ensureSchemaExists`, `createSchema`, `dropSchema`, `resetSchema`, `activeSchemaNames`, `existingTables`, `existingFunctions`, `functionExists`, `findExistingFunction`; plus `readBack` (run one object's introspection on its own). `DropAndCreateDelta` is in `schema/SchemaObjectDelta.kt` |
 
 `Sequence.kt` needed nothing more.
 
@@ -44,7 +44,7 @@ Add a row here and in the test when you add an object type.
 | StoredProcedure | `critterstack.weasel.procedures.StoredProcedure` |
 | UserDefinedType | `critterstack.weasel.types.UserDefinedType` |
 
-Infrastructure (exempt by name): `critterstack.weasel.functions.UpsertFunction`.
+Infrastructure (exempt by name): `critterstack.weasel.functions.UpsertFunction`, `critterstack.weasel.schema.SchemaExistenceCheck` (the migrator's missing-schema bookkeeping, as in Weasel).
 
 ## Tests: what was ported
 
@@ -124,10 +124,11 @@ The ledger (`objects-lowlevel.tsv`) says where each goes. In short:
   character).
 - **`createSchema` is `create schema if not exists`**, the statement Weasel's `CreateSchemaStatementFor` writes.
 
-## Needed from the #6 core (schema/**), not changed here
+## Merged into the #6 core (schema/**)
 
-- `SchemaMigration.rollbackAll(conn, migrator)` is an extension in `SchemaObjects.kt`; it belongs on
-  `SchemaMigration` beside `writeAllRollbacks`, executed the way `Migrator.applyAll` executes (one transaction).
-- `DropAndCreateDelta` belongs beside `SimpleSchemaObjectDelta` in `schema/SchemaObjectDelta.kt`.
-- `applyChanges` / `migrate` / `create` / `drop` / `readBack` could live with `SchemaObject.findDelta` in
-  `schema/SchemaObject.kt`.
+- `SchemaMigration.rollbackAll(conn, migrator)` is the member the migrator area added (run through
+  `Migrator.executeRollback`); the extension is gone.
+- `DropAndCreateDelta` is in `schema/SchemaObjectDelta.kt`, beside `SimpleSchemaObjectDelta`.
+- `Extension` is a `ProvisioningSchemaObject`: its install runs as a command of its own under the provisioning timeout.
+- Still to fold: `critterstack.weasel.SchemaObjects` (`applyChanges`, `migrate`, `create`, `drop`, the catalog helpers)
+  overlaps the migrator area's `critterstack.weasel.schema.SchemaObjects`; both are kept, under different packages.

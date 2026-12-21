@@ -87,6 +87,31 @@ object SchemaUtils {
     @JvmStatic
     fun objectName(schema: String, name: String): DbObjectName = DbObjectName(unquote(schema), unquote(name))
 
+    /**
+     * Drop [schemaName] (cascade) on a connection from [dataSource], retrying up to three attempts when the server
+     * terminated the session (57P01 admin_shutdown): Weasel's `SchemaUtils.DropSchema`.
+     */
+    @JvmStatic
+    fun dropSchema(dataSource: javax.sql.DataSource, schemaName: String) = dropSchema(dataSource, schemaName) { source, schema ->
+        try {
+            source.connection.use { SchemaObjects.dropSchema(it, schema) }
+            true
+        } catch (e: java.sql.SQLException) {
+            if (e.sqlState == "57P01") false else throw e
+        }
+    }
+
+    /** The retry of [dropSchema], with the attempt supplied; an attempt answers whether it dropped the schema. */
+    internal fun <S> dropSchema(source: S, schemaName: String, attempt: (S, String) -> Boolean) {
+        val maxAttempts = 3
+        for (attemptCount in 1..maxAttempts) {
+            if (attempt(source, schemaName)) return
+            if (attemptCount == maxAttempts) break
+            Thread.sleep(attemptCount * 50L)
+        }
+        throw IllegalStateException("Unable to drop schema: $schemaName") // sql-gate: an exception message, Weasel's exact text
+    }
+
     /** [name] with any delimiters the caller put on its parts stripped: what `PostgresqlObjectName.From` does. */
     @JvmStatic
     fun normalize(name: DbObjectName): DbObjectName {

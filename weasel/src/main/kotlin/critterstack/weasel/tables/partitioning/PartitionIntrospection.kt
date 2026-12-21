@@ -162,9 +162,10 @@ open class PartitionComparison @JvmOverloads constructor(
      * expected (indexes built in place: the table is empty, and a concurrent build cannot run in the transaction),
      * copy the rows back, drop the copy, and add back the foreign keys the drop cascaded to.
      *
-     * `LOCK TABLE` needs a transaction block. A [Migrator.isTransactional] migrator already runs the whole migration in
-     * one, so the rebuild opens none of its own (a nested `commit` would end the migrator's early); otherwise it
-     * wraps itself in `begin;` / `commit;` (Weasel's `RunsInOneTransaction` decision).
+     * `LOCK TABLE` needs a transaction block. When [writer] already runs in one ([SqlText.runsInOneTransaction]: a
+     * migration command the migrator wrapped in `begin;` / `commit;`, or the `DO` block of a transactional script) the
+     * rebuild opens none of its own (a nested `commit` would end that transaction early); otherwise it wraps itself in
+     * `begin;` / `commit;` (Weasel's `RunsInOneTransaction` decision).
      *
      * Deviation: Weasel first added and altered the old table's columns so the copy had every expected column; here
      * the copy back selects the expected columns the old table has (by name), so nothing is changed on the old,
@@ -172,7 +173,7 @@ open class PartitionComparison @JvmOverloads constructor(
      * before a rebuild.
      */
     protected open fun writeRebuild(migrator: Migrator, writer: SqlText, table: Table) {
-        val ownTransaction = !migrator.isTransactional
+        val ownTransaction = !writer.runsInOneTransaction
         if (ownTransaction) writer.append("begin;").appendLine()
 
         writer.append("lock table ").appendIdentifier(table.identifier).append(" in access exclusive mode;").appendLine()

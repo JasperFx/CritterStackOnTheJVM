@@ -5,19 +5,17 @@ package critterstack.weasel
 import critterstack.weasel.functions.Function
 import critterstack.weasel.schema.AutoCreate
 import critterstack.weasel.schema.IntrospectionResults
-import critterstack.weasel.schema.Migrator
 import critterstack.weasel.schema.PostgresqlMigrator
 import critterstack.weasel.schema.SchemaMigration
 import critterstack.weasel.schema.SchemaObject
-import critterstack.weasel.schema.SchemaObjectDeltaWithReason
 import critterstack.weasel.schema.SchemaPatchDifference
 import critterstack.weasel.schema.toCreateSql
 import critterstack.weasel.schema.toDropSql
 import java.sql.Connection
 
 /*
- * Weasel's `SchemaObjectsExtensions` (Weasel.Postgresql): applying, creating and dropping one object, rolling a
- * migration back, and the catalog helpers (schemas, tables, functions). Java calls them as `SchemaObjects.applyChanges
+ * Weasel's `SchemaObjectsExtensions` (Weasel.Postgresql): applying, creating and dropping one object, and the
+ * catalog helpers (schemas, tables, functions). Java calls them as `SchemaObjects.applyChanges
  * (obj, conn)` and so on. Names go in as parameters or through Identifier (issue #1).
  */
 
@@ -48,14 +46,6 @@ fun SchemaObject.create(conn: Connection) {
 /** Execute this object's drop DDL: Weasel's `DropAsync`. */
 fun SchemaObject.drop(conn: Connection) {
     execute(conn, toDropSql())
-}
-
-/** Undo every delta of this migration on [conn], last first: Weasel's `RollbackAllAsync`. */
-fun SchemaMigration.rollbackAll(conn: Connection, migrator: Migrator) {
-    val writer = SqlText()
-    writeAllRollbacks(writer, migrator)
-    val sql = writer.toString()
-    if (sql.isNotBlank()) execute(conn, sql)
 }
 
 /** `create schema if not exists …`: Weasel's `EnsureSchemaExists`. */
@@ -142,32 +132,6 @@ fun <T> readBack(conn: Connection, schemaObject: SchemaObject, read: (Introspect
         builder.bind(ps)
         read(IntrospectionResults(ps))
     }
-}
-
-/**
- * The delta of an object that is replaced whole when it changes (a view, a trigger, a stored procedure, a
- * user-defined type): Weasel's non-generic `SchemaObjectDelta`. The update drops it, guarded, and creates it again;
- * the rollback of a creation drops it. Weasel writes no rollback at all; the drop is what
- * [critterstack.weasel.schema.SimpleSchemaObjectDelta] writes too.
- */
-open class DropAndCreateDelta @JvmOverloads constructor(
-    final override val schemaObject: SchemaObject,
-    final override val difference: SchemaPatchDifference,
-    final override val invalidReason: String? = null,
-) : SchemaObjectDeltaWithReason {
-    override fun writeUpdate(migrator: Migrator, writer: SqlText) {
-        if (difference == SchemaPatchDifference.NONE) return
-        schemaObject.writeDropStatement(migrator, writer)
-        schemaObject.writeCreateStatement(migrator, writer)
-    }
-
-    override fun writeRollback(migrator: Migrator, writer: SqlText) {
-        if (difference == SchemaPatchDifference.CREATE) schemaObject.writeDropStatement(migrator, writer)
-    }
-
-    override fun writeRestorationOfPreviousState(migrator: Migrator, writer: SqlText) {}
-
-    override fun toString(): String = "${schemaObject.identifier.qualifiedName}: $difference"
 }
 
 private fun fetchNames(conn: Connection, builder: CommandBuilder): List<DbObjectName> =

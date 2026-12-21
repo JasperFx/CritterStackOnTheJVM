@@ -36,12 +36,12 @@ object DestructiveChange {
      */
     @JvmStatic
     fun describe(delta: SchemaObjectDelta): String =
-        "AutoCreate.ALL is dropping and recreating ${delta.schemaObject.identifier} because ${describeReason(delta)}; " +
+        "AutoCreate.ALL is dropping and recreating ${delta.schemaObject.identifier.qualifiedName} because ${describeReason(delta)}; " +
             "any rows in it will be lost. Write the migration with SchemaMigration.writeAllUpdates to see it, or use " +
             "AutoCreate.CREATE_OR_UPDATE to be refused instead."
 
     /** The same sentence in the future tense, for reporting a migration without applying it. */
     @JvmStatic
     fun describePending(delta: SchemaObjectDelta): String =
-        "${delta.schemaObject.identifier} would be dropped and recreated because ${describeReason(delta)}; any rows in it would be lost."
+        "${delta.schemaObject.identifier.qualifiedName} would be dropped and recreated because ${describeReason(delta)}; any rows in it would be lost."
 }

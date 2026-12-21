@@ -2,7 +2,7 @@ package critterstack.weasel.views
 
 import critterstack.weasel.CommandBuilder
 import critterstack.weasel.DbObjectName
-import critterstack.weasel.DropAndCreateDelta
+import critterstack.weasel.schema.DropAndCreateDelta
 import critterstack.weasel.Identifier
 import critterstack.weasel.SqlText
 import critterstack.weasel.readBack

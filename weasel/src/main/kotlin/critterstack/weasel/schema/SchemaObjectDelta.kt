@@ -47,3 +47,29 @@ open class SimpleSchemaObjectDelta(
 
     override fun toString(): String = "${schemaObject.identifier.qualifiedName}: $difference"
 }
+
+/**
+ * The delta of an object that is replaced whole when it changes (a view, a trigger, a stored procedure, a
+ * user-defined type): Weasel's non-generic `SchemaObjectDelta`. The update drops it, guarded, and creates it again;
+ * the rollback of a creation drops it. Weasel writes no rollback at all; the drop is what
+ * [SimpleSchemaObjectDelta] writes too.
+ */
+open class DropAndCreateDelta @JvmOverloads constructor(
+    final override val schemaObject: SchemaObject,
+    final override val difference: SchemaPatchDifference,
+    final override val invalidReason: String? = null,
+) : SchemaObjectDeltaWithReason {
+    override fun writeUpdate(migrator: Migrator, writer: SqlText) {
+        if (difference == SchemaPatchDifference.NONE) return
+        schemaObject.writeDropStatement(migrator, writer)
+        schemaObject.writeCreateStatement(migrator, writer)
+    }
+
+    override fun writeRollback(migrator: Migrator, writer: SqlText) {
+        if (difference == SchemaPatchDifference.CREATE) schemaObject.writeDropStatement(migrator, writer)
+    }
+
+    override fun writeRestorationOfPreviousState(migrator: Migrator, writer: SqlText) {}
+
+    override fun toString(): String = "${schemaObject.identifier.qualifiedName}: $difference"
+}

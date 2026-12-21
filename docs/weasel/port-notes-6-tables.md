@@ -73,11 +73,13 @@ Deviations from Weasel:
   `ArgumentException` of its dictionary).
 - **Partitioning:** expected and actual both unpartitioned is NONE, one of them partitioned is a REBUILD (as Weasel),
   both partitioned is `PartitionIntrospection.compare`. A REBUILD is written by `TableDelta` itself (copy aside, drop,
-  create, copy back, put back referencing keys, weasel#871/#882) under `lock table … in access exclusive mode`. It
-  writes its own `begin;`/`commit;` only when `Migrator.isTransactional` is false; `applyAll` otherwise runs it in
-  its JDBC transaction (Weasel decides by the writer type, `OneTransactionWriter`).
-- **`BuildIndexesConcurrentlyOnAlter` is not ported**: a missing index builds concurrently only when it is marked
-  concurrent. Running a concurrent build outside the transaction is the migrator's apply mechanics.
+  create, copy back, put back referencing keys, weasel#871/#882) under `lock table … in access exclusive mode`. The
+  delta is a `SchemaObjectDeltaNeedingTransactionBlock`, so `PostgresqlMigrator` runs every command of its migration
+  in `begin;` / `commit;`; the rebuild writes its own only when the writer does not already run in one
+  (`SqlText.runsInOneTransaction`, Weasel's `OneTransactionWriter` / `RunsInOneTransaction`): a delta written on its
+  own opens its own, a wrapped migration command or the `DO` block of a transactional script does not.
+- **`BuildIndexesConcurrentlyOnAlter`** (on `PostgresqlMigrator`) builds every missing or changed index of an existing
+  table concurrently, as Weasel does; creating a table never does.
 - **A primary key name longer than 63 bytes is refused** at DDL time (#5), so
   `detect_primary_key_constraint_name_change_with_key_beyond_namedatalen_limit` is adapted.
 - **Messages use JVM names**: `AutoCreate.ALL`, `AutoCreate.CREATE_OR_UPDATE`, `Migrator.refuseDestructiveChanges`,
@@ -98,7 +100,12 @@ Additive, for the coordinator's merge:
 - `Migrator.writeUpdate` is Weasel's switch: CREATE writes the object's creation (without deferred keys), UPDATE the
   delta's update, INVALID a rebuild in place or a drop and create, refused by `refuseDestructiveChanges`.
 - `Migrator.applyAll` warns (`destructiveChange`) and reports withheld drops (`withheldDrop`) before any statement
-  runs, and runs the deferred foreign keys as the last statement.
+  runs. `PostgresqlMigrator.buildMigrationCommands` writes the deferred foreign keys last, as Weasel does.
+- Merged with the migrator area (#6): the apply mechanics are the migrator area's (`executeDelta`, one implicit
+  transaction per command), the `writeUpdate` switch, warnings and withheld drops are this area's; the destructive
+  wording is `DestructiveChange.describe` everywhere. `writeAllRollbacks` runs in `Migrator.orderRollbacks` order
+  (Weasel's: the order applied, not reversed) and `assertPatchingIsValid` is Weasel's rules (NONE refuses no create
+  or update; a rebuildable INVALID delta passes everything but CREATE_ONLY).
 - `SchemaObjectOrdering.writeCreationScript` / `toCreationScript` write a creation script in dependency order (Weasel's
   `ToDatabaseScript` / `WriteFeatureCreation`). The migration path needs no ordering: it defers keys, as Weasel does.
 
@@ -115,7 +122,7 @@ Additive, for the coordinator's merge:
 | `Tables/a_primary_key_change_with_a_foreign_key_change` | same name | `a_foreign_key_that_does_not_change_is_put_back` (index seam) and `a_partitioning_rebuild_that_keeps_the_primary_key_puts_back_the_keys_that_reference_it` (partition seam: the rebuild and the key put back already pass; the second check reads the table as unpartitioned) disabled. |
 | `Tables/pk_migration_with_referencing_fks` | same name | `can_change_pk_columns_when_fk_references_all_pk_columns` disabled pending the index seam. |
 | `Tables/generated_script_runs_in_dependency_order` | same name | `a_reference_across_features_still_runs`: no feature schemas (ledger). |
-| `Tables/concurrent_creation_of_the_same_table` | same name | The three "genuine failure still fails" rows. The two race rows are the migrator's lost-race retry (ledger, deferred). |
+| `Tables/concurrent_creation_of_the_same_table` | same name | All five; the two race rows exercise `PostgresqlMigrator`'s lost-create-race retry. |
 | `Tables/table_storage_parameters` | same name | The delta rows run in `t6_storage`; the two partitioned round trips are disabled pending the partition seam. |
 | `Tables/TableTests` | same name | The two migration rows added. |
 | `Bug550_SchemaDiffWithPrecision`, `warned_before_a_destructive_rebuild`, `delimited_schema_name_round_trip` | same names | All ported. |
@@ -123,12 +130,12 @@ Additive, for the coordinator's merge:
 | Weasel.Core `schema_object_dependency_order` | `schema/` | Object rows ported; feature rows deferred; the SQL Server case-insensitive row adapted to PostgreSQL's exact names. |
 | Weasel.Core `referencing_tables_first` | `schema/` | `the_linked_table_matches_regardless_of_case` adapted (exact names); the SQL Server row n/a. |
 
-Test schemas are `t6_`-prefixed. Every test that needs the database runs on PostgreSQL latest and 15.
+Since the #6 merges every row above that says "disabled" runs: the index and partition seams and the migrator's
+concurrent index split are in. Test schemas are `t6_`-prefixed. Every test that needs the database runs on
+PostgreSQL latest and 15.
 
 ## Not ported
 
-- Feature schemas and the database layer (`IFeatureSchema`, `DatabaseBase`, `DatabaseWithTables`): the tests that
-  need them are adapted to `SchemaMigration` / `SchemaObjectOrdering` or deferred.
-- The migrator's apply mechanics (concurrent index split, lost create race retry, explicit transactions per command,
-  `BuildIndexesConcurrentlyOnAlter`, parameter-budget batching of introspection): another #6 area.
+- Ordering feature schemas by where their objects point (`SchemaObjectOrdering` over `IFeatureSchema`): the feature
+  schemas are the migrator area's, the ordering of them is not ported (ledger, deferred).
 - `IndexDefinition.IsValidInDatabase` (kept on the table instead, see above).

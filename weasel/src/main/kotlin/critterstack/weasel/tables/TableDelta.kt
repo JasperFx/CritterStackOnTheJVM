@@ -10,6 +10,7 @@ import critterstack.weasel.schema.SchemaObjectDelta
 import critterstack.weasel.schema.SchemaObjectDeltaWithDeferrableForeignKeys
 import critterstack.weasel.schema.SchemaObjectDeltaWithPostProcessing
 import critterstack.weasel.schema.SchemaObjectDeltaWithReason
+import critterstack.weasel.schema.SchemaObjectDeltaNeedingTransactionBlock
 import critterstack.weasel.schema.SchemaObjectDeltaWithWithheldDrops
 import critterstack.weasel.schema.SchemaPatchDifference
 import critterstack.weasel.tables.partitioning.PartitionComparison
@@ -22,14 +23,15 @@ import java.util.TreeSet
  * partitioning are compared; [writeUpdate] makes the database match and [writeRollback] undoes it.
  *
  * Every name in the DDL goes through [Identifier] (issue #1). Statements are Weasel's, lower case where Weasel writes
- * them in lower case.
+ * them in lower case. Open, as Weasel's is, so a custom delta (Wolverine's inbox) can wrap [writeUpdate].
  */
-class TableDelta(val expected: Table, val actual: Table?) :
+open class TableDelta(val expected: Table, val actual: Table?) :
     SchemaObjectDelta,
     SchemaObjectDeltaWithPostProcessing,
     SchemaObjectDeltaWithDeferrableForeignKeys,
     SchemaObjectDeltaWithReason,
-    SchemaObjectDeltaWithWithheldDrops {
+    SchemaObjectDeltaWithWithheldDrops,
+    SchemaObjectDeltaNeedingTransactionBlock {
 
     override val schemaObject: SchemaObject get() = expected
 
@@ -41,7 +43,7 @@ class TableDelta(val expected: Table, val actual: Table?) :
     override val withheldDrops: List<String> get() = withheld
 
     /** Which change made this delta INVALID (weasel#600), for the warning and the refusal. */
-    override var invalidReason: String? = null
+    final override var invalidReason: String? = null
         private set
 
     var columns: ItemDelta<TableColumn> = ItemDelta.allMissing(emptyList())
@@ -71,13 +73,20 @@ class TableDelta(val expected: Table, val actual: Table?) :
     /** Foreign keys of OTHER tables that reference this table and are dropped with its key or the table (PostProcess). */
     val referencingForeignKeys: MutableList<Pair<Table, ForeignKey>> = ArrayList()
 
-    override var difference: SchemaPatchDifference = compare()
+    final override var difference: SchemaPatchDifference = compare()
         private set
 
     /** One relation's storage parameter change: (name, declared value, actual text or null). */
     class StorageParameterChange(val target: DbObjectName, val parameters: List<Triple<String, Any, String?>>)
 
     private val rebuildsPartitions: Boolean get() = partitionComparison.kind == PartitionComparison.Kind.REBUILD
+
+    /**
+     * A partitioning rebuild locks its table (weasel#882), and `LOCK TABLE` needs a transaction block: the migrator
+     * runs a migration holding this delta with every command in `begin;` / `commit;` (Weasel's
+     * `TableDelta { PartitionDelta: Rebuild }` test in `BuildMigrationCommands`).
+     */
+    override val needsTransactionBlock: Boolean get() = rebuildsPartitions && difference == SchemaPatchDifference.UPDATE
 
     // ------------------------------------------------------------------ comparison
 
@@ -267,8 +276,11 @@ class TableDelta(val expected: Table, val actual: Table?) :
         writeCheckConstraintUpdates(writer)
         writeStorageParameterUpdates(writer)
 
-        for (index in indexes.missing) writer.appendFragment(index.buildCreateSql(expected, index.isConcurrent)).appendLine()
-        for (change in indexes.different) writer.appendFragment(change.expected.buildCreateSql(expected, change.expected.isConcurrent)).appendLine()
+        // This table exists, so every index written here is built against rows: the migrator can ask for them all to
+        // be built concurrently (Weasel's `BuildIndexesConcurrentlyOnAlter`); creating a table never does
+        val concurrently = migrator is critterstack.weasel.schema.PostgresqlMigrator && migrator.buildIndexesConcurrentlyOnAlter
+        for (index in indexes.missing) writer.appendFragment(index.buildCreateSql(expected, concurrently || index.isConcurrent)).appendLine()
+        for (change in indexes.different) writer.appendFragment(change.expected.buildCreateSql(expected, concurrently || change.expected.isConcurrent)).appendLine()
 
         for (fk in recreatedForeignKeys) fk.writeAddStatement(expected, writer)
         for (index in recreatedIndexes) writer.appendFragment(index.buildCreateSql(expected, index.isConcurrent)).appendLine()
@@ -287,11 +299,13 @@ class TableDelta(val expected: Table, val actual: Table?) :
     /**
      * A change of partitioning cannot be made in place: the table is copied aside, dropped, created from the model
      * and filled again (weasel#871), under `ACCESS EXCLUSIVE` so a concurrent insert is not lost with the old table
-     * (weasel#882). Only column changes are made against the old table first. `LOCK TABLE` needs a transaction:
-     * [Migrator.applyAll] runs in one when [Migrator.isTransactional]; otherwise the rebuild opens its own.
+     * (weasel#882). Only column changes are made against the old table first. `LOCK TABLE` needs a transaction: when
+     * [writer] already runs in one ([SqlText.runsInOneTransaction]: a migration command the migrator wrapped in
+     * `begin;` / `commit;` because of [needsTransactionBlock], or the `DO` block of a transactional script) the
+     * rebuild opens none; otherwise it writes its own `begin;` / `commit;` (Weasel's `RunsInOneTransaction`).
      */
     private fun writePartitionRebuild(migrator: Migrator, writer: SqlText) {
-        val ownTransaction = !migrator.isTransactional
+        val ownTransaction = !writer.runsInOneTransaction
         if (ownTransaction) writer.append("begin;").appendLine()
         writer.append("lock table ").appendIdentifier(expected.identifier).append(" in access exclusive mode;").appendLine()
 

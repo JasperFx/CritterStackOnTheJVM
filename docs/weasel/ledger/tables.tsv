@@ -1,8 +1,6 @@
 # Issue #6 tables area: Weasel test methods with no Kotlin test of the same name.
 Weasel.Postgresql.Tests	TableTests	cannot_specify_column_by_enum_automatically	n/a	.NET type-to-column-type mapping (AddColumn<T>); the port names column types (#5, port-notes-tables.md)
 Weasel.Postgresql.Tests	TableTests	add_type_by_dotnet_type_and_name	n/a	.NET type-to-column-type mapping (AddColumn<T>); the port names column types (#5, port-notes-tables.md)
-Weasel.Postgresql.Tests	concurrent_creation_of_the_same_table	a_migration_that_loses_the_create_race_still_succeeds	deferred	#6 migrator apply mechanics: re-determine and re-apply after a lost create race (weasel#918)
-Weasel.Postgresql.Tests	concurrent_creation_of_the_same_table	many_sessions_creating_the_same_table_at_once_all_succeed	deferred	#6 migrator apply mechanics: re-determine and re-apply after a lost create race (weasel#918)
 Weasel.Postgresql.Tests	creating_tables_in_database	create_tables_with_indexes_concurrently_too_in_the_database	adapted	tables/indexes/IndexDdlExecutionTests (#5 index port); PostgreSQL 13 and below only in Weasel
 Weasel.Postgresql.Tests	creating_tables_in_database	create_tables_with_indexes_concurrently_too_in_the_database_with_different_methods	adapted	tables/indexes/IndexDdlExecutionTests (#5 index port)
 Weasel.Postgresql.Tests	creating_tables_in_database	create_tables_with_indexes_not_concurrently_too_in_the_database_with_different_methods	adapted	tables/indexes/IndexDdlExecutionTests (#5 index port)

@@ -100,9 +100,8 @@ A future `Database` type should implement it. Logging goes to `java.lang.System.
   altered the changed ones. Here `insert … select` lists the expected columns that also exist in the actual table,
   so nothing at all is changed on the old, still-partitioned table, and a new column takes its default. A type
   change relies on PostgreSQL's assignment cast.
-- **The rebuild's own transaction.** It opens one (`begin;` / `commit;`) only under a non-transactional migrator.
-  The Kotlin `Migrator.applyAll` runs a transactional migration as one JDBC transaction, so a nested `commit` would
-  end it early. Weasel decides this with `RunsInOneTransaction(writer)`, which has no counterpart here yet.
+- **The rebuild's own transaction.** As Weasel: it opens one (`begin;` / `commit;`) only when the writer does not
+  already run in one (`SqlText.runsInOneTransaction`, Weasel's `RunsInOneTransaction(writer)`).
 - **Registry deletes by suffix.** `dropPartitionFromAllTables` matches registry rows by
   `lower(coalesce(partition_suffix, partition_value))`, the key the published map uses. Weasel compared the raw
   column, which missed rows with a null or mixed-case suffix.
@@ -143,13 +142,12 @@ A future `Database` type should implement it. Logging goes to `java.lang.System.
   - `a_partitioning_rebuild_locks_the_table`: `the_rebuild_applies_beside_other_deltas_in_one_migration`,
     `a_failure_later_in_the_command_rolls_the_rebuild_back_too`;
   - `adding_an_index_to_an_existing_table`: `is_built_blocking_by_default`.
-- **Not ported** (the ledger): Weasel's `PostgresqlMigrator` command splitting (`BuildMigrationCommands`,
-  `RunsInOneTransaction`, `WriteScript`) and its `BuildIndexesConcurrentlyOnAlter` option, which belong to the
-  migrator core; the two `a_named_primary_key_constraint_is_read_back` tests, since there is no fetch-a-table API;
-  and a null-manager guard, which the Kotlin compiler already enforces.
+- **Not ported** (the ledger): a null-manager guard, which the Kotlin compiler already enforces. Since the #6 merges,
+  `a_partitioning_rebuild_locks_the_table` is ported whole (the migrator's command splitting, `runsInOneTransaction`,
+  `writeScript` and `TableDelta` subclasses), as are `is_built_concurrently_when_the_migrator_asks_for_it` and the two
+  `a_named_primary_key_constraint_is_read_back` tests (`Table.fetchExisting`).
 
-## Notes for the migrator core
+## The migrator core (merged)
 
-`Migrator.applyAll` runs each delta's SQL as one statement and does not split on `--WEASEL_INDEX_CREATION_BEGIN/END`.
-A concurrent index build, or concurrent drop, fails inside its transaction until it does. Weasel's `executeDelta` /
-`BuildMigrationCommands` is the model to port; `IndexDb.runScript` in the tests shows the split.
+`PostgresqlMigrator.buildMigrationCommands` splits the script on `--WEASEL_INDEX_CREATION_BEGIN/END`, so a concurrent
+index build or drop runs as a command of its own, outside any transaction (Weasel's `BuildMigrationCommands`).

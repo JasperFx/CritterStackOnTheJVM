@@ -36,6 +36,7 @@ class object_type_support_matrix {
         /** Implementations that are not user-facing object types, exempt by name. */
         private val INFRASTRUCTURE = setOf(
             "critterstack.weasel.functions.UpsertFunction",
+            "critterstack.weasel.schema.SchemaExistenceCheck",
         )
 
         @JvmStatic fun supported() = SUPPORTED_ROWS.map { Arguments.of(it.first, it.second, it.third) }

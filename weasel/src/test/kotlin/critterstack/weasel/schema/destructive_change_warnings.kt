@@ -35,8 +35,10 @@ class destructive_change_warnings {
 
     /** Runs nothing: records that the statements reached execution, after any warning. */
     private class RecordingMigrator : Migrator() {
-        override fun execute(conn: Connection, statements: List<String>, logger: MigrationLogger) {
-            for (sql in statements) logger.sqlExecuted(sql)
+        override fun executeDelta(migration: SchemaMigration, conn: Connection, autoCreate: AutoCreate, logger: MigrationLogger) {
+            val writer = SqlText()
+            migration.writeAllUpdates(writer, this, autoCreate)
+            logger.sqlExecuted(writer.toString())
         }
     }
 

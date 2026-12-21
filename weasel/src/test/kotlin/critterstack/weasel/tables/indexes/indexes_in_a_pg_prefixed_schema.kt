@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test
 /**
  * Weasel's Tables/indexes_in_a_pg_prefixed_schema.cs: indexes in a `pg`-prefixed schema (weasel#504: the introspection query's `NOT nspname LIKE 'pg%'` hid every index of such a schema; found in Wolverine#3997). The Weasel tests read the index back through
  * introspection, check the migration converges and apply it twice. Here (issue #6) the index half goes through
- * [IndexSeam], the read-back and comparison the table delta calls; the primary-key tests need the table delta itself. The schema keeps Weasel's name `pg3997`, the point of the test, and lives only in a rolled-back transaction, so it cannot collide with anything.
+ * [IndexSeam], the read-back and comparison the table delta calls; the primary-key tests go through the table delta. The schema keeps Weasel's name `pg3997`, the point of the test, and lives only in a rolled-back transaction, so it cannot collide with anything.
  */
 class indexes_in_a_pg_prefixed_schema {
     private val schema = "pg3997"

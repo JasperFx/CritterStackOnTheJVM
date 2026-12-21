@@ -12,7 +12,6 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
@@ -197,7 +196,7 @@ class detecting_table_deltas {
 
     @Test fun detect_new_index_with_distinct_nulls() = detectNewIndex(true)
     @Test fun detect_new_index_without_distinct_nulls() = detectNewIndex(false)
-    @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun detect_new_index_with_concurrent_creation() = detectNewIndex(false, true)
+    @Test fun detect_new_index_with_concurrent_creation() = detectNewIndex(false, true)
 
     private fun detectNewIndex(withDistinctNulls: Boolean, isConcurrent: Boolean = false) {
         createInDatabase(theTable)
@@ -214,7 +213,7 @@ class detecting_table_deltas {
 
     @Test fun detect_matched_index_with_distinct_nulls() = detectMatchedIndex(true)
     @Test fun detect_matched_index_without_distinct_nulls() = detectMatchedIndex(false)
-    @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun detect_matched_index_with_concurrent_creation() = detectMatchedIndex(false, true)
+    @Test fun detect_matched_index_with_concurrent_creation() = detectMatchedIndex(false, true)
 
     private fun detectMatchedIndex(withDistinctNulls: Boolean, isConcurrent: Boolean = false) {
         theTable.modifyColumn("user_name").addIndex { it.isUnique = true; it.nullsNotDistinct = withDistinctNulls; it.isConcurrent = isConcurrent }
@@ -228,7 +227,7 @@ class detecting_table_deltas {
 
     @Test fun detect_different_index_with_distinct_nulls() = detectDifferentIndex(true)
     @Test fun detect_different_index_without_distinct_nulls() = detectDifferentIndex(false)
-    @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun detect_different_index_with_concurrent_creation() = detectDifferentIndex(false, true)
+    @Test fun detect_different_index_with_concurrent_creation() = detectDifferentIndex(false, true)
 
     private fun detectDifferentIndex(withDistinctNulls: Boolean, isConcurrent: Boolean = false) {
         theTable.modifyColumn("user_name").addIndex { it.isUnique = true; it.nullsNotDistinct = withDistinctNulls; it.isConcurrent = isConcurrent }
@@ -248,7 +247,7 @@ class detecting_table_deltas {
 
     @Test fun detect_extra_index_with_distinct_nulls() = detectExtraIndex(true)
     @Test fun detect_extra_index_without_distinct_nulls() = detectExtraIndex(false)
-    @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun detect_extra_index_with_concurrent_creation() = detectExtraIndex(false, true)
+    @Test fun detect_extra_index_with_concurrent_creation() = detectExtraIndex(false, true)
 
     private fun detectExtraIndex(withDistinctNulls: Boolean, isConcurrent: Boolean = false) {
         theTable.modifyColumn("user_name").addIndex { it.isUnique = true; it.nullsNotDistinct = withDistinctNulls; it.isConcurrent = isConcurrent }

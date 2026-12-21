@@ -9,6 +9,16 @@ package critterstack.weasel
 class SqlText(capacity: Int = 128) {
     private val sb = StringBuilder(capacity)
 
+    /**
+     * Do the statements written here run inside one transaction that something else opened: the `DO` block of a
+     * transactional script, or a migration command the migrator wraps in `begin;` / `commit;`. Weasel decides this by
+     * the writer's type (`OneTransactionWriter`, read by `PostgresqlMigrator.RunsInOneTransaction`). A delta that needs
+     * a transaction block for its own statements (a `LOCK TABLE`) writes its own `begin;` / `commit;` only when this is
+     * false: inside the migrator's transaction its `commit;` would end that transaction early.
+     */
+    var runsInOneTransaction: Boolean = false
+        internal set
+
     /** SQL text written in this codebase. Never a runtime value. */
     fun append(text: String): SqlText { sb.append(text); return this }
 
@@ -35,6 +45,12 @@ class SqlText(capacity: Int = 128) {
     fun appendLine(): SqlText { sb.append('\n'); return this }
 
     val length: Int get() = sb.length
+
+    companion object {
+        /** A writer whose statements run in one transaction opened elsewhere ([runsInOneTransaction]). */
+        @JvmStatic
+        fun inOneTransaction(): SqlText = SqlText().also { it.runsInOneTransaction = true }
+    }
 
     override fun toString(): String = sb.toString()
 }
