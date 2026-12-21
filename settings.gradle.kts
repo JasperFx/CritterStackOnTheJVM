@@ -5,4 +5,4 @@ rootProject.name = "marten-jvm-spikes"
 
 include("spring")
 // Spike 3: conventional projections
-include("projections", "projections-ksp", "projections-subjects", "projections-plainjava")
+include("projections", "projections-kotlin", "projections-ksp", "projections-subjects", "projections-plainjava")

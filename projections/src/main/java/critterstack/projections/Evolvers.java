@@ -42,6 +42,21 @@ public final class Evolvers {
         return (pkg.isEmpty() ? "" : pkg + ".") + simple + "Evolver";
     }
 
+    /**
+     * The generated evolver object for a type, sync or async, for language bindings (the Kotlin module's
+     * {@code SuspendEvolver} lookup). Null when there is none.
+     */
+    public static Object generatedFor(Class<?> type, Object instance) {
+        try {
+            Class<?> g = Class.forName(generatedName(type), true, type.getClassLoader());
+            return instance == null ? g.getDeclaredConstructor().newInstance() : g.getDeclaredConstructor(type).newInstance(instance);
+        } catch (ClassNotFoundException e) {
+            return null;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot instantiate " + generatedName(type), e);
+        }
+    }
+
     private static Evolver<?> generatedOrNull(Class<?> type, Object instance) {
         try {
             Class<?> g = Class.forName(generatedName(type), true, type.getClassLoader());

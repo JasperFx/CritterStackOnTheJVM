@@ -6,7 +6,7 @@ dependencies {
     implementation(project(":projections"))
     implementation("com.google.devtools.ksp:symbol-processing-api:2.3.14")
 
-    testImplementation(project(":projections"))
+    testImplementation(project(":projections-kotlin"))
     testImplementation("dev.zacsweers.kctfork:core:0.16.0")
     testImplementation("dev.zacsweers.kctfork:ksp:0.16.0")
     testImplementation(platform("org.junit:junit-bom:6.0.3"))

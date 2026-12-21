@@ -8,9 +8,8 @@ plugins {
 repositories { mavenCentral() }
 kotlin { jvmToolchain(25) }
 dependencies {
-    implementation(project(":projections"))
+    implementation(project(":projections-kotlin"))
     ksp(project(":projections-ksp"))
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
