@@ -1,5 +1,7 @@
 # Spike 1 findings: batched SQL and resilient execution on the JVM
 
+> Spike 2 (transaction ownership, Spring, Modulith) is in [`FINDINGS-2.md`](FINDINGS-2.md).
+
 **Date:** 2026-12-21. **Plan:** `marten/research_notes/JVM batching and resiliency spike/spike_plan.md`.
 **Stack measured:** Temurin 25.0.5.1 (default G1), Kotlin 2.5.0, pgJDBC 42.7.15, HikariCP 7.1.0, PostgreSQL 18
 (`postgres:latest`), Toxiproxy 2.13.0, JMH 1.37, async-profiler 4.6, on an 18-core Apple-silicon Mac.
@@ -11,7 +13,7 @@ into `build/spike-results/*.md` by the tests, and into `build/jmh-*.json` by the
 
 ```bash
 docker compose up -d                       # PG latest on 15432, PG 15 on 15433, Toxiproxy API 18474, proxies 16432/16433
-./gradlew test                             # steps 1-4 and the step-6 experiment (121 tests, ~3.5 min)
+./gradlew :test                            # steps 1-4, the step-6 experiment, and spike 2's Q1 (125 tests)
 ./gradlew test -Dspike.pg=15               # the same against PostgreSQL 15
 ./gradlew jmh                              # every benchmark, -prof gc (~8 min); -Pjmh.includes=Retry to filter
 ```
@@ -445,6 +447,7 @@ At 20 ms latency, a composite took 22.9 ms and four separate executes took 95.8 
 | `src/main/kotlin/marten/spike/Retry.kt` | inline `runWrite` / `runRead`, `RetryPolicy`, Java-facing `Retries` |
 | `src/main/kotlin/marten/spike/BatchedQuery.kt` | batched reads |
 | `src/main/kotlin/marten/spike/InternalApiAttribution.kt` | the Q2 internal-API experiment |
-| `src/test/kotlin/marten/spike/*` | steps 1–4 tests, the step-6 experiment, Toxiproxy and wire-counter fixtures |
+| `src/test/kotlin/marten/spike/*` | steps 1–4 tests and the step-6 experiment |
+| `src/testFixtures/kotlin/marten/spike/support/*` | shared fixtures: `Db`, `Toxi`, `WireCounter`, `Results`, `Fixtures`, `Matrix`, `Accounts` (also used by `spring/`) |
 | `src/jmh/kotlin/marten/spike/*` | builder, retry and end-to-end benchmarks |
 | `tools/alloc_attribution.py`, `profiles/` | async-profiler attribution (flame graphs are gitignored) |

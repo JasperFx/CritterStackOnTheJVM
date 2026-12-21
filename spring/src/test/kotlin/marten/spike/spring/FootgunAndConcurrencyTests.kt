@@ -108,7 +108,7 @@ class FootgunAndConcurrencyTests {
         val deadline = System.currentTimeMillis() + 5000
         while (rec.received.count { it.stream == stream } < ok.size && System.currentTimeMillis() < deadline) Thread.sleep(25)
         val received = rec.received.count { it.stream == stream }
-        Results.line("s2-q1", "\nMode B + Modulith, 8 virtual threads x 25 deposits on one stream: committed ${ok.size}, failed ${failed.size}, attempts mean ${"%.2f".format(attempts.average())} / max ${attempts.maxOrNull()}; events ${db.events - 1}, snapshot ${db.snapshotBalance} = ${ok.sum()}, publication rows $pubs, listener received $received.")
+        Results.line("s2-q1-modeB", "Mode B + Modulith, 8 virtual threads x 25 deposits on one stream: committed ${ok.size}, failed ${failed.size}, attempts mean ${"%.2f".format(attempts.average())} / max ${attempts.maxOrNull()}; events ${db.events - 1}, snapshot ${db.snapshotBalance} = ${ok.sum()}, publication rows $pubs, listener received $received.")
         assertEquals(ok.size.toLong(), db.events - 1); assertEquals(ok.sum(), db.snapshotBalance); assertEquals(ok.size.toLong(), pubs); assertEquals(ok.size, received)
     }
 }
