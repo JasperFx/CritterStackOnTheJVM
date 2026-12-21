@@ -57,6 +57,6 @@ object InternalApiAttribution {
 
 /** Direct connection used by experiments in main (tests set the URL). */
 object DirectConnect {
-    @Volatile var url: String = "jdbc:postgresql://localhost:15432/spike?user=postgres&password=postgres"
+    @Volatile var url: String = "jdbc:postgresql://localhost:15432/${System.getenv("SPIKE_DATABASE")?.takeIf { it.isNotBlank() } ?: "spike"}?user=postgres&password=postgres"
     fun open(): Connection = java.sql.DriverManager.getConnection(url)
 }

@@ -7,6 +7,7 @@ import critterstack.weasel.testing.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.postgresql.util.PSQLException
 import java.sql.Connection
@@ -53,7 +54,7 @@ class ExecutionTests {
         assertEquals(3, Db.scalarLong("select version from mt_streams where id = '$stream'"))
     }
 
-    @Test
+    @Test @Tag("disruptive") // adds Toxiproxy toxics, shared across lanes
     fun q1_one_round_trip_under_injected_latency() {
         // Composite vs N separate executes, on a warm connection through Toxiproxy. Latency is DOWNSTREAM only, so one
         // round trip costs ~L.
@@ -105,7 +106,7 @@ class ExecutionTests {
         }
     }
 
-    @Test
+    @Test @Tag("disruptive") // adds Toxiproxy toxics, shared across lanes
     fun q1_the_deadlock_guard_adds_round_trips_past_about_255_statements() {
         // pgJDBC forces a Sync (a full round trip) once its response estimate passes MAX_BUFFERED_RECV_BYTES = 64,000,
         // a hard-coded constant; an undescribed statement is estimated at 250 bytes. So "one round trip" holds for a

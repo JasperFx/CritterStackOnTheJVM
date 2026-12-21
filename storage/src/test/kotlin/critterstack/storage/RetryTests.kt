@@ -156,7 +156,7 @@ class RetryTests {
         Results.line("q4", "Backend killed (57P01) before commit on attempts 1 and 2, default rules: committed on attempt 3, rows=1.")
     }
 
-    @Test
+    @Test @Tag("disruptive") // adds Toxiproxy toxics, shared across lanes
     fun beyond_marten_a_pool_that_cannot_connect_is_retried_because_nothing_was_sent() {
         for (rules in listOf(WriteRetryRules.MartenParity, WriteRetryRules.Default)) {
             Db.dataSource(proxied = true, maxPool = 1, connectionTimeoutMs = 400).use { ds ->
@@ -290,7 +290,7 @@ class RetryTests {
         }
     }
 
-    @Test
+    @Test @Tag("disruptive") // adds Toxiproxy toxics, shared across lanes
     fun beyond_marten_a_connection_cut_mid_batch_before_commit_is_replayed_exactly_once() {
         for (rules in listOf(WriteRetryRules.MartenParity, WriteRetryRules.BeyondMarten)) {
             val payload = "x".repeat(2_000)
@@ -311,7 +311,7 @@ class RetryTests {
         }
     }
 
-    @Test
+    @Test @Tag("disruptive") // adds Toxiproxy toxics, shared across lanes
     fun beyond_marten_a_commit_phase_failure_is_never_replayed() {
         // The step-3 measurement: COMMIT ran, the response was lost. Replaying would write twice.
         val id = UUID.randomUUID()

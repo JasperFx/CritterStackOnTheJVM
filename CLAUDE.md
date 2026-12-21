@@ -81,10 +81,14 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 - Always prefix a task with its project (`:storage:test`, `:spring:test`). A bare `test` runs in every module, and a
   `--tests` filter then fails in the modules that do not have the class.
 - Measured evidence is regenerated into `build/spike-results/*.md`. The findings documents quote those files.
-- **Some tests are disruptive**, and are tagged `@Tag("disruptive")`. `ErrorMatrixTests` (in `spikes`) restarts the
-  PostgreSQL container, and the zombie-backend test in `RetryTests` disconnects the Toxiproxy container from its
-  network to simulate a partition. Run them only while nothing else uses these containers; `-PskipDisruptive` leaves
-  them out.
+- **Some tests are disruptive**, and are tagged `@Tag("disruptive")`: every test that adds a Toxiproxy toxic or disables
+  the proxy (`FaultMatrixTests`, the latency and connection-cut tests in `ExecutionTests`, `RetryTests`,
+  `CompositeCachingExperiment` and `CostPerCommandTests`), `ErrorMatrixTests`, which restarts the PostgreSQL
+  container, and the zombie-backend test, which disconnects the Toxiproxy container. The proxy is one per machine, so
+  these collide with other test JVMs and other sessions. `-PskipDisruptive` leaves them out (every module);
+  `Toxi.clear()` is a no-op in a JVM that never touched the proxy, so the remaining classes are safe to run side by side.
+- **Bobcat lanes.** `Db` reads the database name from `SPIKE_DATABASE` (default `spike`); Bobcat's JVM lanes
+  (JasperFx/bobcat#985) hand each lane its own database there. Lane runs should exclude the `disruptive` tag.
 - Tests run one class at a time against one shared `spike` database (`maxParallelForks = 1`); `Db.resetSchema()` drops
   and recreates the Marten-shaped tables.
 

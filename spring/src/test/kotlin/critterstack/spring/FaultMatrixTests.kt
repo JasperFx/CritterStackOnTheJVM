@@ -23,6 +23,7 @@ import javax.sql.DataSource
  * Spike 2 Q2 + Q4: spike 1's fault injections through mode A (owned), mode B (pipeline-started Spring transaction)
  * and mode C (joined), with Modulith's JDBC registry on for B and C. Each fault fires on attempt 1 only.
  */
+@Tag("disruptive") // every scenario injects Toxiproxy toxics, shared across lanes
 @TestMethodOrder(MethodOrderer.MethodName::class)
 class FaultMatrixTests {
     companion object {

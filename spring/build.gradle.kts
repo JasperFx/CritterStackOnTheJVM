@@ -32,6 +32,8 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // -PskipDisruptive leaves out the tests that inject Toxiproxy toxics or restart or disconnect the spike containers
+    if (project.hasProperty("skipDisruptive")) useJUnitPlatform { excludeTags("disruptive") }
     maxParallelForks = 1
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     systemProperty("spike.pg", System.getProperty("spike.pg") ?: "")

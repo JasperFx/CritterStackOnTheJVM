@@ -12,6 +12,7 @@ import java.util.Properties
  * Connections for the spike. `docker compose up -d` first.
  *  direct : localhost:15432 (PostgreSQL latest), proxied : localhost:16432 through Toxiproxy ("pg").
  *  -Dspike.pg=15 switches both to the PostgreSQL 15 pair (15433 / 16433).
+ *  The database is `spike`, or the name in SPIKE_DATABASE: Bobcat's JVM lanes hand each lane its own database there.
  */
 object Db {
     private val pg15 = System.getProperty("spike.pg") == "15"
@@ -19,8 +20,9 @@ object Db {
     val proxiedPort = if (pg15) 16433 else 16432
     val proxyName = if (pg15) "pg15" else "pg"
     val container = if (pg15) "spike-pg15" else "spike-pg"
+    val database: String = System.getenv("SPIKE_DATABASE")?.takeIf { it.isNotBlank() } ?: "spike"
 
-    fun url(proxied: Boolean = false) = "jdbc:postgresql://localhost:${if (proxied) proxiedPort else directPort}/spike"
+    fun url(proxied: Boolean = false) = "jdbc:postgresql://localhost:${if (proxied) proxiedPort else directPort}/$database"
 
     /** The plan's starting properties. Extra ones override. */
     fun props(extra: Map<String, String> = emptyMap()): Properties = Properties().apply {

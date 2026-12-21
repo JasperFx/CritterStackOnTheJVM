@@ -60,7 +60,7 @@ class CostPerCommandTests {
         }
     }
 
-    @Test
+    @Test @Tag("disruptive") // adds Toxiproxy toxics, shared across lanes
     fun q5_round_trips_latency_and_allocation_per_command() {
         val variants = listOf(
             Variant("A owned", plain, 'A', false),

@@ -9,6 +9,7 @@ import critterstack.weasel.testing.*
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.sql.Connection
 import java.util.UUID
@@ -140,7 +141,7 @@ class CompositeCachingExperiment {
         return st
     }
 
-    @Test
+    @Test @Tag("disruptive") // adds Toxiproxy toxics, shared across lanes
     fun q6_composite_cache_key_behaviour() {
         for (w in listOf(false, true)) { interleaved = w; runWorkload() }
     }
