@@ -411,4 +411,43 @@ class TableTests {
         assertTrue(table.hasIgnoredIndex("idx_people_other"))
         assertThrows(IllegalArgumentException::class.java) { table.addColumn("other", "integer").addIndex() }
     }
+
+    // -- issue #6: the migration half of Weasel's class
+
+    @Test
+    fun schema_migration_uses_create_if_not_exists_for_create_deltas() {
+        val table = Table("newschema.new_table")
+        table.addColumn("id", "integer").asPrimaryKey()
+        table.addColumn("name", "varchar")
+
+        val migration = critterstack.weasel.schema.SchemaMigration(
+            critterstack.weasel.schema.SimpleSchemaObjectDelta(table, critterstack.weasel.schema.SchemaPatchDifference.CREATE))
+        val ddl = critterstack.weasel.SqlText().also {
+            migration.writeAllUpdates(it, critterstack.weasel.schema.PostgresqlMigrator(), critterstack.weasel.schema.AutoCreate.CREATE_OR_UPDATE)
+        }.toString()
+
+        assertTrue(ddl.contains("CREATE TABLE IF NOT EXISTS"))
+        assertFalse(ddl.contains("DROP TABLE IF EXISTS"))
+    }
+
+    @Test
+    fun adding_new_schema_does_not_drop_existing_tables_in_other_schemas() {
+        val existingTableInPublic = Table("public.existing_table").apply { addColumn("id", "integer").asPrimaryKey(); addColumn("name", "varchar") }
+        val existingTableInOtherSchema = Table("otherschema.existing_table").apply { addColumn("id", "integer").asPrimaryKey(); addColumn("data", "varchar") }
+        val newTableInNewSchema = Table("newschema.new_table").apply { addColumn("id", "integer").asPrimaryKey(); addColumn("value", "varchar") }
+
+        val migration = critterstack.weasel.schema.SchemaMigration(listOf(
+            critterstack.weasel.schema.SimpleSchemaObjectDelta(existingTableInPublic, critterstack.weasel.schema.SchemaPatchDifference.NONE),
+            critterstack.weasel.schema.SimpleSchemaObjectDelta(existingTableInOtherSchema, critterstack.weasel.schema.SchemaPatchDifference.NONE),
+            critterstack.weasel.schema.SimpleSchemaObjectDelta(newTableInNewSchema, critterstack.weasel.schema.SchemaPatchDifference.CREATE),
+        ))
+        val ddl = critterstack.weasel.SqlText().also {
+            migration.writeAllUpdates(it, critterstack.weasel.schema.PostgresqlMigrator(), critterstack.weasel.schema.AutoCreate.CREATE_OR_UPDATE)
+        }.toString()
+
+        assertTrue(ddl.contains("CREATE TABLE IF NOT EXISTS newschema.new_table"))
+        assertFalse(ddl.contains("DROP TABLE IF EXISTS newschema.new_table"))
+        assertFalse(ddl.contains("public.existing_table"))
+        assertFalse(ddl.contains("otherschema.existing_table"))
+    }
 }

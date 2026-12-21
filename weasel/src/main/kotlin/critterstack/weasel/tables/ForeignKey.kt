@@ -9,8 +9,11 @@ import critterstack.weasel.schema.SchemaUtils
 /** A foreign key that cannot be widened to match its linked table's primary key: Weasel's `InvalidForeignKeyException`. */
 class InvalidForeignKeyException(message: String) : RuntimeException(message)
 
-/** A foreign key: Weasel's `ForeignKey` (with `ForeignKeyBase`), its DDL and the pure-text parse of a definition. */
-class ForeignKey(name: String) {
+/**
+ * A foreign key: Weasel's `ForeignKey` (with `ForeignKeyBase`), its DDL and the pure-text parse of a definition. Open,
+ * as Weasel's is: Marten subclasses it, and a subclass still compares equal to a plain key read from the catalog.
+ */
+open class ForeignKey(name: String) {
     /** The constraint name, unquoted if the caller delimited it. A generated name is clipped like PostgreSQL clips it. */
     var name: Identifier = Identifier.ofTruncated(SchemaUtils.unquote(name))
 
@@ -113,6 +116,27 @@ class ForeignKey(name: String) {
             columnNames = columns
         }
     }
+
+    /**
+     * Structural equality, Weasel's `ForeignKeyBase.Equals`: name, columns and linked columns (ordinal), linked table
+     * and both cascade actions. Any two [ForeignKey]s compare, subclasses included.
+     */
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ForeignKey) return false
+        return name.value == other.name.value && columnNames == other.columnNames && linkedNames == other.linkedNames &&
+            linkedTable == other.linkedTable && onDelete == other.onDelete && onUpdate == other.onUpdate
+    }
+
+    /** Name, linked table and cascades; the column lists are left out, as Weasel leaves them out. */
+    override fun hashCode(): Int {
+        var hash = name.value.hashCode()
+        hash = 31 * hash + (linkedTable?.hashCode() ?: 0)
+        hash = 31 * hash + onDelete.hashCode()
+        return 31 * hash + onUpdate.hashCode()
+    }
+
+    override fun toString(): String = "ForeignKey: " + name.value
 
     private fun writeNames(writer: SqlText, names: List<String>) {
         names.forEachIndexed { i, c -> if (i > 0) writer.append(", "); writer.appendIdentifier(Identifier.of(c)) }

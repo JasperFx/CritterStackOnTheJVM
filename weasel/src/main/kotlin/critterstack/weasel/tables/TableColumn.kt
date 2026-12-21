@@ -146,16 +146,122 @@ open class TableColumn @JvmOverloads constructor(name: String, type: String, pre
     fun toFunctionUpdate(): String =
         SqlText().appendIdentifier(identifier).append(" = ").appendFragment(toArgumentName()).toString()
 
-    /** Same name (case-insensitively) and same type once sizes are removed. Synonyms (`int4`/`integer`) are issue #6's. */
-    override fun equals(other: Any?): Boolean =
-        other is TableColumn && name.equals(other.name, ignoreCase = true) && rawType() == other.rawType()
+    // ------------------------------------------------------------------ deltas (issue #6)
 
-    override fun hashCode(): Int = 31 * name.lowercase().hashCode() + rawType().hashCode()
+    /**
+     * Weasel's `HasSameDefaultAndNullability`, the drift comparison of `Table.detectColumnDrift`: nullability
+     * (primary key columns excluded, they are implicitly NOT NULL) and canonicalized default expressions.
+     */
+    fun hasSameDefaultAndNullability(actual: TableColumn): Boolean {
+        if (!isPrimaryKey && !actual.isPrimaryKey && allowNulls != actual.allowNulls) return false
+        return canonicalDefault(defaultExpression) == canonicalDefault(actual.defaultExpression)
+    }
+
+    /**
+     * Column matching for a table delta: Weasel's `MatchesForDelta`. A generated column is compared by its
+     * canonicalized expression; an actual generated column the model does not declare as generated is left alone;
+     * otherwise [equals] (virtual, so a subclass can accept a wider actual column, weasel#399) and, with
+     * [detectDrift], defaults and nullability.
+     */
+    open fun matchesForDelta(actual: TableColumn, detectDrift: Boolean): Boolean {
+        if (!computedExpression.isNullOrEmpty()) return this == actual && hasSameComputedDefinition(actual)
+        if (!actual.computedExpression.isNullOrEmpty()) return true
+        return this == actual && (!detectDrift || hasSameDefaultAndNullability(actual))
+    }
+
+    /** Both generated, with the same canonicalized expression. STORED/VIRTUAL is not compared (PostgreSQL has STORED). */
+    fun hasSameComputedDefinition(actual: TableColumn): Boolean =
+        !actual.computedExpression.isNullOrEmpty() &&
+            CheckConstraint.canonicalize(computedExpression!!) == CheckConstraint.canonicalize(actual.computedExpression!!)
+
+    /** This column is generated and [actual] is not generated the same way: the column is dropped and re-added. */
+    fun computedDefinitionChanged(actual: TableColumn): Boolean =
+        !computedExpression.isNullOrEmpty() && !hasSameComputedDefinition(actual)
+
+    /** `alter column … set/drop not null` and `set/drop default` making [actual] into this column: Weasel's `WriteDriftCorrections`. */
+    fun writeDriftCorrections(parent: Table, actual: TableColumn, writer: SqlText) {
+        if (!isPrimaryKey && !actual.isPrimaryKey && allowNulls != actual.allowNulls) {
+            writer.append("alter table ").appendIdentifier(parent.identifier).append(" alter column ").appendIdentifier(identifier)
+            if (allowNulls) writer.append(" drop not null;") else writer.append(" set not null;")
+            writer.appendLine()
+        }
+        if (canonicalDefault(defaultExpression) != canonicalDefault(actual.defaultExpression)) {
+            writer.append("alter table ").appendIdentifier(parent.identifier).append(" alter column ").appendIdentifier(identifier)
+            val default = defaultExpression
+            if (!default.isNullOrEmpty()) writer.append(" set default ").appendFragment(default).append(";")
+            else writer.append(" drop default;")
+            writer.appendLine()
+        }
+    }
+
+    /**
+     * Same name (case-insensitively) and same type once sizes are removed and PostgreSQL's synonyms folded
+     * (`character varying` is `varchar`, `integer` is `int`, `timestamp with time zone` is `timestamptz`): Weasel's
+     * `Equals` with `ConvertSynonyms`. Open, as Weasel's is: Marten's revision column accepts a wider actual column.
+     */
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        return other is TableColumn && name.equals(other.name, ignoreCase = true) &&
+            convertSynonyms(rawType()) == convertSynonyms(other.rawType())
+    }
+
+    override fun hashCode(): Int = 31 * name.lowercase().hashCode() + convertSynonyms(rawType()).hashCode()
 
     override fun toString(): String = toDeclaration()
 
-    private companion object {
-        val PARENTHESIZED = Regex("\\([^)]*\\)")
-        val WHITESPACE = Regex("\\s+")
+    companion object {
+        private val PARENTHESIZED = Regex("\\([^)]*\\)")
+        private val WHITESPACE = Regex("\\s+")
+
+        private fun canonicalDefault(expression: String?): String? = expression?.let { CheckConstraint.canonicalize(it) }
+
+        /** PostgreSQL type synonyms folded to one spelling, for comparison: Weasel's `PostgresqlProvider.ConvertSynonyms`. */
+        @JvmStatic
+        fun convertSynonyms(type: String): String = when (type.lowercase()) {
+            "character varying", "varchar" -> "varchar"
+            "boolean", "bool" -> "boolean"
+            "integer", "serial" -> "int"
+            "bigserial" -> "bigint"
+            "smallserial" -> "smallint"
+            "integer[]" -> "int[]"
+            "boolean[]", "bool[]" -> "boolean[]"
+            "decimal[]", "numeric[]" -> "decimal[]"
+            "uuid[]" -> "uuid[]"
+            "smallint[]" -> "smallint[]"
+            "bigint[]" -> "bigint[]"
+            "real[]" -> "real[]"
+            "double precision[]" -> "double precision[]"
+            "timestamp without time zone[]" -> "timestamp[]"
+            "timestamp with time zone[]" -> "timestamptz[]"
+            "decimal", "numeric" -> "decimal"
+            "timestamp without time zone" -> "timestamp"
+            "timestamp with time zone" -> "timestamptz"
+            "array", "character varying[]", "varchar[]", "text[]", "_text" -> "array"
+            else -> type
+        }
+
+        /** `information_schema`'s `udt_name` of an array column as a type: Weasel's `NormalizeArrayType`. */
+        @JvmStatic
+        fun normalizeArrayType(udtName: String): String = when (udtName) {
+            "_uuid" -> "uuid[]"
+            "_int2" -> "smallint[]"
+            "_int4" -> "integer[]"
+            "_int8" -> "bigint[]"
+            "_float4" -> "real[]"
+            "_float8" -> "double precision[]"
+            "_varchar" -> "varchar[]"
+            "_bool" -> "boolean[]"
+            "_numeric" -> "decimal[]"
+            "_text" -> "text[]"
+            "_timestamp" -> "timestamp without time zone[]"
+            "_timestamptz" -> "timestamp with time zone[]"
+            "_date" -> "date[]"
+            "_time" -> "time without time zone[]"
+            "_timetz" -> "time with time zone[]"
+            "_jsonb" -> "jsonb[]"
+            "_json" -> "json[]"
+            "_bytea" -> "bytea[]"
+            else -> if (udtName.startsWith('_')) udtName.substring(1) + "[]" else udtName
+        }
     }
 }
