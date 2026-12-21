@@ -41,6 +41,7 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 - Push straight to `main`; no PRs for now. Never force-push.
 - This repository is public. Never commit machine-specific paths, credentials or anything private.
 - Measured vs inferred: findings mark anything not measured as *(inferred)*.
+- **Nothing gets published (released) until [issue #1](https://github.com/JasperFx/CritterStackOnTheJVM/issues/1) closes:** eliminate SQL injection by construction (values only bind as parameters, identifiers go through a quote_ident-style type, stored values are untrusted, no `${…}` inside SQL strings, a build gate for both quoting styles, fuzz tests, and Marten's injection tests ported with each feature).
 
 ## Build & test
 
