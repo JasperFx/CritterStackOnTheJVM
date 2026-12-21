@@ -34,7 +34,7 @@ class FootgunAndConcurrencyTests {
     }
 
     private fun newStream(): UUID = UUID.randomUUID().also { CommandPipeline(direct).handle(Accounts, Accounts.Open(it)) }
-    private fun deposits(stream: UUID) = Db.scalarLong("select count(*) from mt_events where stream_id = '$stream' and type = 'deposited'")
+    private fun deposits(stream: UUID) = Db.scalarLong("select count(*) from mt_events where stream_id = ? and type = 'deposited'", stream)
 
     // ---------------- Q6 ----------------
 
@@ -106,7 +106,7 @@ class FootgunAndConcurrencyTests {
             } } }
         }
         val db = Accounts.persisted(stream)
-        val pubs = Db.scalarLong("select count(*) from event_publication where serialized_event like '%$stream%'")
+        val pubs = Db.scalarLong("select count(*) from event_publication where serialized_event like ?", "%$stream%")
         val rec = ctx.getBean(Recorder::class.java)
         val deadline = System.currentTimeMillis() + 5000
         while (rec.received.count { it.stream == stream } < ok.size && System.currentTimeMillis() < deadline) Thread.sleep(25)

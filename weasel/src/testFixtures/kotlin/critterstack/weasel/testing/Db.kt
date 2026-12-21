@@ -63,9 +63,36 @@ object Db {
 
     fun ensureSchema() { if (!schemaReady) resetSchema() }
 
-    fun scalarLong(sql: String): Long = connect().use { c -> c.createStatement().use { s -> s.executeQuery(sql).use { rs -> rs.next(); rs.getLong(1) } } }
+    /** A single bigint. Values go in as `?` parameters, never into the text (issue #1). */
+    fun scalarLong(sql: String, vararg parameters: Any?): Long = connect().use { c ->
+        c.prepareStatement(sql).use { ps -> bind(c, ps, parameters); ps.executeQuery().use { rs -> rs.next(); rs.getLong(1) } }
+    }
 
-    fun exec(sql: String) = connect().use { c -> c.createStatement().use { it.execute(sql) } }
+    /** Run SQL written in a test. With no parameters it may be a script of several statements. */
+    fun exec(sql: String, vararg parameters: Any?) = connect().use { c -> execOn(c, sql, *parameters) }
+
+    /** Run one statement on [conn], values bound as `?` parameters. */
+    fun execOn(conn: Connection, sql: String, vararg parameters: Any?): Boolean =
+        if (parameters.isEmpty()) conn.createStatement().use { it.execute(sql) }
+        else conn.prepareStatement(sql).use { ps -> bind(conn, ps, parameters); ps.execute() }
+
+    /** Bind in order: null as untyped, an array as a SQL array of its element type, anything else with setObject. */
+    fun bind(conn: Connection, ps: java.sql.PreparedStatement, parameters: Array<out Any?>) {
+        parameters.forEachIndexed { i, p ->
+            when (p) {
+                null -> ps.setNull(i + 1, java.sql.Types.OTHER)
+                is Array<*> -> ps.setArray(i + 1, conn.createArrayOf(sqlArrayType(p), p))
+                is Collection<*> -> ps.setArray(i + 1, conn.createArrayOf(sqlArrayType(p.toTypedArray()), p.toTypedArray()))
+                else -> ps.setObject(i + 1, p)
+            }
+        }
+    }
+
+    private fun sqlArrayType(values: Array<*>): String = when (values.firstOrNull { it != null }) {
+        is java.util.UUID -> "uuid"
+        is Long, is Int -> "bigint"
+        else -> "text"
+    }
 
     fun docker(vararg args: String): String {
         val p = ProcessBuilder(listOf("docker") + args).redirectErrorStream(true).start()

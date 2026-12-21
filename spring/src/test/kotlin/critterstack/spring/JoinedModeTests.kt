@@ -37,8 +37,8 @@ class JoinedModeTests {
 
     private fun joinedPipeline(): CommandPipeline = CommandPipeline(ds).also { it.transactions = JoinedTransactions(ds); svc.pipeline = it }
     private fun newStream(): UUID = UUID.randomUUID().also { CommandPipeline(direct).handle(Accounts, Accounts.Open(it)) }
-    private fun deposits(stream: UUID) = Db.scalarLong("select count(*) from mt_events where stream_id = '$stream' and type = 'deposited'")
-    private fun appRow(id: UUID) = Db.scalarLong("select count(*) from app_rows where id = '$id'")
+    private fun deposits(stream: UUID) = Db.scalarLong("select count(*) from mt_events where stream_id = ? and type = 'deposited'", stream)
+    private fun appRow(id: UUID) = Db.scalarLong("select count(*) from app_rows where id = ?", id)
     private fun pid(c: java.sql.Connection) = c.unwrap(PGConnection::class.java).backendPID
     private fun rule(text: String) = Results.line("s2-q3", "- $text")
 
@@ -180,7 +180,7 @@ class JoinedModeTests {
         p.onAttemptFailed = { _, _, o -> attempts.incrementAndGet(); assertEquals(Outcome.RolledBack, o) }
         Db.connect().use { lock ->
             lock.autoCommit = false
-            lock.createStatement().use { it.execute("select * from mt_doc_target where id = '$stream' for update") }
+            Db.execOn(lock, "select * from mt_doc_target where id = ? for update", stream)
             val ctx2 = SpringCtx.start(proxied = false, extra = mapOf("spring.datasource.hikari.data-source-properties.options" to "-c lock_timeout=200"))
             ctx2.use {
                 val svc2 = it.getBean(JoinedService::class.java)

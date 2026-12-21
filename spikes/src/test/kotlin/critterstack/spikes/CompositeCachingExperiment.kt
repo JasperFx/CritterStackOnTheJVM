@@ -28,7 +28,7 @@ import kotlin.random.Random
  */
 class CompositeCachingExperiment {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { Db.resetSchema(); Toxi.clear(); Db.exec("insert into mt_streams(id, version) values ('$PROBE', 7) on conflict do nothing") }
+        @JvmStatic @BeforeAll fun schema() { Db.resetSchema(); Toxi.clear(); Db.exec("insert into mt_streams(id, version) values (?, 7) on conflict do nothing", PROBE) }
         @JvmStatic @AfterAll fun clear() = Toxi.clear()
         val PROBE: UUID = UUID.fromString("00000000-0000-0000-0000-0000000000aa")
         const val UNITS = 1500
@@ -45,9 +45,10 @@ class CompositeCachingExperiment {
     }
 
     /** `insert ... select from unnest(uuid[], text[]::jsonb[], uuid[])`: one statement for any number of documents. */
-    class BulkUpsert(val table: String, val ids: PooledUuidArray, val json: PooledStringArray, val versions: PooledUuidArray) : StorageOperation {
+    class BulkUpsert(val table: Identifier, val ids: PooledUuidArray, val json: PooledStringArray, val versions: PooledUuidArray) : StorageOperation {
+        constructor(table: String, ids: PooledUuidArray, json: PooledStringArray, versions: PooledUuidArray) : this(Identifier.of(table), ids, json, versions)
         override fun configureCommand(builder: CommandBuilder) {
-            builder.append("insert into ").append(table).append(" (id, data, mt_version) select u.id, u.data::jsonb, u.v from unnest(")
+            builder.append("insert into ").appendIdentifier(table).append(" (id, data, mt_version) select u.id, u.data::jsonb, u.v from unnest(")
                 .appendParameter(ids).append(", ").appendParameter(json).append(", ").appendParameter(versions)
                 .append(") as u(id, data, v) on conflict (id) do update set data = excluded.data, mt_version = excluded.mt_version, mt_last_modified = now()")
         }

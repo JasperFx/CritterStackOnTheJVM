@@ -26,16 +26,16 @@ class RetryTests {
 
     @AfterEach fun clear() = Toxi.clear()
 
-    private fun count(sql: String) = Db.scalarLong(sql)
+    private fun count(sql: String, vararg parameters: Any?) = Db.scalarLong(sql, *parameters)
     private val lockTimeout = mapOf("options" to "-c lock_timeout=300")
 
     private fun seedRow(): UUID = UUID.randomUUID().also { id ->
-        Db.exec("insert into mt_doc_target (id, data, mt_version) values ('$id', '{}', gen_random_uuid())")
+        Db.exec("insert into mt_doc_target (id, data, mt_version) values (?, '{}', gen_random_uuid())", id)
     }
 
     /** Hold a row lock in another connection until [release] is called. */
     private class RowLock(id: UUID) : AutoCloseable {
-        val c: Connection = Db.connect().also { it.autoCommit = false; it.createStatement().use { s -> s.execute("select * from mt_doc_target where id = '$id' for update") } }
+        val c: Connection = Db.connect().also { it.autoCommit = false; Db.execOn(it, "select * from mt_doc_target where id = ? for update", id) }
         fun release() { if (!c.isClosed) { c.rollback(); c.close() } }
         override fun close() = release()
     }
@@ -61,7 +61,7 @@ class RetryTests {
         val exec = BatchExecutor(Db.dataSource(), RetryPolicy(baseDelayMs = 1))
         exec.execute(UnitOfWork().add(op))
         assertEquals(1, op.configured); assertEquals(2, op.postprocessed); assertEquals(2, exec.lastAttempts)
-        assertEquals(1, count("select count(*) from mt_doc_target where id = '$id'"))
+        assertEquals(1, count("select count(*) from mt_doc_target where id = ?", id))
     }
 
     @Test
@@ -81,7 +81,7 @@ class RetryTests {
         val holder = RowLock(locked)
         val stream = UUID.randomUUID()
         val uow = UnitOfWork()
-        uow.add(OptimisticUpdate("mt_doc_target", locked, """{"v":2}""", UUID.randomUUID(), UUID.randomUUID()).let { RawStatement("update mt_doc_target set data = '{\"v\":2}' where id = '$locked'") })
+        uow.add(OptimisticUpdate("mt_doc_target", locked, """{"v":2}""", UUID.randomUUID(), UUID.randomUUID()).let { RawStatement("update mt_doc_target set data = '{\"v\":2}' where id = ?", locked) })
         val append = Fixtures.quickAppend(uow, stream, 4, null)
         uow.add(append)
         val backends = HashSet<Int>()
@@ -93,8 +93,8 @@ class RetryTests {
         exec.execute(uow)
         assertEquals(2, exec.lastAttempts)
         assertEquals(Outcome.RolledBack, exec.lastOutcome)
-        assertEquals(4, count("select count(*) from mt_events where stream_id = '$stream'"))
-        assertEquals(4, count("select version from mt_streams where id = '$stream'"))
+        assertEquals(4, count("select count(*) from mt_events where stream_id = ?", stream))
+        assertEquals(4, count("select version from mt_streams where id = ?", stream))
         assertEquals(listOf(1L, 2L, 3L, 4L), append.versions.take(4))
         assertEquals(4, append.ids.count) // still rented
         uow.reset()
@@ -109,12 +109,12 @@ class RetryTests {
         val holder = RowLock(locked)
         val stream = UUID.randomUUID()
         val uow = UnitOfWork()
-        uow.add(RawStatement("update mt_doc_target set data = '{}' where id = '$locked'"))
+        uow.add(RawStatement("update mt_doc_target set data = '{}' where id = ?", locked))
         uow.add(Fixtures.quickAppend(uow, stream, 3, null))
         val exec = BatchExecutor(Db.dataSource(extra = lockTimeout), RetryPolicy(baseDelayMs = 10))
         exec.phaseHook = { phase, attempt, _ -> if (phase == Phase.Acquire && attempt == 2) { holder.release(); uow.rentals.releaseAll() } }
         exec.execute(uow)
-        assertEquals(0, count("select count(*) from mt_events where stream_id = '$stream'")) // silently lost
+        assertEquals(0, count("select count(*) from mt_events where stream_id = ?", stream)) // silently lost
     }
 
     @Test
@@ -133,7 +133,7 @@ class RetryTests {
             assertEquals(if (rules === WriteRetryRules.MartenParity) Outcome.Unknown else Outcome.DiedUncommitted, exec.lastOutcome)
             assertTrue(e.cause!!.cause is java.net.SocketTimeoutException)
             Thread.sleep(2_500) // let the zombie backends finish their sleeps and discover the dead sockets
-            assertEquals(0, count("select count(*) from mt_doc_target where id = '$id'"))
+            assertEquals(0, count("select count(*) from mt_doc_target where id = ?", id))
             Results.line("q4", "Slow batch (pg_sleep 2 s, socketTimeout 1 s), ${if (rules === WriteRetryRules.MartenParity) "parity" else "default"}: attempts=${exec.lastAttempts}, failed after $ms ms, rows=0. A timeout before commit gets ONE replay by default (each costs another socketTimeout).")
         }
     }
@@ -147,12 +147,12 @@ class RetryTests {
         exec.phaseHook = { phase, attempt, c ->
             if (phase == Phase.Execute && attempt <= 2) {
                 val pid = c!!.unwrap(org.postgresql.PGConnection::class.java).backendPID
-                Db.exec("select pg_terminate_backend($pid)"); Thread.sleep(100)
+                Db.exec("select pg_terminate_backend(?)", pid); Thread.sleep(100)
             }
         }
         exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID())))
         assertEquals(3, exec.lastAttempts)
-        assertEquals(1, count("select count(*) from mt_doc_target where id = '$id'"))
+        assertEquals(1, count("select count(*) from mt_doc_target where id = ?", id))
         Results.line("q4", "Backend killed (57P01) before commit on attempts 1 and 2, default rules: committed on attempt 3, rows=1.")
     }
 
@@ -166,7 +166,7 @@ class RetryTests {
                 exec.phaseHook = { phase, attempt, _ -> if (phase == Phase.Acquire && attempt == 2) Toxi.proxy.enable() }
                 val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))) }
                 Toxi.proxy.enable()
-                val rows = count("select count(*) from mt_doc_target where id = '$id'")
+                val rows = count("select count(*) from mt_doc_target where id = ?", id)
                 Results.line("q4", "Pool cannot connect (proxy disabled for attempt 1; Hikari timeout carrying 08001), ${if (rules === WriteRetryRules.MartenParity) "parity" else "default"}: ${if (r.isSuccess) "committed" else "failed"}, attempts=${exec.lastAttempts}, outcome=${exec.lastOutcome}, rows=$rows")
                 if (rules === WriteRetryRules.MartenParity) { assertTrue(r.isFailure); assertEquals(0, rows) }
                 else { assertTrue(r.isSuccess, r.exceptionOrNull()?.toString()); assertEquals(2, exec.lastAttempts); assertEquals(1, rows) }
@@ -190,7 +190,7 @@ class RetryTests {
         val id = UUID.randomUUID()
         val p = object : TransactionParticipant {
             override fun beforeCommit(connection: Connection) { before++ }
-            override fun afterCommit() { after++; committedWhenAfterRan = Db.scalarLong("select count(*) from mt_doc_target where id = '$id'") }
+            override fun afterCommit() { after++; committedWhenAfterRan = Db.scalarLong("select count(*) from mt_doc_target where id = ?", id) }
         }
         // Fail at commit time on attempt 1 with a retryable failure that happens after beforeCommit.
         val exec = BatchExecutor(Db.dataSource(), RetryPolicy(baseDelayMs = 1))
@@ -209,7 +209,7 @@ class RetryTests {
                 val tx = CallerOwnedTransaction(c)
                 val exec = BatchExecutor(Db.dataSource(), RetryPolicy(baseDelayMs = 1))
                 val first = assertThrows(CommandException::class.java) {
-                    exec.executeOn(tx, UnitOfWork().add(RawStatement("update mt_doc_target set data = '{}' where id = '$locked'")))
+                    exec.executeOn(tx, UnitOfWork().add(RawStatement("update mt_doc_target set data = '{}' where id = ?", locked)))
                 }
                 assertEquals("55P03", (first.cause as PSQLException).sqlState)
                 assertEquals(1, exec.lastAttempts)          // Marten (inferred): 4, each ending in "transaction unusable"
@@ -237,7 +237,7 @@ class RetryTests {
             Db.connect(extra = lockTimeout).use { c ->
                 c.autoCommit = false
                 val ctx = AttemptContext().also { it.reset(ownsTransaction = true) }
-                val page = UnitOfWork().add(RawStatement("update mt_doc_target set data = '{}' where id = '$locked'")).also { it.build() }.pages[0]
+                val page = UnitOfWork().add(RawStatement("update mt_doc_target set data = '{}' where id = ?", locked)).also { it.build() }.pages[0]
                 val exec = BatchExecutor(Db.dataSource())
                 runCatching { RetryPolicy(baseDelayMs = 1).runWrite(ctx) { ctx.phase = Phase.Execute; exec.executePage(c, page, ArrayList()) } }
                 assertEquals(2, ctx.attempts)
@@ -255,7 +255,7 @@ class RetryTests {
             val exec = BatchExecutor(Db.dataSource())
             exec.executeOn(tx, UnitOfWork().add(UpsertDocument("mt_doc_target", UUID.randomUUID(), "{}", UUID.randomUUID())))
             val pid = c.createStatement().use { s -> s.executeQuery("select pg_backend_pid()").use { it.next(); it.getInt(1) } }
-            Db.exec("select pg_terminate_backend($pid)"); Thread.sleep(200)
+            Db.exec("select pg_terminate_backend(?)", pid); Thread.sleep(200)
             val first = assertThrows(CommandException::class.java) {
                 exec.executeOn(tx, UnitOfWork().add(UpsertDocument("mt_doc_target", UUID.randomUUID(), "{}", UUID.randomUUID())))
             }
@@ -282,7 +282,7 @@ class RetryTests {
                 val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))) }
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 releaser.shutdown(); releaser.awaitTermination(2, TimeUnit.SECONDS)
-                val rows = count("select count(*) from mt_doc_target where id = '$id'")
+                val rows = count("select count(*) from mt_doc_target where id = ?", id)
                 Results.line("q4", "Pool exhaustion (max=1, connectionTimeout=300ms, held 450ms), ${if (rules.retryNotStarted) "beyond-Marten" else "parity"}: ${if (r.isSuccess) "committed" else "failed: " + r.exceptionOrNull()!!.javaClass.simpleName}, attempts=${exec.lastAttempts}, rows=$rows, ${ms} ms")
                 if (rules.retryNotStarted) { assertTrue(r.isSuccess); assertEquals(2, exec.lastAttempts); assertEquals(1, rows) }
                 else { assertTrue(r.isFailure); assertEquals(1, exec.lastAttempts); assertEquals(0, rows) }
@@ -304,7 +304,7 @@ class RetryTests {
             }
             val r = runCatching { exec.execute(uow) }
             Toxi.clear()
-            val rows = count("select count(*) from mt_doc_target where id in (${ids.joinToString { "'$it'" }})")
+            val rows = count("select count(*) from mt_doc_target where id = any(?)", ids.toTypedArray())
             Results.line("q4", "Connection cut mid-batch (limit_data 30 KB of ~125 KB), ${if (rules.retryDiedBeforeCommit) "beyond-Marten" else "parity"}: ${if (r.isSuccess) "committed" else "failed"}, attempts=${exec.lastAttempts}, outcome=${exec.lastOutcome}, rows=$rows/60")
             if (rules.retryDiedBeforeCommit) { assertTrue(r.isSuccess, r.exceptionOrNull()?.toString()); assertEquals(60, rows) }
             else { assertTrue(r.isFailure); assertEquals(0, rows) }
@@ -323,7 +323,7 @@ class RetryTests {
         assertEquals(1, exec.lastAttempts)
         assertEquals(Outcome.Unknown, exec.lastOutcome)
         Thread.sleep(200)
-        assertEquals(1, count("select count(*) from mt_doc_target where id = '$id'")) // it DID commit
+        assertEquals(1, count("select count(*) from mt_doc_target where id = ?", id)) // it DID commit
     }
 
     /** Attempt 1 goes through the proxy, later attempts go direct: a partition the replay can route around. */
@@ -375,22 +375,22 @@ class RetryTests {
             }
             val marker = UUID.randomUUID()
             val uow = UnitOfWork()
-                .add(RawStatement("update mt_doc_target set data = '{\"m\":\"$marker\"}' where id = '$target'"))
+                .add(RawStatement("update mt_doc_target set data = ?::jsonb where id = ?", "{\"m\":\"$marker\"}", target))
                 .add(UpsertDocument("mt_doc_target", marker, "{}", UUID.randomUUID()))
                 .add(RawStatement("select pg_sleep(1.2)", expectRows = true))
             var sawZombie = false
             val watcher = scheduler.scheduleAtFixedRate({
-                if (zombiePid > 0 && Db.scalarLong("select count(*) from pg_stat_activity where pid = $zombiePid and state = 'idle in transaction'") == 1L) sawZombie = true
+                if (zombiePid > 0 && Db.scalarLong("select count(*) from pg_stat_activity where pid = ? and state = 'idle in transaction'", zombiePid) == 1L) sawZombie = true
             }, 1500, 200, TimeUnit.MILLISECONDS)
             val t0 = System.nanoTime()
             val r = runCatching { exec.execute(uow) }
             val ms = (System.nanoTime() - t0) / 1_000_000
             watcher.cancel(false); scheduler.shutdown(); scheduler.awaitTermination(5, TimeUnit.SECONDS)
-            val rows = count("select count(*) from mt_doc_target where id = '$marker'")
+            val rows = count("select count(*) from mt_doc_target where id = ?", marker)
             val failure = r.exceptionOrNull()
             Results.line("q4-zombie", "| $label | $sawZombie | ${if (r.isSuccess) "committed" else "failed: " + ((failure?.cause as? PSQLException)?.sqlState ?: failure)} | ${exec.lastAttempts} | $ms ms | $rows |")
             // Clean up: end any zombie, restore the proxy.
-            if (zombiePid > 0) Db.exec("select pg_terminate_backend($zombiePid)")
+            if (zombiePid > 0) Db.exec("select pg_terminate_backend(?)", zombiePid)
             Db.docker("network", "connect", net, "spike-toxiproxy")
             Db.docker("restart", "-t", "1", "spike-toxiproxy")
             proxied.close(); direct.close()

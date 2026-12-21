@@ -1,6 +1,7 @@
 package critterstack.spring
 
 import critterstack.weasel.CommandBuilder
+import critterstack.weasel.Identifier
 import critterstack.storage.CommandPipeline
 import critterstack.storage.NewEvent
 import critterstack.weasel.StatementResult
@@ -46,7 +47,7 @@ object CurrentUnitOfWork : ThreadLocal<UnitOfWork?>()
 class FoldingEventPublicationRepository(
     private val delegate: EventPublicationRepository,
     private val serializer: EventSerializer,
-    private val table: String = "event_publication",
+    private val table: Identifier = Identifier.of("event_publication"),
 ) : EventPublicationRepository by delegate {
     override fun create(publication: TargetEventPublication): TargetEventPublication {
         val uow = CurrentUnitOfWork.get() ?: return delegate.create(publication)
@@ -56,9 +57,9 @@ class FoldingEventPublicationRepository(
 }
 
 /** Modulith 2.2's V2 insert, as one statement of the composite. */
-class InsertPublication(private val table: String, private val p: TargetEventPublication, private val serialized: String) : StorageOperation {
+class InsertPublication(private val table: Identifier, private val p: TargetEventPublication, private val serialized: String) : StorageOperation {
     override fun configureCommand(builder: CommandBuilder) {
-        builder.append("insert into ").append(table)
+        builder.append("insert into ").appendIdentifier(table)
             .append(" (id, event_type, listener_id, publication_date, serialized_event, status, completion_attempts, last_resubmission_date) values (")
             .appendParameter(p.identifier).append(", ").appendParameter(p.event.javaClass.name).append(", ")
             .appendParameter(p.targetIdentifier.value).append(", ")

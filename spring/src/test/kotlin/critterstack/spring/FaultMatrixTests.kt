@@ -77,13 +77,13 @@ class FaultMatrixTests {
         },
         object : Fault("backend killed before commit (57P01)") {
             override fun beforeAppend(attempt: Int, conn: Connection, stream: UUID) {
-                if (attempt == 1) { Db.exec("select pg_terminate_backend(${conn.unwrap(PGConnection::class.java).backendPID})"); Thread.sleep(100) }
+                if (attempt == 1) { Db.exec("select pg_terminate_backend(?)", conn.unwrap(PGConnection::class.java).backendPID); Thread.sleep(100) }
             }
         },
         object : Fault("lock timeout (55P03)") {
             var lock: Connection? = null
             override fun before(stream: UUID, ds: DataSource) {
-                lock = Db.connect().also { it.autoCommit = false; it.createStatement().use { s -> s.execute("select * from mt_doc_target where id = '$stream' for update") } }
+                lock = Db.connect().also { it.autoCommit = false; Db.execOn(it, "select * from mt_doc_target where id = ? for update", stream) }
             }
             override fun onAcquire(attempt: Int) { if (attempt == 2) release() }
             fun release() { lock?.let { if (!it.isClosed) { it.rollback(); it.close() } } }
@@ -142,8 +142,8 @@ class FaultMatrixTests {
         }
         if (firstOutcome != "–" && result == "committed") attempts = maxOf(attempts, 2)
         Thread.sleep(300)
-        val deposits = Db.scalarLong("select count(*) from mt_events where stream_id = '$stream' and type = 'deposited' and (data->>'amount')::bigint = ${fault.amount}")
-        val pubs = Db.scalarLong("select count(*) from event_publication where serialized_event like '%$stream%'")
+        val deposits = Db.scalarLong("select count(*) from mt_events where stream_id = ? and type = 'deposited' and (data->>'amount')::bigint = ?", stream, fault.amount)
+        val pubs = Db.scalarLong("select count(*) from event_publication where serialized_event like ?", "%$stream%")
         val rec = ctx.getBean(Recorder::class.java)
         val deadline = System.currentTimeMillis() + 1500
         while (rec.received.count { it.stream == stream } < deposits && System.currentTimeMillis() < deadline) Thread.sleep(25)

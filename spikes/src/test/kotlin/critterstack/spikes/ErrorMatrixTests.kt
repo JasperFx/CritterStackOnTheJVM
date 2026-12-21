@@ -34,7 +34,7 @@ class ErrorMatrixTests {
 
     private fun failing(block: () -> Unit): Throwable = runCatching(block).exceptionOrNull() ?: fail("expected a failure")
 
-    private fun row(conn: Connection, sql: String) = conn.createStatement().use { it.execute(sql) }
+    private fun row(conn: Connection, sql: String, vararg parameters: Any?) = Db.execOn(conn, sql, *parameters)
 
     @Test @Order(1)
     fun socket_timeout_server_responsive() {
@@ -44,7 +44,7 @@ class ErrorMatrixTests {
             val t0 = System.nanoTime()
             val e = failing { row(c, "select pg_sleep(3)") }
             val ms = (System.nanoTime() - t0) / 1_000_000
-            val stillRunning = Db.scalarLong("select count(*) from pg_stat_activity where pid = $pid and state = 'active'")
+            val stillRunning = Db.scalarLong("select count(*) from pg_stat_activity where pid = ? and state = 'active'", pid)
             Matrix.row("socket timeout, server responsive (`pg_sleep` > socketTimeout=1s)", e, Phase.Execute, c,
                 "thrown after $ms ms; backend still running the statement afterwards: ${stillRunning == 1L}")
             assertEquals("08006", (e as SQLException).sqlState)
@@ -104,7 +104,7 @@ class ErrorMatrixTests {
         Db.connect().use { c ->
             c.autoCommit = false
             val pid = c.createStatement().use { s -> s.executeQuery("select pg_backend_pid()").use { it.next(); it.getInt(1) } }
-            Db.exec("select pg_terminate_backend($pid)")
+            Db.exec("select pg_terminate_backend(?)", pid)
             Thread.sleep(200)
             val e = failing { row(c, "select 1") }
             Matrix.row("backend killed (`pg_terminate_backend`) while idle in transaction, then execute", e, Phase.Execute, c)
@@ -118,7 +118,7 @@ class ErrorMatrixTests {
             c.autoCommit = false
             val pid = c.createStatement().use { s -> s.executeQuery("select pg_backend_pid()").use { it.next(); it.getInt(1) } }
             val killer = Executors.newSingleThreadScheduledExecutor()
-            killer.schedule({ Db.exec("select pg_terminate_backend($pid)") }, 300, TimeUnit.MILLISECONDS)
+            killer.schedule({ Db.exec("select pg_terminate_backend(?)", pid) }, 300, TimeUnit.MILLISECONDS)
             val e = failing { row(c, "select pg_sleep(3)") }
             killer.shutdown()
             Matrix.row("backend killed mid-statement", e, Phase.Execute, c)
@@ -150,7 +150,8 @@ class ErrorMatrixTests {
     }
 
     private fun prepareRows(table: String, vararg ids: UUID) {
-        Db.connect().use { c -> ids.forEach { id -> c.createStatement().use { s -> s.execute("insert into $table (id, data, mt_version) values ('$id', '{}', gen_random_uuid())") } } }
+        val sql = SqlText().append("insert into ").appendIdentifier(Identifier.of(table)).append(" (id, data, mt_version) values (?, '{}', gen_random_uuid())").toString()
+        Db.connect().use { c -> ids.forEach { id -> Db.execOn(c, sql, id) } }
     }
 
     @Test @Order(9)
@@ -159,12 +160,12 @@ class ErrorMatrixTests {
         prepareRows("mt_doc_target", a, b)
         val c1 = Db.connect(); val c2 = Db.connect()
         c1.autoCommit = false; c2.autoCommit = false
-        row(c1, "update mt_doc_target set data = '{}' where id = '$a'")
-        row(c2, "update mt_doc_target set data = '{}' where id = '$b'")
+        row(c1, "update mt_doc_target set data = '{}' where id = ?", a)
+        row(c2, "update mt_doc_target set data = '{}' where id = ?", b)
         val pool = Executors.newFixedThreadPool(2)
-        val f1 = pool.submit<Throwable?> { runCatching { row(c1, "update mt_doc_target set data = '{}' where id = '$b'") }.exceptionOrNull() }
+        val f1 = pool.submit<Throwable?> { runCatching { row(c1, "update mt_doc_target set data = '{}' where id = ?", b) }.exceptionOrNull() }
         Thread.sleep(100)
-        val f2 = pool.submit<Throwable?> { runCatching { row(c2, "update mt_doc_target set data = '{}' where id = '$a'") }.exceptionOrNull() }
+        val f2 = pool.submit<Throwable?> { runCatching { row(c2, "update mt_doc_target set data = '{}' where id = ?", a) }.exceptionOrNull() }
         val e = f1.get(10, TimeUnit.SECONDS) ?: f2.get(10, TimeUnit.SECONDS)!!
         val loser = if (f1.get() != null) c1 else c2
         Matrix.row("deadlock (two transactions, opposite order)", e, Phase.Execute, loser, "loser's transaction is FAILED; the winner proceeds")
@@ -178,10 +179,10 @@ class ErrorMatrixTests {
         prepareRows("mt_doc_target", a)
         Db.connect().use { holder ->
             holder.autoCommit = false
-            row(holder, "select * from mt_doc_target where id = '$a' for update")
+            row(holder, "select * from mt_doc_target where id = ? for update", a)
             Db.connect(extra = mapOf("options" to "-c lock_timeout=200")).use { c ->
                 c.autoCommit = false
-                val e = failing { row(c, "update mt_doc_target set data = '{}' where id = '$a'") }
+                val e = failing { row(c, "update mt_doc_target set data = '{}' where id = ?", a) }
                 Matrix.row("lock timeout (`lock_timeout`=200ms + held row lock)", e, Phase.Execute, c)
                 assertEquals("55P03", (e as SQLException).sqlState)
                 c.rollback()
@@ -196,11 +197,11 @@ class ErrorMatrixTests {
         prepareRows("mt_doc_target", a)
         val c1 = Db.connect(); val c2 = Db.connect()
         for (c in listOf(c1, c2)) { c.autoCommit = false; c.transactionIsolation = Connection.TRANSACTION_SERIALIZABLE }
-        row(c1, "select * from mt_doc_target where id = '$a'")
-        row(c2, "select * from mt_doc_target where id = '$a'")
-        row(c1, "update mt_doc_target set data = '{\"v\":1}' where id = '$a'")
+        row(c1, "select * from mt_doc_target where id = ?", a)
+        row(c2, "select * from mt_doc_target where id = ?", a)
+        row(c1, "update mt_doc_target set data = '{\"v\":1}' where id = ?", a)
         c1.commit()
-        val e = failing { row(c2, "update mt_doc_target set data = '{\"v\":2}' where id = '$a'") }
+        val e = failing { row(c2, "update mt_doc_target set data = '{\"v\":2}' where id = ?", a) }
         Matrix.row("serialization failure (Serializable, conflicting writes)", e, Phase.Execute, c2)
         assertEquals("40001", (e as SQLException).sqlState)
         c2.rollback(); c1.close(); c2.close()
@@ -271,8 +272,8 @@ class ErrorMatrixTests {
         Db.connect().use { c ->
             c.autoCommit = false
             val id = UUID.randomUUID()
-            row(c, "insert into mt_doc_target (id, data, mt_version) values ('$id', '{}', gen_random_uuid())")
-            val first = failing { row(c, "insert into mt_doc_target (id, data, mt_version) values ('$id', '{}', gen_random_uuid())") }
+            row(c, "insert into mt_doc_target (id, data, mt_version) values (?, '{}', gen_random_uuid())", id)
+            val first = failing { row(c, "insert into mt_doc_target (id, data, mt_version) values (?, '{}', gen_random_uuid())", id) }
             val e = failing { row(c, "select 1") }
             Matrix.row("statement after a failure in the transaction (`25P02`)", e, Phase.Execute, c,
                 "cause is the first error (${(first as SQLException).sqlState}): ${e.cause === first}")
@@ -289,7 +290,7 @@ class ErrorMatrixTests {
         for (autoCommit in listOf(false, true)) {
             val tag = "guard-${UUID.randomUUID()}"
             val u = UnitOfWork()
-            repeat(299) { u.add(RawStatement("insert into mt_doc_target (id, data, mt_version) values (gen_random_uuid(), '{\"t\":\"$tag\"}', gen_random_uuid())")) }
+            repeat(299) { u.add(RawStatement("insert into mt_doc_target (id, data, mt_version) values (gen_random_uuid(), ?::jsonb, gen_random_uuid())", "{\"t\":\"$tag\"}")) }
             u.add(RawStatement("insert into no_such_table values (1)"))
             u.build()
             Db.connect().use { c ->
@@ -297,7 +298,7 @@ class ErrorMatrixTests {
                 WireCounter().use { w ->
                     val e = failing { BatchExecutor(Db.dataSource()).executePage(c, u.pages[0], u.failures) }
                     if (!autoCommit) c.rollback()
-                    val left = Db.scalarLong("select count(*) from mt_doc_target where data->>'t' = '$tag'")
+                    val left = Db.scalarLong("select count(*) from mt_doc_target where data->>'t' = ?", tag)
                     Matrix.row("failure after the deadlock guard's intermediate Sync (300 statements, autocommit=$autoCommit)", e, Phase.Execute, c,
                         "Syncs sent: ${w.syncs}; rows left after the failure${if (!autoCommit) " + rollback" else ""}: $left")
                     assertTrue(w.syncs.get() >= 2, "the guard did not fire")

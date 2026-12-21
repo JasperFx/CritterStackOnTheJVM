@@ -57,11 +57,28 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
 
     // ---- SQL text ----
 
+    /**
+     * SQL text written in this codebase. Never a runtime value: values go in through the typed [appendParameter]
+     * overloads, names through [appendIdentifier], and a literal that cannot be a parameter through
+     * [appendEscapedLiteral] (issue #1). The build's `sqlInjectionGate` refuses a template or a variable here.
+     */
     fun append(text: String): CommandBuilder {
         open()
         sql.append(text); mixString(text)
         return this
     }
+
+    /** A name, quoted like `quote_ident`. */
+    fun appendIdentifier(identifier: Identifier): CommandBuilder = append(identifier.sql)
+
+    /** A schema-qualified name, each part quoted like `quote_ident`. */
+    fun appendIdentifier(name: DbObjectName): CommandBuilder = append(name.sql)
+
+    /**
+     * The one escape hatch for a value that cannot be a bound parameter (for example plan-time partition pruning):
+     * a text literal escaped like `quote_literal`. Prefer [appendParameter] everywhere else.
+     */
+    fun appendEscapedLiteral(value: String): CommandBuilder = append(SqlLiterals.quoteLiteral(value))
 
     fun append(c: Char): CommandBuilder {
         open()

@@ -17,3 +17,4 @@ include("spring")        // the Spring / Spring Modulith integration (spike 2)
 include("core-ksp-it")   // aggregates compiled through the KSP processor in a real Gradle build
 include("core-javac-it") // the javac-only Java path: no Kotlin, no KSP
 include("spikes")        // experiments, benchmarks and the disruptive error matrix, kept out of the packages
+include("sql-gate")      // issue #1's build gate: no runtime value reaches SQL except as a parameter or an Identifier

@@ -7,33 +7,36 @@ import org.postgresql.util.ServerErrorMessage
 import java.sql.ResultSet
 import java.util.UUID
 
-private fun upsertSql(table: String) =
-    "insert into $table (id, data, mt_version) values (?, ?::jsonb, ?) " +
-        "on conflict (id) do update set data = excluded.data, mt_version = excluded.mt_version, mt_last_modified = now()"
+private fun upsertSql(table: Identifier) = SqlText()
+    .append("insert into ").appendIdentifier(table).append(" (id, data, mt_version) values (?, ?::jsonb, ?) ")
+    .append("on conflict (id) do update set data = excluded.data, mt_version = excluded.mt_version, mt_last_modified = now()")
+    .toString()
 
 /** An unversioned upsert: one statement, one row affected. */
-class UpsertDocument(val table: String, val id: UUID, val json: String, val version: UUID) : StorageOperation {
+class UpsertDocument(val table: Identifier, val id: UUID, val json: String, val version: UUID) : StorageOperation {
+    constructor(table: String, id: UUID, json: String, version: UUID) : this(Identifier.of(table), id, json, version)
+
     private val sql = SQL_CACHE.computeIfAbsent(table, ::upsertSql)
 
     override fun configureCommand(builder: CommandBuilder) {
-        builder.appendTemplate(sql)
+        builder.appendTemplate(sql) // sql-gate: cached text built by SqlText from an Identifier
         builder.bindUuid(id); builder.bindString(json); builder.bindUuid(version)
     }
 
     override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
-        if (result.updateCount != 1L) failures.add(CommandException("upsert into $table affected ${result.updateCount} rows", null))
+        if (result.updateCount != 1L) failures.add(CommandException("upsert into ${table.value} affected ${result.updateCount} rows", null))
     }
 
-    override fun couldHaveRaised(sem: ServerErrorMessage) = sem.table == table
+    override fun couldHaveRaised(sem: ServerErrorMessage) = sem.table == table.value
     override fun identifies(sem: ServerErrorMessage) = sem.detail?.contains(id.toString()) == true
 
-    companion object { private val SQL_CACHE = java.util.concurrent.ConcurrentHashMap<String, String>() }
+    companion object { private val SQL_CACHE = java.util.concurrent.ConcurrentHashMap<Identifier, String>() }
 }
 
 /** A plain insert, so a duplicate id is a 23505 the operation translates itself. */
 class InsertUser(val id: UUID, val json: String, val version: UUID, val userName: String?, val age: Int?) : StorageOperation {
     override fun configureCommand(builder: CommandBuilder) {
-        builder.appendTemplate(SQL)
+        builder.appendTemplate(SQL) // sql-gate: a constant
         builder.bindUuid(id); builder.bindString(json); builder.bindUuid(version); builder.bindString(userName)
         if (age == null) builder.bindNull(java.sql.Types.INTEGER) else builder.bindInt(age)
     }
@@ -53,25 +56,29 @@ class InsertUser(val id: UUID, val json: String, val version: UUID, val userName
 }
 
 /** Optimistic update: zero rows affected means the version moved. Uses the statement's OWN count (#5502). */
-class OptimisticUpdate(val table: String, val id: UUID, val json: String, val expected: UUID, val newVersion: UUID) : StorageOperation {
-    private val sql = "update $table set data = ?::jsonb, mt_version = ?, mt_last_modified = now() where id = ? and mt_version = ?"
+class OptimisticUpdate(val table: Identifier, val id: UUID, val json: String, val expected: UUID, val newVersion: UUID) : StorageOperation {
+    constructor(table: String, id: UUID, json: String, expected: UUID, newVersion: UUID) : this(Identifier.of(table), id, json, expected, newVersion)
+
+    private val sql = SqlText().append("update ").appendIdentifier(table)
+        .append(" set data = ?::jsonb, mt_version = ?, mt_last_modified = now() where id = ? and mt_version = ?").toString()
     override fun configureCommand(builder: CommandBuilder) {
-        builder.appendTemplate(sql)
+        builder.appendTemplate(sql) // sql-gate: text built by SqlText from an Identifier
         builder.bindString(json); builder.bindUuid(newVersion); builder.bindUuid(id); builder.bindUuid(expected)
     }
 
     override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
-        if (result.updateCount == 0L) failures.add(ConcurrencyException("$table/$id was not at version $expected"))
+        if (result.updateCount == 0L) failures.add(ConcurrencyException("${table.value}/$id was not at version $expected"))
     }
 
-    override fun couldHaveRaised(sem: ServerErrorMessage) = sem.table == table
+    override fun couldHaveRaised(sem: ServerErrorMessage) = sem.table == table.value
 }
 
 /** The version-check select (FetchForWriting / AssertStreamVersion shape). */
 class AssertStreamVersion(val streamId: UUID, val expected: Long, val forUpdate: Boolean = false) : StorageOperation {
     override val returnsRows get() = true
     override fun configureCommand(builder: CommandBuilder) {
-        builder.appendTemplate(if (forUpdate) "select version from mt_streams where id = ? for update" else "select version from mt_streams where id = ?")
+        if (forUpdate) builder.appendTemplate("select version from mt_streams where id = ? for update")
+        else builder.appendTemplate("select version from mt_streams where id = ?")
         builder.bindUuid(streamId)
     }
 

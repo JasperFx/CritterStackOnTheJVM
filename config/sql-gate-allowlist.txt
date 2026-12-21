@@ -1,0 +1,4 @@
+# Files the SQL injection gate (issue #1) does not scan, one path per line (a trailing / means a directory), each with
+# the reason. Prefer a trailing `// sql-gate: <reason>` on the one line instead.
+weasel/src/main/kotlin/critterstack/weasel/CommandBuilder.kt   # the builder itself: its own sql.append(text) calls are the implementation
+weasel/src/main/kotlin/critterstack/weasel/SqlText.kt          # the text builder itself

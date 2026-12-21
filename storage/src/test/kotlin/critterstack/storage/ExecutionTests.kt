@@ -21,7 +21,7 @@ class ExecutionTests {
 
     @AfterEach fun clearToxics() = Toxi.clear()
 
-    private fun count(table: String) = Db.scalarLong("select count(*) from $table")
+    private fun count(table: String) = Db.scalarLong(SqlText().append("select count(*) from ").appendIdentifier(Identifier.of(table)).toString())
 
     @Test
     fun q1_the_marten_shaped_commit_is_one_composite_with_one_sync() {
@@ -51,7 +51,7 @@ class ExecutionTests {
         assertTrue(uow.failures.isEmpty(), uow.failures.toString())
         assertEquals(listOf(1L, 2L, 3L), append.versions.take(3))
         assertTrue(append.sequences[0] > 0 && append.sequences[1] == append.sequences[0] + 1)
-        assertEquals(3, Db.scalarLong("select version from mt_streams where id = '$stream'"))
+        assertEquals(3, Db.scalarLong("select version from mt_streams where id = ?", stream))
     }
 
     @Test @Tag("disruptive") // adds Toxiproxy toxics, shared across lanes

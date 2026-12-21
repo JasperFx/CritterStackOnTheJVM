@@ -26,7 +26,7 @@ class SmokeTests {
             p.handle(Accounts, Accounts.Open(stream))
             p.handle(Accounts, Accounts.Deposit(stream, 5))
             assertEquals(2, Accounts.persisted(stream).events)
-            assertEquals(2, Db.scalarLong("select count(*) from event_publication where serialized_event like '%$stream%'"))
+            assertEquals(2, Db.scalarLong("select count(*) from event_publication where serialized_event like ?", "%$stream%"))
             val rec = ctx.getBean(Recorder::class.java)
             val deadline = System.currentTimeMillis() + 5000
             while (rec.received.count { it.stream == stream } < 2 && System.currentTimeMillis() < deadline) Thread.sleep(20)

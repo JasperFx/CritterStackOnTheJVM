@@ -2,8 +2,6 @@ package critterstack.storage
 
 import critterstack.weasel.*
 
-import critterstack.weasel.*
-
 import java.sql.Connection
 import java.sql.ResultSet
 import java.util.UUID
@@ -16,6 +14,9 @@ class NewEvent(@JvmField val type: String, @JvmField val json: String)
  * A decider: pure functions over an aggregate's state. Side effects happen only through the returned events, so the
  * pipeline may run [decide] any number of times.
  */
+/** The default table a [Decider] snapshots into. */
+val DEFAULT_SNAPSHOT_TABLE: Identifier = Identifier.of("mt_doc_target")
+
 interface Decider<C, S> {
     fun streamId(command: C): UUID
     fun initial(): S
@@ -26,7 +27,7 @@ interface Decider<C, S> {
     fun snapshot(state: S): String? = null
     /** Rebuild state from the snapshot document (inline-snapshot loading). Null if the decider cannot. */
     fun fromSnapshot(json: String): S? = null
-    val snapshotTable: String get() = "mt_doc_target"
+    val snapshotTable: Identifier get() = DEFAULT_SNAPSHOT_TABLE
 }
 
 /** How a failed command is retried. */
@@ -248,7 +249,7 @@ class CommandPipeline(
         if (options.exclusive) b.append(" for update")
         b.startNewCommand()
         if (options.stateFromSnapshot) {
-            b.append("select data::text from ").append(decider.snapshotTable).append(" where id = ").appendParameter(stream)
+            b.append("select data::text from ").appendIdentifier(decider.snapshotTable).append(" where id = ").appendParameter(stream)
         } else {
             b.append("select type, data::text from mt_events where stream_id = ").appendParameter(stream).append(" order by version")
         }

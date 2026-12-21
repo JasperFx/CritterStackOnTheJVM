@@ -44,20 +44,6 @@ interface StorageOperation {
     val returnsRows: Boolean get() = false
 }
 
-/** Arbitrary SQL, for tests that need a statement to fail in a particular way. */
-class RawStatement(val sql: String, private val expectRows: Boolean = false, val tag: String? = null) : StorageOperation {
-    @JvmField var lastUpdateCount = Long.MIN_VALUE
-    @JvmField var rowsSeen = -1
-    override val returnsRows get() = expectRows
-    override fun configureCommand(builder: CommandBuilder) { builder.append(sql) }
-    override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
-        lastUpdateCount = result.updateCount
-        val rs = result.resultSet
-        if (rs != null) { var n = 0; while (rs.next()) n++; rowsSeen = n }
-    }
-    override fun couldHaveRaised(sem: ServerErrorMessage): Boolean = tag != null && (sem.table == tag || sem.constraint == tag)
-    override fun toString() = "RawStatement($sql)"
-}
 
 /** Decoding PostgreSQL `bigint[]` from the raw column bytes, text (`{1,2}`) or binary format, without boxing. */
 object PgArrays {

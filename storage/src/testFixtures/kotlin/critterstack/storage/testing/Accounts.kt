@@ -55,12 +55,13 @@ object Accounts : Decider<Accounts.Command, Accounts.State> {
     data class Persisted(val events: Long, val depositSum: Long, val version: Long, val snapshotBalance: Long?, val distinctAmounts: Long)
 
     fun persisted(stream: UUID): Persisted = Db.connect().use { c ->
-        c.createStatement().use { s ->
-            val (events, sum, distinct) = s.executeQuery("select count(*), coalesce(sum((data->>'amount')::bigint) filter (where type = 'deposited'), 0), count(distinct data->>'amount') filter (where type = 'deposited') from mt_events where stream_id = '$stream'")
-                .use { rs -> rs.next(); Triple(rs.getLong(1), rs.getLong(2), rs.getLong(3)) }
-            val version = s.executeQuery("select coalesce((select version from mt_streams where id = '$stream'), 0)").use { rs -> rs.next(); rs.getLong(1) }
-            val snap = s.executeQuery("select (data->>'balance')::bigint from mt_doc_target where id = '$stream'").use { rs -> if (rs.next()) rs.getLong(1) else null }
-            Persisted(events, sum, version, snap, distinct)
+        fun <T> query(sql: String, read: (java.sql.ResultSet) -> T): T =
+            c.prepareStatement(sql).use { ps -> ps.setObject(1, stream); ps.executeQuery().use(read) }
+        val (events, sum, distinct) = query("select count(*), coalesce(sum((data->>'amount')::bigint) filter (where type = 'deposited'), 0), count(distinct data->>'amount') filter (where type = 'deposited') from mt_events where stream_id = ?") { rs ->
+            rs.next(); Triple(rs.getLong(1), rs.getLong(2), rs.getLong(3))
         }
+        val version = query("select coalesce((select version from mt_streams where id = ?), 0)") { rs -> rs.next(); rs.getLong(1) }
+        val snap = query("select (data->>'balance')::bigint from mt_doc_target where id = ?") { rs -> if (rs.next()) rs.getLong(1) else null }
+        Persisted(events, sum, version, snap, distinct)
     }
 }

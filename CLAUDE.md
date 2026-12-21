@@ -60,6 +60,13 @@ let's keep a separate test run for the migrations and low level database executi
 
 ## Working rules
 
+- **SQL injection by construction (#1, `docs/security/SQL_INJECTION.md`).** A runtime value reaches SQL only as a
+  bound parameter (`appendParameter`, `?`), a name only through `Identifier` / `DbObjectName` (`appendIdentifier`,
+  quoted like `quote_ident`), and a literal that cannot be a parameter only through `appendEscapedLiteral`.
+  `append(String)` and `SqlText.append` take SQL written in code, never a value. Stored values (tenant ids, stream
+  keys) are untrusted. `./gradlew sqlInjectionGate` enforces it in CI; a deliberate exception takes a trailing
+  `// sql-gate: <reason>`. Port Marten's injection regression tests, with their names, as each feature lands.
+
 - Push straight to `main`; no PRs for now. Never force-push.
 - This repository is public. Never commit machine-specific paths, credentials or anything private.
 - Measured vs inferred: findings mark anything not measured as *(inferred)*.
@@ -89,6 +96,7 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | `./gradlew :spikes:test` | spike-only experiments: the pgJDBC internal-API attribution, composite caching, and the error matrix |
 | `./gradlew :spring:test` | the `spring/` module: spike 2 modes B and C, Modulith, cost per command, the footgun guard |
 | `./gradlew :weasel:test :storage:test :spikes:test :spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
+| `./gradlew sqlInjectionGate` | issue #1's build gate over every module's sources (its own rules: `:sql-gate:test`) |
 | `./gradlew :core:test :core-kotlin:test` | the core event model: the ported JasperFx.Events unit tests. No database |
 | `./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test` | spike 3: the KSP processor's ported generator tests (kctfork, in-process), Gradle-built subjects, and the plain-`javac` Java path. No database |
 | `./gradlew :weasel:test :storage:test :spikes:test -PskipDisruptive` | leaves out the `@Tag("disruptive")` tests (below) |

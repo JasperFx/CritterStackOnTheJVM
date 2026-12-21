@@ -21,3 +21,17 @@ tasks.register("modulesTest") {
     description = "Every other module's tests (everything but databaseLayerTest's)."
     dependsOn(subprojects.map { it.path }.filter { it !in databaseLayerProjects }.map { "$it:test" })
 }
+
+// Issue #1's build gate (SQL injection by construction). CI runs it as its own job; `check` runs it too.
+val sqlGateDirs = listOf("core", "core-kotlin", "core-ksp", "core-ksp-it", "core-javac-it", "weasel", "storage", "spring", "spikes")
+    .flatMap { m -> listOf("main", "test", "testFixtures", "jmh").map { "$m/src/$it" } }
+tasks.register<JavaExec>("sqlInjectionGate") {
+    group = "verification"
+    description = "Fails on SQL built from runtime values: templates, concatenation, quoted splices, variable appends (#1)."
+    val gate = project(":sql-gate")
+    dependsOn(":sql-gate:classes")
+    classpath = files(gate.layout.buildDirectory.dir("classes/kotlin/main"), gate.configurations.getByName("runtimeClasspath"))
+    mainClass.set("critterstack.sqlgate.SqlInjectionGateKt")
+    args(listOf(rootDir.absolutePath, file("config/sql-gate-allowlist.txt").absolutePath) + sqlGateDirs.map { file(it).absolutePath })
+    inputs.files(sqlGateDirs.map { fileTree(it) })
+}

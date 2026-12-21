@@ -3,6 +3,7 @@ package critterstack.spikes
 import critterstack.weasel.*
 
 import critterstack.storage.*
+import critterstack.weasel.testing.Db
 
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
@@ -67,9 +68,10 @@ open class EndToEndBenchmark {
     private lateinit var readQueryHikari: BatchedQuery
 
     /** Handlers that keep their own result: no future, no boxing. */
-    class JsonInto(val table: String, val id: UUID) : QueryHandler<Any> {
+    class JsonInto(val table: Identifier, val id: UUID) : QueryHandler<Any> {
+        constructor(table: String, id: UUID) : this(Identifier.of(table), id)
         @JvmField var value: String? = null
-        override fun configureCommand(builder: CommandBuilder) { builder.append("select data::text from ").append(table).append(" where id = ").appendParameter(id) }
+        override fun configureCommand(builder: CommandBuilder) { builder.append("select data::text from ").appendIdentifier(table).append(" where id = ").appendParameter(id) }
         override fun handle(rs: java.sql.ResultSet, index: Int): Any? { value = if (rs.next()) rs.getString(1) else null; return null }
     }
     class VersionInto(val id: UUID) : QueryHandler<Any> {
@@ -111,11 +113,9 @@ open class EndToEndBenchmark {
 
         // Committed rows for the read benchmarks.
         DriverManager.getConnection(url, props()).use { c ->
-            c.createStatement().use { st ->
-                st.execute("insert into mt_doc_target (id, data, mt_version) values ('$docA', '$json', '$verA') on conflict (id) do nothing")
-                st.execute("insert into mt_doc_user (id, data, mt_version) values ('$docB', '$json', '$verB') on conflict (id) do nothing")
-                st.execute("insert into mt_streams (id, version) values ('$readStream', 12) on conflict (id) do nothing")
-            }
+            Db.execOn(c, "insert into mt_doc_target (id, data, mt_version) values (?, ?::jsonb, ?) on conflict (id) do nothing", docA, json, verA)
+            Db.execOn(c, "insert into mt_doc_user (id, data, mt_version) values (?, ?::jsonb, ?) on conflict (id) do nothing", docB, json, verB)
+            Db.execOn(c, "insert into mt_streams (id, version) values (?, 12) on conflict (id) do nothing", readStream)
         }
         readConn = DriverManager.getConnection(url, props())
         h1 = JsonInto("mt_doc_target", docA); h2 = JsonInto("mt_doc_user", docB); h3 = VersionInto(readStream)
@@ -262,9 +262,9 @@ open class EndToEndBenchmark {
     fun executeBatchLiterals(bh: Blackhole) {
         val c = conn
         c.createStatement().use { s ->
-            s.addBatch("insert into mt_doc_target (id, data, mt_version) values ('$docA', '$json', '$verA') on conflict (id) do update set data = excluded.data, mt_version = excluded.mt_version, mt_last_modified = now()")
-            s.addBatch("insert into mt_doc_user (id, data, mt_version) values ('$docB', '$json', '$verB') on conflict (id) do update set data = excluded.data, mt_version = excluded.mt_version, mt_last_modified = now()")
-            s.addBatch("select mt_quick_append_events('$stream', '{${eventIds.joinToString(",")}}', '{${eventTypes.joinToString(",")}}', array['${eventBodies[0]}','${eventBodies[1]}','${eventBodies[2]}']::jsonb[], '{1700000000000,1700000000001,1700000000002}', null)")
+            s.addBatch("insert into mt_doc_target (id, data, mt_version) values ('$docA', '$json', '$verA') on conflict (id) do update set data = excluded.data, mt_version = excluded.mt_version, mt_last_modified = now()") // sql-gate: the literal-SQL comparator measures exactly this; generated UUIDs and constant JSON
+            s.addBatch("insert into mt_doc_user (id, data, mt_version) values ('$docB', '$json', '$verB') on conflict (id) do update set data = excluded.data, mt_version = excluded.mt_version, mt_last_modified = now()") // sql-gate: the literal-SQL comparator measures exactly this; generated UUIDs and constant JSON
+            s.addBatch("select mt_quick_append_events('$stream', '{${eventIds.joinToString(",")}}', '{${eventTypes.joinToString(",")}}', array['${eventBodies[0]}','${eventBodies[1]}','${eventBodies[2]}']::jsonb[], '{1700000000000,1700000000001,1700000000002}', null)") // sql-gate: the literal-SQL comparator measures exactly this; generated UUIDs and constant JSON
             bh.consume(s.executeBatch())
         }
         c.prepareStatement("select version from mt_streams where id = ?").use { ps -> ps.setObject(1, stream); ps.executeQuery().use { rs -> rs.next(); bh.consume(rs.getLong(1)) } }
