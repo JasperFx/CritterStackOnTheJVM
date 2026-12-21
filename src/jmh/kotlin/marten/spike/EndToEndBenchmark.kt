@@ -55,6 +55,28 @@ open class EndToEndBenchmark {
         setProperty("socketTimeout", "30")
     }
 
+    // ---- reads ----
+    private lateinit var readConn: Connection
+    private val readStream = UUID.fromString("00000000-0000-0000-0000-00000000feed")
+    private val readSql = "select data::text from mt_doc_target where id = ?;select data::text from mt_doc_user where id = ?;select version from mt_streams where id = ?"
+    private lateinit var readQuery: BatchedQuery
+    private lateinit var readQueryHikari: BatchedQuery
+
+    /** Handlers that keep their own result: no future, no boxing. */
+    class JsonInto(val table: String, val id: UUID) : QueryHandler<Any> {
+        @JvmField var value: String? = null
+        override fun configureCommand(builder: CommandBuilder) { builder.append("select data::text from ").append(table).append(" where id = ").appendParameter(id) }
+        override fun handle(rs: java.sql.ResultSet, index: Int): Any? { value = if (rs.next()) rs.getString(1) else null; return null }
+    }
+    class VersionInto(val id: UUID) : QueryHandler<Any> {
+        @JvmField var value = -1L
+        override fun configureCommand(builder: CommandBuilder) { builder.append("select version from mt_streams where id = ").appendParameter(id) }
+        override fun handle(rs: java.sql.ResultSet, index: Int): Any? { value = if (rs.next()) rs.getLong(1) else -1; return null }
+    }
+    private lateinit var h1: JsonInto
+    private lateinit var h2: JsonInto
+    private lateinit var h3: VersionInto
+
     @Setup
     fun setup() {
         val url = "jdbc:postgresql://localhost:15432/spike"
@@ -82,10 +104,97 @@ open class EndToEndBenchmark {
         uow.build()
         compositeSql = uow.page(0).sql
         uow.reset()
+
+        // Committed rows for the read benchmarks.
+        DriverManager.getConnection(url, props()).use { c ->
+            c.createStatement().use { st ->
+                st.execute("insert into mt_doc_target (id, data, mt_version) values ('$docA', '$json', '$verA') on conflict (id) do nothing")
+                st.execute("insert into mt_doc_user (id, data, mt_version) values ('$docB', '$json', '$verB') on conflict (id) do nothing")
+                st.execute("insert into mt_streams (id, version) values ('$readStream', 12) on conflict (id) do nothing")
+            }
+        }
+        readConn = DriverManager.getConnection(url, props())
+        h1 = JsonInto("mt_doc_target", docA); h2 = JsonInto("mt_doc_user", docB); h3 = VersionInto(readStream)
+        readQuery = BatchedQuery(SingleConnectionDataSource(readConn), cache = CompositeCache())
+        readQueryHikari = BatchedQuery(ds, cache = CompositeCache())
     }
 
     @TearDown
-    fun tearDown() { conn.close(); ds.close() }
+    fun tearDown() { conn.close(); readConn.close(); ds.close() }
+
+    /** The write floor through HikariCP: attributes Hikari's own bytes. */
+    @Benchmark
+    fun rawJdbcThroughHikari(bh: Blackhole) {
+        ds.connection.use { c ->
+            c.autoCommit = false
+            c.prepareStatement(compositeSql).use { ps ->
+                ps.setObject(1, docA); ps.setString(2, json); ps.setObject(3, verA)
+                ps.setObject(4, docB); ps.setString(5, json); ps.setObject(6, verB)
+                ps.setObject(7, stream); ps.setObject(8, append.ids); ps.setObject(9, append.types); ps.setObject(10, append.bodies)
+                ps.setObject(11, append.timestamps); ps.setNull(12, java.sql.Types.BIGINT)
+                ps.setObject(13, stream)
+                ps.execute()
+                bh.consume(ps.largeUpdateCount); ps.moreResults
+                bh.consume(ps.largeUpdateCount); ps.moreResults
+                ps.resultSet.let { rs -> rs.next(); bh.consume(PgArrays.decodeLongs(rs.getBytes(1), decoded)) }; ps.moreResults
+                ps.resultSet.let { rs -> rs.next(); bh.consume(rs.getLong(1)) }
+            }
+            c.rollback()
+        }
+    }
+
+    /** Read floor: three queries, one composite, by hand. */
+    @Benchmark
+    fun readRawJdbc(bh: Blackhole) {
+        readConn.prepareStatement(readSql).use { ps ->
+            ps.setObject(1, docA); ps.setObject(2, docB); ps.setObject(3, readStream)
+            ps.execute()
+            ps.resultSet.let { rs -> rs.next(); bh.consume(rs.getString(1)) }; ps.moreResults
+            ps.resultSet.let { rs -> rs.next(); bh.consume(rs.getString(1)) }; ps.moreResults
+            ps.resultSet.let { rs -> rs.next(); bh.consume(rs.getLong(1)) }
+        }
+    }
+
+    /** Read floor through HikariCP (autocommit on, like the library's read path). */
+    @Benchmark
+    fun readRawJdbcThroughHikari(bh: Blackhole) {
+        ds.connection.use { c ->
+            c.autoCommit = true
+            c.prepareStatement(readSql).use { ps ->
+                ps.setObject(1, docA); ps.setObject(2, docB); ps.setObject(3, readStream)
+                ps.execute()
+                ps.resultSet.let { rs -> rs.next(); bh.consume(rs.getString(1)) }; ps.moreResults
+                ps.resultSet.let { rs -> rs.next(); bh.consume(rs.getString(1)) }; ps.moreResults
+                ps.resultSet.let { rs -> rs.next(); bh.consume(rs.getLong(1)) }
+            }
+        }
+    }
+
+    /** The library's batched read on the same connection, handlers keeping their own results. */
+    @Benchmark
+    fun readLibraryOnConnection(bh: Blackhole) {
+        val q = readQuery
+        q.reset(); q.enlist(h1); q.enlist(h2); q.enlist(h3)
+        q.executeOn(readConn)
+        bh.consume(h1.value); bh.consume(h2.value); bh.consume(h3.value)
+    }
+
+    /** Same, with a CompletableFuture per item (the convenience API). */
+    @Benchmark
+    fun readLibraryFutures(bh: Blackhole) {
+        val q = readQuery
+        q.reset(); bh.consume(q.add(h1)); bh.consume(q.add(h2)); bh.consume(q.add(h3))
+        q.executeOn(readConn)
+    }
+
+    /** The full read path: pool checkout, read retry loop, execute, close. */
+    @Benchmark
+    fun readLibraryThroughHikari(bh: Blackhole) {
+        val q = readQueryHikari
+        q.reset(); q.enlist(h1); q.enlist(h2); q.enlist(h3)
+        q.execute()
+        bh.consume(h3.value)
+    }
 
     @Benchmark
     fun rawJdbcComposite(bh: Blackhole) {

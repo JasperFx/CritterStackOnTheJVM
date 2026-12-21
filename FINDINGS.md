@@ -11,7 +11,7 @@ into `build/spike-results/*.md` by the tests, and into `build/jmh-*.json` by the
 
 ```bash
 docker compose up -d                       # PG latest on 15432, PG 15 on 15433, Toxiproxy API 18474, proxies 16432/16433
-./gradlew test                             # steps 1-4 and the step-6 experiment (116 tests, ~3 min)
+./gradlew test                             # steps 1-4 and the step-6 experiment (121 tests, ~3.5 min)
 ./gradlew test -Dspike.pg=15               # the same against PostgreSQL 15
 ./gradlew jmh                              # every benchmark, -prof gc (~8 min); -Pjmh.includes=Retry to filter
 ```
@@ -24,8 +24,9 @@ them while nothing else is using these containers. They do not touch Marten's co
 pgJDBC can do Marten's commit the way Npgsql does. One composite `PreparedStatement` sends a heterogeneous,
 parameterised unit of work with **one Sync**, and results are dispatched per statement, in order, with each
 statement's **own** row count. The library adds **no allocations of its own** over a hand-written raw-JDBC floor:
-3,066 vs 3,061 B/op (±32). The retry machinery is 0 B/op and as fast as no retry. Marten's classifier ports intact,
-and the JVM can safely retry two failure classes that Marten on .NET has to refuse. There are three reshapes,
+3,061 vs 3,061 B/op for writes and 2,450 vs 2,450 B/op for reads, with every byte above the floor attributed (Q5). The retry machinery is 0 B/op and as fast as no retry. Marten's classifier ports intact,
+and, by default since 2026-12-21, the JVM retries four failure shapes that Marten on .NET has to refuse, each proved
+by fault injection ("Better than Marten on .NET" below). There are three reshapes,
 and none of them is a blocker:
 
 1. **Page at ≤ 255 statements, not 500.** pgJDBC's hard-coded deadlock guard adds a full round trip at statement 256.
@@ -118,15 +119,16 @@ Marten shape (N upserts of one document type):
 
 ## Q3: the error matrix (pgJDBC 42.7.15 + HikariCP 7.1.0, PostgreSQL 18)
 
-The last data column gives the write classification under parity, then under the beyond-Marten rules, and then
-whether a read is retried.
+The last data column gives the write classification under parity, then under the default (beyond-Marten) rules,
+and then whether a read is retried. With the default rules every row at `Phase.Acquire` is NotStarted, including
+"pool cannot connect".
 
 | failure | exception chain | SQLSTATE | SEM | connection afterwards | fresh conn. works | write parity / beyond · read | notes |
 |---|---|---|---|---|---|---|---|
 | socket timeout, server responsive (`pg_sleep` > `socketTimeout`=1s) | PSQLException(08006) → SocketTimeoutException | 08006 | no | closed; isValid=false; next stmt 08003 | yes | Unknown / DiedUncommitted · no | thrown at 1004 ms; **the backend is still running the statement afterwards** |
 | socket timeout, server frozen (Toxiproxy `timeout`) | PSQLException(08006) → SocketTimeoutException | 08006 | no | closed; next stmt 08003 | yes | Unknown / DiedUncommitted · no | |
 | pool exhaustion (Hikari max=1, `connectionTimeout`=500ms) | SQLTransientConnectionException | **null** | no | held conn unaffected | yes | Unknown / **NotStarted** · no | thrown by `getConnection()` at 512 ms, before anything is sent |
-| pool cannot connect (proxy disabled) | SQLTransientConnectionException(**08001**) → PSQLException(08001) → SocketException | 08001 | no | – | yes | Unknown / Unknown · no | **the trap**: Hikari copies the last connect failure's SQLSTATE onto its own timeout |
+| pool cannot connect (proxy disabled) | SQLTransientConnectionException(**08001**) → PSQLException(08001) → SocketException | 08001 | no | – | yes | Unknown / **NotStarted** · no | **the trap**: Hikari copies the last connect failure's SQLSTATE onto its own timeout |
 | backend killed while idle in transaction (`pg_terminate_backend`) | PSQLException(57P01, SEM) + nextException PSQLException(08006) | 57P01 | yes | closed | yes | Unknown / DiedUncommitted · retry | |
 | backend killed mid-statement | PSQLException(57P01, SEM) + next 08006 | 57P01 | yes | closed | yes | Unknown / DiedUncommitted · retry | |
 | server restarted (`docker restart`) | PSQLException(57P01, SEM) + next 08006 | 57P01 | yes | closed | yes | Unknown / DiedUncommitted · retry | indistinguishable from a kill |
@@ -153,9 +155,9 @@ Facts the classifier relies on, all measured:
 - A killed or restarted backend arrives as a **server** error (57P01, with a `ServerErrorMessage`) and has the 08006
   in `nextException`, not in `cause`. A walker that follows only `cause` misses the wire failure.
 
-## Q4: classifiers and the retry loop. **Pass: every safety guarantee kept, plus two retries Marten cannot make**
+## Q4: classifiers and the retry loop. **Pass: every safety guarantee kept, plus retries Marten cannot make**
 
-- `ClassificationTests` (61 tests): Marten's `write_retry_classification` and `read_retry_classification` tables,
+- `ClassificationTests` (64 tests): Marten's `write_retry_classification` and `read_retry_classification` tables,
   ported to the measured JVM graph shapes. The allowlist is unchanged (40P01, 40000, 53000, 53100, 53200, 53300,
   53400, 55000, 55006, 55P03, 57P03, 58000, 58030). The tests cover:
   - 40001 is never retried, and it poisons an aggregate;
@@ -166,35 +168,48 @@ Facts the classifier relies on, all measured:
   - an empty aggregate is not retried;
   - reads make up to 4 attempts at 50, 100 and 200 ms, but only one when a timeout (SocketTimeout, 57014,
     `TimeoutException`, Hikari refusal) is anywhere in the graph.
-- `RetryTests` (14 tests): fault injection on real failures.
+- `RetryTests` (16 tests): fault injection on real failures.
   - A 55P03 is replayed on a fresh pool checkout and a new transaction, with the same built batch, a new failure list
     (#5585) and the rentals still alive. All 4 events are written, and the rentals are released exactly once after the
     unit of work (#5262/#5731).
   - The negative case: releasing the rentals between attempts silently writes **0** events.
-  - A batch timeout under parity runs once and leaves nothing behind (#5262).
+  - A batch timeout leaves nothing behind (#5262). It runs once under parity, and gets one replay under the default.
   - At RepeatableRead and above a write gets one attempt (#5528).
   - `beforeCommit` runs on every attempt and `afterCommit` runs once, after the durable COMMIT (#5603).
   - The inline loop is `RetryPolicy.runWrite` / `runRead`. The public inline bodies are only the loop. Every decision
     is in a `@PublishedApi internal` helper. The Java-facing `Retries.executeWrite(policy, ctx, state, fn)` takes a
     non-capturing `Attempt<S, R>` with a primitive `int` attempt, so nothing is boxed.
 
-### Better than Marten on .NET (implemented behind `WriteRetryRules.BeyondMarten`; parity is the default)
+### Better than Marten on .NET (the default since 2026-12-21)
 
-These are the two decisions the plan reserves for you. **Parity is the default** (`WriteRetryRules.MartenParity`). The
-alternative is implemented and proved below. Nothing here changes the default until you decide.
+**Decision, 2026-12-21 (Jeremy):** go beyond Marten's .NET retry rules wherever the JVM can prove that an attempt
+left nothing behind ("that's a hard 'yes', and worth bragging about later"). `WriteRetryRules.Default` is
+`BeyondMarten`, and `RetryPolicy()` uses it. These rules apply only to transactions the library owns:
 
-| | Marten on .NET | JVM, parity | JVM, beyond-Marten | evidence |
-|---|---|---|---|---|
-| **Pool exhaustion** (`NotStarted`) | refused: Npgsql reports it exactly like a mid-flight read timeout | refused | **retried**, only when `getConnection()` threw a `SQLTransientConnectionException` at `Phase.Acquire` | max=1, `connectionTimeout`=300ms, connection held for 450 ms. Parity: fails after 301 ms, 0 rows. Beyond: commits on attempt 2 after 461 ms, **exactly 1 row** |
-| **Wire failure before `commit()` is called** (`DiedUncommitted`) | refused ("any unknown outcome poisons the batch") | refused | **retried**, when the library owns the transaction, autocommit is off, the phase is Begin/Execute and the composite text contains no COMMIT/END/PREPARE/ROLLBACK | connection cut mid-batch (`limit_data` 30 KB of ~125 KB). Parity: fails, 0/60 rows. Beyond: commits on attempt 2, **60/60 rows, none twice** |
-| failure **during** `commit()` | refused | refused | **refused** | measured: a lost COMMIT response leaves the rows committed (Q3), so a replay would write twice |
+- A caller-owned transaction is never retried (below).
+- Under a Spring-managed transaction the library knows neither the call site nor the phase, so those sessions must be
+  configured with `WriteRetryRules.MartenParity` *(inferred, jvm_options §3; no Spring in this spike)*.
+- `MartenParity` stays available for anyone who wants Marten's exact behaviour.
 
-**The residual risk is real and must be bounded server-side.** When the partition happens after the composite
-has run, the old backend sits idle in transaction holding its row locks. It keeps them until the server ends the
-session, and the replay can only fail on those locks. This was measured with a true partition: `docker network
-disconnect` of the proxy container. A Toxiproxy toxic cannot model a partition, because it closes the upstream when
-the client goes away, which ends the zombie at once. The replay goes by the direct route and carries
-`lock_timeout`=300ms. The client's `socketTimeout` is 3 s.
+Each row is backed by a fault-injection test in `RetryTests` and shows parity and the default side by side. Every
+Marten guarantee still holds: 40001 is never retried, an unknown outcome poisons the batch, and 25P02 and wrappers are
+walked to the real cause. None of these new retries applies once `commit()` has been called.
+
+| improvement | Marten on .NET | JVM default | evidence (measured) |
+|---|---|---|---|
+| **Pool exhaustion** (`NotStarted`) | refused: Npgsql reports it exactly like a mid-flight read timeout | retried: Hikari throws `SQLTransientConnectionException` from `getConnection()`, before anything is sent | max=1, `connectionTimeout`=300ms, connection held 450 ms. Parity fails after ~305 ms with 0 rows. Default commits on attempt 2 after ~460 ms, **exactly 1 row** |
+| **Pool cannot connect** (database unreachable; `NotStarted`) | refused (the same `NpgsqlException` shape) | retried: every failure at `Phase.Acquire` came from `getConnection()`, whatever its chain says. Hikari's timeout carries 08001 and chains the connect failure. A deterministic answer to the connect itself (28P01, 3D000) stays Deterministic | proxy disabled for attempt 1, `connectionTimeout`=400ms. Parity fails with 0 rows. Default commits on attempt 2, **1 row** |
+| **Connection cut mid-batch** (`DiedUncommitted`) | refused ("any unknown outcome poisons the batch") | retried when the library owns the transaction, autocommit is off, the phase is Begin/Execute and the text has no COMMIT/END/PREPARE/ROLLBACK | `limit_data` 30 KB of a ~125 KB composite. Parity fails, 0/60 rows. Default commits on attempt 2, **60/60, none twice** |
+| **Backend killed or server restarted before commit** (57P01, with 08006 in `nextException`; `DiedUncommitted`) | refused (not on the allowlist) | retried, with the whole attempt budget | backend terminated on attempts 1 and 2. Default commits on attempt 3, **1 row** |
+| **Socket timeout before commit** (`DiedUncommitted`) | refused (Unknown) | **one** replay, never more (`maxTimeoutReplays = 1`): each replay holds the caller for another `socketTimeout`, Marten's #5566 reason, and against a responsive server the original statement is still running (Q3) | slow batch (`pg_sleep` 2 s, `socketTimeout` 1 s). Parity fails after 1.0 s. Default fails after 2.0 s, 2 attempts, 0 rows. Partitioned server with a bound: commits on attempt 2 (table below) |
+| failure **during** `commit()` | refused | **refused** | a lost COMMIT response leaves the rows committed (Q3), so a replay would write twice |
+| **Caller-owned transaction** with a retryable error | *(inferred)* 4 attempts, each ending in "transaction unusable" (baseline §4.7) | 1 attempt; the next use reports the first cause | below |
+
+**Required with the default: bound the zombie server-side.** A partition after the composite has run leaves the old
+backend idle in transaction, holding its row locks, until the server ends the session. The replay can only fail on
+those locks. This was measured with a true partition: `docker network disconnect` of the proxy container. A Toxiproxy
+toxic cannot model a partition, because it closes the upstream when the client goes away, which ends the zombie at
+once. The replay takes the direct route with `lock_timeout`=300ms, and the client's `socketTimeout` is 3 s.
 
 | server-side bound on the partitioned session | zombie seen idle in transaction | replay outcome | attempts | time to commit | rows (expect 1) |
 |---|---|---|---|---|---|
@@ -205,17 +220,18 @@ the client goes away, which ends the zombie at once. The replay goes by the dire
 
 Keepalives **do not help**. The backend has unacknowledged data (its results) in its send buffer, so the kernel uses
 retransmission timing and never sends keepalive probes. `tcp_user_timeout` governs that case. Nothing was ever
-written twice, and without a bound the replay fails safe. If you choose beyond-Marten, it should be paired with
-`idle_in_transaction_session_timeout` or `tcp_user_timeout` on the role, plus `lock_timeout` on the replay. A
-socket timeout against a responsive server leaves the backend *active* rather than idle (measured, Q3 row 1).
-*(inferred)* `client_connection_check_interval` (PostgreSQL 14+) bounds that case; it was not measured.
+written twice, and without a bound the replay fails safe.
 
-The NotStarted retry costs another `connectionTimeout` per attempt, and that wait is the reason #5566 refuses to
-retry read timeouts. If it is adopted, pair it with a short acquisition timeout.
+**Documented requirements for the default rules** (also in the `WriteRetryRules` KDoc):
 
-**Under Spring-managed transactions neither extra retry is available** *(inferred, jvm_options §3)*. Spring's
-`DataSourceTransactionManager` takes the connection and owns `commit()`, so the library knows neither the call site
-nor the phase. Those sessions must run with parity.
+1. `idle_in_transaction_session_timeout` or `tcp_user_timeout` on the application's role, so a zombie releases its
+   locks.
+2. `lock_timeout` on the application's connections, so a replay that meets a zombie's lock fails and backs off instead
+   of waiting.
+3. A short Hikari `connectionTimeout`, because every NotStarted attempt waits it out again (#5566's concern, applied
+   to acquisition).
+4. *(inferred, not measured)* `client_connection_check_interval` (PostgreSQL 14+) to end an *active* zombie, which is
+   what a socket timeout against a responsive server leaves behind (Q3 row 1).
 
 ### The caller-owned transaction case (baseline §4.7's suspected Marten bug)
 
@@ -264,22 +280,42 @@ which is a vectorised array compare.
 
 **End to end** (local PostgreSQL, the Q1 shape, each iteration rolled back so inputs replay identically)
 
-2 forks × 5 iterations. The machine was loaded by other processes during the runs (load average 5–11), so the
-µs/op column is noisy. B/op is stable.
+2 forks × 5 iterations, on a quieter run (load ≈5). Each library variant is compared with the raw-JDBC floor that
+uses the **same** connection source, so every byte above the floor is attributed.
 
-| variant | round trips | µs/op | B/op | B/op above the floor |
+**Writes** (the Q1 commit shape)
+
+| variant | round trips | µs/op | B/op | above its floor | whose bytes |
+|---|---|---|---|---|---|
+| `rawJdbcComposite`: **floor**, raw connection | 2 (composite + rollback) | 273 ± 11 | **3,061 ± 12** | — | pgJDBC |
+| `libraryOnConnection`: build + execute + dispatch + reset | 2 | 262 ± 12 | **3,061 ± 12** | **0** | — |
+| `rawJdbcThroughHikari`: **floor**, through the pool | 2 | 265 ± 16 | **3,196 ± 11** | — | pgJDBC + HikariCP (+135) |
+| `libraryThroughHikari`: full `execute` (pool, retry loop, phases) | 2 | 268 ± 3 | **3,197 ± 12** | **0** | — |
+| `rawJdbcNaiveArrays` (`createArrayOf`, `getArray()`) | 2 | 270 ± 2 | 5,741 ± 12 | +2,680 vs floor | what pooled binary arrays save |
+| `separateExecutes` (4 statements, 4 executes) | 5 | 633 ± 112 | 4,539 ± 29 | +1,478 | pgJDBC (per-execute objects) |
+| `executeBatchLiterals` (`addBatch(String)` + a separate select) | 3 | 450 ± 96 | 14,112 ± 21 | +11,051 | SQL string building |
+
+**Reads** (three queries in one composite)
+
+| variant | µs/op | B/op | above its floor | whose bytes |
 |---|---|---|---|---|
-| `rawJdbcComposite`: **the floor** (same text, same parameter objects, by hand) | 2 (composite + rollback) | 267 ± 40 | **3,061 ± 11** | — |
-| `libraryOnConnection` (build + execute + dispatch + reset, same connection) | 2 | 360 ± 82 | **3,062 ± 15** | **+1 (within error)** |
-| `libraryThroughHikari` (full `execute`: pool, retry loop, phases) | 2 | 388 ± 358 | 3,197 ± 12 | +137 (HikariCP) |
-| `rawJdbcNaiveArrays` (`createArrayOf`, `getArray()`) | 2 | 340 ± 220 | 5,743 ± 21 | +2,683 |
-| `separateExecutes` (4 statements, 4 executes) | 5 | 553 ± 16 | 4,538 ± 25 | +1,477 |
-| `executeBatchLiterals` (`addBatch(String)` + a separate select) | 3 | 623 ± 40 | 14,115 ± 29 | +11,055 |
+| `readRawJdbc`: **floor**, raw connection | 108 ± 10 | **2,450 ± 5** | — | pgJDBC |
+| `readLibraryOnConnection` (`enlist`, handlers keep their results) | 107 ± 2 | **2,450 ± 5** | **0** | — |
+| `readLibraryFutures` (`add`, one `CompletableFuture` per item) | 109 ± 4 | 2,522 ± 5 | **+72** | ours, justified: 3 × 24 B `CompletableFuture`, the caller's handle. `enlist` is the zero-allocation form |
+| `readRawJdbcThroughHikari`: **floor**, through the pool | 110 ± 3 | **2,610 ± 5** | — | pgJDBC + HikariCP (+160) |
+| `readLibraryThroughHikari`: full read path with the retry loop | 104 ± 10 | **2,610 ± 5** | **0** | — |
 
-Across three separate runs the library's time stayed within noise of the floor. In the first run, which was the
-quietest, the results were floor 260 ± 7, on-connection 284 ± 71 and through Hikari 283 ± 5 µs/op.
+**Every byte above the raw-JDBC floor is accounted for.** The library's own code adds 0 B on writes and reads,
+through the pool or not. HikariCP adds 135–160 B per checkout. The only allocation of ours is the optional
+`CompletableFuture` per batched-read item (24 B each), and it disappears with `enlist`.
 
-- **Floor vs library on the same connection: no difference within error.** Every byte is pgJDBC's. The
+Two allocations of ours were found and removed along the way:
+
+- `UnitOfWork.pages` returned a `subList` view (32 B per execute). Replaced by `pageCount` and `page(i)`.
+- `BatchedQuery` allocated a builder, a `Pair` and an `IndexedValue` iterator per execute. It is now reusable through
+  `reset()`.
+
+- **Floor vs library: identical.** Every byte is pgJDBC's or HikariCP's. The
   async-profiler `event=alloc` flame graphs (`profiles/`, attributed by `tools/alloc_attribution.py`) put
   **99.3% / 96.4%** of the sampled bytes in pgJDBC, 0.7% / 3.6% in HikariCP, and **0% in the spike library**. The top
   driver sites are:
@@ -288,7 +324,8 @@ quietest, the results were floor 260 ± 7, on-connection 284 ± 71 and through H
   - `createResultSet` → `PgResultSet`, `ResultWrapper`, `ExecuteRequest`, `Tuple`/`byte[][]`.
   - `Encoding.decode` → a `String` for every CommandComplete tag ("INSERT 0 1").
   - `ResourceLock.<init>`: a new `ReentrantLock` for every `PgStatement`.
-- **HikariCP adds ~136 B/op** (`ProxyConnection` and `ProxyPreparedStatement` wrappers).
+- **HikariCP adds ~135 B/op**, the same with or without the library: its `ProxyConnection` and
+  `ProxyPreparedStatement` wrappers *(inferred from the profile's HikariCP frames)*.
 - **Pooled binary arrays save ~2.7 KB/op** compared with plain JDBC arrays (`createArrayOf` plus `getArray()` boxing):
   5,741 vs 3,061 B. `PooledArray` is a `PGBinaryObject`, so the driver allocates the one `byte[]` it would allocate
   for its own `long[]` encoding and nothing else. It also binds exactly `count` elements of a larger rental, with
@@ -390,7 +427,9 @@ The workload is 1,500 units of work with a seeded random mix. The pgJDBC default
   FetchForWriting, follow-up commands after the cursor closes): the batched-read machinery here is minimal (handlers,
   in-order reads, a missing result set, #6034), and the rest is the next spike's query layer.
 - Wall-clock times in the end-to-end table are local and noisy (Docker on macOS). The B/op figures are stable to ±35 B.
-**PostgreSQL 15.19** (`./gradlew test -Dspike.pg=15`): **116/116 green**. The error-matrix shapes, SQLSTATEs,
+**PostgreSQL 15.19** (`./gradlew test -Dspike.pg=15`): 116/116 green before the default flip. After the flip,
+`RetryTests`, `ClassificationTests` and `ExecutionTests` were re-run on PG15: 93/93 green. PostgreSQL 18.7: 121/121
+green. The error-matrix shapes, SQLSTATEs,
 classifications and zombie results are identical to PostgreSQL 18.7. The deadlock guard also fires at statement 256.
 At 20 ms latency, a composite took 22.9 ms and four separate executes took 95.8 ms.
 

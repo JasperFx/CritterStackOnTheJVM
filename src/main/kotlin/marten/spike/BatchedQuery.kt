@@ -25,56 +25,103 @@ class BatchedQuery(
     private val policy: RetryPolicy = RetryPolicy(),
     private val cache: CompositeCache? = null,
 ) {
-    private class Item<T>(val handler: QueryHandler<T>, val future: CompletableFuture<T?>)
-
-    private val items = ArrayList<Item<*>>()
+    // Reused across execute() calls through reset(): no per-batch builder, list or array.
+    private val builder = CommandBuilder()
+    private val handlers = ArrayList<QueryHandler<*>>()
+    private val futures = ArrayList<CompletableFuture<Any?>?>()
+    private var statement: java.sql.PreparedStatement? = null
+    private var firstIsResultSet = false
     var lastAttempts = 0; private set
 
+    /** Enlist a handler and get a future for its value (allocates the future: it is the caller's handle). */
     fun <T> add(handler: QueryHandler<T>): CompletableFuture<T?> {
         val f = CompletableFuture<T?>()
-        items.add(Item(handler, f))
+        handlers.add(handler)
+        @Suppress("UNCHECKED_CAST")
+        futures.add(f as CompletableFuture<Any?>)
         return f
     }
 
+    /** Enlist a handler that keeps its own result (no future): the allocation-free form. */
+    fun enlist(handler: QueryHandler<*>) { handlers.add(handler); futures.add(null) }
+
+    /** Clear for reuse. */
+    fun reset() { handlers.clear(); futures.clear(); builder.reset() }
+
+    private fun build(): String {
+        builder.reset()
+        for (i in handlers.indices) { builder.startNewCommand(); handlers[i].configureCommand(builder) }
+        return builder.compose(cache)
+    }
+
+    /** Through the data source, with the read retry around acquiring the connection and `execute()`. */
     fun execute() {
-        val builder = CommandBuilder()
-        for (item in items) { builder.startNewCommand(); item.handler.configureCommand(builder) }
-        val sql = builder.compose(cache)
+        val sql = build()
         var conn: Connection? = null
-        var next = 0
         try {
-            val ps = policy.runRead { attempt ->
+            policy.runRead { attempt ->
                 lastAttempts = attempt
                 conn?.let { runCatching { it.close() } }
                 conn = null
                 val c = dataSource.connection
                 conn = c
                 c.autoCommit = true
-                val ps = c.prepareStatement(sql)
-                builder.bind(ps)
-                ps.execute() to ps
+                open(c, sql)
             }
-            var isRs = ps.first
-            val stmt = ps.second
-            for ((i, item) in items.withIndex()) {
-                next = i
-                @Suppress("UNCHECKED_CAST")
-                val it = item as Item<Any?>
-                var value: Any? = null
-                for (k in 0 until it.handler.statementCount) {
-                    if (!isRs) throw IllegalStateException("There is no next result to read over.")
-                    stmt.resultSet.use { rs -> value = it.handler.handle(rs, k) }
-                    isRs = stmt.moreResults
-                }
-                it.future.complete(value)
-                next = i + 1
-            }
+            readAll()
         } catch (e: Throwable) {
-            for (i in next until items.size) items[i].future.completeExceptionally(e)
+            failFrom(0, e) // futures already completed are unaffected
             throw e
         } finally {
+            statement?.let { runCatching { it.close() } }
+            statement = null
             conn?.let { runCatching { it.close() } }
         }
+    }
+
+    /** On a connection the caller owns (no retry: the caller owns the connection's fate). */
+    fun executeOn(c: Connection) {
+        val sql = build()
+        try {
+            open(c, sql)
+            readAll()
+        } catch (e: Throwable) {
+            failFrom(0, e); throw e
+        } finally {
+            statement?.let { runCatching { it.close() } }
+            statement = null
+        }
+    }
+
+    private fun open(c: Connection, sql: String) {
+        val ps = c.prepareStatement(sql)
+        statement = ps
+        builder.bind(ps)
+        firstIsResultSet = ps.execute()
+    }
+
+    private fun readAll() {
+        val stmt = statement!!
+        var isRs = firstIsResultSet
+        for (i in handlers.indices) {
+            @Suppress("UNCHECKED_CAST")
+            val h = handlers[i] as QueryHandler<Any?>
+            var value: Any? = null
+            try {
+                for (k in 0 until h.statementCount) {
+                    if (!isRs) throw IllegalStateException("There is no next result to read over.")
+                    stmt.resultSet.use { rs -> value = h.handle(rs, k) }
+                    isRs = stmt.moreResults
+                }
+            } catch (e: Throwable) {
+                failFrom(i, e); throw e
+            }
+            futures[i]?.complete(value)
+        }
+    }
+
+    private fun failFrom(first: Int, e: Throwable) {
+        for (i in first until futures.size) futures[i]?.let { if (!it.isDone) it.completeExceptionally(e) }
     }
 }
 
