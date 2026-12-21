@@ -50,13 +50,66 @@ let's keep a separate test run for the migrations and low level database executi
 - **Driver:** pgJDBC with one composite `PreparedStatement` per unit of work: one Sync, autocommit off. Page at ≤ 255 statements and < 65,535 total parameters.
 - **Allocations:** no fixed budget. Minimise them, and attribute every byte above the raw-JDBC floor (`docs/spikes/01-batching-and-resiliency/FINDINGS.md`).
 - **Retries:** a hand-written Kotlin `inline` loop, 0 B/op. Go beyond Marten on .NET wherever the JVM can prove an attempt left nothing behind (`WriteRetryRules.BeyondMarten`, the default), and keep the "Better than Marten on .NET" list with evidence.
-- **Transactions:** the store owns its transaction by default. Joining a Spring-managed transaction is opt-in (spike 2, `docs/spikes/02-transaction-ownership/FINDINGS.md`). The outbox, when built, commits in the store's own transaction (mode A); namastack-outbox and Spring Modulith are reserved for the Spring-joined modes.
+- **Transactions:** the store owns its transaction by default (mode A), in plain Java and under the Spring Boot starter alike. Joining a Spring-managed transaction is opt-in (spike 2, `docs/spikes/02-transaction-ownership/FINDINGS.md`; the starter's settings are under "Framework integration" below). The outbox, when built, commits in the store's own transaction; namastack-outbox and Spring Modulith work in the Spring-joined modes (B, C).
 - **Concurrency model:** blocking core on JDK 25 virtual threads. No `ThreadLocal` pooling.
 - **Event model (#7, `docs/core/EVENT_MODEL.md`):** `core` stays pure Java. `EventEnvelope<T>` is `IEvent<T>` (read-only) and `Event<T>` the mutable implementation with `Event.of(...)`; one type serves projections and storage. The `type` column's alias is the cross-runtime key: classic snake-cased name, decoupled with `@EventTypeName` or `EventRegistry.mapEventType`. Enums keep .NET's ordinal order (stored as integers).
 - **Projections (spike 3, `docs/spikes/03-conventional-projections/FINDINGS.md`):** an explicit `evolve` / `evolveAsync` is the path everyone has and the only one Java needs (plain `javac`, no KSP, no Kotlin). Kotlin may also use conventional `create` / `apply` / `shouldDelete` through the KSP processor (`core-ksp`). An explicit `evolve`'s event set is declared (a sealed event type, or `@Handles`), never scanned from its body; no compiler plugin.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
-- **Store-owned outbox:** a later follow-up, out of the initial phase entirely (confirmed by Jeremy). When built it copies Wolverine's design with a single commit; namastack-outbox and Spring Modulith are options.
+- **Store-owned outbox:** planned, but after the early waves, which focus on storage and persistence first. When built it copies Wolverine's design with a single commit; see "Framework integration" below for how outboxes join the unit of work.
+
+## Framework integration (Jeremy, 2026-12-21)
+
+Settled in the framework-integration conversation; "Hand these decisions on to the spike repo's CLAUDE.md file now".
+Items marked *recommendation* were proposed and kept but not confirmed separately.
+
+- **Principles.** "In all cases, we should be optimizing to minimize database round trips. That philosophy has
+  served us well in the .NET Critter Stack": in every transaction mode and every integration. Best practice on
+  avoiding unnecessary commits goes into AI skills for the JVM rather than runtime machinery.
+- **Frameworks.** Spring Boot 4 is the only framework integration at first. A Quarkus extension is a low-priority
+  item ("move on with only Spring Boot integration at first"). How it would be hosted, and a JTA guard in core,
+  are deferred with it.
+- **Starter transaction mode.** The default is owned (mode A), as in plain Java ("Keep A as default"). Spring-started
+  (B) and joined (C) are opt-in. *Recommendation:* they are the values `spring-started` and `joined` of
+  `critterstack.transactions.mode`, with no automatic `participate` mode. The starter refuses mode A with a Modulith
+  event sink, because mode A writes phantom publications (spike 2 Q4). The ambient guard's message names the
+  property and both opt-in values. A JPA fault matrix (spike 2's, against `JpaTransactionManager`) gates offering
+  mode B to JPA apps.
+- **Sessions.** `DocumentStore` and the command pipeline are singletons.
+  - **Mode A:** explicit sessions; one `saveChanges()` is one composite and one round trip.
+  - **Handler workflow:** the pipeline passes the session or stream to the handler as an argument, Wolverine-style.
+  - **Mode C:** a transaction-bound `DocumentSession` proxy (`TransactionSynchronizationManager.bindSynchronizedResource`),
+    flushed once in `beforeCommit`. A mid-transaction flush is an explicit `saveChanges()`; there is no auto-flush
+    before queries. The proxy throws outside a transaction, and a failed flush fails the commit.
+  - **No request-scoped session** (unlike Marten's `AddScoped`). The proxy is registered only in mode C. In mode A a
+    `FailureAnalyzer` explains the alternatives.
+- **Outboxes.** A Wolverine-style outbox of the store's own is planned ("That's always going to give us the most
+  performance"). The early waves focus on storage and persistence first. Marten's `IStorageOperation` concept is the
+  seam any outbox, the store's own or a third party's, uses to join the unit of work in the same composite. Here that
+  is `StorageOperation` in `weasel/src/main/kotlin/critterstack/weasel/Operations.kt`, and the Modulith fold-in
+  already uses it.
+  - **Spring Modulith:** the event sink (`critterstack-spring-modulith`) ships in the first release, for modes B and
+    C. Its fold-in is on by default, guarded by a startup check of Modulith's schema settings (`use-legacy-structure`,
+    schema name) and a CI job per supported Modulith minor. Two upstream Modulith issues (cache the default
+    `JsonMapper`; an SPI to defer publication writes into a store's batch) are agreed in principle. They are not
+    drafted or filed; filing needs Jeremy's go-ahead.
+  - **namastack-outbox** works unchanged in modes B and C (it joins the store's transaction). In mode A it commits
+    separately; the docs and a JVM skill say so.
+  - **Debezium** is parked as a longer-term issue.
+  - *Recommendation:* no first-class integration with any other outbox tool.
+- **CritterWatch.**
+  - **Module:** a framework-neutral `critterstack-critterwatch`.
+  - **Channel:** the PostgreSQL queue comes first ("PostgreSQL first"). That implies porting Wolverine's binary
+    `EnvelopeSerializer`, because the queue's body column carries the binary envelope.
+  - **Database:** the agent has its own DataSource for the fleet-wide queue database (`wolverine_queues` by default),
+    which is often not the store's.
+  - **Transport layer:** the envelope codec and the PostgreSQL queue sender and listener are built as the first
+    piece of the minimal Wolverine's transport layer, not code private to the agent.
+  - **Timing:** the spike runs right after the Spring Boot starter ("After the starter"). Its target is a JVM process
+    in the console's service list answering one command.
+  - **Messaging, if built:** CloudEvents plus Wolverine's envelope wire format.
+  - *Recommendations:* RabbitMQ then SQS after PostgreSQL; CritterWatch bodies sent as `0x00` + JSON, with pure-Java
+    Brotli decoding inbound; CloudEvents matching Wolverine's `CloudEventsMapper` field for field.
 
 ## Working rules
 
