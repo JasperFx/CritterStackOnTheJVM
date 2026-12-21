@@ -8,6 +8,9 @@ repositories { mavenCentral() }
 
 kotlin { jvmToolchain(25) }
 
+// The core uses slf4j-nop; Spring Boot brings Logback.
+configurations.all { exclude(group = "org.slf4j", module = "slf4j-nop") }
+
 dependencies {
     implementation(project(":"))
     implementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.1"))

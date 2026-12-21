@@ -50,6 +50,11 @@ data class PipelineOptions(
      */
     val stateFromSnapshot: Boolean = false,
     val rerun: RerunMode = RerunMode.Handler,
+    /**
+     * Q6 guard: an owned-mode command inside an active Spring transaction bound to the SAME DataSource would silently
+     * run in a second transaction on a second connection. By default that fails fast; set this to allow it on purpose.
+     */
+    val allowAmbientTransaction: Boolean = false,
     /** Handler re-runs: conflicts under contention need more than the write policy's 4 attempts. */
     val maxAttempts: Int = 12,
     /** Back-off for conflicts: uniform random in [0, conflictBaseDelayMs * 2^(attempt-1)], capped at 50 ms. */
@@ -79,15 +84,39 @@ class CommandPipeline(
     /** Test hook at each phase boundary. */
     @JvmField var phaseHook: ((Phase, Int, Connection?) -> Unit)? = null
 
-    /** Connection source, overridable by the Spring module (DataSourceUtils / a transaction manager). */
+    /** Test hook: after load and decide, right before the append composite is sent. */
+    @JvmField var beforeAppend: ((Int, Connection) -> Unit)? = null
+
+    /**
+     * Receives the appended events INSIDE the transaction, before the append composite is executed, with the unit of
+     * work so it can add operations to the same composite (the Modulith publication fold-in). Runs on every attempt
+     * that gets that far; only the committed attempt's effects survive.
+     */
+    fun interface EventSink { fun publish(stream: UUID, events: List<NewEvent>, firstVersion: Long, uow: UnitOfWork) }
+    @JvmField var eventSink: EventSink? = null
+
+    /** Test hook: every failed attempt, with its classification. */
+    @JvmField var onAttemptFailed: ((Int, Throwable, Outcome) -> Unit)? = null
+
+    /** Runs once per command, only after the attempt that committed (via [Transactions.afterCommit]). */
+    @JvmField var afterCommitHook: ((UUID, List<NewEvent>) -> Unit)? = null
+
+    /** Where the transaction comes from. Mode A is [OwnedTransactions]; the Spring module supplies modes B and C. */
     interface Transactions {
-        /** Run [body] in a transaction this pipeline owns; set [AttemptContext.phase] as it goes. */
+        /** False when someone else owns the transaction (mode C): then nothing is ever re-run. */
+        val ownsTransaction: Boolean get() = true
+        /** Run [body] in a transaction; set [AttemptContext.phase] as it goes (Acquire, Execute, Commit, AfterCommit). */
         fun <R> inTransaction(ctx: AttemptContext, attempt: Int, body: (Connection) -> R): R
+        /** Run [action] once after the REAL commit of the current transaction, never after a rollback. */
+        fun afterCommit(ctx: AttemptContext, action: Runnable)
     }
 
     /** Mode A: our own pool checkout, autocommit off, commit and rollback by us. */
     inner class OwnedTransactions : Transactions {
         override fun <R> inTransaction(ctx: AttemptContext, attempt: Int, body: (Connection) -> R): R {
+            if (!options.allowAmbientTransaction && AmbientSpring.transactionBoundTo(dataSource))
+                throw AmbientTransactionException()
+            ctx.afterCommitActions?.clear()
             ctx.phase = Phase.Acquire
             phaseHook?.invoke(Phase.Acquire, attempt, null)
             val conn = dataSource.connection
@@ -101,6 +130,7 @@ class CommandPipeline(
                 ctx.phase = Phase.Commit
                 conn.commit()
                 ctx.phase = Phase.AfterCommit
+                ctx.afterCommitActions?.let { actions -> for (a in actions) runCatching { a.run() }; actions.clear() }
                 return r
             } catch (e: Throwable) {
                 if (ctx.phase != Phase.AfterCommit) try { if (!conn.isClosed) conn.rollback() } catch (r: Throwable) { e.addSuppressed(r) }
@@ -108,6 +138,10 @@ class CommandPipeline(
             } finally {
                 try { conn.close() } catch (_: Exception) { }
             }
+        }
+
+        override fun afterCommit(ctx: AttemptContext, action: Runnable) {
+            (ctx.afterCommitActions ?: ArrayList<Runnable>(2).also { ctx.afterCommitActions = it }).add(action)
         }
     }
 
@@ -118,15 +152,17 @@ class CommandPipeline(
     /** Handle one command. Thread-safe: every call has its own unit of work and context. */
     fun <C, S> handle(decider: Decider<C, S>, command: C): CommandResult {
         val ctx = AttemptContext()
-        ctx.reset(ownsTransaction = true)
+        val tx = transactions
+        ctx.reset(ownsTransaction = tx.ownsTransaction)
         val stream = decider.streamId(command)
         var built: UnitOfWork? = null // BatchReplay only: the batch built on attempt 1
         var appended = 0
         var attempt = 1
         while (true) {
             ctx.attempts = attempt
+            ctx.sentWrites = false
             try {
-                val version = transactions.inTransaction(ctx, attempt) { conn ->
+                val version = tx.inTransaction(ctx, attempt) { conn ->
                     phaseHook?.invoke(Phase.Execute, attempt, conn)
                     val uow: UnitOfWork
                     if (options.rerun == RerunMode.BatchReplay && built != null) {
@@ -137,8 +173,13 @@ class CommandPipeline(
                         appended = events.size
                         if (events.isEmpty()) return@inTransaction loaded.version
                         uow = buildAppend(decider, stream, loaded, events)
+                        eventSink?.publish(stream, events, loaded.version + 1, uow)
+                        uow.build()
                         if (options.rerun == RerunMode.BatchReplay) built = uow
+                        afterCommitHook?.let { hook -> tx.afterCommit(ctx) { hook(stream, events) } }
                     }
+                    beforeAppend?.invoke(attempt, conn)
+                    ctx.sentWrites = true
                     for (i in 0 until uow.pageCount) {
                         val page = uow.page(i)
                         if (page.containsTransactionControl) ctx.sqlMayCommit = true
@@ -155,6 +196,7 @@ class CommandPipeline(
             } catch (e: Exception) {
                 val o = classify(e, ctx)
                 ctx.lastOutcome = o
+                onAttemptFailed?.invoke(attempt, e, o)
                 if (!shouldRerun(o, e, ctx, attempt)) { built?.reset(); throw e }
                 pause(o, attempt)
                 attempt++
@@ -173,6 +215,7 @@ class CommandPipeline(
     }
 
     private fun shouldRerun(o: Outcome, e: Throwable, ctx: AttemptContext, attempt: Int): Boolean {
+        if (!ctx.ownsTransaction) return false // mode C: the caller owns the transaction, and the retry
         if (attempt >= options.maxAttempts) return false
         if (o == Outcome.DiedUncommitted && ctx.timeoutReplays > rules.maxTimeoutReplays) return false
         return when (o) {
@@ -233,7 +276,44 @@ class CommandPipeline(
         var state = loaded.state
         for (ev in events) state = decider.evolve(state, ev.type, ev.json)
         decider.snapshot(state)?.let { uow.add(UpsertDocument(decider.snapshotTable, stream, it, UUID.randomUUID())) }
-        uow.build()
         return uow
+    }
+}
+
+/** Q6: an owned-mode command was called inside an active Spring transaction on the same DataSource. */
+class AmbientTransactionException : IllegalStateException(
+    "An owned-mode command ran inside an active Spring transaction on the same DataSource. It would commit on a " +
+        "second connection, independently of the caller's transaction. Opt in to one of: join the caller's transaction " +
+        "(mode C, JoinedTransactions), or let the pipeline start the Spring transaction (mode B), or set " +
+        "PipelineOptions.allowAmbientTransaction = true to run independently on purpose.")
+
+/**
+ * Detects a Spring transaction bound to a DataSource WITHOUT a compile-time dependency on Spring: two MethodHandles
+ * resolved once, null when Spring is not on the classpath. Spring binds the transaction's ConnectionHolder keyed by
+ * the DataSource (unwrapping proxies), so `getResource(ds)` is exactly "is a transaction using this DataSource".
+ */
+object AmbientSpring {
+    private val getResource: java.lang.invoke.MethodHandle?
+    private val actualTransactionActive: java.lang.invoke.MethodHandle?
+
+    init {
+        var gr: java.lang.invoke.MethodHandle? = null
+        var ata: java.lang.invoke.MethodHandle? = null
+        try {
+            val c = Class.forName("org.springframework.transaction.support.TransactionSynchronizationManager")
+            val l = java.lang.invoke.MethodHandles.publicLookup()
+            gr = l.findStatic(c, "getResource", java.lang.invoke.MethodType.methodType(Any::class.java, Any::class.java))
+            ata = l.findStatic(c, "isActualTransactionActive", java.lang.invoke.MethodType.methodType(Boolean::class.javaPrimitiveType))
+        } catch (_: Throwable) {
+        }
+        getResource = gr; actualTransactionActive = ata
+    }
+
+    val springPresent: Boolean get() = getResource != null
+
+    fun transactionBoundTo(ds: DataSource): Boolean {
+        val gr = getResource ?: return false
+        if (!(actualTransactionActive!!.invoke() as Boolean)) return false
+        return gr.invoke(ds as Any) != null
     }
 }

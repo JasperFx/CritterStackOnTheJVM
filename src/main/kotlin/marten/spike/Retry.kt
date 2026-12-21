@@ -12,6 +12,10 @@ class AttemptContext {
     @JvmField var lastOutcome: Outcome? = null
     /** The SQL itself may contain COMMIT (or a false positive like CASE..END): never "died uncommitted". */
     @JvmField var sqlMayCommit: Boolean = false
+    /** True once the current attempt started sending writes (joined mode marks rollback-only only then). */
+    @JvmField var sentWrites: Boolean = false
+    /** After-commit actions registered during the current attempt (owned mode). */
+    @JvmField var afterCommitActions: ArrayList<Runnable>? = null
     /** Replays already spent on a timeout before commit (capped by WriteRetryRules.maxTimeoutReplays). */
     @JvmField var timeoutReplays: Int = 0
 
