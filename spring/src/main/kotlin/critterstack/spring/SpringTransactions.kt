@@ -1,8 +1,8 @@
 package critterstack.spring
 
-import critterstack.storage.AttemptContext
+import critterstack.weasel.AttemptContext
 import critterstack.storage.CommandPipeline
-import critterstack.storage.Phase
+import critterstack.weasel.Phase
 import org.springframework.core.Ordered
 import org.springframework.jdbc.datasource.ConnectionHolder
 import org.springframework.jdbc.datasource.DataSourceUtils

@@ -7,7 +7,7 @@ Exploratory port of the Critter Stack's storage layer (Marten, with the parts of
 These are the owner's initial thoughts. Treat them as the brief, and ask before working against one.
 
 - **Name:** no strong opinion yet. Candidates considered: "Stoat" (reuses existing graphics), "JMarten" (disliked).
-- **Naming, provisional:** "For right now, let's call the JVM libraries `CritterStack.*`". This is the working name; the final call stays open (the `choose-name` node in the critterstack plan `jvm-phase-1`). Since #2 the code uses it: packages are `critterstack.*`, modules `core`, `migrations`, `storage`, and the Gradle root project is `critterstack-jvm`. The Docker Compose project name still follows the checkout folder.
+- **Naming, provisional:** "For right now, let's call the JVM libraries `CritterStack.*`". This is the working name; the final call stays open (the `choose-name` node in the critterstack plan `jvm-phase-1`). Since #2 the code uses it: packages are `critterstack.*`, modules `core`, `weasel`, `storage`, and the Gradle root project is `critterstack-jvm`. The Docker Compose project name still follows the checkout folder.
 - **Language:** Kotlin. Concern: intended Wolverine-style capabilities could cut off usage from plain Java. Every public API needs a usable Java path. Kotlin-only mechanisms (`inline`/`reified`, `suspend`, compiler plugins, property-reference DSLs) must not be the only way in.
 - **Projections:** shrink to `Evolve()` / `EvolveAsync()` signatures only. How far to go depends on what Kotlin's source generation (KSP) can actually do. No convention-discovered `Apply`/`Create`/`ShouldDelete` methods.
 - **JSON serialization is not pluggable.**
@@ -21,16 +21,18 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 ## Packages (Jeremy, 2026-12-21; "for now")
 
 1. **Core**: abstractions, if any (the JasperFx / JasperFx.Events role).
-2. **Database migrations**: based on Weasel / Weasel.Postgresql, just for the database migrations aspect.
+2. **The Weasel-like library**: low-level JDBC (command building, batched execution, retries) and database migrations. Jeremy on #2: "Any low level jdbc code should go in the Weasel like library".
 3. **Storage**: the Marten role.
 4. **TBD: minimal Wolverine**: command handlers, an outbox, local queueing.
 5. **RabbitMQ**.
 6. **AWS SQS**.
 
-Modules 1–3 exist as Gradle modules (issue #2): `core`, `migrations` and `storage`, under the provisional
-`CritterStack.*` names (packages `critterstack.*`). Jeremy decided on #2 that spike 1's `CommandBuilder`, composite
-execution and the retry loop with its classifiers live in **storage**: they are pgJDBC-specific, and core stays free of
-pgJDBC. `migrations` is a skeleton until a spike builds something for it.
+Modules 1–3 exist as Gradle modules (issue #2), under the provisional `CritterStack.*` names: `core`
+(`critterstack.projections`), `weasel` (`critterstack.weasel`) and `storage` (`critterstack.storage`). Package 2's module
+is named `weasel`, not `migrations`, because it holds all low-level JDBC: the `CommandBuilder` and pooled binary array
+parameters, batched execution with per-statement result dispatch (`UnitOfWork`, `BatchExecutor`, `BatchedQuery`),
+connection and transaction phases, the SQLSTATE classifiers and the inline retry loop. Migrations will join it.
+`storage` builds on it with the Marten-shaped operations and the aggregate handler pipeline.
 
 ## Decisions made during the spikes (2026-12-21)
 
@@ -65,12 +67,13 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 
 | Command | What it runs |
 |---|---|
-| `./gradlew :storage:test` | storage: spike 1's builder, execution, classifiers, retries and spike 2 Q1 (handler pipeline) |
+| `./gradlew :weasel:test` | weasel: spike 1's command builder and the retry classifiers |
+| `./gradlew :storage:test` | storage: spike 1's execution and retries over Marten-shaped operations, and spike 2 Q1 (handler pipeline) |
 | `./gradlew :spikes:test` | spike-only experiments: the pgJDBC internal-API attribution, composite caching, and the error matrix |
 | `./gradlew :spring:test` | the `spring/` module: spike 2 modes B and C, Modulith, cost per command, the footgun guard |
-| `./gradlew :storage:test :spikes:test :spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
+| `./gradlew :weasel:test :storage:test :spikes:test :spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
 | `./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test` | spike 3: the KSP processor's ported generator tests (kctfork, in-process), Gradle-built subjects, and the plain-`javac` Java path. No database |
-| `./gradlew :storage:test :spikes:test -PskipDisruptive` | leaves out the `@Tag("disruptive")` tests (below) |
+| `./gradlew :weasel:test :storage:test :spikes:test -PskipDisruptive` | leaves out the `@Tag("disruptive")` tests (below) |
 | `./gradlew :spikes:jmh` | spike 1's JMH benchmarks with `-prof gc`. Filter with `-Pjmh.includes=Builder`; `-Pjmh.fork`, `-Pjmh.wi`, `-Pjmh.i`, `-Pjmh.jvmArgsAppend="-XX:-DoEscapeAnalysis"`, `-Pjmh.profilers="gc\|async:libPath=…;event=alloc"`, `-Pjmh.resultsFile=…` |
 | `./gradlew :core-ksp-it:jmh` | spike 3's dispatch benchmark (generated vs hand-written `when`) |
 | `./gradlew :spring:test --tests '*ModulithAllocationProfile*' -Pasprof=/path/to/libasyncProfiler.dylib` | the Spring allocation profile, written to `profiles/spring-alloc.collapsed` and read with `tools/alloc_attribution_spring.py` |
@@ -92,10 +95,10 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | `core` | `critterstack.projections` | CritterStack.Core, the JasperFx / JasperFx.Events role. Pure Java with no dependencies: the projection API from spike 3 |
 | `core-kotlin` | `critterstack.projections` | Kotlin-only additions to core (`SuspendEvolver`) |
 | `core-ksp` | `critterstack.projections.ksp` | the KSP processor for conventional projections |
-| `migrations` | `critterstack.migrations` | CritterStack.Migrations, the Weasel role, migrations only. A skeleton |
-| `storage` | `critterstack.storage` | CritterStack.Storage, the Marten role: `CommandBuilder`, pooled arrays, operations, `UnitOfWork` / `BatchExecutor` / `BatchedQuery`, the retry loop and classifiers, the handler pipeline. Its `testFixtures` (`critterstack.storage.testing`: `Db`, `Toxi`, `WireCounter`, `Results`, `Fixtures`, `Matrix`, `Accounts`, and `spike-schema.sql`) are shared with `spring` and `spikes` |
+| `weasel` | `critterstack.weasel` | CritterStack.Weasel, the Weasel-like library: low-level JDBC. `CommandBuilder`, pooled arrays, `StorageOperation`, `UnitOfWork` / `BatchExecutor` / `BatchedQuery`, transaction phases, the classifiers and the retry loop, the exception types; migrations later. Its `testFixtures` (`critterstack.weasel.testing`: `Db`, `Toxi`, `WireCounter`, `Results`, `spike-schema.sql`) are the database test plumbing for every module |
+| `storage` | `critterstack.storage` | CritterStack.Storage, the Marten role, on top of weasel: the Marten-shaped operations (document upsert, quick append, stream version checks), query handlers and the aggregate handler pipeline. Its `testFixtures` (`critterstack.storage.testing`: `Fixtures`, `Matrix`, `Accounts`) are shared with `spring` and `spikes` |
 | `spring` | `critterstack.spring` | the Spring / Spring Modulith integration (spike 2) |
 | `core-ksp-it`, `core-javac-it` | `subjects`, `plainjava` | spike 3's build-shape tests: aggregates compiled by the processor in Gradle, and the javac-only Java path |
-| `spikes` | `critterstack.spikes` | spike-only code: the pgJDBC internal-API experiment, composite caching, the error matrix, spike 1's benchmarks. It reaches storage's `internal` seams as a Kotlin friend module (`friendPaths` in its build file) |
+| `spikes` | `critterstack.spikes` | spike-only code: the pgJDBC internal-API experiment, composite caching, the error matrix, spike 1's benchmarks |
 
 `tools/` holds the allocation-attribution scripts.

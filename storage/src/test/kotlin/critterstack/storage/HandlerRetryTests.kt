@@ -1,6 +1,9 @@
 package critterstack.storage
 
+import critterstack.weasel.*
+
 import critterstack.storage.testing.*
+import critterstack.weasel.testing.*
 import org.junit.jupiter.api.*
 import org.junit.jupiter.api.Assertions.*
 import java.sql.Connection

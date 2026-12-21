@@ -1,6 +1,7 @@
-package critterstack.storage
+package critterstack.weasel
 
-import critterstack.storage.testing.Db
+
+import critterstack.weasel.testing.Db
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -67,7 +68,7 @@ class CommandBuilderTests {
         assertEquals(1, b.parameterCount)     // Weasel's per-command ParameterCount
         assertEquals(3, b.totalParameterCount) // what pgJDBC checks against 65,535
         // The wire form: each sub-statement is $1.. again. Observed through the TRACE log.
-        critterstack.storage.testing.WireCounter().use { w ->
+        critterstack.weasel.testing.WireCounter().use { w ->
             Db.connect().use { c -> c.prepareStatement(b.compose(null)).use { ps -> b.bind(ps); ps.execute() } }
             val parses = w.lines.filter { it.startsWith("FE=> Parse") }
             assertTrue(parses.any { it.contains("query=\"select \$1 + \$2\"") }, parses.toString())

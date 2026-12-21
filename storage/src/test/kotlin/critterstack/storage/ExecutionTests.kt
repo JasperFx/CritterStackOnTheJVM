@@ -1,6 +1,9 @@
 package critterstack.storage
 
+import critterstack.weasel.*
+
 import critterstack.storage.testing.*
+import critterstack.weasel.testing.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeAll

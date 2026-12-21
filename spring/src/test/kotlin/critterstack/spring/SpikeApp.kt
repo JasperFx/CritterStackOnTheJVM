@@ -3,7 +3,7 @@ package critterstack.spring
 import critterstack.storage.CommandPipeline
 import critterstack.storage.PipelineOptions
 import critterstack.storage.testing.Accounts
-import critterstack.storage.testing.Db
+import critterstack.weasel.testing.Db
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.WebApplicationType
 import org.springframework.boot.autoconfigure.SpringBootApplication

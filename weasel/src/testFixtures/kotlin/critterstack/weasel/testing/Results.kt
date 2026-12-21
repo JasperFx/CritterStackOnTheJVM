@@ -1,4 +1,6 @@
-package critterstack.storage.testing
+package critterstack.weasel.testing
+
+import critterstack.weasel.*
 
 import java.io.File
 

@@ -1,5 +1,7 @@
 package critterstack.spikes
 
+import critterstack.weasel.*
+
 import critterstack.storage.*
 
 import org.postgresql.core.Field

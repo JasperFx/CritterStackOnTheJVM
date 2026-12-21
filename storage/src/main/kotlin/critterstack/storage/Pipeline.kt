@@ -2,6 +2,8 @@ package critterstack.storage
 
 import critterstack.weasel.*
 
+import critterstack.weasel.*
+
 import java.sql.Connection
 import java.sql.ResultSet
 import java.util.UUID

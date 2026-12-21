@@ -1,4 +1,5 @@
-package critterstack.storage
+package critterstack.weasel
+
 
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test

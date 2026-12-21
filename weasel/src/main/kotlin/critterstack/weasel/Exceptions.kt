@@ -1,4 +1,4 @@
-package critterstack.storage
+package critterstack.weasel
 
 import java.sql.SQLException
 

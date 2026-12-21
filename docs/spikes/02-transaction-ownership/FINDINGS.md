@@ -1,6 +1,6 @@
 # Spike 2 findings: transaction ownership, with optional Spring joining
 
-> **Code moved (issue #2, 2026-12-21).** The paths and commands below have been updated to the module layout: the library is `storage/` (package `critterstack.storage`), the Spring integration `spring/` (package `critterstack.spring`). The numbers were measured before the move.
+> **Code moved (issue #2, 2026-12-21).** The paths and commands below have been updated to the module layout: the low-level JDBC layer is `weasel/` (package `critterstack.weasel`), the Marten-shaped operations and handler pipeline `storage/` (package `critterstack.storage`), the Spring integration `spring/` (package `critterstack.spring`). The numbers were measured before the move.
 
 **Date:** 2026-12-21. **Plan:** [`spike_plan.md`](spike_plan.md).
 **Builds on:** spike 1 ([`../01-batching-and-resiliency/FINDINGS.md`](../01-batching-and-resiliency/FINDINGS.md)).
@@ -21,11 +21,11 @@ Modulith 2.2.0 with the JDBC event publication registry (schema V2), and Jackson
 - **`spring/`**, a separate Gradle module (the eventual `-spring` / `-spring-modulith` split):
   - `SpringTransactions.kt`: mode B (`SpringStartedTransactions`) and mode C (`JoinedTransactions`).
   - `ModulithIntegration.kt`: `SpringEventSink` and the fold-in `FoldingEventPublicationRepository`.
-- **Shared test fixtures** (`storage/src/testFixtures`): `Db`, `Toxi`, `WireCounter`, `Results` and the `Accounts` decider.
+- **Shared test fixtures** (`weasel/` and `storage/src/testFixtures`): `Db`, `Toxi`, `WireCounter`, `Results` and the `Accounts` decider.
 
 ```bash
 docker compose up -d
-./gradlew :storage:test :spikes:test :spring:test                  # core (spike 1 + spike 2 Q1) and the Spring module
+./gradlew :weasel:test :storage:test :spikes:test :spring:test                  # core (spike 1 + spike 2 Q1) and the Spring module
 ./gradlew :spring:test -Dspike.pg=15         # the Spring module on PostgreSQL 15
 ```
 

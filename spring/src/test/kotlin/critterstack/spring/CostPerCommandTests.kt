@@ -1,7 +1,10 @@
 package critterstack.spring
 
+import critterstack.weasel.*
+
 import critterstack.storage.*
 import critterstack.storage.testing.*
+import critterstack.weasel.testing.*
 import org.junit.jupiter.api.*
 import org.junit.jupiter.api.Assertions.*
 import org.springframework.context.ConfigurableApplicationContext

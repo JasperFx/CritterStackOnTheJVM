@@ -1,5 +1,8 @@
 package critterstack.storage.testing
 
+import critterstack.weasel.testing.*
+import critterstack.weasel.*
+
 import critterstack.storage.*
 import java.util.UUID
 

@@ -1,4 +1,4 @@
-package critterstack.storage
+package critterstack.weasel
 
 import org.postgresql.util.PGBinaryObject
 import org.postgresql.util.PGobject

@@ -3,7 +3,7 @@
 pgJDBC, HikariCP, the spike library, or the JMH harness. Usage: alloc_attribution.py collapsed-alloc.csv"""
 import sys, collections
 owners = [("org/postgresql", "pgJDBC"), ("org.postgresql", "pgJDBC"), ("com/zaxxer", "HikariCP"), ("com.zaxxer", "HikariCP"),
-          ("critterstack/storage", "spike library"), ("critterstack.storage", "spike library"), ("critterstack/spikes", "spike library"), ("critterstack.spikes", "spike library"), ("marten/spike", "spike library"), ("marten.spike", "spike library"), ("org/openjdk/jmh", "JMH"), ("org.openjdk.jmh", "JMH")]
+          ("critterstack/weasel", "spike library"), ("critterstack.weasel", "spike library"), ("critterstack/storage", "spike library"), ("critterstack.storage", "spike library"), ("critterstack/spikes", "spike library"), ("critterstack.spikes", "spike library"), ("marten/spike", "spike library"), ("marten.spike", "spike library"), ("org/openjdk/jmh", "JMH"), ("org.openjdk.jmh", "JMH")]
 by_owner = collections.Counter(); by_site = collections.Counter(); total = 0
 for line in open(sys.argv[1]):
     line = line.rstrip()

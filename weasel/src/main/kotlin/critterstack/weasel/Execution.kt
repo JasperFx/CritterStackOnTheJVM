@@ -1,4 +1,4 @@
-package critterstack.storage
+package critterstack.weasel
 
 import org.postgresql.util.PSQLException
 import java.sql.Connection
@@ -65,7 +65,8 @@ class UnitOfWork(val paging: PagingOptions = PagingOptions(), val cache: Composi
     private var built = false
 
     /** Reused per attempt, cleared at the start of each one (#5585). A thrown aggregate copies it. */
-    internal val failures = ArrayList<Throwable>(4)
+    /** Failures collected across pages by [BatchExecutor.executePage]; public because storage's pipeline drives pages itself. */
+    val failures = ArrayList<Throwable>(4)
 
     /** Allocates a view; use [pageCount] and [page] on hot paths. */
     val pages: List<OperationPage> get() = pagePool.subList(0, pageCount)
@@ -207,7 +208,8 @@ class BatchExecutor(
         }
     }
 
-    internal fun executePage(conn: Connection, page: OperationPage, failures: MutableList<Throwable>) {
+    /** Executes one page on [conn] (no retry, no transaction handling); storage's handler pipeline drives this. */
+    fun executePage(conn: Connection, page: OperationPage, failures: MutableList<Throwable>) {
         conn.prepareStatement(page.sql).use { ps ->
             page.builder.bind(ps)
             val first = try {

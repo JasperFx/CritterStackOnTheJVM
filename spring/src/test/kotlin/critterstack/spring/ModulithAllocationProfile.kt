@@ -1,7 +1,10 @@
 package critterstack.spring
 
+import critterstack.weasel.*
+
 import critterstack.storage.*
 import critterstack.storage.testing.*
+import critterstack.weasel.testing.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.springframework.transaction.PlatformTransactionManager

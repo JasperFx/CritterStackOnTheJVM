@@ -1,11 +1,11 @@
 package critterstack.spring
 
-import critterstack.storage.CommandBuilder
+import critterstack.weasel.CommandBuilder
 import critterstack.storage.CommandPipeline
 import critterstack.storage.NewEvent
-import critterstack.storage.StatementResult
-import critterstack.storage.StorageOperation
-import critterstack.storage.UnitOfWork
+import critterstack.weasel.StatementResult
+import critterstack.weasel.StorageOperation
+import critterstack.weasel.UnitOfWork
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.modulith.events.core.EventPublicationRepository
 import org.springframework.modulith.events.core.EventSerializer

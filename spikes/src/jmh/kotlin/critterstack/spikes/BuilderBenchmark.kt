@@ -1,5 +1,7 @@
 package critterstack.spikes
 
+import critterstack.weasel.*
+
 import critterstack.storage.*
 
 import org.openjdk.jmh.annotations.*

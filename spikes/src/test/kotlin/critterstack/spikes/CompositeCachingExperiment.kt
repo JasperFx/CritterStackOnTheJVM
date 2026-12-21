@@ -1,8 +1,11 @@
 package critterstack.spikes
 
+import critterstack.weasel.*
+
 import critterstack.storage.*
 
 import critterstack.storage.testing.*
+import critterstack.weasel.testing.*
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeAll

@@ -1,9 +1,12 @@
 package critterstack.spikes
 
+import critterstack.weasel.*
+
 import critterstack.storage.*
 
 import eu.rekawek.toxiproxy.model.ToxicDirection
 import critterstack.storage.testing.*
+import critterstack.weasel.testing.*
 import org.junit.jupiter.api.*
 import org.junit.jupiter.api.Assertions.*
 import org.postgresql.util.PSQLException

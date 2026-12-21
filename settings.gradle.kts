@@ -5,8 +5,8 @@ rootProject.name = "critterstack-jvm"
 
 // The first three packages (issue #2), with the provisional CritterStack.* naming:
 include("core")          // CritterStack.Core: the JasperFx / JasperFx.Events role. Pure Java, no dependencies.
-include("migrations")    // CritterStack.Migrations: the Weasel role, database migrations only. A skeleton for now.
-include("storage")       // CritterStack.Storage: the Marten role. Batching, execution, retry (spike 1).
+include("weasel")        // CritterStack.Weasel: low-level JDBC (command building, batched execution, retries) and migrations.
+include("storage")       // CritterStack.Storage: the Marten role, built on weasel.
 
 // Beside them:
 include("core-kotlin")   // Kotlin-only additions to core (suspend evolvers)

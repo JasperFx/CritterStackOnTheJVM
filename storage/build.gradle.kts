@@ -1,5 +1,5 @@
-// CritterStack.Storage: the Marten role. Spike 1's CommandBuilder, composite execution (UnitOfWork, BatchExecutor,
-// BatchedQuery) and the retry loop with its SQLSTATE classifiers live here (decided on #2: they are pgJDBC-specific).
+// CritterStack.Storage: the Marten role, built on the Weasel-like library: Marten-shaped storage operations (document
+// upserts, quick append, stream version checks) and the aggregate handler pipeline (spike 2 Q1).
 plugins {
     kotlin("jvm")
     `java-test-fixtures`
@@ -11,19 +11,15 @@ kotlin { jvmToolchain(25) }
 
 dependencies {
     api(project(":core"))
-    api(project(":migrations"))
-    api("org.postgresql:postgresql:42.7.15")
-    api("com.zaxxer:HikariCP:7.1.0")
+    api(project(":weasel"))
     implementation("org.slf4j:slf4j-nop:2.0.17")
 
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
-    // Shared test infrastructure (Db, Toxi, WireCounter, Results, Fixtures, Matrix), also used by :spring and :spikes.
-    testFixturesApi("org.postgresql:postgresql:42.7.15")
-    testFixturesApi("com.zaxxer:HikariCP:7.1.0")
-    testFixturesApi("eu.rekawek.toxiproxy:toxiproxy-java:2.1.11")
+    // Marten-shaped test fixtures (Fixtures, Matrix, Accounts) on top of weasel's database plumbing; used by :spring and :spikes.
+    testFixturesApi(testFixtures(project(":weasel")))
 }
 
 tasks.test {

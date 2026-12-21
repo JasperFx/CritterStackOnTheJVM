@@ -16,7 +16,7 @@ specific design questions with measurements.
 
 ```bash
 docker compose up -d       # PostgreSQL latest and 15, plus Toxiproxy (ports 15432, 15433, 16432, 16433, 18474)
-./gradlew :storage:test :spikes:test                            # spike 1 and spike 2 Q1 (storage), and the experiments
+./gradlew :weasel:test :storage:test :spikes:test               # spike 1 (weasel, storage) and spike 2 Q1, and the experiments
 ./gradlew :spring:test                                          # the Spring module (spike 2)
 ./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test  # spike 3, no database
 ./gradlew :spikes:jmh :core-ksp-it:jmh                          # the JMH benchmarks

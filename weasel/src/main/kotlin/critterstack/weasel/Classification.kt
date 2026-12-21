@@ -1,4 +1,4 @@
-package critterstack.storage
+package critterstack.weasel
 
 import org.postgresql.util.PSQLException
 import java.io.IOException
@@ -109,7 +109,7 @@ object WriteRetryClassifier {
         return decide(acc, phase, rules, ownsTransaction)
     }
 
-    internal fun decide(acc: Acc, phase: Phase, rules: WriteRetryRules, ownsTransaction: Boolean): Outcome {
+    fun decide(acc: Acc, phase: Phase, rules: WriteRetryRules, ownsTransaction: Boolean): Outcome {
         // Everything at Phase.Acquire was thrown by getConnection(): pool exhaustion, or a pool whose connect attempts
         // fail (Hikari then carries the connect failure's 08001 and chains it; measured). Nothing was sent. A
         // deterministic server answer to the connect itself (28P01 bad password, 3D000 no such database) stays
@@ -135,7 +135,8 @@ object WriteRetryClassifier {
 
     fun isRetryable(o: Outcome): Boolean = o == Outcome.NotStarted || o == Outcome.RolledBack || o == Outcome.DiedUncommitted
 
-    internal class Acc {
+    /** The evidence walked out of a failure; public so storage's handler pipeline can classify at handler level. */
+    class Acc {
         var sawWire = false
         var sawPoolRefusal = false
         var sawServerError = false
@@ -150,7 +151,7 @@ object WriteRetryClassifier {
         var handlerLevel = false
     }
 
-    internal fun walk(t: Throwable, acc: Acc, depth: Int) {
+    fun walk(t: Throwable, acc: Acc, depth: Int) {
         if (depth > 32) return
         when (t) {
             is AggregateFailureException -> {
