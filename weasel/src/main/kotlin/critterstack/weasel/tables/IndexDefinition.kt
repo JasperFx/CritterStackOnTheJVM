@@ -316,7 +316,29 @@ open class IndexDefinition : TableIndex {
 
     override fun toString(): String = "IndexDefinition: " + name.value
 
+    // ------------------------------------------------------------------ issue #6 seam (TableDelta calls these)
+
+    /**
+     * Whether [actual], read back from the database, is this index: Weasel's `IndexDefinition.Matches`. The
+     * indexes/partitioning port of #6 replaces this placeholder with Weasel's canonicalizing comparison.
+     */
+    open fun matches(actual: IndexDefinition, parent: Table): Boolean =
+        buildCreateSql(parent, false) == actual.buildCreateSql(parent, false)
+
+    /** `drop index [concurrently] if exists schema.name;`: what TableDelta writes to remove or replace this index. */
+    open fun writeDropStatement(parent: Table, writer: critterstack.weasel.SqlText) {
+        writer.append("drop index if exists ").appendIdentifier(critterstack.weasel.DbObjectName(parent.identifier.schema, name)).append(";").appendLine()
+    }
+
     companion object {
+        /**
+         * An index read back from `pg_indexes.indexdef` (`CREATE [UNIQUE] INDEX name ON schema.table USING method
+         * (…) …`): Weasel's `IndexDefinition.Parse`. PLACEHOLDER for the indexes/partitioning port of #6.
+         */
+        @JvmStatic
+        fun parse(definition: String): IndexDefinition =
+            throw UnsupportedOperationException("IndexDefinition.parse is ported by issue #6's index work")
+
         /** Opens a concurrent build's command in a migration script. */
         const val INDEX_CREATION_BEGIN_COMMENT: String = "--WEASEL_INDEX_CREATION_BEGIN"
 
