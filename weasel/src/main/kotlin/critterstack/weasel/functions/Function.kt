@@ -1,7 +1,10 @@
 package critterstack.weasel.functions
 
+import critterstack.weasel.CommandBuilder
 import critterstack.weasel.DbObjectName
 import critterstack.weasel.SqlText
+import critterstack.weasel.readBack
+import critterstack.weasel.schema.IntrospectionResults
 import critterstack.weasel.schema.Migrator
 import critterstack.weasel.schema.PostgresqlMigrator
 import critterstack.weasel.schema.SchemaObject
@@ -11,8 +14,8 @@ import critterstack.weasel.schema.SqlTemplate
 /**
  * A function: Weasel's `Function` (with `FunctionBase`), its DDL. The body is the function's whole SQL source,
  * written in code (`CREATE OR REPLACE FUNCTION …`), and is written as it is. The drop statements are the ones given,
- * or `drop function if exists <signature>;` parsed from the body. Reading the existing function and its delta are
- * issue #6.
+ * or `drop function if exists <signature>;` parsed from the body. [fetchExisting] reads the function back with
+ * `pg_get_functiondef` and its drop statements from the catalog; [FunctionDelta] compares the two bodies.
  */
 open class Function @JvmOverloads constructor(
     identifier: DbObjectName,
@@ -64,6 +67,40 @@ open class Function @JvmOverloads constructor(
         val text = template?.functionCreation
         if (!text.isNullOrEmpty()) writer.appendFragment(buildTemplate(text)).appendLine()
     }
+
+    /**
+     * Two statements, as Weasel's: the definition (`pg_get_functiondef`) and one drop statement per overload, built
+     * by the server with `format` (`%I`, so a name that needs quoting comes back quoted; Weasel's `%s` did not).
+     * The schema and name are parameters.
+     */
+    override fun configureQueryCommand(builder: CommandBuilder) {
+        builder.append("SELECT pg_get_functiondef(pg_proc.oid) FROM pg_proc JOIN pg_namespace as ns ON pg_proc.pronamespace = ns.oid WHERE ns.nspname = ")
+            .appendParameter(identifier.schema.value).append(" and proname = ").appendParameter(identifier.name.value)
+        builder.startNewCommand()
+        builder.append("SELECT format('DROP FUNCTION IF EXISTS %I.%I(%s);', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) ")
+            .append("FROM pg_proc p LEFT JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE p.proname = ")
+            .appendParameter(identifier.name.value).append(" AND n.nspname = ").appendParameter(identifier.schema.value)
+    }
+
+    override fun createDelta(results: IntrospectionResults): FunctionDelta = FunctionDelta(this, readExisting(results))
+
+    /** Both result sets of [configureQueryCommand], always: the function as the database holds it, or null. */
+    internal fun readExisting(results: IntrospectionResults): Function? {
+        val definition = results.next().use { rs -> if (rs.next()) rs.getString(1) else null }
+        val drops = results.next().use { rs ->
+            val list = ArrayList<String>()
+            while (rs.next()) list += rs.getString(1)
+            list
+        }
+        if (definition.isNullOrEmpty()) return null
+        return Function(identifier, definition.trimEnd() + ";", drops)
+    }
+
+    /** The function as the database holds it, or null: Weasel's `FetchExistingAsync`. */
+    fun fetchExisting(conn: java.sql.Connection): Function? = readBack(conn, this) { readExisting(it) }
+
+    /** This function's delta against the database: Weasel's `FindDeltaAsync`. */
+    fun findDelta(conn: java.sql.Connection): FunctionDelta = FunctionDelta(this, fetchExisting(conn))
 
     override fun toString(): String = "Function: " + identifier.sql
 
