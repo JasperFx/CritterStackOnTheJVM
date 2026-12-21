@@ -31,6 +31,14 @@ open class SpikeApp {
 
     @Bean open fun joined(ds: DataSource, jdbc: JdbcTemplate) = JoinedService(ds, jdbc)
 
+    /**
+     * Modulith's JacksonEventSerializer uses `ObjectProvider<JsonMapper>.getIfAvailable(() -> defaultMapper())`: with
+     * no JsonMapper bean it builds a NEW mapper for every event. This bean is the fix, toggled to measure the cost.
+     */
+    @Bean
+    @ConditionalOnProperty("spike.json-mapper-bean", havingValue = "true")
+    open fun jsonMapper(): tools.jackson.databind.json.JsonMapper = tools.jackson.databind.json.JsonMapper.builder().build()
+
     @Bean
     @Primary
     @ConditionalOnProperty("spike.fold-in", havingValue = "true")
@@ -91,9 +99,13 @@ object SpringCtx {
             "spring.threads.virtual.enabled" to true,
             "logging.level.root" to "WARN",
             "spike.fold-in" to foldIn,
+            "spike.json-mapper-bean" to false,
         )
         props.putAll(extra)
-        return SpringApplicationBuilder(SpikeApp::class.java).web(WebApplicationType.NONE).properties(props).run()
+        val ctx = SpringApplicationBuilder(SpikeApp::class.java).web(WebApplicationType.NONE).properties(props).run()
+        // Db.resetSchema() does not touch Modulith's table; earlier classes leave deliberate incomplete rows behind.
+        if (extra["spring.modulith.events.jdbc.schema-initialization.enabled"] != false) Db.exec("truncate event_publication")
+        return ctx
     }
 }
 

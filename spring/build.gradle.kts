@@ -26,6 +26,7 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-jdbc")
     testImplementation("org.springframework.modulith:spring-modulith-starter-jdbc")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("tools.jackson.core:jackson-databind") // to define a JsonMapper bean (Q5)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -35,4 +36,9 @@ tasks.test {
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     systemProperty("spike.pg", System.getProperty("spike.pg") ?: "")
     workingDir = rootProject.projectDir // build/spike-results lands next to spike 1's
+    // Allocation attribution: ./gradlew :spring:test --tests '*ModulithAllocationProfile*' -Pasprof=/path/libasyncProfiler.dylib
+    (project.findProperty("asprof") as String?)?.let {
+        jvmArgs("-agentpath:$it=start,event=alloc,collapsed,file=${rootProject.projectDir}/profiles/spring-alloc.collapsed")
+        systemProperty("spike.profile", "true")
+    }
 }

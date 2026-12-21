@@ -10,7 +10,12 @@ import java.util.logging.Logger
  * Counts pgJDBC protocol messages from its FINEST (TRACE) log: `FE=> Sync` is logged once per Sync sent
  * (QueryExecutorImpl.sendSync). Enable only around the measured call: FINEST logging is slow.
  */
-class WireCounter : Handler(), AutoCloseable {
+class WireCounter(
+    /** When set, only messages logged on this thread are counted (pgJDBC logs on the thread that sends). */
+    private val onlyThread: Thread? = null,
+    /** When set, messages logged on this thread are NOT counted (e.g. a test's own polling). */
+    private val excludeThread: Thread? = null,
+) : Handler(), AutoCloseable {
     val syncs = AtomicInteger()
     val parses = AtomicInteger()
     val binds = AtomicInteger()
@@ -29,6 +34,8 @@ class WireCounter : Handler(), AutoCloseable {
     }
 
     override fun publish(record: LogRecord) {
+        if (onlyThread != null && Thread.currentThread() !== onlyThread) return
+        if (excludeThread != null && Thread.currentThread() === excludeThread) return
         val raw = record.message ?: return
         val msg = try { if (record.parameters.isNullOrEmpty()) raw else java.text.MessageFormat.format(raw, *record.parameters) } catch (_: Exception) { raw }
         if (msg.contains("FE=>")) lines.add(msg.trim())
