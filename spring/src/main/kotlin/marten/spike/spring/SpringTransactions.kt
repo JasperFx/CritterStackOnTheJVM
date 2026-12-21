@@ -108,15 +108,15 @@ class JoinedTransactions(private val dataSource: DataSource) : CommandPipeline.T
     override fun afterCommit(ctx: AttemptContext, action: Runnable) = registerAfterCommit(action)
 
     /**
-     * Prefer the innermost declarative status (local rollback-only, so a NESTED savepoint scope rolls back alone);
-     * fall back to the connection holder (global rollback-only) for programmatic transactions.
+     * Global rollback-only on the connection holder, so the caller's commit fails LOUDLY with
+     * UnexpectedRollbackException (measured: a local rollback-only on the declarative status makes Spring roll back
+     * silently at commit, and a caller that swallowed our exception would think it committed). Inside a NESTED scope
+     * (the status holds a savepoint) only that scope is marked, so the outer transaction can go on.
      */
     private fun markRollbackOnly() {
-        try {
-            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly()
-        } catch (_: NoTransactionException) {
-            (TransactionSynchronizationManager.getResource(dataSource) as? ConnectionHolder)?.setRollbackOnly()
-        }
+        val status = try { TransactionAspectSupport.currentTransactionStatus() } catch (_: NoTransactionException) { null }
+        if (status != null && status.hasSavepoint()) status.setRollbackOnly()
+        else (TransactionSynchronizationManager.getResource(dataSource) as? ConnectionHolder)?.setRollbackOnly()
     }
 }
 
