@@ -1,5 +1,7 @@
 package critterstack.projections.ksp
 
+import critterstack.events.EventEnvelope
+
 import critterstack.projections.ksp.Harness.java
 import critterstack.projections.ksp.Harness.kotlin
 import org.junit.jupiter.api.Assertions.*
@@ -15,6 +17,7 @@ class JvmConventionTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             sealed interface ShipEvent
             sealed class Movement : ShipEvent
@@ -34,6 +37,7 @@ class JvmConventionTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class A(val n: Int); data class B(val n: Int)
             @Handles(A::class, B::class)
@@ -48,6 +52,7 @@ class JvmConventionTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             class Agg { var id: UUID? = null; var n = 0; fun evolve(e: Any) { n++ } }
             fun scenario() = "[" + handled(Evolvers.forAggregate(Agg::class.java)) + "]"
@@ -62,6 +67,7 @@ class JvmConventionTests {
     private fun bad(member: String, extra: String = "") = Harness.run(kotlin("""
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         import java.util.UUID
         data class Bumped(val n: Int)
         $extra
@@ -118,6 +124,7 @@ class JvmConventionTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class A(val n: Int); data class B(val n: Int)
             class Doc(var n: Int = 0)
@@ -152,6 +159,7 @@ class JvmConventionTests {
             kotlin("""
                 package t
                 import critterstack.projections.*
+                import critterstack.events.*
                 fun scenario() = fold(Evolvers.forAggregate(j.Ledger::class.java), j.Started(10), j.Credited(5))!!.balance.toString()
             """))
         assertTrue(r.ok, r.messages)
@@ -175,6 +183,7 @@ class JvmConventionTests {
             kotlin("""
                 package t
                 import critterstack.projections.*
+                import critterstack.events.*
                 fun scenario() = fold(Evolvers.forAggregate(j.Ledger::class.java), j.Events.Credited(4))!!.balance.toString()
             """))
         assertTrue(r.ok, r.messages)

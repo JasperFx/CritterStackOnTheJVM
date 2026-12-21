@@ -1,5 +1,7 @@
 package critterstack.projections;
 
+import critterstack.events.EventEnvelope;
+
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 

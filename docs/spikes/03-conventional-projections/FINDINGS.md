@@ -1,6 +1,6 @@
 # Spike 3 findings: conventional projections on the JVM
 
-> **Code moved (issue #2, 2026-12-21).** The paths and commands below have been updated to the module layout: `projections` → `core`, `projections-kotlin` → `core-kotlin`, `projections-ksp` → `core-ksp`, `projections-subjects` → `core-ksp-it`, `projections-plainjava` → `core-javac-it`. The numbers were measured before the move.
+> **Code moved (issues #2 and #7, 2026-12-21).** `EventEnvelope` is now `critterstack.events.EventEnvelope`, in `core`'s event model. The paths and commands below have been updated to the module layout: `projections` → `core`, `projections-kotlin` → `core-kotlin`, `projections-ksp` → `core-ksp`, `projections-subjects` → `core-ksp-it`, `projections-plainjava` → `core-javac-it`. The numbers were measured before the move.
 
 **Date:** 2026-12-21. **Issue:** [#9](https://github.com/JasperFx/CritterStackOnTheJVM/issues/9). **Plan:**
 [`spike_plan.md`](spike_plan.md). **Builds on:** spikes [1](../01-batching-and-resiliency/FINDINGS.md) and
@@ -142,8 +142,9 @@ message, and the line for JFXEVT009.
   `apply`, `shouldDelete`, top-level and nested record events get generated evolvers. They are covered by Gradle
   subjects and two kctfork tests that mix Java and Kotlin sources.
 - **A first Gradle build failed on nested Java record accessors.** KSP reported "Unresolved reference 'opening'".
-  It never reproduced, either in Gradle with the same shape or under kctfork, and both are now pinned by passing
-  tests. *(inferred: stale KSP state on the module's first build.)*
+  Explained later (#7): the same Java errors reappear whenever the processor reports any error of its own first.
+  They are a knock-on effect of a failed KSP round, not a limitation with nested records, which pass in Gradle and
+  under kctfork.
 
 ## Q3: runtime discovery. **Measured as an option, not needed**
 

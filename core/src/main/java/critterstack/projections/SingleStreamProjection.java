@@ -1,5 +1,7 @@
 package critterstack.projections;
 
+import critterstack.events.EventEnvelope;
+
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 

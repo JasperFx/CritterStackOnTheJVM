@@ -1,7 +1,7 @@
 package subjects
 
 import critterstack.projections.Aggregate
-import critterstack.projections.EventEnvelope
+import critterstack.events.EventEnvelope
 import critterstack.projections.ProjectionSession
 import critterstack.projections.SingleStreamProjection
 import java.util.UUID

@@ -1,5 +1,7 @@
 package critterstack.projections.ksp
 
+import critterstack.events.EventEnvelope
+
 import critterstack.projections.ksp.Harness.kotlin
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -16,6 +18,7 @@ class NonPublicConstructorAccessorTests {
     private fun agg(modifier: String) = kotlin("""
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         import java.util.UUID
         data class NameAdded(val name: String)
         open class A $modifier constructor() { var id: UUID? = null; private val names = arrayListOf("init"); fun apply(e: NameAdded) { names += e.name }; fun names() = names.joinToString() }
@@ -53,6 +56,7 @@ class NonPublicConstructorAccessorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class Started(val at: Int)
             data class NameAdded(val name: String)
@@ -70,6 +74,7 @@ class NonPublicConstructorAccessorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class NameAdded(val name: String)
             class Doc private constructor() { var name = "" }
@@ -87,6 +92,7 @@ class NonPublicConstructorAccessorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class NameAdded(val name: String)
             class Doc<T> private constructor() { var name = "" }
@@ -103,6 +109,7 @@ class StringIdentityConstructorTests {
     private fun widget(param: String) = kotlin("""
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         enum class WidgetStatus { ON, OFF }
         data class WidgetCreated(val name: String)
         data class WidgetRenamed(val name: String)
@@ -140,6 +147,7 @@ class RequiredMemberConstructionTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class Created(val id: UUID)
             data class Touched(val id: UUID, val email: String)
@@ -158,6 +166,7 @@ class RequiredMemberConstructionTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class Created(val id: UUID)
             data class Touched(val email: String)
@@ -177,6 +186,7 @@ class RequiredMemberConstructionTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             interface IDocEvent
             data class Renamed(val name: String) : IDocEvent
@@ -197,6 +207,7 @@ class RequiredMemberInitializerTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class OrderPlaced(val n: Int)
             data class LinePlaced(val sku: String)
@@ -223,6 +234,7 @@ class OwnDispatchOverrideTests {
     private val base = """
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         import java.util.UUID
         import java.util.concurrent.CompletionStage
         import java.util.concurrent.CompletableFuture
@@ -279,6 +291,7 @@ class EvolverInstanceBindingTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             interface SecondaryStore { val prefix: String }
             data class CreateEvent(val name: String)
@@ -302,6 +315,7 @@ class PartialRequirementTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class MyEvent(val n: Int)
             class MyAggregate(var n: Int = 0)
@@ -316,6 +330,7 @@ class PartialRequirementTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class CreateEvent(val n: Int)
             data class MyEvent(val n: Int)
@@ -334,6 +349,7 @@ class PartialRequirementTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             interface SecondaryStore
             data class MyEvent(val n: Int)
@@ -349,6 +365,7 @@ class UnnameableAggregateShapeTests {
     private fun r(src: String) = Harness.run(kotlin("""
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         import java.util.UUID
         data class NameAdded(val name: String)
         $src
@@ -430,6 +447,7 @@ class ValueTypeAggregateDiagnosticTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class ProbeOpened(val id: UUID)
             data class ProbeDeposited(val amount: Long)
@@ -439,7 +457,7 @@ class ValueTypeAggregateDiagnosticTests {
                 fun apply(a: ProbeAccount, e: ProbeDeposited) = ProbeAccount(a.balance + e.amount) }
         """))
         assertFalse(r.ok)
-        assertTrue(r.errors("JFXEVT020").single().contains("Subject.kt:7:"), r.diagnostics.toString()) // the projection's line
+        assertTrue(r.errors("JFXEVT020").single().contains("Subject.kt:8:"), r.diagnostics.toString()) // the projection's line
     }
 
     @ParameterizedTest
@@ -448,6 +466,7 @@ class ValueTypeAggregateDiagnosticTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class ProbeOpened(val id: UUID)
             data class ProbeDeposited(val amount: Long)

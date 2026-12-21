@@ -1,5 +1,7 @@
 package critterstack.projections.ksp
 
+import critterstack.events.EventEnvelope
+
 import critterstack.projections.ksp.Harness.kotlin
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -15,6 +17,7 @@ class NonPublicHandlerDiagnosticTests {
     private val events = """
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         import java.util.UUID
         data class OrderPlaced(val by: String)
         data class OrderShipped(val at: Long)

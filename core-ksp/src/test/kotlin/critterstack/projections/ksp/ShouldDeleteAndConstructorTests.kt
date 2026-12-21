@@ -9,6 +9,7 @@ class ShouldDeleteCompositionTests {
     private val fixture = """
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         import java.util.UUID
         data class MyEvent(val n: Int)
         data class CreateEvent(val n: Int)
@@ -30,6 +31,7 @@ class ShouldDeleteCompositionTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class MyEvent(val n: Int)
             class Agg { var id: UUID? = null; var n = 0; fun apply(e: MyEvent) { n += e.n }; fun shouldDelete(e: MyEvent) = e.n < 0 }
@@ -67,6 +69,7 @@ class EventConstructorWithShouldDeleteTests {
     private fun fixture(withShouldDelete: Boolean) = kotlin("""
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         import java.util.UUID
         data class Created(val tag: String)
         data class TagAdded(val tag: String)

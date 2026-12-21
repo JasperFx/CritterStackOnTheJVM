@@ -1,5 +1,7 @@
 package critterstack.projections.ksp
 
+import critterstack.events.EventEnvelope
+
 import com.tschuchort.compiletesting.JvmCompilationResult
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
@@ -32,6 +34,7 @@ object Harness {
     private val SUPPORT = SourceFile.kotlin("Support.kt", """
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         import java.util.UUID
         val ID: UUID = UUID(0, 1)
         fun <S> fold(ev: Evolver<S>, vararg events: Any): S? {

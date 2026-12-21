@@ -39,9 +39,9 @@ internal class Emitter(private val logger: KSPLogger) {
         out.appendLine("    override fun handledEventTypes(): Set<Class<*>> = HANDLED")
         out.appendLine()
         val signature = if (async)
-            "override suspend fun evolve(snapshot: $agg?, id: Any?, session: critterstack.projections.ProjectionSession?, event: critterstack.projections.EventEnvelope<*>): $agg?"
+            "override suspend fun evolve(snapshot: $agg?, id: Any?, session: critterstack.projections.ProjectionSession?, event: critterstack.events.EventEnvelope<*>): $agg?"
         else
-            "override fun evolve(snapshot: $agg?, id: Any?, event: critterstack.projections.EventEnvelope<*>): $agg?"
+            "override fun evolve(snapshot: $agg?, id: Any?, event: critterstack.events.EventEnvelope<*>): $agg?"
         out.appendLine("    $signature {")
         if (!async) out.appendLine("        val session: critterstack.projections.ProjectionSession? = null")
         out.appendLine("        val data = event.data()")
@@ -148,7 +148,7 @@ internal class Emitter(private val logger: KSPLogger) {
         val args = h.params.joinToString(", ") {
             when (it) {
                 Param.AGGREGATE -> aggExpr
-                Param.WRAPPER -> "event as critterstack.projections.EventEnvelope<${h.eventType}>"
+                Param.WRAPPER -> "event as critterstack.events.EventEnvelope<${h.eventType}>"
                 Param.ENVELOPE -> "event"
                 Param.SESSION -> "session!!"
                 Param.DATA -> "data"

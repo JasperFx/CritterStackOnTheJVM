@@ -1,6 +1,6 @@
 package plainjava;
 
-import critterstack.projections.EventEnvelope;
+import critterstack.events.EventEnvelope;
 import critterstack.projections.Evolver;
 import critterstack.projections.Evolvers;
 import java.util.Set;

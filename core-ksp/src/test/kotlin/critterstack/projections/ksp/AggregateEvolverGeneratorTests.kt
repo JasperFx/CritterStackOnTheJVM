@@ -1,5 +1,7 @@
 package critterstack.projections.ksp
 
+import critterstack.events.EventEnvelope
+
 import critterstack.projections.ksp.Harness.kotlin
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -17,6 +19,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class CreateEvent(val name: String)
             data class MyEvent(val n: Int)
@@ -41,6 +44,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class MembersJoined(val names: List<String>)
             class QuestParty { var id: UUID? = null; val members = ArrayList<String>(); fun apply(e: MembersJoined) { members += e.names } }
@@ -55,6 +59,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class SomeEvent(val n: Int)
             class AsyncAgg { var id: UUID? = null; var n = 0; suspend fun apply(e: SomeEvent) { kotlinx.coroutines.yield(); n += e.n } }
@@ -115,6 +120,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             object IncrementEvent
             object DeleteEvent
@@ -139,6 +145,7 @@ class AggregateEvolverGeneratorTests {
             kotlin("""
                 package eventtests.projections
                 import critterstack.projections.*
+                import critterstack.events.*
                 import java.util.UUID
                 data class DayEvent(val n: Int)
                 class Day(var total: Int = 0)
@@ -147,6 +154,7 @@ class AggregateEvolverGeneratorTests {
             kotlin("""
                 package t
                 import critterstack.projections.*
+                import critterstack.events.*
                 fun scenario() = fold(Evolvers.forProjection<eventtests.projections.Day>(eventtests.projections.DayProjection()), eventtests.projections.DayEvent(3))!!.total.toString()
             """))
         assertTrue(r.ok, r.messages)
@@ -159,6 +167,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             data class StartQuest(val name: String)
             data class JoinQuest(val who: String)
             object EndQuest
@@ -183,6 +192,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class Bumped(val n: Int)
             class Counted(var n: Int = 0)
@@ -200,6 +210,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             data class Started(val at: Int)
             data class Bumped(val n: Int)
             @Aggregate
@@ -218,6 +229,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class Started(val at: Int)
             data class Bumped(val n: Int)
@@ -234,6 +246,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class Bumped(val n: Int)
             open class BaseCounter { var id: UUID? = null; var log = ""; open fun apply(e: Bumped) { log += "base" } }
@@ -249,6 +262,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class CreatedEvent(val name: String)
             data class UpdatedEvent(val name: String)
@@ -265,6 +279,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class Created(val at: Int)
             data class Incremented(val by: Int)
@@ -305,6 +320,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class CartCreated(val owner: String)
             data class ItemAdded(val sku: String)
@@ -326,6 +342,7 @@ class AggregateEvolverGeneratorTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             interface CartPricing { fun price(sku: String): Int }
             data class CartCreated(val owner: String)

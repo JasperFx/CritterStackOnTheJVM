@@ -1,5 +1,6 @@
 package critterstack.projections.ksp
 
+
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.getConstructors
 import com.google.devtools.ksp.getDeclaredFunctions
@@ -27,7 +28,7 @@ import com.google.devtools.ksp.symbol.Origin
  */
 internal object Names {
     const val PKG = "critterstack.projections"
-    const val ENVELOPE = "$PKG.EventEnvelope"
+    const val ENVELOPE = "critterstack.events.EventEnvelope"
     const val SESSION = "$PKG.ProjectionSession"
     const val PROJECTION_BASE = "$PKG.SingleStreamProjection"
     const val AGGREGATE = "$PKG.Aggregate"

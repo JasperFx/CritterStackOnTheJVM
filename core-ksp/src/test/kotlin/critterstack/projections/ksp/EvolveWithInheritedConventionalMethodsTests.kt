@@ -1,5 +1,7 @@
 package critterstack.projections.ksp
 
+import critterstack.events.EventEnvelope
+
 import critterstack.projections.ksp.Harness.kotlin
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -14,6 +16,7 @@ class EvolveWithInheritedConventionalMethodsTests {
     private fun fixture(sub: String) = kotlin("""
         package t
         import critterstack.projections.*
+        import critterstack.events.*
         import java.util.UUID
         data class BaseHandled(val n: Int)
         data class BaseAsyncHandled(val n: Int)
@@ -108,6 +111,7 @@ class EvolveWithInheritedConventionalMethodsTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class BaseAsyncHandled(val n: Int)
             data class Own(val n: Int)
@@ -125,6 +129,7 @@ class EvolveWithInheritedConventionalMethodsTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class BaseHandled(val n: Int)
             data class Removed(val n: Int)
@@ -141,6 +146,7 @@ class EvolveWithInheritedConventionalMethodsTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class Removed(val n: Int)
             data class Own(val n: Int)
@@ -157,6 +163,7 @@ class EvolveWithInheritedConventionalMethodsTests {
         val r = Harness.run(kotlin("""
             package t
             import critterstack.projections.*
+            import critterstack.events.*
             import java.util.UUID
             data class BaseHandled(val n: Int)
             class Workflow { var id: UUID? = null; val log = ArrayList<String>()

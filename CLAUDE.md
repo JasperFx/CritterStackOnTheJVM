@@ -28,7 +28,7 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 6. **AWS SQS**.
 
 Modules 1–3 exist as Gradle modules (issue #2), under the provisional `CritterStack.*` names: `core`
-(`critterstack.projections`), `weasel` (`critterstack.weasel`) and `storage` (`critterstack.storage`). Package 2's module
+(`critterstack.events`, `critterstack.projections`), `weasel` (`critterstack.weasel`) and `storage` (`critterstack.storage`). Package 2's module
 is named `weasel`, not `migrations`, because it holds all low-level JDBC: the `CommandBuilder` and pooled binary array
 parameters, batched execution with per-statement result dispatch (`UnitOfWork`, `BatchExecutor`, `BatchedQuery`),
 connection and transaction phases, the SQLSTATE classifiers and the inline retry loop. Migrations will join it.
@@ -41,6 +41,7 @@ connection and transaction phases, the SQLSTATE classifiers and the inline retry
 - **Retries:** a hand-written Kotlin `inline` loop, 0 B/op. Go beyond Marten on .NET wherever the JVM can prove an attempt left nothing behind (`WriteRetryRules.BeyondMarten`, the default), and keep the "Better than Marten on .NET" list with evidence.
 - **Transactions:** the store owns its transaction by default. Joining a Spring-managed transaction is opt-in (spike 2, `docs/spikes/02-transaction-ownership/FINDINGS.md`). The outbox, when built, commits in the store's own transaction (mode A); namastack-outbox and Spring Modulith are reserved for the Spring-joined modes.
 - **Concurrency model:** blocking core on JDK 25 virtual threads. No `ThreadLocal` pooling.
+- **Event model (#7, `docs/core/EVENT_MODEL.md`):** `core` stays pure Java. `EventEnvelope<T>` is `IEvent<T>` (read-only) and `Event<T>` the mutable implementation with `Event.of(...)`; one type serves projections and storage. The `type` column's alias is the cross-runtime key: classic snake-cased name, decoupled with `@EventTypeName` or `EventRegistry.mapEventType`. Enums keep .NET's ordinal order (stored as integers).
 - **Projections (spike 3, `docs/spikes/03-conventional-projections/FINDINGS.md`):** an explicit `evolve` / `evolveAsync` is the path everyone has and the only one Java needs (plain `javac`, no KSP, no Kotlin). Kotlin may also use conventional `create` / `apply` / `shouldDelete` through the KSP processor (`core-ksp`). An explicit `evolve`'s event set is declared (a sealed event type, or `@Handles`), never scanned from its body; no compiler plugin.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
@@ -72,6 +73,7 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | `./gradlew :spikes:test` | spike-only experiments: the pgJDBC internal-API attribution, composite caching, and the error matrix |
 | `./gradlew :spring:test` | the `spring/` module: spike 2 modes B and C, Modulith, cost per command, the footgun guard |
 | `./gradlew :weasel:test :storage:test :spikes:test :spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
+| `./gradlew :core:test :core-kotlin:test` | the core event model: the ported JasperFx.Events unit tests. No database |
 | `./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test` | spike 3: the KSP processor's ported generator tests (kctfork, in-process), Gradle-built subjects, and the plain-`javac` Java path. No database |
 | `./gradlew :weasel:test :storage:test :spikes:test -PskipDisruptive` | leaves out the `@Tag("disruptive")` tests (below) |
 | `./gradlew :spikes:jmh` | spike 1's JMH benchmarks with `-prof gc`. Filter with `-Pjmh.includes=Builder`; `-Pjmh.fork`, `-Pjmh.wi`, `-Pjmh.i`, `-Pjmh.jvmArgsAppend="-XX:-DoEscapeAnalysis"`, `-Pjmh.profilers="gc\|async:libPath=…;event=alloc"`, `-Pjmh.resultsFile=…` |
@@ -96,8 +98,8 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 
 | Module | Package | Role |
 |---|---|---|
-| `core` | `critterstack.projections` | CritterStack.Core, the JasperFx / JasperFx.Events role. Pure Java with no dependencies: the projection API from spike 3 |
-| `core-kotlin` | `critterstack.projections` | Kotlin-only additions to core (`SuspendEvolver`) |
+| `core` | `critterstack.events`, `critterstack.projections` | CritterStack.Core, the JasperFx / JasperFx.Events role. Pure Java with no dependencies: the event model (#7, `docs/core/EVENT_MODEL.md`: `Event` / `EventEnvelope`, `EventRegistry` and aliases, `StreamAction`, stream identity, tenancy, `SequentialGuid`) and the projection API from spike 3 |
+| `core-kotlin` | `critterstack.events`, `critterstack.projections` | Kotlin-only additions to core (`asEvent()`, reified `eventTypeName<T>()` / `identity<ID>()` / `mapEventType<T>()`, `SuspendEvolver`) |
 | `core-ksp` | `critterstack.projections.ksp` | the KSP processor for conventional projections |
 | `weasel` | `critterstack.weasel` | CritterStack.Weasel, the Weasel-like library: low-level JDBC. `CommandBuilder`, pooled arrays, `StorageOperation`, `UnitOfWork` / `BatchExecutor` / `BatchedQuery`, transaction phases, the classifiers and the retry loop, the exception types; migrations later. Its `testFixtures` (`critterstack.weasel.testing`: `Db`, `Toxi`, `WireCounter`, `Results`, `spike-schema.sql`) are the database test plumbing for every module |
 | `storage` | `critterstack.storage` | CritterStack.Storage, the Marten role, on top of weasel: the Marten-shaped operations (document upsert, quick append, stream version checks), query handlers and the aggregate handler pipeline. Its `testFixtures` (`critterstack.storage.testing`: `Fixtures`, `Matrix`, `Accounts`) are shared with `spring` and `spikes` |

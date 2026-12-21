@@ -1,5 +1,7 @@
 package critterstack.projections
 
+import critterstack.events.EventEnvelope
+
 /**
  * The async evolver the KSP processor generates when any conventional method is `suspend`, returns a
  * `CompletionStage`, or takes a [ProjectionSession]: Marten's `IGeneratedAsyncEvolver`. Kotlin-only by nature;

@@ -1,6 +1,6 @@
 package plainjava;
 
-import critterstack.projections.EventEnvelope;
+import critterstack.events.EventEnvelope;
 import critterstack.projections.SingleStreamProjection;
 import java.util.UUID;
 
