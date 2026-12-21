@@ -115,18 +115,60 @@ class RetryTests {
     }
 
     @Test
-    fun bug_5262_a_batch_timeout_rolls_everything_back_and_runs_once_under_parity() {
+    fun bug_5262_a_batch_timeout_rolls_everything_back_parity_runs_once_default_replays_once() {
+        // Against a RESPONSIVE server: the statement is slow, the client times out, the backend keeps running it.
+        for ((rules, expectedAttempts) in listOf(WriteRetryRules.MartenParity to 1, WriteRetryRules.Default to 2)) {
+            val id = UUID.randomUUID()
+            val uow = UnitOfWork()
+                .add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))
+                .add(RawStatement("select pg_sleep(2)", expectRows = true))
+            val exec = BatchExecutor(Db.dataSource(extra = mapOf("socketTimeout" to "1")), RetryPolicy(baseDelayMs = 1, rules = rules))
+            val t0 = System.nanoTime()
+            val e = assertThrows(CommandException::class.java) { exec.execute(uow) }
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            assertEquals(expectedAttempts, exec.lastAttempts)
+            assertEquals(if (rules === WriteRetryRules.MartenParity) Outcome.Unknown else Outcome.DiedUncommitted, exec.lastOutcome)
+            assertTrue(e.cause!!.cause is java.net.SocketTimeoutException)
+            Thread.sleep(2_500) // let the zombie backends finish their sleeps and discover the dead sockets
+            assertEquals(0, count("select count(*) from mt_doc_target where id = '$id'"))
+            Results.line("q4", "Slow batch (pg_sleep 2 s, socketTimeout 1 s), ${if (rules === WriteRetryRules.MartenParity) "parity" else "default"}: attempts=${exec.lastAttempts}, failed after $ms ms, rows=0. A timeout before commit gets ONE replay by default (each costs another socketTimeout).")
+        }
+    }
+
+    @Test
+    fun beyond_marten_killed_backends_before_commit_use_the_whole_budget_and_commit_exactly_once() {
+        // The matrix's 57P01 + nextException 08006 shape, before commit(): provably uncommitted. Kill the backend on
+        // attempts 1 and 2; attempt 3 commits.
         val id = UUID.randomUUID()
-        val uow = UnitOfWork()
-            .add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))
-            .add(RawStatement("select pg_sleep(2)", expectRows = true))
-        val exec = BatchExecutor(Db.dataSource(extra = mapOf("socketTimeout" to "1")), RetryPolicy(baseDelayMs = 1))
-        val e = assertThrows(CommandException::class.java) { exec.execute(uow) }
-        assertEquals(1, exec.lastAttempts)
-        assertEquals(Outcome.Unknown, exec.lastOutcome)
-        assertTrue(e.cause!!.cause is java.net.SocketTimeoutException)
-        Thread.sleep(2_500) // let the zombie backend finish its sleep and discover the dead socket
-        assertEquals(0, count("select count(*) from mt_doc_target where id = '$id'"))
+        val exec = BatchExecutor(Db.dataSource(), RetryPolicy(baseDelayMs = 10))
+        exec.phaseHook = { phase, attempt, c ->
+            if (phase == Phase.Execute && attempt <= 2) {
+                val pid = c!!.unwrap(org.postgresql.PGConnection::class.java).backendPID
+                Db.exec("select pg_terminate_backend($pid)"); Thread.sleep(100)
+            }
+        }
+        exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID())))
+        assertEquals(3, exec.lastAttempts)
+        assertEquals(1, count("select count(*) from mt_doc_target where id = '$id'"))
+        Results.line("q4", "Backend killed (57P01) before commit on attempts 1 and 2, default rules: committed on attempt 3, rows=1.")
+    }
+
+    @Test
+    fun beyond_marten_a_pool_that_cannot_connect_is_retried_because_nothing_was_sent() {
+        for (rules in listOf(WriteRetryRules.MartenParity, WriteRetryRules.Default)) {
+            Db.dataSource(proxied = true, maxPool = 1, connectionTimeoutMs = 400).use { ds ->
+                Toxi.proxy.disable()
+                val id = UUID.randomUUID()
+                val exec = BatchExecutor(ds, RetryPolicy(baseDelayMs = 50, rules = rules))
+                exec.phaseHook = { phase, attempt, _ -> if (phase == Phase.Acquire && attempt == 2) Toxi.proxy.enable() }
+                val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))) }
+                Toxi.proxy.enable()
+                val rows = count("select count(*) from mt_doc_target where id = '$id'")
+                Results.line("q4", "Pool cannot connect (proxy disabled for attempt 1; Hikari timeout carrying 08001), ${if (rules === WriteRetryRules.MartenParity) "parity" else "default"}: ${if (r.isSuccess) "committed" else "failed"}, attempts=${exec.lastAttempts}, outcome=${exec.lastOutcome}, rows=$rows")
+                if (rules === WriteRetryRules.MartenParity) { assertTrue(r.isFailure); assertEquals(0, rows) }
+                else { assertTrue(r.isSuccess, r.exceptionOrNull()?.toString()); assertEquals(2, exec.lastAttempts); assertEquals(1, rows) }
+            }
+        }
     }
 
     @Test

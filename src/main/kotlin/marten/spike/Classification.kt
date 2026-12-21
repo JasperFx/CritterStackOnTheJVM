@@ -28,17 +28,33 @@ enum class Outcome {
 enum class Phase { Acquire, Begin, Execute, Commit, AfterCommit }
 
 /**
- * Policy switches for the two decisions the spike plan leaves to Jeremy. Both default to Marten parity.
- * - [retryNotStarted]: retry a write when Hikari refused a connection (nothing was sent).
- * - [retryDiedBeforeCommit]: retry a write whose connection died before commit() was called.
+ * Which retries beyond Marten's .NET rules are on. Decided 2026-12-21 (Jeremy): go beyond Marten wherever the JVM can
+ * prove an attempt left nothing behind, so [Default] is [BeyondMarten]. They apply only to transactions the library
+ * owns; a caller-owned transaction is never retried, and under a Spring-managed transaction the library knows neither
+ * the call site nor the phase, so such sessions must use [MartenParity].
+ *
+ * - [retryNotStarted]: anything thrown by `getConnection()` (`Phase.Acquire`): pool exhaustion, or a pool that cannot
+ *   connect at all. Nothing of the unit of work was sent.
+ * - [retryDiedBeforeCommit]: the connection died before `commit()` was called, autocommit off, no COMMIT in the text.
+ * - [maxTimeoutReplays]: a socket TIMEOUT before commit is just as provably uncommitted, but each replay holds the
+ *   caller for another full `socketTimeout` (Marten's reason for #5566), and against a responsive server the original
+ *   statement is still running (measured), so timeouts get at most this many replays. Connection deaths (reset, EOF,
+ *   killed or restarted backend) use the policy's whole attempt budget.
+ *
+ * Server-side requirement for [retryDiedBeforeCommit] (measured, FINDINGS Q4): after a partition the old backend sits
+ * idle in transaction holding its row locks until the server ends it. Set `idle_in_transaction_session_timeout` or
+ * `tcp_user_timeout` on the role (TCP keepalives do not help), and `lock_timeout` on the replay. For [retryNotStarted],
+ * keep Hikari's `connectionTimeout` short: every attempt waits it out again.
  */
 data class WriteRetryRules(
     val retryNotStarted: Boolean = false,
     val retryDiedBeforeCommit: Boolean = false,
+    val maxTimeoutReplays: Int = 0,
 ) {
     companion object {
         @JvmField val MartenParity = WriteRetryRules()
-        @JvmField val BeyondMarten = WriteRetryRules(retryNotStarted = true, retryDiedBeforeCommit = true)
+        @JvmField val BeyondMarten = WriteRetryRules(retryNotStarted = true, retryDiedBeforeCommit = true, maxTimeoutReplays = 1)
+        @JvmField val Default = BeyondMarten
     }
 }
 
@@ -84,9 +100,16 @@ object WriteRetryClassifier {
     fun classify(e: Throwable, phase: Phase, rules: WriteRetryRules, ownsTransaction: Boolean): Outcome {
         val acc = Acc()
         walk(e, acc, 0)
+        return decide(acc, phase, rules, ownsTransaction)
+    }
 
-        if (acc.sawPoolRefusal && phase == Phase.Acquire && !acc.sawServerError && !acc.sawWire) {
-            return if (rules.retryNotStarted) Outcome.NotStarted else Outcome.Unknown
+    internal fun decide(acc: Acc, phase: Phase, rules: WriteRetryRules, ownsTransaction: Boolean): Outcome {
+        // Everything at Phase.Acquire was thrown by getConnection(): pool exhaustion, or a pool whose connect attempts
+        // fail (Hikari then carries the connect failure's 08001 and chains it; measured). Nothing was sent. A
+        // deterministic server answer to the connect itself (28P01 bad password, 3D000 no such database) stays
+        // Deterministic: safe to replay, but pointless.
+        if (phase == Phase.Acquire && rules.retryNotStarted) {
+            return if (acc.sawServerError && !acc.everyServerErrorRetryable) Outcome.Deterministic else Outcome.NotStarted
         }
         if (acc.sawPoolRefusal) acc.sawWire = true // a pool refusal anywhere else is not provably "nothing sent"
 

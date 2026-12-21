@@ -12,8 +12,10 @@ class AttemptContext {
     @JvmField var lastOutcome: Outcome? = null
     /** The SQL itself may contain COMMIT (or a false positive like CASE..END): never "died uncommitted". */
     @JvmField var sqlMayCommit: Boolean = false
+    /** Replays already spent on a timeout before commit (capped by WriteRetryRules.maxTimeoutReplays). */
+    @JvmField var timeoutReplays: Int = 0
 
-    fun reset(ownsTransaction: Boolean) { phase = Phase.Acquire; this.ownsTransaction = ownsTransaction; attempts = 0; lastOutcome = null; sqlMayCommit = false }
+    fun reset(ownsTransaction: Boolean) { phase = Phase.Acquire; this.ownsTransaction = ownsTransaction; attempts = 0; lastOutcome = null; sqlMayCommit = false; timeoutReplays = 0 }
 }
 
 /**
@@ -26,7 +28,7 @@ class AttemptContext {
 class RetryPolicy @JvmOverloads constructor(
     @JvmField val maxAttempts: Int = 4,
     @JvmField val baseDelayMs: Long = 50,
-    @JvmField val rules: WriteRetryRules = WriteRetryRules.MartenParity,
+    @JvmField val rules: WriteRetryRules = WriteRetryRules.Default,
     /** Test hook: a sleeper that records delays instead of sleeping. */
     @JvmField val sleeper: Sleeper = Sleeper.Thread,
 ) {
@@ -34,10 +36,16 @@ class RetryPolicy @JvmOverloads constructor(
 
     @PublishedApi
     internal fun shouldRetryWrite(e: Throwable, ctx: AttemptContext, attempt: Int): Boolean {
-        val o = WriteRetryClassifier.classify(e, ctx.phase, rules, ctx.ownsTransaction && !ctx.sqlMayCommit)
+        val acc = WriteRetryClassifier.Acc()
+        WriteRetryClassifier.walk(e, acc, 0)
+        val o = WriteRetryClassifier.decide(acc, ctx.phase, rules, ctx.ownsTransaction && !ctx.sqlMayCommit)
         ctx.lastOutcome = o
         // A caller-owned transaction cannot be replaced, so it is never retried (fixes the Marten edge in baseline §4.7).
         if (!ctx.ownsTransaction) return false
+        if (o == Outcome.DiedUncommitted && acc.sawTimeout) {
+            if (ctx.timeoutReplays >= rules.maxTimeoutReplays) return false
+            ctx.timeoutReplays++
+        }
         return attempt < maxAttempts && WriteRetryClassifier.isRetryable(o)
     }
 

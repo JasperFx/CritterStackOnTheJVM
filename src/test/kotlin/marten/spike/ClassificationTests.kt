@@ -92,9 +92,39 @@ class ClassificationTests {
         assertEquals("08001", e.sqlState)
         // The chained connect failure is an 08001 PSQLException with a SocketException: under parity this is Unknown.
         assertEquals(Outcome.Unknown, WriteRetryClassifier.classify(e, Phase.Acquire, WriteRetryRules.MartenParity, true))
-        // Beyond-Marten: the pool refusal is at Acquire, but its CHAIN holds a wire failure (the failed connect), so the
-        // conservative walk still says Unknown. Nothing was sent, so NotStarted would be sound too; see FINDINGS.
-        assertEquals(Outcome.Unknown, WriteRetryClassifier.classify(e, Phase.Acquire, WriteRetryRules.BeyondMarten, true))
+        // Beyond-Marten: anything thrown by getConnection() is NotStarted, whatever the chain says; nothing was sent.
+        assertEquals(Outcome.NotStarted, WriteRetryClassifier.classify(e, Phase.Acquire, WriteRetryRules.BeyondMarten, true))
+        // The same object anywhere else is not "nothing sent".
+        assertEquals(Outcome.Unknown, WriteRetryClassifier.classify(e, Phase.Commit, WriteRetryRules.BeyondMarten, true))
+    }
+
+    @Test
+    fun a_deterministic_answer_to_the_connect_itself_is_not_retried() {
+        val auth = SQLTransientConnectionException("HikariPool-3 - Connection is not available", "28P01", server("28P01", "password authentication failed", "FATAL"))
+        assertEquals(Outcome.Deterministic, WriteRetryClassifier.classify(auth, Phase.Acquire, WriteRetryRules.BeyondMarten, true))
+        val busy = SQLTransientConnectionException("HikariPool-3", "57P03", server("57P03", "the database system is starting up", "FATAL"))
+        assertEquals(Outcome.NotStarted, WriteRetryClassifier.classify(busy, Phase.Acquire, WriteRetryRules.BeyondMarten, true))
+    }
+
+    @Test
+    fun the_default_rules_are_beyond_marten() {
+        assertSame(WriteRetryRules.BeyondMarten, WriteRetryRules.Default)
+        assertSame(WriteRetryRules.BeyondMarten, RetryPolicy().rules)
+    }
+
+    @Test
+    fun a_timeout_before_commit_gets_one_replay_a_connection_death_gets_the_whole_budget() {
+        val p = RetryPolicy(baseDelayMs = 0)
+        var attempts = 0
+        val ctx = AttemptContext().also { it.reset(ownsTransaction = true) }
+        runCatching { p.runWrite(ctx) { attempts++; ctx.phase = Phase.Execute; throw readTimeout() } }
+        assertEquals(2, attempts)
+        attempts = 0; ctx.reset(ownsTransaction = true)
+        runCatching { p.runWrite(ctx) { attempts++; ctx.phase = Phase.Execute; throw ioFailure() } }
+        assertEquals(4, attempts)
+        attempts = 0; ctx.reset(ownsTransaction = true)
+        runCatching { p.runWrite(ctx) { attempts++; ctx.phase = Phase.Commit; throw ioFailure() } }
+        assertEquals(1, attempts) // never during commit()
     }
 
     @Test
