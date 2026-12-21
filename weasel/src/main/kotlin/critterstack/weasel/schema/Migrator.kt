@@ -22,7 +22,18 @@ open class Migrator(
     @JvmField var upsertRights: SecurityRights = SecurityRights.INVOKER,
     @JvmField var role: String? = null,
     @JvmField var isTransactional: Boolean = true,
-)
+) {
+    companion object {
+        /** Template token for the object's schema: Weasel's `Migrator.SCHEMA`. */
+        const val SCHEMA: String = "%SCHEMA%"
+
+        /** Template token for the function's name: Weasel's `Migrator.FUNCTION`. */
+        const val FUNCTION: String = "%FUNCTION%"
+
+        /** Template token for the function's signature, `schema.name(types)`: Weasel's `Migrator.SIGNATURE`. */
+        const val SIGNATURE: String = "%SIGNATURE%"
+    }
+}
 
 /** Weasel's `PostgresqlMigrator`, for DDL. */
 class PostgresqlMigrator @JvmOverloads constructor(

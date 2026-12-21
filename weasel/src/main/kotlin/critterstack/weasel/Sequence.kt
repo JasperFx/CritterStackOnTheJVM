@@ -2,31 +2,42 @@ package critterstack.weasel
 
 import critterstack.weasel.schema.Migrator
 import critterstack.weasel.schema.SchemaObject
+import critterstack.weasel.schema.SchemaUtils
 
-/** A sequence: Weasel's `Sequence`, its DDL. */
-class Sequence @JvmOverloads constructor(override val identifier: DbObjectName, var startWith: Long? = null) : SchemaObject {
-    constructor(name: String) : this(DbObjectName.parse(name))
+/**
+ * A sequence: Weasel's `Sequence` (with `SequenceBase`), its DDL. A name part the caller delimited is unquoted on the
+ * way in, as Weasel's `PostgresqlObjectName` does. Its existence check and delta are issue #6.
+ */
+class Sequence @JvmOverloads constructor(identifier: DbObjectName, var startWith: Long? = null) : SchemaObject {
+    /** `schema.name`, or `name` in `public`. */
+    constructor(name: String) : this(SchemaUtils.parseObjectName(name))
 
+    override val identifier: DbObjectName = SchemaUtils.normalize(identifier)
+
+    /** The increment; PostgreSQL's default (1) when null. EF Core's HiLo depends on it. */
     var incrementBy: Long? = null
 
-    /** The table that owns it (`OWNED BY table.column`), if any. */
+    /** The table that owns it (`ALTER SEQUENCE … OWNED BY table.column`), if any. */
     var owner: DbObjectName? = null
+
+    /** The column of [owner] the sequence is bound to. */
     var ownerColumn: String? = null
 
+    /** `CREATE SEQUENCE name[ START n][ INCREMENT BY n];`, then the `OWNED BY` when an owner is set. */
     override fun writeCreateStatement(migrator: Migrator, writer: SqlText) {
         writer.append("CREATE SEQUENCE ").appendIdentifier(identifier)
         startWith?.let { writer.append(" START ").appendNumber(it) }
         incrementBy?.let { writer.append(" INCREMENT BY ").appendNumber(it) }
         writer.append(";").appendLine()
-        val ownerTable = owner
-        val column = ownerColumn
-        if (ownerTable != null && column != null) {
-            writer.append("ALTER SEQUENCE ").appendIdentifier(identifier).append(" OWNED BY ").appendIdentifier(ownerTable)
-                .append(".").appendIdentifier(Identifier.of(column)).append(";").appendLine()
-        }
+        val ownerTable = owner ?: return
+        val column = requireNotNull(ownerColumn) { "Sequence ${identifier.qualifiedName} has an owner table but no owner column" }
+        writer.append("ALTER SEQUENCE ").appendIdentifier(identifier).append(" OWNED BY ").appendIdentifier(ownerTable)
+            .append(".").appendIdentifier(Identifier.of(column)).append(";").appendLine()
     }
 
     override fun writeDropStatement(migrator: Migrator, writer: SqlText) {
         writer.append("DROP SEQUENCE IF EXISTS ").appendIdentifier(identifier).append(";").appendLine()
     }
+
+    override fun toString(): String = "Sequence: " + identifier.sql
 }
