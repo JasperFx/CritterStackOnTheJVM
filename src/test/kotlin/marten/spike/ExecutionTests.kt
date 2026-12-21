@@ -324,7 +324,7 @@ class ExecutionTests {
                 val attributed = Attribution.statementIndexOf(page, raw, useValues = false)
                 val byValue = Attribution.statementIndexOf(page, raw, useValues = true)
                 if (byValue == expected) valueOk++
-                val internal = InternalApiAttribution.failingStatementIndex(page)
+                val internal = InternalApiAttribution.failingStatementIndex(page) { Db.connect() }
                 total++
                 if (attributed == expected) publicOk++
                 if (internal == expected) internalOk++

@@ -169,4 +169,14 @@ class CommandBuilderTests {
         assertEquals("select ?;select 3", b.sqlText())
         assertNull(null)
     }
+
+    @Test
+    fun transaction_control_scan_is_word_bounded() {
+        assertTrue(TransactionControl.scan("insert into a values (1);COMMIT"))
+        assertTrue(TransactionControl.scan("select 1; end"))
+        assertTrue(TransactionControl.scan("prepare transaction 'x'"))
+        assertTrue(!TransactionControl.scan("select committed_at, endpoint, prepared, rollbacks from t"))
+        assertTrue(!TransactionControl.scan("insert into mt_doc_target (id, data, mt_version) values (?, ?::jsonb, ?)"))
+        assertTrue(TransactionControl.scan("select case when x then 1 else 2 end")) // a false positive, which only disables the beyond-Marten replay
+    }
 }

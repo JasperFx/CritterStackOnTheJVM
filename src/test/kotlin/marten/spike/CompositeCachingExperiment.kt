@@ -50,9 +50,24 @@ class CompositeCachingExperiment {
         }
     }
 
-    private data class Shape(val users: Int, val targets: Int, val streams: IntArray)
+    /** [order] non-null = the operations in session order (u = user, t = target), as Marten keeps them. */
+    private data class Shape(val users: Int, val targets: Int, val streams: IntArray, val order: String? = null)
 
-    private fun workload(): List<Shape> {
+    private var interleaved = false
+
+    private fun workload(): List<Shape> = if (interleaved) interleavedWorkload() else skewedWorkload()
+
+    /** 1-10 document operations in random session order: the text depends on the ORDER, not just the counts. */
+    private fun interleavedWorkload(): List<Shape> {
+        val r = Random(5603)
+        return List(UNITS) {
+            val n = 1 + r.nextInt(10)
+            val order = buildString { repeat(n) { append(if (r.nextBoolean()) 'u' else 't') } }
+            Shape(order.count { it == 'u' }, order.count { it == 't' }, IntArray(r.nextInt(3)) { 1 + r.nextInt(5) }, order)
+        }
+    }
+
+    private fun skewedWorkload(): List<Shape> {
         val r = Random(5262)
         fun docs() = when (val x = r.nextDouble()) { in 0.0..0.4 -> 0; in 0.4..0.75 -> 1; in 0.75..0.9 -> 2; else -> 3 + (x * 100).toInt() % 3 }
         fun streams() = when (r.nextDouble()) { in 0.0..0.5 -> 0; in 0.5..0.9 -> 1; else -> 2 }
@@ -69,6 +84,8 @@ class CompositeCachingExperiment {
                 for (i in 0 until n) { ids[i] = UUID.randomUUID(); js[i] = Fixtures.json(i); vs[i] = UUID.randomUUID() }
                 uow.add(BulkUpsert(table.first, ids, js, vs))
             }
+        } else if (shape.order != null) {
+            for ((i, k) in shape.order.withIndex()) uow.add(UpsertDocument(if (k == 'u') "mt_doc_user" else "mt_doc_target", UUID.randomUUID(), Fixtures.json(i), UUID.randomUUID()))
         } else {
             repeat(shape.users) { uow.add(UpsertDocument("mt_doc_user", UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
             repeat(shape.targets) { uow.add(UpsertDocument("mt_doc_target", UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
@@ -120,9 +137,14 @@ class CompositeCachingExperiment {
 
     @Test
     fun q6_composite_cache_key_behaviour() {
+        for (w in listOf(false, true)) { interleaved = w; runWorkload() }
+    }
+
+    private fun runWorkload() {
         val names = mapOf('A' to "A. composite per UoW, fresh String", 'B' to "B. composite per UoW, shape-cached String",
             'C' to "C. canonical composite (unnest per document type)", 'D' to "D. split: one execute per statement")
-        Results.line("q6", "Workload: $UNITS units of work, seeded skewed mix (0-5 upserts per document type, 0-2 stream appends of 1-5 events, one version-check select). pgJDBC defaults: prepareThreshold=5, preparedStatementCacheQueries=256.\n")
+        Results.line("q6", if (!interleaved) "\n**Workload 1, grouped by type:** $UNITS units of work, seeded skewed mix (0-5 upserts per document type, 0-2 stream appends of 1-5 events, one version-check select). pgJDBC defaults: prepareThreshold=5, preparedStatementCacheQueries=256. Syncs include the rollback.\n"
+            else "\n**Workload 2, session order:** $UNITS units of work, 1-10 upserts across the two document types in random order (Marten keeps session order), 0-2 appends, one version-check select.\n")
         Results.line("q6", "| variant | distinct SQL texts | statements | Syncs / UoW | Parse / statement | statements bound to a server-prepared (named) statement | version-check result in binary | ms / UoW local | ms / UoW at 1 ms latency |")
         Results.line("q6", "|---|---|---|---|---|---|---|---|---|")
         val stats = HashMap<Char, Stats>()
@@ -138,6 +160,7 @@ class CompositeCachingExperiment {
         // The pass condition: canonicalisation reaches prepareThreshold and binary results for repeating shapes.
         val c = stats['C']!!
         assertTrue(c.shapes <= 3, "canonical shapes: ${c.shapes}")
+        if (interleaved) assertTrue(stats['A']!!.shapes > 256, "the interleaved workload should overflow pgJDBC's 256-entry cache")
         assertTrue(c.namedBinds.toDouble() / c.binds > 0.95)
         assertTrue(c.binary.toDouble() / (c.binary + c.text) > 0.95)
     }

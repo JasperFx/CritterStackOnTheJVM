@@ -303,26 +303,30 @@ class CallerOwnedTransaction(val connection: Connection) {
 
 internal object TransactionControl {
     private val WORDS = arrayOf("commit", "end", "prepare", "rollback")
-    /** Conservative: any of the words at a word boundary outside parameters (parameters are never in the text). */
+
+    /**
+     * Conservative: any of the words at a word boundary (parameters are never in the text). One pass, checking a word
+     * only where its first letter appears. Runs once per shape when a CompositeCache is used.
+     */
     fun scan(sql: String): Boolean {
-        for (w in WORDS) {
-            var i = 0
-            while (true) {
-                i = indexOfIgnoreCase(sql, w, i)
-                if (i < 0) break
+        val n = sql.length
+        var i = 0
+        while (i < n) {
+            val c = sql[i].code or 0x20 // ASCII lower-case
+            if (c == 'c'.code || c == 'e'.code || c == 'p'.code || c == 'r'.code) {
                 val before = if (i == 0) ' ' else sql[i - 1]
-                val after = if (i + w.length >= sql.length) ' ' else sql[i + w.length]
-                if (!before.isLetterOrDigit() && before != '_' && !after.isLetterOrDigit() && after != '_') return true
-                i += w.length
+                if (!before.isLetterOrDigit() && before != '_') {
+                    for (w in WORDS) {
+                        if (w[0].code == c && sql.regionMatches(i, w, 0, w.length, ignoreCase = true)) {
+                            val after = if (i + w.length >= n) ' ' else sql[i + w.length]
+                            if (!after.isLetterOrDigit() && after != '_') return true
+                        }
+                    }
+                }
             }
+            i++
         }
         return false
-    }
-
-    private fun indexOfIgnoreCase(s: String, w: String, from: Int): Int {
-        var i = from
-        while (i <= s.length - w.length) { if (s.regionMatches(i, w, 0, w.length, ignoreCase = true)) return i; i++ }
-        return -1
     }
 }
 
