@@ -269,8 +269,6 @@ class table_storage_parameters {
         this.fillFactor = fillFactor
         addColumn("role", "varchar").partitionByListValues().addPartition("admin", "admin").addPartition("super", "super")
     }
-
-    @Disabled("needs the index/partition introspection port: PartitionIntrospection.read/compare")
     @Test
     fun partitioned_table_parameters_land_on_the_partitions_and_round_trip_without_delta() {
         val table = partitionedTable(70)
@@ -284,8 +282,6 @@ class table_storage_parameters {
 
         assertFalse(Deltas.findDelta(table).hasChanges())
     }
-
-    @Disabled("needs the index/partition introspection port: PartitionIntrospection.read/compare")
     @Test
     fun partitioned_table_change_alters_each_existing_partition() {
         createDeltaTable(partitionedTable(70))

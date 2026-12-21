@@ -145,8 +145,6 @@ class detecting_table_deltas {
 
         assertNoDeltasAfterPatching(theTable)
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun using_reserved_keywords_for_columns() {
         createInDatabase(theTable)
@@ -197,8 +195,8 @@ class detecting_table_deltas {
         assertNoDeltasAfterPatching(theTable)
     }
 
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun detect_new_index_with_distinct_nulls() = detectNewIndex(true)
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun detect_new_index_without_distinct_nulls() = detectNewIndex(false)
+    @Test fun detect_new_index_with_distinct_nulls() = detectNewIndex(true)
+    @Test fun detect_new_index_without_distinct_nulls() = detectNewIndex(false)
     @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun detect_new_index_with_concurrent_creation() = detectNewIndex(false, true)
 
     private fun detectNewIndex(withDistinctNulls: Boolean, isConcurrent: Boolean = false) {
@@ -214,8 +212,8 @@ class detecting_table_deltas {
         assertNoDeltasAfterPatching(theTable)
     }
 
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun detect_matched_index_with_distinct_nulls() = detectMatchedIndex(true)
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun detect_matched_index_without_distinct_nulls() = detectMatchedIndex(false)
+    @Test fun detect_matched_index_with_distinct_nulls() = detectMatchedIndex(true)
+    @Test fun detect_matched_index_without_distinct_nulls() = detectMatchedIndex(false)
     @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun detect_matched_index_with_concurrent_creation() = detectMatchedIndex(false, true)
 
     private fun detectMatchedIndex(withDistinctNulls: Boolean, isConcurrent: Boolean = false) {
@@ -228,8 +226,8 @@ class detecting_table_deltas {
         assertEquals(SchemaPatchDifference.NONE, delta.difference)
     }
 
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun detect_different_index_with_distinct_nulls() = detectDifferentIndex(true)
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun detect_different_index_without_distinct_nulls() = detectDifferentIndex(false)
+    @Test fun detect_different_index_with_distinct_nulls() = detectDifferentIndex(true)
+    @Test fun detect_different_index_without_distinct_nulls() = detectDifferentIndex(false)
     @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun detect_different_index_with_concurrent_creation() = detectDifferentIndex(false, true)
 
     private fun detectDifferentIndex(withDistinctNulls: Boolean, isConcurrent: Boolean = false) {
@@ -248,8 +246,8 @@ class detecting_table_deltas {
         assertNoDeltasAfterPatching(theTable)
     }
 
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun detect_extra_index_with_distinct_nulls() = detectExtraIndex(true)
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun detect_extra_index_without_distinct_nulls() = detectExtraIndex(false)
+    @Test fun detect_extra_index_with_distinct_nulls() = detectExtraIndex(true)
+    @Test fun detect_extra_index_without_distinct_nulls() = detectExtraIndex(false)
     @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun detect_extra_index_with_concurrent_creation() = detectExtraIndex(false, true)
 
     private fun detectExtraIndex(withDistinctNulls: Boolean, isConcurrent: Boolean = false) {
@@ -265,8 +263,6 @@ class detecting_table_deltas {
 
         assertNoDeltasAfterPatching(theTable)
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun ignore_new_index_that_is_ignored() {
         val existing = people()
@@ -289,13 +285,9 @@ class detecting_table_deltas {
         assumeTrue(Deltas.serverVersion() < 140000, "PostgreSQL 13 and below only")
         matchingIndexDdl(configure)
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @ParameterizedTest
     @MethodSource("uniqueIndexWithNullsNotDistinctTestData")
     fun matching_index_ddl_unique_with_null_not_distinct(description: String, configure: (Table) -> Unit) = matchingIndexDdl(configure)
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @ParameterizedTest
     @MethodSource("indexTestData")
     fun matching_index_ddl_not_concurrent(description: String, configure: (Table) -> Unit) = matchingIndexDdl(configure)
@@ -570,8 +562,6 @@ class detecting_table_deltas {
         assertFalse(findDelta(table).hasChanges())
         assertNoDeltasAfterPatching(table)
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun no_change_with_jsonb_path_ops() {
         val table2 = Table("$SCHEMA.people")
@@ -586,8 +576,6 @@ class detecting_table_deltas {
 
         assertEquals(SchemaPatchDifference.NONE, findDelta(table2).difference)
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun patching_and_detecting_deltas_with_computed_indexes() {
         val table = Table("$SCHEMA.blobs")
@@ -599,8 +587,6 @@ class detecting_table_deltas {
 
         assertNoDeltasAfterPatching(table)
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun patching_and_detecting_deltas_with_upper_case_chars_in_index_name() {
         val table = Table("$SCHEMA.blobs")

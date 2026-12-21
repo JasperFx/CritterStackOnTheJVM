@@ -128,8 +128,6 @@ class a_primary_key_change_with_a_foreign_key_change {
         assertTrue(foreignKeysOn(EVENTS).isEmpty())
         assertMigrationIsComplete(*expected)
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun a_foreign_key_that_does_not_change_is_put_back(referencedFirst: Boolean) {
@@ -189,8 +187,6 @@ class a_primary_key_change_with_a_foreign_key_change {
         ), foreignKeysOn(tagsName))
         assertMigrationIsComplete(*expected)
     }
-
-    @Disabled("needs the index/partition introspection port: PartitionIntrospection.read/compare")
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun a_partitioning_rebuild_that_keeps_the_primary_key_puts_back_the_keys_that_reference_it(referencedFirst: Boolean) {

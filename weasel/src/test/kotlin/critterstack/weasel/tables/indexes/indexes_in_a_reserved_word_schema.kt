@@ -76,7 +76,6 @@ class indexes_in_a_reserved_word_schema {
 
     /** The primary key's name is read back with the table: the table delta's, through the whole migration. */
     @Test
-    @Disabled("needs the table delta port: the primary key's name is read back by Table.createDelta")
     fun a_named_primary_key_constraint_converges() {
         IndexDb.inRolledBackTransaction { conn ->
             IndexDb.recreateSchema(conn, schema)

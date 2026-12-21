@@ -482,6 +482,7 @@ open class Table(identifier: DbObjectName) : SchemaObject {
                 }
                 val index = IndexDefinition.parse(rs.getString(2))
                 existing.indexes += index
+                index.isValidInDatabase = rs.getBoolean(4)
                 if (!rs.getBoolean(4)) existing.invalidIndexNames += index.name.value
             }
         }

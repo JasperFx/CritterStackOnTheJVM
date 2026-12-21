@@ -186,7 +186,6 @@ internal class detecting_table_deltas_with_partitions : IndexDeltasDetectionCont
     }
 
     @Test
-    @Disabled("needs the table delta port: the database matching its configuration is the whole-table delta of both tables")
     fun apply_migration_to_list_partitioned_with_foreign_key_to_other_partitioned_table() {
         theTable.modifyColumn("last_name").asPrimaryKey()
         theOtherTable.modifyColumn("last_name").asPrimaryKey()

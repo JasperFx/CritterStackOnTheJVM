@@ -31,8 +31,6 @@ class changing_a_generated_column_with_dependants {
         addColumn("gc_name", "varchar").generatedAs(SqlText().append("data->>").appendEscapedLiteral(path).toString())
         indexes += IndexDefinition("idx_gcdep_name").apply { columns = listOf("gc_name") }
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun the_index_survives_a_changed_generation_expression() {
         applyChanges(documents("name"))
@@ -47,7 +45,6 @@ class changing_a_generated_column_with_dependants {
     }
 
     /** One apply has to leave the schema matching the model. */
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun one_apply_converges() {
         applyChanges(documents("name"))
@@ -59,7 +56,6 @@ class changing_a_generated_column_with_dependants {
     }
 
     /** Control: an index that does not touch the generated column is left alone. */
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun an_unrelated_index_is_not_disturbed() {
         fun table(path: String): Table = Table("$SCHEMA.unrelated").apply {

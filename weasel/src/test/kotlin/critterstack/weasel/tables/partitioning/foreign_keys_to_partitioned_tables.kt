@@ -53,7 +53,6 @@ class foreign_keys_to_partitioned_tables {
         Db.scalarLong("select count(*) from pg_constraint where contype = 'f' and connamespace = to_regnamespace(?) and conparentid = 0", schema)
 
     @Test
-    @Disabled("needs the table delta port: the foreign keys are read back by Table.createDelta")
     fun cloned_foreign_key_rows_are_not_read_back_as_configuration() {
         val streams = buildStreams("one")
         val lookup = buildLookup(streams)
@@ -68,7 +67,6 @@ class foreign_keys_to_partitioned_tables {
     }
 
     @Test
-    @Disabled("needs the table delta port: the foreign keys are read back by Table.createDelta")
     fun adding_a_partition_to_the_referenced_table_does_not_become_drift() {
         val streams = buildStreams("one")
         applyAll(determine(streams, buildLookup(streams)))

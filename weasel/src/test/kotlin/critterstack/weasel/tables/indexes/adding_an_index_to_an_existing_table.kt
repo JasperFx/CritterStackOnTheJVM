@@ -27,7 +27,6 @@ class adding_an_index_to_an_existing_table {
     }
 
     @Test
-    @Disabled("needs the table delta port: writes Table.createDelta's update")
     fun is_built_blocking_by_default() {
         val schema = "ip6_adding_indexes"
         val table = Table("ip6_adding_indexes.people").also {

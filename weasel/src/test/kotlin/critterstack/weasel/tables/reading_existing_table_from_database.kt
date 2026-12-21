@@ -66,7 +66,7 @@ class reading_existing_table_from_database {
     }
 
     @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun read_indexes_with_concurrent_index() = readIndexes(true)
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun read_indexes_without_concurrent_index() = readIndexes(false)
+    @Test fun read_indexes_without_concurrent_index() = readIndexes(false)
 
     private fun states(vararg tenant: Boolean): Table = Table("$SCHEMA.states").apply {
         addColumn("id", "integer").asPrimaryKey()
@@ -91,7 +91,7 @@ class reading_existing_table_from_database {
     }
 
     @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun read_fk_with_concurrent_index() = readFk(true)
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun read_fk_without_concurrent_index() = readFk(false)
+    @Test fun read_fk_without_concurrent_index() = readFk(false)
 
     private fun readFk(withConcurrentIndex: Boolean) {
         val states = states()
@@ -111,7 +111,7 @@ class reading_existing_table_from_database {
     }
 
     @Test @Disabled("needs the index/partition introspection port, and the migrator to build a concurrent index outside its transaction") fun read_fk_with_multiple_columns_with_concurrent_index() = readFkWithMultipleColumns(true)
-    @Test @Disabled("needs the index/partition introspection port: IndexDefinition.parse") fun read_fk_with_multiple_columns_without_concurrent_index() = readFkWithMultipleColumns(false)
+    @Test fun read_fk_with_multiple_columns_without_concurrent_index() = readFkWithMultipleColumns(false)
 
     private fun readFkWithMultipleColumns(withConcurrentIndex: Boolean) {
         val states = states(true)

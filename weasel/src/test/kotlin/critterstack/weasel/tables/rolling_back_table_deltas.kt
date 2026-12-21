@@ -52,24 +52,18 @@ class rolling_back_table_deltas {
         configured.addColumn("other", "varchar")
         assertRollbackIsSuccessful()
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun indexes_forward_and_backwards() {
         initial.modifyColumn("user_name").addIndex()
         configured.modifyColumn("last_name").addIndex()
         assertRollbackIsSuccessful()
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun changed_index() {
         initial.modifyColumn("user_name").addIndex()
         configured.modifyColumn("user_name").addIndex { it.isUnique = true }
         assertRollbackIsSuccessful()
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun changed_ignored_index() {
         initial.modifyColumn("last_name").addIndex() // required to have a non-empty rollback

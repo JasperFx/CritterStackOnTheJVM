@@ -27,8 +27,6 @@ class pk_migration_with_referencing_fks {
     }
 
     @BeforeEach fun reset() = TestSchemas.reset(SCHEMA)
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun can_change_pk_columns_when_fk_references_all_pk_columns() {
         val parent = Table(DbObjectName(SCHEMA, "accounts")).apply {

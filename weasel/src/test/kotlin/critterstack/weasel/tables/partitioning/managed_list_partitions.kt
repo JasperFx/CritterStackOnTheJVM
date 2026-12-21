@@ -200,7 +200,6 @@ class managed_list_partitions {
     }
 
     @Test
-    @Disabled("needs the table delta port: the no-op is a whole-table SchemaMigration over the managed tables")
     fun ignore_partitions_in_migration_no_destructive_rebuild_over_existing_partitions() {
         // JasperFx/marten#4706
         val database = database(ignorePartitionsInMigration = true)
@@ -227,7 +226,6 @@ class managed_list_partitions {
     }
 
     @Test
-    @Disabled("needs the table delta port: the no-op is a whole-table SchemaMigration over the managed tables")
     fun additive_partition_provisioning_restores_ignore_partitions_flag() {
         // JasperFx/marten#4713
         val database = database(ignorePartitionsInMigration = true)

@@ -92,8 +92,6 @@ class add_only_migrations {
         createInDatabase(expected)
         assertTrue(fetchExisting(expected)!!.hasColumn("shipped_on"))
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun a_changed_index_is_still_recreated() {
         val before = table(false)
@@ -111,8 +109,6 @@ class add_only_migrations {
         createInDatabase(expected)
         assertTrue((fetchExisting(expected)!!.indexFor("idx_orders_customer") as IndexDefinition).isUnique)
     }
-
-    @Disabled("needs the index/partition introspection port: IndexDefinition.parse")
     @Test
     fun an_undeclared_index_is_left_alone() {
         val before = table(false)

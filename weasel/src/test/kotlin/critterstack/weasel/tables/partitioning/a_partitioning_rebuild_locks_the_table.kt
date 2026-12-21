@@ -111,7 +111,6 @@ class a_partitioning_rebuild_locks_the_table {
     }
 
     @Test
-    @Disabled("needs the table delta port: the rebuild and the other deltas are found by Table.createDelta")
     fun the_rebuild_applies_beside_other_deltas_in_one_migration() {
         startWithOneRow()
 
@@ -140,7 +139,6 @@ class a_partitioning_rebuild_locks_the_table {
     }
 
     @Test
-    @Disabled("needs the table delta port: the rebuild is found by Table.createDelta")
     fun a_failure_later_in_the_command_rolls_the_rebuild_back_too() {
         startWithOneRow()
 
