@@ -1,26 +1,32 @@
 package critterstack.weasel.tables
 
+import critterstack.weasel.CommandBuilder
 import critterstack.weasel.DbObjectName
 import critterstack.weasel.Identifier
 import critterstack.weasel.SqlLiterals
 import critterstack.weasel.SqlText
 import critterstack.weasel.schema.CascadeAction
 import critterstack.weasel.schema.CreationStyle
+import critterstack.weasel.schema.IntrospectionResults
 import critterstack.weasel.schema.Migrator
 import critterstack.weasel.schema.PostgresqlMigrator
 import critterstack.weasel.schema.SchemaUtils
 import critterstack.weasel.schema.SchemaObject
 import critterstack.weasel.schema.SqlFormatting
 import critterstack.weasel.tables.partitioning.HashPartitioning
+import critterstack.weasel.tables.partitioning.PartitionIntrospection
 import critterstack.weasel.tables.partitioning.ListPartitioning
 import critterstack.weasel.tables.partitioning.RangePartitioning
 import critterstack.weasel.tables.partitioning.TablePartitioning
+import java.sql.Connection
+import java.sql.ResultSet
 import java.time.Duration
 
 /**
  * A PostgreSQL table and its DDL: Weasel's `Table` (with `TableBase`), for issue #5. Columns, primary key, check
  * constraints, foreign keys, indexes, partitioning and storage parameters. Every name goes through [Identifier];
- * column types and expressions are SQL the developer writes. Introspection and deltas are issue #6.
+ * column types and expressions are SQL the developer writes. Introspection ([configureQueryCommand], [fetchExisting])
+ * and the delta ([createDelta], [findDelta], [TableDelta]) are issue #6.
  */
 open class Table(identifier: DbObjectName) : SchemaObject {
     /** `schema.name`, or `name` in `public`; a part the caller delimited (`"Mixed".things`) is unquoted. */
@@ -59,6 +65,15 @@ open class Table(identifier: DbObjectName) : SchemaObject {
 
     /** Weasel's `MaxIdentifierLength`: PostgreSQL's NAMEDATALEN - 1. */
     var maxIdentifierLength: Int = Identifier.MAX_BYTES
+
+    /**
+     * Read back from the database: each partition's storage parameters (`pg_class.reloptions`), since PostgreSQL
+     * keeps them on the partitions of a partitioned table. Empty on a table built in code.
+     */
+    val partitionStorageParameters: MutableMap<DbObjectName, StorageParameters> = LinkedHashMap()
+
+    /** Read back from the database: the indexes PostgreSQL holds as invalid (a failed concurrent build, weasel#503). */
+    val invalidIndexNames: MutableSet<String> = HashSet()
 
     /** The key's columns: in the order they were flagged, unless pinned with [setPrimaryKeyOrder]. */
     val primaryKeyColumns: List<String> get() = applyPrimaryKeyOrder(primaryKeyColumnList)
@@ -117,7 +132,8 @@ open class Table(identifier: DbObjectName) : SchemaObject {
 
     fun addColumn(name: String, type: String): ColumnExpression = addColumn(TableColumn(name, type, preserveIdentifierCase))
 
-    fun columnFor(name: String): TableColumn? = columnList.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    /** The column named [name], case-insensitively (PostgreSQL folds unquoted names). Open for tests' instrumentation. */
+    open fun columnFor(name: String): TableColumn? = columnList.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
     fun hasColumn(name: String): Boolean = columnFor(name) != null
 
@@ -165,6 +181,12 @@ open class Table(identifier: DbObjectName) : SchemaObject {
     /** Weasel's `ToIndexName`: `<prefix>_<table>_<columns>`, clipped as PostgreSQL clips it. */
     fun indexName(prefix: String, vararg columnNames: String): String =
         Identifier.ofTruncated("${prefix}_${identifier.name.value}_${columnNames.joinToString("_")}").value
+
+    /** The key's columns as the catalog lists them, for a table read back from the database: Weasel's `ReadPrimaryKeyColumns`. */
+    internal fun readPrimaryKeyColumns(pks: List<String>) {
+        primaryKeyColumnList.clear()
+        primaryKeyColumnList.addAll(pks)
+    }
 
     internal fun markPrimaryKey(column: TableColumn) {
         column.isPrimaryKey = true
@@ -358,6 +380,154 @@ open class Table(identifier: DbObjectName) : SchemaObject {
 
     override fun toString(): String = "Table: " + identifier.sql
 
+    // ------------------------------------------------------------------ introspection and delta (issue #6)
+
+    /**
+     * The catalog queries that read this table back, values bound as parameters: Weasel's
+     * `Table.ConfigureQueryCommand`. Seven statements: columns, primary key columns, indexes, check and foreign key
+     * constraints, the table's reloptions, each partition's reloptions, and the partitioning
+     * ([PartitionIntrospection]). A table that does not exist, or a schema that does not, reads as no rows.
+     */
+    override fun configureQueryCommand(builder: CommandBuilder) {
+        val schema = identifier.schema.value
+        val name = identifier.name.value
+
+        builder.append("select column_name, data_type, character_maximum_length, udt_name, column_default, is_nullable, is_generated, generation_expression ")
+            .append("from information_schema.columns where table_schema = ").appendParameter(schema)
+            .append(" and table_name = ").appendParameter(name).append(" order by ordinal_position")
+        builder.startNewCommand()
+
+        builder.append("select kcu.column_name from information_schema.table_constraints tco ")
+            .append("join information_schema.key_column_usage kcu on kcu.constraint_name = tco.constraint_name and kcu.constraint_schema = tco.constraint_schema ")
+            .append("where tco.constraint_type = 'PRIMARY KEY' and kcu.table_schema = ").appendParameter(schema)
+            .append(" and kcu.table_name = ").appendParameter(name).append(" order by kcu.ordinal_position")
+        builder.startNewCommand()
+
+        // The bare relname: a rendered regclass quotes mixed-case and keyword names (weasel#224). Only the one schema,
+        // with no pg% exclusion that would hide a user schema such as pgdata (weasel#504).
+        builder.append("select i.relname, pg_get_indexdef(i.oid), idx.indisprimary, idx.indisvalid from pg_index idx ")
+            .append("join pg_class i on i.oid = idx.indexrelid join pg_class t on t.oid = idx.indrelid ")
+            .append("join pg_namespace ns on ns.oid = t.relnamespace where ns.nspname = ").appendParameter(schema)
+            .append(" and t.relname = ").appendParameter(name).append(" order by i.relname")
+        builder.startNewCommand()
+
+        // Constraints PostgreSQL clones onto partitions (conparentid <> 0) are not part of any configuration and
+        // cannot be dropped on their own (42P16). The referenced table and columns come from the catalog rather than
+        // from parsing the definition, which omits a schema on the search path.
+        builder.append("select c.conname, c.contype, pg_get_constraintdef(c.oid), rsch.nspname, rtbl.relname, ")
+            .append("array(select a.attname from unnest(c.conkey) with ordinality u(attnum, ord) join pg_attribute a on a.attrelid = c.conrelid and a.attnum = u.attnum order by u.ord), ")
+            .append("array(select a.attname from unnest(c.confkey) with ordinality u(attnum, ord) join pg_attribute a on a.attrelid = c.confrelid and a.attnum = u.attnum order by u.ord) ")
+            .append("from pg_constraint c join pg_class tbl on tbl.oid = c.conrelid join pg_namespace sch on sch.oid = tbl.relnamespace ")
+            .append("left join pg_class rtbl on rtbl.oid = c.confrelid left join pg_namespace rsch on rsch.oid = rtbl.relnamespace ")
+            .append("where c.contype in ('f', 'c') and c.conparentid = 0 and sch.nspname = ").appendParameter(schema)
+            .append(" and tbl.relname = ").appendParameter(name).append(" order by c.conname")
+        builder.startNewCommand()
+
+        builder.append("select c.reloptions from pg_class c join pg_namespace n on n.oid = c.relnamespace ")
+            .append("where c.relkind in ('r', 'p') and n.nspname = ").appendParameter(schema)
+            .append(" and c.relname = ").appendParameter(name)
+        builder.startNewCommand()
+
+        builder.append("select pn.nspname, pt.relname, pt.reloptions from pg_class base_tb ")
+            .append("join pg_namespace ns on ns.oid = base_tb.relnamespace join pg_inherits i on i.inhparent = base_tb.oid ")
+            .append("join pg_class pt on pt.oid = i.inhrelid join pg_namespace pn on pn.oid = pt.relnamespace ")
+            .append("where base_tb.relkind = 'p' and ns.nspname = ").appendParameter(schema)
+            .append(" and base_tb.relname = ").appendParameter(name).append(" order by pt.relname")
+        builder.startNewCommand()
+
+        PartitionIntrospection.configureQueryCommand(builder, this)
+    }
+
+    /** Read this table's result sets and compare: Weasel's `Table.CreateDeltaAsync`. */
+    override fun createDelta(results: IntrospectionResults): TableDelta = TableDelta(this, readExisting(results))
+
+    /** The table as the database holds it, or null when it does not exist: Weasel's `FetchExistingAsync`. One round trip. */
+    fun fetchExisting(conn: Connection): Table? {
+        val builder = CommandBuilder()
+        configureQueryCommand(builder)
+        builder.startNewCommand()
+        return conn.prepareStatement(builder.compose(null)).use { ps ->
+            builder.bind(ps)
+            readExisting(IntrospectionResults(ps))
+        }
+    }
+
+    /** This table's delta against the database: Weasel's `FindDeltaAsync`. One round trip, no post-processing. */
+    fun findDelta(conn: Connection): TableDelta {
+        val builder = CommandBuilder()
+        configureQueryCommand(builder)
+        builder.startNewCommand()
+        return conn.prepareStatement(builder.compose(null)).use { ps ->
+            builder.bind(ps)
+            createDelta(IntrospectionResults(ps))
+        }
+    }
+
+    /** Weasel's `readExistingAsync`: every result set [configureQueryCommand] appended, in order. */
+    internal fun readExisting(results: IntrospectionResults): Table? {
+        val existing = Table(identifier)
+
+        results.next().use { rs -> while (rs.next()) existing.addColumn(readColumn(rs)) }
+
+        val pks = ArrayList<String>()
+        results.next().use { rs -> while (rs.next()) pks += rs.getString(1) }
+        existing.readPrimaryKeyColumns(pks)
+
+        results.next().use { rs ->
+            while (rs.next()) {
+                val indexName = rs.getString(1)
+                if (rs.getBoolean(3)) {
+                    existing.primaryKeyName = indexName
+                    continue
+                }
+                val index = IndexDefinition.parse(rs.getString(2))
+                existing.indexes += index
+                if (!rs.getBoolean(4)) existing.invalidIndexNames += index.name.value
+            }
+        }
+
+        results.next().use { rs ->
+            while (rs.next()) {
+                val constraintName = rs.getString(1)
+                val definition = rs.getString(3)
+                if (rs.getString(2) == "c") {
+                    // pg_get_constraintdef renders CHECK ((expr)); the raw expression is kept, canonicalized to compare
+                    var expression = definition.trim()
+                    if (expression.startsWith("CHECK", ignoreCase = true)) expression = expression.substring(5).trim()
+                    existing.checkConstraints += CheckConstraint(constraintName, expression)
+                    continue
+                }
+                val fk = ForeignKey(constraintName)
+                fk.parse(definition, identifier.schema.value)
+                val linkedSchema = rs.getString(4)
+                val linkedName = rs.getString(5)
+                if (linkedSchema != null && linkedName != null) fk.linkedTable = DbObjectName(Identifier.of(linkedSchema), Identifier.of(linkedName))
+                textArray(rs, 6)?.let { fk.columnNames = it }
+                textArray(rs, 7)?.let { fk.linkedNames = it }
+                existing.foreignKeys += fk
+            }
+        }
+
+        results.next().use { rs ->
+            while (rs.next()) {
+                for ((key, value) in StorageParameters.parseReloptions(textArray(rs, 1))) existing.storageParameters[key] = value
+            }
+        }
+
+        results.next().use { rs ->
+            while (rs.next()) {
+                existing.partitionStorageParameters[DbObjectName(Identifier.of(rs.getString(1)), Identifier.of(rs.getString(2)))] =
+                    StorageParameters.parseReloptions(textArray(rs, 3))
+            }
+        }
+
+        markPrimaryKeyColumns(existing, pks)
+
+        existing.partitioning = PartitionIntrospection.read(results, this)
+
+        return if (existing.columns.isEmpty()) null else existing
+    }
+
     companion object {
         /**
          * Mark the primary key columns of a table read back from the catalog, skipping a name with no matching
@@ -366,6 +536,35 @@ open class Table(identifier: DbObjectName) : SchemaObject {
         @JvmStatic
         internal fun markPrimaryKeyColumns(existing: Table, pks: Iterable<String>) {
             for (pk in pks) existing.columnFor(pk)?.isPrimaryKey = true
+        }
+
+        /**
+         * One `information_schema.columns` row as a column. The name keeps the catalog's spelling (preserveCase):
+         * an extra column is dropped by the name read here, and a folded `total_amount` would miss the catalog's
+         * `"Total_Amount"`, or hit a lower-case twin (weasel#627). Pairing with the model is case-insensitive anyway.
+         */
+        private fun readColumn(rs: ResultSet): TableColumn {
+            val column = TableColumn(rs.getString(1), rs.getString(2), preserveCase = true)
+            when (column.type) {
+                "user-defined" -> column.type = rs.getString(4)
+                "array" -> column.type = TableColumn.normalizeArrayType(rs.getString(4))
+            }
+            val length = rs.getInt(3)
+            if (!rs.wasNull()) column.type = column.type + "(" + length + ")"
+            rs.getString(5)?.let { column.defaultExpression = it }
+            column.allowNulls = rs.getString(6) == "YES"
+            // is_generated is ALWAYS for a generated column; the expression is kept raw and canonicalized to compare
+            if (rs.getString(7) == "ALWAYS") column.computedExpression = rs.getString(8)
+            return column
+        }
+
+        private fun textArray(rs: ResultSet, index: Int): List<String>? {
+            val array = rs.getArray(index) ?: return null
+            return try {
+                (array.array as Array<*>).map { it.toString() }
+            } finally {
+                array.free()
+            }
         }
     }
 

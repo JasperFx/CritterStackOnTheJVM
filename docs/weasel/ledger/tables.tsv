@@ -1,0 +1,20 @@
+# Issue #6 tables area: Weasel test methods with no Kotlin test of the same name.
+Weasel.Postgresql.Tests	TableTests	cannot_specify_column_by_enum_automatically	n/a	.NET type-to-column-type mapping (AddColumn<T>); the port names column types (#5, port-notes-tables.md)
+Weasel.Postgresql.Tests	TableTests	add_type_by_dotnet_type_and_name	n/a	.NET type-to-column-type mapping (AddColumn<T>); the port names column types (#5, port-notes-tables.md)
+Weasel.Postgresql.Tests	concurrent_creation_of_the_same_table	a_migration_that_loses_the_create_race_still_succeeds	deferred	#6 migrator apply mechanics: re-determine and re-apply after a lost create race (weasel#918)
+Weasel.Postgresql.Tests	concurrent_creation_of_the_same_table	many_sessions_creating_the_same_table_at_once_all_succeed	deferred	#6 migrator apply mechanics: re-determine and re-apply after a lost create race (weasel#918)
+Weasel.Postgresql.Tests	creating_tables_in_database	create_tables_with_indexes_concurrently_too_in_the_database	adapted	tables/indexes/IndexDdlExecutionTests (#5 index port); PostgreSQL 13 and below only in Weasel
+Weasel.Postgresql.Tests	creating_tables_in_database	create_tables_with_indexes_concurrently_too_in_the_database_with_different_methods	adapted	tables/indexes/IndexDdlExecutionTests (#5 index port)
+Weasel.Postgresql.Tests	creating_tables_in_database	create_tables_with_indexes_not_concurrently_too_in_the_database_with_different_methods	adapted	tables/indexes/IndexDdlExecutionTests (#5 index port)
+Weasel.Postgresql.Tests	creating_tables_in_database	create_tables_with_indexes_not_concurrently_and_distinct_nulls_too_in_the_database_with_different_methods	adapted	tables/indexes/IndexDdlExecutionTests.unique_and_nulls_not_distinct_run (#5 index port)
+Weasel.Postgresql.Tests	generated_script_runs_in_dependency_order	a_reference_across_features_still_runs	deferred	feature schemas (IFeatureSchema, DatabaseBase) are not ported; the per-object order is SchemaObjectOrdering
+Weasel.Postgresql.Tests	identifier_exception_messages	the_too_long_message_names_a_property_that_exists	n/a	Weasel's PostgresqlIdentifierTooLongException text; the port's Identifier refuses over 63 bytes with its own message (IdentifierTests)
+Weasel.Postgresql.Tests	identifier_exception_messages	the_invalid_message_no_longer_claims_identifiers_are_never_quoted	n/a	Weasel's PostgresqlIdentifierInvalidException text; the port quotes every name like quote_ident and has no such refusal (IdentifierTests)
+Weasel.Core.Tests	IdentifierValidationTests	*	n/a	Weasel's heuristic denylist (IdentifierValidation.FindProblem); the port quotes like quote_ident and refuses only empty, NUL and over 63 bytes, proven by IdentifierTests' fuzz round trip (#5, #1)
+Weasel.Core.Tests	schema_object_dependency_order	matches_a_name_whose_qualified_spelling_differs_only_in_case	adapted	schema/schema_object_dependency_order.a_name_that_differs_only_in_case_is_another_table: the SQL Server row; on PostgreSQL the names are different tables
+Weasel.Core.Tests	schema_object_dependency_order	orders_features_by_where_their_objects_point	deferred	feature schemas (IFeatureSchema) are not ported
+Weasel.Core.Tests	schema_object_dependency_order	honours_declared_dependent_types	deferred	feature schemas (IFeatureSchema.DependentTypes) are not ported
+Weasel.Core.Tests	schema_object_dependency_order	leaves_mutually_dependent_features_in_encounter_order	deferred	feature schemas (IFeatureSchema) are not ported
+Weasel.Core.Tests	check_constraint_conformance	adding_to_the_collection_directly_is_refused_the_same_way	n/a	the refusal rows are MySQL, Oracle, SQLite and Firebird; PostgreSQL emits check constraints
+Weasel.Core.Tests	check_constraint_conformance	the_refusal_explains_itself	n/a	the refusal rows are MySQL, Oracle, SQLite and Firebird; PostgreSQL emits check constraints
+Weasel.Core.Tests	referencing_tables_first	works_for_sql_server_tables	n/a	SQL Server tables; the PostgreSQL rows are ported

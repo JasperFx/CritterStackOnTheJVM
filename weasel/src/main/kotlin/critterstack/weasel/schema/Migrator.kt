@@ -29,11 +29,39 @@ open class Migrator(
     /** Refuse a migration that would drop and recreate an object: Weasel's `RefuseDestructiveChanges`. */
     @JvmField var refuseDestructiveChanges: Boolean = false
 
-    /** Write one delta's update, if it differs: Weasel's `WriteUpdate`. Returns whether anything was written. */
+    /**
+     * Write one delta's update, if it differs: Weasel's `WriteUpdate`. Returns whether anything was written.
+     *
+     * CREATE writes the object's creation, holding back deferred foreign keys
+     * ([SchemaObjectDeltaWithDeferrableForeignKeys]); UPDATE writes the delta's update. INVALID rebuilds in place when
+     * the delta can ([SchemaObjectDeltaWithRebuild]); otherwise it drops and recreates the object, the migrator's one
+     * data-destroying branch, which [refuseDestructiveChanges] turns into a [SchemaMigrationException] (weasel#600).
+     */
     fun writeUpdate(writer: SqlText, delta: SchemaObjectDelta): Boolean {
-        if (delta.difference == SchemaPatchDifference.NONE) return false
-        delta.writeUpdate(this, writer)
+        when (delta.difference) {
+            SchemaPatchDifference.NONE -> return false
+            SchemaPatchDifference.CREATE -> writeCreation(delta, writer)
+            SchemaPatchDifference.UPDATE -> delta.writeUpdate(this, writer)
+            SchemaPatchDifference.INVALID -> {
+                if (delta is SchemaObjectDeltaWithRebuild && delta.canRebuildInPlace) {
+                    delta.writeUpdate(this, writer)
+                    return true
+                }
+                if (refuseDestructiveChanges) {
+                    throw SchemaMigrationException(
+                        "Refusing to drop and recreate ${delta.schemaObject.identifier} because ${DestructiveChange.describeReason(delta)}, " +
+                            "and Migrator.refuseDestructiveChanges is set. Any rows in it would be lost. Clear the flag to allow it, or make the change by hand.")
+                }
+                delta.schemaObject.writeDropStatement(this, writer)
+                writeCreation(delta, writer)
+            }
+        }
         return true
+    }
+
+    private fun writeCreation(delta: SchemaObjectDelta, writer: SqlText) {
+        if (delta is SchemaObjectDeltaWithDeferrableForeignKeys && delta.hasDeferredForeignKeys) delta.writeCreateWithoutDeferredForeignKeys(this, writer)
+        else delta.schemaObject.writeCreateStatement(this, writer)
     }
 
     /** `create schema if not exists …` for each schema: Weasel's `WriteSchemaCreationSql`. */
@@ -60,12 +88,25 @@ open class Migrator(
         if (autoCreate == AutoCreate.NONE || migration.difference == SchemaPatchDifference.NONE || migration.deltas.isEmpty()) return
         migration.assertPatchingIsValid(autoCreate)
 
+        // Before any statement runs: the drop-and-recreate warning (weasel#600), and the drops an add-only table
+        // withheld (weasel#629). Only a migration that runs says either.
+        if (!refuseDestructiveChanges) {
+            for (delta in migration.deltas) if (DestructiveChange.dropsAndRecreates(delta)) logger.destructiveChange(DestructiveChange.describe(delta))
+        }
+        for (delta in migration.deltas) {
+            if (delta is SchemaObjectDeltaWithWithheldDrops && delta.withheldDrops.isNotEmpty()) {
+                logger.withheldDrop(AddOnlyMigration.describe(delta.schemaObject.identifier, delta.withheldDrops))
+            }
+        }
+
         val statements = ArrayList<String>()
         SqlText().also { writeSchemaCreationSql(migration.changedSchemas, it) }.toString().takeIf { it.isNotBlank() }?.let { statements += it }
         for (delta in migration.deltas) {
             val sql = SqlText()
             if (writeUpdate(sql, delta)) statements += sql.toString()
         }
+        // Foreign keys to tables this migration created later, and cycles: after every delta
+        SqlText().also { migration.writeDeferredForeignKeys(it, this) }.toString().takeIf { it.isNotBlank() }?.let { statements += it }
         execute(conn, statements, logger)
     }
 

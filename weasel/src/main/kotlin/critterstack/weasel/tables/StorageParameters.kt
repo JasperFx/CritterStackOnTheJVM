@@ -127,6 +127,66 @@ open class StorageParameters : Iterable<Map.Entry<String, Any>> {
             return number.stripTrailingZeros().toPlainString()
         }
 
+        /**
+         * A declared value as the text PostgreSQL stores in `pg_class.reloptions`, for comparison: a boolean as
+         * `true` / `false`, a decimal plain, anything else as its trimmed text.
+         */
+        @JvmStatic
+        fun comparisonText(value: Any): String = when (value) {
+            is Boolean -> value.toString()
+            is Double, is Float, is BigDecimal -> decimal(value)
+            else -> value.toString().trim()
+        }
+
+        /**
+         * Two values compare equal case-insensitively, or numerically when both are numbers (PostgreSQL stores the
+         * text as written, so `0.05` and `0.050` are one setting): Weasel's `StorageValuesEqual`.
+         */
+        @JvmStatic
+        fun storageValuesEqual(expected: String, actual: String): Boolean {
+            if (expected.trim().equals(actual.trim(), ignoreCase = true)) return true
+            val e = expected.trim().toBigDecimalOrNull() ?: return false
+            val a = actual.trim().toBigDecimalOrNull() ?: return false
+            return e.compareTo(a) == 0
+        }
+
+        /** `pg_class.reloptions` (`name=value` entries) as parameters, names lower-cased: Weasel's `ParseReloptions`. */
+        @JvmStatic
+        fun parseReloptions(reloptions: List<String>?): StorageParameters {
+            val parameters = StorageParameters()
+            for (option in reloptions ?: emptyList()) {
+                val index = option.indexOf('=')
+                if (index <= 0) continue
+                parameters[option.substring(0, index).trim().lowercase()] = option.substring(index + 1).trim()
+            }
+            return parameters
+        }
+
+        /** `ALTER TABLE target SET (name = value, …);`: Weasel's `RenderAlterSet`. Names validated as in [declared]. */
+        @JvmStatic
+        fun writeAlterSet(writer: SqlText, target: critterstack.weasel.DbObjectName, parameters: List<Pair<String, Any>>) {
+            writer.append("ALTER TABLE ").appendIdentifier(target).append(" SET (")
+            parameters.forEachIndexed { i, (name, value) ->
+                check(PARAMETER_NAME.matches(name)) { "Invalid storage parameter name" }
+                if (i > 0) writer.append(", ")
+                writer.appendIdentifier(Identifier.of(name)).append(" = ")
+                writeValue(writer, value)
+            }
+            writer.append(");").appendLine()
+        }
+
+        /** `ALTER TABLE target RESET (name, …);`: Weasel's `RenderAlterReset`. */
+        @JvmStatic
+        fun writeAlterReset(writer: SqlText, target: critterstack.weasel.DbObjectName, names: List<String>) {
+            writer.append("ALTER TABLE ").appendIdentifier(target).append(" RESET (")
+            names.forEachIndexed { i, name ->
+                check(PARAMETER_NAME.matches(name)) { "Invalid storage parameter name" }
+                if (i > 0) writer.append(", ")
+                writer.appendIdentifier(Identifier.of(name))
+            }
+            writer.append(");").appendLine()
+        }
+
         /** A token already matched against [BARE_NUMBER] or [BARE_WORD]: no quote, comment, parenthesis or comma. */
         private fun writeBareToken(writer: SqlText, token: String) {
             check(BARE_NUMBER.matches(token) || BARE_WORD.matches(token)) { "Not a bare storage parameter token" }
