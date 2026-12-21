@@ -25,6 +25,7 @@ or disconnect containers.
 
 ## Docs
 
+- [`docs/feasibility/`](docs/feasibility/): the [port feasibility report](docs/feasibility/report.md) and its research notes.
 - [`docs/spikes/`](docs/spikes/): each spike's plan, its inputs and its findings.
 - [`docs/research/outbox-mechanics/`](docs/research/outbox-mechanics/): Wolverine's outbox compared with
   namastack-outbox and Spring Modulith ([synthesis](docs/research/outbox-mechanics/outbox_comparison.html)).
