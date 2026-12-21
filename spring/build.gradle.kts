@@ -1,4 +1,4 @@
-// Spike 2: the Spring integration, kept out of the core so the core has no Spring dependency
+// Spike 2: the Spring integration, kept out of storage so storage has no Spring dependency
 // (the eventual -spring / -spring-modulith split).
 plugins {
     kotlin("jvm")
@@ -12,7 +12,7 @@ kotlin { jvmToolchain(25) }
 configurations.all { exclude(group = "org.slf4j", module = "slf4j-nop") }
 
 dependencies {
-    implementation(project(":"))
+    implementation(project(":storage"))
     implementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.1"))
     implementation(platform("org.springframework.modulith:spring-modulith-bom:2.2.0"))
     implementation("org.springframework:spring-jdbc")
@@ -20,7 +20,7 @@ dependencies {
     implementation("org.springframework.modulith:spring-modulith-events-api")
     implementation("org.springframework.modulith:spring-modulith-events-core")
 
-    testImplementation(testFixtures(project(":")))
+    testImplementation(testFixtures(project(":storage")))
     testImplementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.1"))
     testImplementation(platform("org.springframework.modulith:spring-modulith-bom:2.2.0"))
     testImplementation("org.springframework.boot:spring-boot-starter-jdbc")

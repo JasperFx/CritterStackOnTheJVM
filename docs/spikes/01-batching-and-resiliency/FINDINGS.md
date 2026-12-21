@@ -1,5 +1,7 @@
 # Spike 1 findings: batched SQL and resilient execution on the JVM
 
+> **Code moved (issue #2, 2026-12-21).** The paths and commands below have been updated to the module layout: the library is `storage/` (package `critterstack.storage`), the experiments and benchmarks are `spikes/`. The numbers were measured before the move.
+
 > Spike 2 (transaction ownership, Spring, Modulith) is in [`../02-transaction-ownership/FINDINGS.md`](../02-transaction-ownership/FINDINGS.md).
 
 **Date:** 2026-12-21. **Plan:** [`spike_plan.md`](spike_plan.md), with its inputs [`dotnet_baseline.md`](dotnet_baseline.md) and [`jvm_options.md`](jvm_options.md).
@@ -13,9 +15,9 @@ into `build/spike-results/*.md` by the tests, and into `build/jmh-*.json` by the
 
 ```bash
 docker compose up -d                       # PG latest on 15432, PG 15 on 15433, Toxiproxy API 18474, proxies 16432/16433
-./gradlew :test                            # steps 1-4, the step-6 experiment, and spike 2's Q1 (125 tests)
-./gradlew test -Dspike.pg=15               # the same against PostgreSQL 15
-./gradlew jmh                              # every benchmark, -prof gc (~8 min); -Pjmh.includes=Retry to filter
+./gradlew :storage:test :spikes:test                            # steps 1-4, the step-6 experiment, and spike 2's Q1 (125 tests)
+./gradlew :storage:test :spikes:test -Dspike.pg=15               # the same against PostgreSQL 15
+./gradlew :spikes:jmh                              # every benchmark, -prof gc (~8 min); -Pjmh.includes=Retry to filter
 ```
 
 The error-matrix tests restart the PostgreSQL container and disconnect the Toxiproxy container from its network. Run
@@ -429,7 +431,7 @@ The workload is 1,500 units of work with a seeded random mix. The pgJDBC default
   FetchForWriting, follow-up commands after the cursor closes): the batched-read machinery here is minimal (handlers,
   in-order reads, a missing result set, #6034), and the rest is the next spike's query layer.
 - Wall-clock times in the end-to-end table are local and noisy (Docker on macOS). The B/op figures are stable to ±35 B.
-**PostgreSQL 15.19** (`./gradlew test -Dspike.pg=15`): 116/116 green before the default flip. After the flip,
+**PostgreSQL 15.19** (`./gradlew :storage:test :spikes:test -Dspike.pg=15`): 116/116 green before the default flip. After the flip,
 `RetryTests`, `ClassificationTests` and `ExecutionTests` were re-run on PG15: 93/93 green. PostgreSQL 18.7: 121/121
 green. The error-matrix shapes, SQLSTATEs,
 classifications and zombie results are identical to PostgreSQL 18.7. The deadlock guard also fires at statement 256.
@@ -439,15 +441,15 @@ At 20 ms latency, a composite took 22.9 ms and four separate executes took 95.8 
 
 | path | what |
 |---|---|
-| `src/main/kotlin/marten/spike/CommandBuilder.kt` | builder, typed and unboxed parameters, marks, incremental shape hash, `CompositeCache` |
-| `src/main/kotlin/marten/spike/PooledArrays.kt` | `PooledLongArray`, `PooledStringArray`, `PooledUuidArray` (`PGBinaryObject`, exact count), `ArrayRentals` |
-| `src/main/kotlin/marten/spike/Operations.kt` | storage operations (upsert, optimistic update, quick append, version check), `bigint[]` decoding |
-| `src/main/kotlin/marten/spike/Execution.kt` | `UnitOfWork` paging, `BatchExecutor` (phases, per-statement dispatch, owned vs caller-owned), translation, attribution |
-| `src/main/kotlin/marten/spike/Classification.kt` | `WriteRetryClassifier`, `ReadRetryClassifier`, `Outcome`, `Phase`, `WriteRetryRules` |
-| `src/main/kotlin/marten/spike/Retry.kt` | inline `runWrite` / `runRead`, `RetryPolicy`, Java-facing `Retries` |
-| `src/main/kotlin/marten/spike/BatchedQuery.kt` | batched reads |
-| `src/main/kotlin/marten/spike/InternalApiAttribution.kt` | the Q2 internal-API experiment |
-| `src/test/kotlin/marten/spike/*` | steps 1–4 tests and the step-6 experiment |
-| `src/testFixtures/kotlin/marten/spike/support/*` | shared fixtures: `Db`, `Toxi`, `WireCounter`, `Results`, `Fixtures`, `Matrix`, `Accounts` (also used by `spring/`) |
-| `src/jmh/kotlin/marten/spike/*` | builder, retry and end-to-end benchmarks |
+| `storage/src/main/kotlin/critterstack/storage/CommandBuilder.kt` | builder, typed and unboxed parameters, marks, incremental shape hash, `CompositeCache` |
+| `storage/src/main/kotlin/critterstack/storage/PooledArrays.kt` | `PooledLongArray`, `PooledStringArray`, `PooledUuidArray` (`PGBinaryObject`, exact count), `ArrayRentals` |
+| `storage/src/main/kotlin/critterstack/storage/Operations.kt` | storage operations (upsert, optimistic update, quick append, version check), `bigint[]` decoding |
+| `storage/src/main/kotlin/critterstack/storage/Execution.kt` | `UnitOfWork` paging, `BatchExecutor` (phases, per-statement dispatch, owned vs caller-owned), translation, attribution |
+| `storage/src/main/kotlin/critterstack/storage/Classification.kt` | `WriteRetryClassifier`, `ReadRetryClassifier`, `Outcome`, `Phase`, `WriteRetryRules` |
+| `storage/src/main/kotlin/critterstack/storage/Retry.kt` | inline `runWrite` / `runRead`, `RetryPolicy`, Java-facing `Retries` |
+| `storage/src/main/kotlin/critterstack/storage/BatchedQuery.kt` | batched reads |
+| `spikes/src/main/kotlin/critterstack/spikes/InternalApiAttribution.kt` | the Q2 internal-API experiment |
+| `storage/src/test/kotlin/critterstack/storage/*` and `spikes/src/test/kotlin/critterstack/spikes/*` | steps 1–4 tests and the step-6 experiment |
+| `storage/src/testFixtures/kotlin/critterstack/storage/testing/*` | shared fixtures: `Db`, `Toxi`, `WireCounter`, `Results`, `Fixtures`, `Matrix`, `Accounts` (also used by `spring/`) |
+| `spikes/src/jmh/kotlin/critterstack/spikes/*` | builder, retry and end-to-end benchmarks |
 | `tools/alloc_attribution.py`, `profiles/` | async-profiler attribution (flame graphs are gitignored) |

@@ -7,7 +7,7 @@ Exploratory port of the Critter Stack's storage layer (Marten, with the parts of
 These are the owner's initial thoughts. Treat them as the brief, and ask before working against one.
 
 - **Name:** no strong opinion yet. Candidates considered: "Stoat" (reuses existing graphics), "JMarten" (disliked).
-- **Naming, provisional:** "For right now, let's call the JVM libraries `CritterStack.*`". This is the working name; the final call stays open (the `choose-name` node in the critterstack plan `jvm-phase-1`). The spike code has not been renamed yet: its packages are still `marten.spike`, and the Gradle project is still `marten-jvm-spikes`.
+- **Naming, provisional:** "For right now, let's call the JVM libraries `CritterStack.*`". This is the working name; the final call stays open (the `choose-name` node in the critterstack plan `jvm-phase-1`). Since #2 the code uses it: packages are `critterstack.*`, modules `core`, `migrations`, `storage`, and the Gradle root project is `critterstack-jvm`. The Docker Compose project name still follows the checkout folder.
 - **Language:** Kotlin. Concern: intended Wolverine-style capabilities could cut off usage from plain Java. Every public API needs a usable Java path. Kotlin-only mechanisms (`inline`/`reified`, `suspend`, compiler plugins, property-reference DSLs) must not be the only way in.
 - **Projections:** shrink to `Evolve()` / `EvolveAsync()` signatures only. How far to go depends on what Kotlin's source generation (KSP) can actually do. No convention-discovered `Apply`/`Create`/`ShouldDelete` methods.
 - **JSON serialization is not pluggable.**
@@ -27,6 +27,11 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 5. **RabbitMQ**.
 6. **AWS SQS**.
 
+Modules 1–3 exist as Gradle modules (issue #2): `core`, `migrations` and `storage`, under the provisional
+`CritterStack.*` names (packages `critterstack.*`). Jeremy decided on #2 that spike 1's `CommandBuilder`, composite
+execution and the retry loop with its classifiers live in **storage**: they are pgJDBC-specific, and core stays free of
+pgJDBC. `migrations` is a skeleton until a spike builds something for it.
+
 ## Decisions made during the spikes (2026-12-21)
 
 - **Driver:** pgJDBC with one composite `PreparedStatement` per unit of work: one Sync, autocommit off. Page at ≤ 255 statements and < 65,535 total parameters.
@@ -34,7 +39,7 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 - **Retries:** a hand-written Kotlin `inline` loop, 0 B/op. Go beyond Marten on .NET wherever the JVM can prove an attempt left nothing behind (`WriteRetryRules.BeyondMarten`, the default), and keep the "Better than Marten on .NET" list with evidence.
 - **Transactions:** the store owns its transaction by default. Joining a Spring-managed transaction is opt-in (spike 2, `docs/spikes/02-transaction-ownership/FINDINGS.md`). The outbox, when built, commits in the store's own transaction (mode A); namastack-outbox and Spring Modulith are reserved for the Spring-joined modes.
 - **Concurrency model:** blocking core on JDK 25 virtual threads. No `ThreadLocal` pooling.
-- **Projections (spike 3, `docs/spikes/03-conventional-projections/FINDINGS.md`):** an explicit `evolve` / `evolveAsync` is the path everyone has and the only one Java needs (plain `javac`, no KSP, no Kotlin). Kotlin may also use conventional `create` / `apply` / `shouldDelete` through the KSP processor (`projections-ksp`). An explicit `evolve`'s event set is declared (a sealed event type, or `@Handles`), never scanned from its body; no compiler plugin.
+- **Projections (spike 3, `docs/spikes/03-conventional-projections/FINDINGS.md`):** an explicit `evolve` / `evolveAsync` is the path everyone has and the only one Java needs (plain `javac`, no KSP, no Kotlin). Kotlin may also use conventional `create` / `apply` / `shouldDelete` through the KSP processor (`core-ksp`). An explicit `evolve`'s event set is declared (a sealed event type, or `@Handles`), never scanned from its body; no compiler plugin.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
 - **Store-owned outbox:** a later follow-up, out of the initial phase entirely (confirmed by Jeremy). When built it copies Wolverine's design with a single commit; namastack-outbox and Spring Modulith are options.
@@ -60,25 +65,37 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 
 | Command | What it runs |
 |---|---|
-| `./gradlew :test` | the core: spike 1 (builder, execution, error matrix, classifiers, retries, composite caching) and spike 2 Q1 (handler pipeline) |
+| `./gradlew :storage:test` | storage: spike 1's builder, execution, classifiers, retries and spike 2 Q1 (handler pipeline) |
+| `./gradlew :spikes:test` | spike-only experiments: the pgJDBC internal-API attribution, composite caching, and the error matrix |
 | `./gradlew :spring:test` | the `spring/` module: spike 2 modes B and C, Modulith, cost per command, the footgun guard |
-| `./gradlew :test :spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
-| `./gradlew :projections-ksp:test :projections-subjects:test :projections-plainjava:test` | spike 3: the KSP processor's ported generator tests (kctfork, in-process), Gradle-built subjects, and the plain-`javac` Java path. No database |
-| `./gradlew :projections-subjects:jmh` | spike 3's dispatch benchmark (generated vs hand-written `when`) |
-| `./gradlew jmh` | every JMH benchmark with `-prof gc`. Filter with `-Pjmh.includes=Builder`; `-Pjmh.fork`, `-Pjmh.wi`, `-Pjmh.i`, `-Pjmh.jvmArgsAppend="-XX:-DoEscapeAnalysis"`, `-Pjmh.profilers="gc\|async:libPath=…;event=alloc"`, `-Pjmh.resultsFile=…` |
+| `./gradlew :storage:test :spikes:test :spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
+| `./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test` | spike 3: the KSP processor's ported generator tests (kctfork, in-process), Gradle-built subjects, and the plain-`javac` Java path. No database |
+| `./gradlew :storage:test :spikes:test -PskipDisruptive` | leaves out the `@Tag("disruptive")` tests (below) |
+| `./gradlew :spikes:jmh` | spike 1's JMH benchmarks with `-prof gc`. Filter with `-Pjmh.includes=Builder`; `-Pjmh.fork`, `-Pjmh.wi`, `-Pjmh.i`, `-Pjmh.jvmArgsAppend="-XX:-DoEscapeAnalysis"`, `-Pjmh.profilers="gc\|async:libPath=…;event=alloc"`, `-Pjmh.resultsFile=…` |
+| `./gradlew :core-ksp-it:jmh` | spike 3's dispatch benchmark (generated vs hand-written `when`) |
 | `./gradlew :spring:test --tests '*ModulithAllocationProfile*' -Pasprof=/path/to/libasyncProfiler.dylib` | the Spring allocation profile, written to `profiles/spring-alloc.collapsed` and read with `tools/alloc_attribution_spring.py` |
 
-- Always prefix the test task with its project (`:test`, `:spring:test`). A bare `test` runs in both projects, and a
-  `--tests` filter then fails in the project that does not have the class.
+- Always prefix a task with its project (`:storage:test`, `:spring:test`). A bare `test` runs in every module, and a
+  `--tests` filter then fails in the modules that do not have the class.
 - Measured evidence is regenerated into `build/spike-results/*.md`. The findings documents quote those files.
-- **Some tests are disruptive.** `ErrorMatrixTests` restarts the PostgreSQL container, and `RetryTests` disconnects the
-  Toxiproxy container from its network to simulate a partition. Run them only while nothing else uses these
-  containers.
+- **Some tests are disruptive**, and are tagged `@Tag("disruptive")`. `ErrorMatrixTests` (in `spikes`) restarts the
+  PostgreSQL container, and the zombie-backend test in `RetryTests` disconnects the Toxiproxy container from its
+  network to simulate a partition. Run them only while nothing else uses these containers; `-PskipDisruptive` leaves
+  them out.
 - Tests run one class at a time against one shared `spike` database (`maxParallelForks = 1`); `Db.resetSchema()` drops
   and recreates the Marten-shaped tables.
 
-**Layout:** the core library is `src/main/kotlin/marten/spike` (no Spring dependency). The Spring integration is the
-`spring/` module. Spike 3's projection API is `projections/` (pure Java, package `critterstack.projections`), with
-`projections-kotlin/` (suspend evolvers), `projections-ksp/` (the processor), `projections-subjects/` and
-`projections-plainjava/`. Shared test fixtures (`Db`, `Toxi`, `WireCounter`, `Results`, `Accounts`) live in
-`src/testFixtures`, and the benchmarks in `src/jmh`. `tools/` holds the allocation-attribution scripts.
+**Layout** (issue #2). The root project has no sources; every package is a module:
+
+| Module | Package | Role |
+|---|---|---|
+| `core` | `critterstack.projections` | CritterStack.Core, the JasperFx / JasperFx.Events role. Pure Java with no dependencies: the projection API from spike 3 |
+| `core-kotlin` | `critterstack.projections` | Kotlin-only additions to core (`SuspendEvolver`) |
+| `core-ksp` | `critterstack.projections.ksp` | the KSP processor for conventional projections |
+| `migrations` | `critterstack.migrations` | CritterStack.Migrations, the Weasel role, migrations only. A skeleton |
+| `storage` | `critterstack.storage` | CritterStack.Storage, the Marten role: `CommandBuilder`, pooled arrays, operations, `UnitOfWork` / `BatchExecutor` / `BatchedQuery`, the retry loop and classifiers, the handler pipeline. Its `testFixtures` (`critterstack.storage.testing`: `Db`, `Toxi`, `WireCounter`, `Results`, `Fixtures`, `Matrix`, `Accounts`, and `spike-schema.sql`) are shared with `spring` and `spikes` |
+| `spring` | `critterstack.spring` | the Spring / Spring Modulith integration (spike 2) |
+| `core-ksp-it`, `core-javac-it` | `subjects`, `plainjava` | spike 3's build-shape tests: aggregates compiled by the processor in Gradle, and the javac-only Java path |
+| `spikes` | `critterstack.spikes` | spike-only code: the pgJDBC internal-API experiment, composite caching, the error matrix, spike 1's benchmarks. It reaches storage's `internal` seams as a Kotlin friend module (`friendPaths` in its build file) |
+
+`tools/` holds the allocation-attribution scripts.

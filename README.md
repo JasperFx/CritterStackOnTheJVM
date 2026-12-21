@@ -16,10 +16,10 @@ specific design questions with measurements.
 
 ```bash
 docker compose up -d       # PostgreSQL latest and 15, plus Toxiproxy (ports 15432, 15433, 16432, 16433, 18474)
-./gradlew :test            # the core library's tests
-./gradlew :spring:test     # the Spring module's tests
-./gradlew :projections-ksp:test :projections-subjects:test :projections-plainjava:test   # spike 3, no database
-./gradlew jmh              # the JMH benchmarks
+./gradlew :storage:test :spikes:test                            # spike 1 and spike 2 Q1 (storage), and the experiments
+./gradlew :spring:test                                          # the Spring module (spike 2)
+./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test  # spike 3, no database
+./gradlew :spikes:jmh :core-ksp-it:jmh                          # the JMH benchmarks
 ```
 
 JDK 25 is required (Gradle toolchain). See [`CLAUDE.md`](CLAUDE.md) for every option, and for the tests that restart
