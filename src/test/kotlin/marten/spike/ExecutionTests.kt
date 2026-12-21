@@ -103,6 +103,32 @@ class ExecutionTests {
     }
 
     @Test
+    fun q1_the_deadlock_guard_adds_round_trips_past_about_255_statements() {
+        // pgJDBC forces a Sync (a full round trip) once its response estimate passes MAX_BUFFERED_RECV_BYTES = 64,000,
+        // a hard-coded constant; an undescribed statement is estimated at 250 bytes. So "one round trip" holds for a
+        // page of at most ~255 statements, and Marten's 500-operation page costs two.
+        Results.line("q1-guard", "| statements in the composite | Syncs | execute at 20 ms latency |")
+        Results.line("q1-guard", "|---|---|---|")
+        Db.connect(proxied = true).use { c ->
+            c.autoCommit = false
+            for (n in listOf(100, 255, 256, 300, 500, 1000)) {
+                val u = UnitOfWork()
+                repeat(n) { u.add(UpsertDocument("mt_doc_target", UUID.randomUUID(), "{}", UUID.randomUUID())) }
+                u.build()
+                Toxi.latency(20)
+                val w = WireCounter()
+                val t0 = System.nanoTime()
+                BatchExecutor(Db.dataSource()).executePage(c, u.pages[0], u.failures)
+                val ms = (System.nanoTime() - t0) / 1e6
+                w.close(); Toxi.clear(); c.rollback()
+                Results.line("q1-guard", "| $n | ${w.syncs} | ${"%.0f".format(ms)} ms |")
+                if (n <= 255) assertEquals(1, w.syncs.get())
+                if (n >= 300) assertTrue(w.syncs.get() >= 2)
+            }
+        }
+    }
+
+    @Test
     fun statement_5_paging_by_operation_count_one_transaction_and_a_late_failure_rolls_back_every_page() {
         val ds = Db.dataSource()
         val exec = BatchExecutor(ds)
