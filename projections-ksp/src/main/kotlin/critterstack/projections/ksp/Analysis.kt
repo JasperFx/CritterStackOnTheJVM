@@ -127,8 +127,13 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
     fun projectionAggregate(decl: KSClassDeclaration): String? {
         if (decl.classKind != ClassKind.CLASS || decl.isAbstract()) return null
         val base = projectionBase(decl) ?: return null
+        // A projection with its own evolve generates nothing, so it covers nothing (the aggregate keeps its evolver).
+        if (overridesEvolve(decl)) return null
         return base.arguments.firstOrNull()?.type?.resolve()?.declaration?.qualifiedName?.asString()
     }
+
+    private fun overridesEvolve(decl: KSClassDeclaration) =
+        decl.getDeclaredFunctions().any { it.simpleName.asString() in setOf("evolve", "evolveAsync") && Modifier.OVERRIDE in it.modifiers }
 
     fun analyze(decl: KSClassDeclaration): Candidate? {
         if (decl.classKind != ClassKind.CLASS || decl.isAbstract()) return null
@@ -146,7 +151,7 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
 
     private fun analyzeProjection(decl: KSClassDeclaration, base: KSType): Candidate? {
         // OwnDispatchOverrideTests: overriding evolve / evolveAsync opts out completely, with no diagnostic.
-        if (decl.getDeclaredFunctions().any { it.simpleName.asString() in setOf("evolve", "evolveAsync") && Modifier.OVERRIDE in it.modifiers }) return null
+        if (overridesEvolve(decl)) return null
         val aggType = base.arguments.firstOrNull()?.type?.resolve() ?: return null
         val agg = aggType.declaration as? KSClassDeclaration ?: return null
         if (isValueClass(agg)) {
