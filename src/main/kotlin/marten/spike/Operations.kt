@@ -34,6 +34,12 @@ interface StorageOperation {
     /** Public-API attribution (Q2): could this operation's statement have raised [sem]? */
     fun couldHaveRaised(sem: ServerErrorMessage): Boolean = false
 
+    /**
+     * Narrower than [couldHaveRaised]: does the error carry THIS operation's key value? PostgreSQL echoes the key in
+     * DETAIL for 23505 (`Key (id)=(...)`) and the whole row for 23514/23502 (`Failing row contains (...)`).
+     */
+    fun identifies(sem: ServerErrorMessage): Boolean = false
+
     /** Whether the operation's statement returns rows. Only used by the optional row-returning-last ordering. */
     val returnsRows: Boolean get() = false
 }
@@ -56,6 +62,7 @@ class UpsertDocument(val table: String, val id: UUID, val json: String, val vers
     }
 
     override fun couldHaveRaised(sem: ServerErrorMessage) = sem.table == table
+    override fun identifies(sem: ServerErrorMessage) = sem.detail?.contains(id.toString()) == true
 
     companion object { private val SQL_CACHE = java.util.concurrent.ConcurrentHashMap<String, String>() }
 }
@@ -75,6 +82,7 @@ class InsertUser(val id: UUID, val json: String, val version: UUID, val userName
     }
 
     override fun couldHaveRaised(sem: ServerErrorMessage) = sem.table == "mt_doc_user"
+    override fun identifies(sem: ServerErrorMessage) = sem.detail?.contains(id.toString()) == true
 
     companion object {
         const val SQL = "insert into mt_doc_user (id, data, mt_version, user_name, age) values (?, ?::jsonb, ?, ?, ?)"
@@ -163,6 +171,8 @@ class QuickAppendEvents(
 
     override fun couldHaveRaised(sem: ServerErrorMessage): Boolean =
         sem.where?.contains("mt_quick_append_events") == true || sem.routine?.contains("mt_quick_append_events") == true
+
+    override fun identifies(sem: ServerErrorMessage) = couldHaveRaised(sem) && sem.message?.contains(streamId.toString()) == true
 }
 
 /** Arbitrary SQL, for tests that need a statement to fail in a particular way. */

@@ -113,8 +113,9 @@ class UnitOfWork(val paging: PagingOptions = PagingOptions(), val cache: Composi
             page.builder.startNewCommand()
             op.configureCommand(page.builder)
         }
-        if (page.builder.totalParameterCount > CommandBuilder.MAX_PARAMETERS)
-            throw IllegalStateException("one operation binds ${page.builder.totalParameterCount} parameters, over pgJDBC's 65,535")
+        val own = page.builder.totalParameterCount - page.builder.markedParameterCount
+        if (own > CommandBuilder.MAX_PARAMETERS)
+            throw IllegalStateException("one operation binds $own parameters, over pgJDBC's 65,535")
         page.add(op)
     }
 
@@ -345,16 +346,26 @@ object Translation {
  * match = attributed; zero or several = -1 (unattributed, and offered to nobody, as Marten does once attribution fails).
  */
 object Attribution {
-    fun statementIndexOf(page: OperationPage, e: SQLException): Int {
+    fun statementIndexOf(page: OperationPage, e: SQLException, useValues: Boolean = true): Int {
         val sem = (e as? PSQLException)?.serverErrorMessage ?: return -1
-        var found = -1
+        val byTable = unique(page, sem) { op -> op.couldHaveRaised(sem) }
+        if (byTable != AMBIGUOUS || !useValues) return if (byTable < 0) -1 else page.firstStatementOf(byTable)
+        val byValue = unique(page, sem) { op -> op.identifies(sem) }
+        return if (byValue < 0) -1 else page.firstStatementOf(byValue)
+    }
+
+    private const val NONE = -1
+    private const val AMBIGUOUS = -2
+
+    private inline fun unique(page: OperationPage, sem: org.postgresql.util.ServerErrorMessage, test: (StorageOperation) -> Boolean): Int {
+        var found = NONE
         val ops = page.operations
         for (k in ops.indices) {
-            if (ops[k].couldHaveRaised(sem)) {
-                if (found >= 0) return -1 // ambiguous
+            if (test(ops[k])) {
+                if (found >= 0) return AMBIGUOUS
                 found = k
             }
         }
-        return if (found < 0) -1 else page.firstStatementOf(found)
+        return found
     }
 }

@@ -170,6 +170,33 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
         }
     }
 
+    /**
+     * Bind into pgJDBC's internal `ParameterList`, for the internal-API executor (Q1/Q2 reshape option). Same values,
+     * same OIDs the PreparedStatement path sends.
+     */
+    fun bindTo(params: org.postgresql.core.ParameterList) {
+        val t = types; val l = longs; val r = refs
+        for (i in 0 until totalParameterCount) {
+            val idx = i + 1
+            when (t[i]) {
+                T_LONG -> { val b = ByteArray(8); PooledArray.putLong(b, 0, l[i]); params.setBinaryParameter(idx, b, org.postgresql.core.Oid.INT8) }
+                T_INT -> { val b = ByteArray(4); PooledArray.putInt(b, 0, l[i].toInt()); params.setBinaryParameter(idx, b, org.postgresql.core.Oid.INT4) }
+                T_BOOL -> params.setLiteralParameter(idx, if (l[i] != 0L) "true" else "false", org.postgresql.core.Oid.BOOL)
+                T_UUID -> { val u = r[i] as UUID; val b = ByteArray(16); PooledArray.putLong(b, 0, u.mostSignificantBits); PooledArray.putLong(b, 8, u.leastSignificantBits); params.setBinaryParameter(idx, b, org.postgresql.core.Oid.UUID) }
+                T_STRING -> params.setStringParameter(idx, r[i] as String, org.postgresql.core.Oid.VARCHAR)
+                T_OBJECT -> {
+                    val a = r[i] as? PooledArray ?: throw UnsupportedOperationException("bindTo supports pooled arrays only")
+                    val b = ByteArray(a.lengthInBytes()); a.toBytes(b, 0)
+                    params.setBinaryParameter(idx, b, when (a) { is PooledLongArray -> 1016; is PooledUuidArray -> 2951; else -> 1009 })
+                }
+                T_NULL -> params.setNull(idx, when (l[i].toInt()) {
+                    Types.BIGINT -> org.postgresql.core.Oid.INT8; Types.INTEGER -> org.postgresql.core.Oid.INT4
+                    Types.VARCHAR -> org.postgresql.core.Oid.VARCHAR; else -> org.postgresql.core.Oid.UNSPECIFIED
+                })
+            }
+        }
+    }
+
     // ---- marks, for paging: write an operation, and take it back if it overflows the page ----
 
     private var markSql = 0
@@ -178,6 +205,9 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
     private var markOpen = false
     private var markBytes = 0L
     private var markParamCount = 0
+
+    /** Total parameters at the last [mark], i.e. before the operation being placed. */
+    val markedParameterCount: Int get() = markParams
 
     fun mark() {
         markSql = sql.length; markParams = totalParameterCount; markStatements = statementCount
