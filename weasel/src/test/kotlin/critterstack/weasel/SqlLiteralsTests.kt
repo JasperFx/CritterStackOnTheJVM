@@ -2,6 +2,7 @@ package critterstack.weasel
 
 import critterstack.weasel.testing.Db
 import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -31,7 +32,16 @@ class SqlLiteralsTests {
     @ValueSource(strings = ["on", "off"])
     fun every_literal_reads_back_as_the_original_value(standardConformingStrings: String) {
         Db.connect().use { c ->
-            c.createStatement().use { it.execute(if (standardConformingStrings == "on") "set standard_conforming_strings = on" else "set standard_conforming_strings = off") }
+            // PostgreSQL 19 removed non-standard string literals: `set standard_conforming_strings = off` is refused
+            // ("non-standard string literals are not supported"). The off case then has nothing left to protect
+            // against and is skipped; on 15 to 18 it still runs.
+            val accepted = runCatching {
+                c.createStatement().use { it.execute(if (standardConformingStrings == "on") "set standard_conforming_strings = on" else "set standard_conforming_strings = off") }
+            }
+            assumeTrue(accepted.isSuccess || standardConformingStrings == "on") {
+                "this server refuses standard_conforming_strings = off: ${accepted.exceptionOrNull()?.message}"
+            }
+            accepted.getOrThrow()
             for ((i, raw) in corpus.withIndex()) {
                 val sql = SqlText().append("select ").appendEscapedLiteral(raw).append("::text").toString()
                 val back = c.createStatement().use { s -> s.executeQuery(sql).use { rs -> rs.next(); rs.getString(1) } }
