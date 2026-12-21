@@ -34,6 +34,17 @@ parameters, batched execution with per-statement result dispatch (`UnitOfWork`, 
 connection and transaction phases, the SQLSTATE classifiers and the inline retry loop. Migrations will join it.
 `storage` builds on it with the Marten-shaped operations and the aggregate handler pipeline.
 
+**The `weasel` module's future** (Jeremy, 2026-12-21): "Let's plan on eliminating the `weasel` name inside of the JVM
+work at some point. Maybe we pull the weasel work into the Core. We can sort that out later though. No matter what,
+let's keep a separate test run for the migrations and low level database execution code".
+
+- **Planned, not decided:** the `weasel` name goes away eventually, and its code may move into `core`. The tension:
+  `core` is pure Java with no dependencies today, so Java users get it without Kotlin or a driver, while this code
+  needs pgJDBC and HikariCP. Nothing is renamed or moved until that is sorted out.
+- **Fixed, wherever the code ends up:** the migrations and the low-level database execution code (command building,
+  batched execution, retries) keep their own separate test run: their own test task or module, and their own CI job.
+  Today that is `./gradlew :weasel:test`.
+
 ## Decisions made during the spikes (2026-12-21)
 
 - **Driver:** pgJDBC with one composite `PreparedStatement` per unit of work: one Sync, autocommit off. Page at ≤ 255 statements and < 65,535 total parameters.
