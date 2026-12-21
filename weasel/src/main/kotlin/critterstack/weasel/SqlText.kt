@@ -14,6 +14,14 @@ class SqlText(capacity: Int = 128) {
 
     fun append(c: Char): SqlText { sb.append(c); return this }
 
+    /**
+     * SQL that a developer wrote into the schema model in code: a column type, a check, default or generated
+     * expression, a function body. It is SQL by contract, like [append]'s text, and never a runtime value: a value
+     * goes in as [appendEscapedLiteral] (for a DEFAULT) or a parameter. Named apart from [append] so the build gate
+     * can still refuse a variable handed to [append].
+     */
+    fun appendFragment(sql: String): SqlText { sb.append(sql); return this }
+
     /** A number, written as a literal (numbers cannot carry SQL). */
     fun appendNumber(value: Long): SqlText { sb.append(value); return this }
 

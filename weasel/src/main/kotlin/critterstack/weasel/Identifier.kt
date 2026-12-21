@@ -42,6 +42,25 @@ class Identifier private constructor(@JvmField val value: String, @JvmField val 
             return Identifier(value, quote(value))
         }
 
+        /**
+         * For a generated name (primary key, foreign key, index): clipped to [MAX_BYTES] UTF-8 bytes on a character
+         * boundary, exactly as PostgreSQL truncates an over-long identifier, so the name is the one the catalog
+         * will hold (and the one Marten's DDL ends up with). Never use it for a name a user chose.
+         */
+        @JvmStatic
+        fun ofTruncated(value: String): Identifier {
+            var bytes = 0
+            var end = 0
+            while (end < value.length) {
+                val cp = value.codePointAt(end)
+                val size = when { cp < 0x80 -> 1; cp < 0x800 -> 2; cp < 0x10000 -> 3; else -> 4 }
+                if (bytes + size > MAX_BYTES) break
+                bytes += size
+                end += Character.charCount(cp)
+            }
+            return of(value.substring(0, end))
+        }
+
         /** As `quote_ident(value)`, without validation. Prefer [of]. */
         @JvmStatic
         fun quote(value: String): String {
@@ -97,6 +116,23 @@ class Identifier private constructor(@JvmField val value: String, @JvmField val 
  */
 class DbObjectName(@JvmField val schema: Identifier, @JvmField val name: Identifier) {
     constructor(schema: String, name: String) : this(Identifier.of(schema), Identifier.of(name))
+
+    companion object {
+        /**
+         * Weasel's `DbObjectName.Parse`: `schema.name`, or a bare `name` in [defaultSchema]. The text is split at the
+         * first `.`; a name containing a dot needs the two-part constructor. No unquoting: the parts are raw names.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun parse(qualifiedName: String, defaultSchema: String = "public"): DbObjectName {
+            val dot = qualifiedName.indexOf('.')
+            return if (dot < 0) DbObjectName(defaultSchema, qualifiedName)
+            else DbObjectName(qualifiedName.substring(0, dot), qualifiedName.substring(dot + 1))
+        }
+    }
+
+    /** The same name in another schema. */
+    fun inSchema(schema: String): DbObjectName = DbObjectName(Identifier.of(schema), name)
 
     /** `schema.name`, unquoted, as Weasel's `QualifiedName`. */
     val qualifiedName: String get() = schema.value + "." + name.value
