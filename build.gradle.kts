@@ -2,6 +2,7 @@ plugins {
     kotlin("jvm") version "2.5.0"
     `java-test-fixtures`
     id("me.champeau.jmh") version "0.7.4"
+    id("com.google.devtools.ksp") version "2.3.14" apply false
 }
 
 repositories { mavenCentral() }

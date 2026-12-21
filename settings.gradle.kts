@@ -4,3 +4,5 @@ plugins {
 rootProject.name = "marten-jvm-spikes"
 
 include("spring")
+// Spike 3: conventional projections
+include("projections", "projections-ksp", "projections-subjects", "projections-plainjava")
