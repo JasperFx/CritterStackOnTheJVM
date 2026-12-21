@@ -68,6 +68,12 @@ class GeneratedEvolverTests {
     }
 
     @Test
+    fun a_java_aggregate_with_nested_record_events_is_processed_too() {
+        val l = run(Evolvers.forAggregate(subjects.java.NestedLedger::class.java), subjects.java.NestedEvents.Booked(3), subjects.java.NestedEvents.Booked(4))!!
+        assertEquals(7, l.total)
+    }
+
+    @Test
     fun a_java_aggregate_is_processed_by_ksp_too() {
         val ev = Evolvers.forAggregate(JavaLedger::class.java)
         val l = run(ev, Started(100), Credited(5))!!
