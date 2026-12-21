@@ -111,6 +111,87 @@ sealed class PartitionValue {
             return normalizeTimestamp(value)
         }
 
+        /**
+         * A bound value as PostgreSQL echoes it in `pg_get_expr(relpartbound)`: a quoted literal (`'admin'`,
+         * `'O''Brien'`, `E'a\\b'`) becomes the [Text] it spells, a bare integer an [Integer], `true` / `false` a [Bool],
+         * anything else (`MINVALUE`, `1.5`) the [Text] of the token. Weasel's `AddPartitionWithSqlLiterals` /
+         * `AddRangeWithSqlLiterals` kept the literal text; here it is read back into a value, so it compares through
+         * [normalized] and is never written back as SQL it did not come from.
+         */
+        @JvmStatic
+        fun fromSqlLiteral(raw: String): PartitionValue {
+            val value = raw.trim()
+            val escape = value.length >= 3 && (value[0] == 'E' || value[0] == 'e') && value[1] == '\'' && value.endsWith('\'')
+            if (escape || (value.length >= 2 && value[0] == '\'' && value.endsWith('\''))) {
+                val inner = value.substring(if (escape) 2 else 1, value.length - 1).replace("''", "'")
+                return Text(if (escape) unescapeBackslashes(inner) else inner)
+            }
+            value.toLongOrNull()?.let { return Integer(it) }
+            if (value.equals("true", ignoreCase = true)) return Bool(true)
+            if (value.equals("false", ignoreCase = true)) return Bool(false)
+            return Text(value)
+        }
+
+        private fun unescapeBackslashes(value: String): String {
+            val sb = StringBuilder(value.length)
+            var i = 0
+            while (i < value.length) {
+                val c = value[i]
+                if (c == '\\' && i + 1 < value.length) {
+                    sb.append(value[i + 1])
+                    i += 2
+                } else {
+                    sb.append(c)
+                    i++
+                }
+            }
+            return sb.toString()
+        }
+
+        /**
+         * The comma-separated literals inside the first parenthesized group of [expression] at or after [from], and
+         * the index just past its closing parenthesis. Commas and parentheses inside quoted literals do not count,
+         * so a tenant id holding `,` or `)` reads back whole (Weasel split the text on every comma).
+         */
+        internal fun parenthesizedLiterals(expression: String, from: Int = 0): Pair<List<String>, Int> {
+            val open = expression.indexOf('(', from)
+            require(open >= 0) { "No parenthesized partition bound in: $expression" }
+            val values = ArrayList<String>()
+            val current = StringBuilder()
+            var depth = 0
+            var inQuote = false
+            var i = open
+            while (i < expression.length) {
+                val c = expression[i]
+                if (inQuote) {
+                    current.append(c)
+                    if (c == '\'') {
+                        if (i + 1 < expression.length && expression[i + 1] == '\'') {
+                            current.append(c)
+                            i += 2
+                            continue
+                        }
+                        inQuote = false
+                    }
+                } else when (c) {
+                    '\'' -> { inQuote = true; current.append(c) }
+                    '(' -> { if (depth > 0) current.append(c); depth++ }
+                    ')' -> {
+                        depth--
+                        if (depth == 0) {
+                            if (current.isNotBlank()) values += current.toString().trim()
+                            return values to i + 1
+                        }
+                        current.append(c)
+                    }
+                    ',' -> if (depth == 1) { values += current.toString().trim(); current.setLength(0) } else current.append(c)
+                    else -> current.append(c)
+                }
+                i++
+            }
+            throw IllegalArgumentException("Unbalanced partition bound: $expression")
+        }
+
         private val LENIENT_TIMESTAMP: DateTimeFormatter = DateTimeFormatterBuilder()
             .parseCaseInsensitive()
             .appendPattern("uuuu-MM-dd")

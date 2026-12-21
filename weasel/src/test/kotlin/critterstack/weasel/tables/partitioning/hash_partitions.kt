@@ -9,8 +9,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /**
- * Weasel's hash_partitions. Not ported (issue #6): reattaching_a_partition_is_not_drift, fetch_the_existing_tables,
- * parse_expression (reading `FOR VALUES WITH (…)` back out of the catalog).
+ * Weasel's hash_partitions, every test. reattaching_a_partition_is_not_drift checks the partition half of the delta
+ * through the #6 seam ([PartitionIntrospection.compare]), not the whole table delta.
  */
 class hash_partitions {
     private val schema = "part_hash"
@@ -47,5 +47,39 @@ class hash_partitions {
             ),
             PartitionTesting.partitionsOf(theTable.identifier),
         )
+    }
+
+    @Test
+    fun reattaching_a_partition_is_not_drift() {
+        PartitionTesting.create(theTable)
+
+        // Detach and reattach one partition: pg_inherits now returns it in another position
+        critterstack.weasel.testing.Db.exec(
+            "alter table part_hash.people detach partition part_hash.people_two; " +
+                "alter table part_hash.people attach partition part_hash.people_two for values with (modulus 3, remainder 1)",
+        )
+
+        assertEquals(PartitionComparison.Kind.NONE, PartitionTesting.compare(theTable).kind)
+    }
+
+    @Test
+    fun fetch_the_existing_tables() {
+        PartitionTesting.create(theTable)
+
+        val partitioning = PartitionTesting.fetchPartitioning(theTable) as HashPartitioning
+        assertEquals("role", partitioning.columns.single())
+
+        assertEquals(3, partitioning.partitions.size)
+        assertTrue(partitioning.partitions.contains(HashPartition("one", 3, 0)))
+        assertTrue(partitioning.partitions.contains(HashPartition("two", 3, 1)))
+        assertTrue(partitioning.partitions.contains(HashPartition("three", 3, 2)))
+    }
+
+    @Test
+    fun parse_expression() {
+        val partition = HashPartition.parse("suffix", "FOR VALUES WITH (modulus 3, remainder 0)")
+        assertEquals(3, partition.modulus)
+        assertEquals(0, partition.remainder)
+        assertEquals("suffix", partition.suffix)
     }
 }

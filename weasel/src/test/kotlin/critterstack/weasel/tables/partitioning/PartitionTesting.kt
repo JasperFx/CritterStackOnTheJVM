@@ -1,12 +1,15 @@
 package critterstack.weasel.tables.partitioning
 
+import critterstack.weasel.CommandBuilder
 import critterstack.weasel.DbObjectName
 import critterstack.weasel.Identifier
 import critterstack.weasel.SqlText
 import critterstack.weasel.schema.PostgresqlMigrator
 import critterstack.weasel.schema.toCreateSql
 import critterstack.weasel.tables.Table
+import critterstack.weasel.schema.IntrospectionResults
 import critterstack.weasel.testing.Db
+import java.sql.Connection
 
 /**
  * Shared plumbing for the partitioning tests. Every test class works in its own `part_*` schema, created and dropped
@@ -44,4 +47,57 @@ internal object PartitionTesting {
 
     fun tableExists(schema: String, name: String): Boolean =
         Db.scalarLong("select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = ? and c.relname = ?", schema, name) > 0
+
+    /**
+     * The table's partitioning as the database holds it, read through the #6 seam exactly as the table delta reads
+     * it: [PartitionIntrospection.configureQueryCommand] in a command of its own, [PartitionIntrospection.read] over
+     * its one result set. Weasel's tests reach it through `FetchExistingAsync`.
+     */
+    fun fetchPartitioning(table: Table, conn: Connection? = null): TablePartitioning? {
+        fun run(c: Connection): TablePartitioning? {
+            val builder = CommandBuilder()
+            PartitionIntrospection.configureQueryCommand(builder, table)
+            return c.prepareStatement(builder.compose(null)).use { ps ->
+                builder.bind(ps)
+                PartitionIntrospection.read(IntrospectionResults(ps), table)
+            }
+        }
+        return if (conn != null) run(conn) else Db.connect().use { run(it) }
+    }
+
+    /**
+     * A table standing for what the database holds, as far as the partition seam needs it: [table]'s name, the
+     * columns the database has (names and `information_schema` types), and its partitioning as read back.
+     */
+    fun existing(table: Table, conn: Connection? = null): Table {
+        fun read(c: Connection) = Table(table.identifier).also { existing ->
+            c.prepareStatement("select column_name, data_type from information_schema.columns where table_schema = ? and table_name = ? order by ordinal_position").use { ps ->
+                ps.setString(1, table.identifier.schema.value)
+                ps.setString(2, table.identifier.name.value)
+                ps.executeQuery().use { rs -> while (rs.next()) existing.addColumn(TableColumnOf(rs.getString(1), rs.getString(2))) }
+            }
+            existing.partitioning = fetchPartitioning(table, c)
+        }
+        return if (conn != null) read(conn) else Db.connect().use { read(it) }
+    }
+
+    @Suppress("FunctionName")
+    private fun TableColumnOf(name: String, type: String) = critterstack.weasel.tables.TableColumn(name, type, true)
+
+    /** The partition half of [table]'s delta against the database: what `Table.createDelta` computes through the seam. */
+    fun compare(table: Table, conn: Connection? = null): PartitionComparison = PartitionIntrospection.compare(table, existing(table, conn))
+
+    /**
+     * Apply the partition half of [table]'s delta, as the table delta would: [PartitionComparison.writeUpdate], under a
+     * non-transactional migrator, so a rebuild opens its own transaction (its `LOCK TABLE` needs one). Returns the
+     * comparison it applied.
+     */
+    fun applyPartitionDelta(table: Table, conn: Connection? = null): PartitionComparison {
+        val comparison = compare(table, conn)
+        val sql = ddl { comparison.writeUpdate(PostgresqlMigrator().also { m -> m.isTransactional = false }, it, table) }
+        if (sql.isNotBlank()) {
+            if (conn != null) Db.execOn(conn, sql) else Db.exec(sql)
+        }
+        return comparison
+    }
 }

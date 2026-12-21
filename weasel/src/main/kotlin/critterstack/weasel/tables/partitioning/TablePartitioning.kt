@@ -5,7 +5,7 @@ import critterstack.weasel.Identifier
 import critterstack.weasel.SqlText
 import critterstack.weasel.tables.Table
 
-/** How a [Table] is partitioned: Weasel's `IPartitionStrategy`, its DDL. Deltas (`CreateDelta`) are issue #6. */
+/** How a [Table] is partitioned: Weasel's `IPartitionStrategy`: its DDL, and (issue #6) its delta against the database. */
 interface TablePartitioning {
     /** The partition columns. */
     val columns: List<String>
@@ -18,6 +18,13 @@ interface TablePartitioning {
 
     /** The partition tables' names. */
     fun partitionTableNames(parent: Table): List<String>
+
+    /**
+     * This (expected) partitioning against [actual], read back from the database: Weasel's `CreateDelta`. NONE,
+     * UPDATE with the partitions to add ([PartitionComparison.missing]), or REBUILD. Another strategy is always a
+     * rebuild; a partitioning that cannot be compared (a test stub) is one too.
+     */
+    fun createDelta(parent: Table, actual: TablePartitioning): PartitionComparison = PartitionComparison.rebuild()
 }
 
 /** One partition of a partitioned table: Weasel's `IPartition`. */
@@ -33,6 +40,16 @@ interface Partition {
  */
 fun partitionTableName(parent: Table, suffix: String): DbObjectName =
     DbObjectName(parent.identifier.schema, Identifier.ofTruncated(parent.identifier.name.value + "_" + suffix))
+
+/**
+ * Weasel's `GetSuffixName`: the suffix of a partition table named `<parent>_<suffix>`; a name that does not start
+ * with the parent's comes back whole, less any leading `_`.
+ */
+fun suffixName(parent: DbObjectName, partitionTableName: String): String {
+    val parentName = parent.name.value
+    val suffix = if (partitionTableName.startsWith(parentName)) partitionTableName.substring(parentName.length) else partitionTableName
+    return suffix.trimStart('_')
+}
 
 /** The default partition, `<parent>_default`. */
 fun defaultPartitionName(parent: DbObjectName): DbObjectName =

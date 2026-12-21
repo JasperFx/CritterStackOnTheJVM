@@ -55,9 +55,9 @@ class partition_value_literal_escaping {
 /**
  * The end-to-end half of weasel#416, against PostgreSQL: hostile values and suffixes (`'`, `"`, `;`, `--`, `\`) as
  * list values, list and hash suffixes and range bounds produce DDL that creates exactly the one partition, holding
- * the raw value, and runs nothing else. Weasel's two tests went through `ManagedListPartitions.AddPartitionToAllTables`
- * and `DropPartitionFromAllTablesForValue` (issue #6); [quoted_value_provisions_and_does_not_execute_injected_sql]
- * goes through the manager's DDL instead, and the drop test is not ported.
+ * the raw value, and runs nothing else. [quoted_value_provisions_and_does_not_execute_injected_sql] goes through the
+ * manager's DDL; [quoted_value_can_be_dropped] through `addPartitionToAllTables` and the bucket rebind of
+ * `dropPartitionFromAllTablesForValue` (issue #6).
  */
 class partition_values_with_quotes_round_trip {
     private val schema = "part_quotes"
@@ -110,6 +110,34 @@ class partition_values_with_quotes_round_trip {
         PartitionTesting.create(teams)
         assertFalse(markerExists(), "nor on a re-apply")
         assertEquals(2, PartitionTesting.partitionsOf(teams.identifier).size)
+    }
+
+    @Test
+    fun quoted_value_can_be_dropped() {
+        // Two values sharing one suffix, so removing one takes the DETACH/ATTACH rebind that re-writes the survivors
+        val database = TeamsDatabase(schema)
+        database.applyAllConfiguredChanges()
+
+        database.partitions.addPartitionToAllTables(database, mapOf(payload to "shared", "O'Brien" to "shared"))
+        database.partitions.dropPartitionFromAllTablesForValue(database, payload)
+
+        assertFalse(markerExists(), "the drop/rebind path must not execute injected SQL either")
+        assertFalse(database.partitions.values.containsKey(payload))
+        assertTrue(database.partitions.values.containsKey("O'Brien"), "the co-tenant must survive")
+        assertEquals(mapOf("teams_shared" to "FOR VALUES IN ('O''Brien')"), PartitionTesting.partitionsOf(database.teams.identifier))
+    }
+
+    /** A managed teams table, its registry in [schema]. */
+    private class TeamsDatabase(schema: String) : TestPartitionedDatabase({ emptyList() }) {
+        val partitions = ManagedListPartitions("Partitions", DbObjectName(schema, "partitions"))
+        val teams = Table(DbObjectName(schema, "teams")).apply {
+            addColumn("id", "integer").asPrimaryKey()
+            addColumn("color", "varchar").asPrimaryKey().notNull()
+            partitionByList("color").usePartitionManager(partitions)
+        }
+
+        override fun allObjects(): List<critterstack.weasel.schema.SchemaObject> = listOf(teams)
+        override fun initialize() = partitions.initialize(this)
     }
 
     @ParameterizedTest

@@ -7,8 +7,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /**
- * Weasel's table_partitioning. Not ported (issue #6, introspection and deltas): detect_happy_path_difference_with_partitions,
- * fetch_existing_table_with_range_partition.
+ * Weasel's table_partitioning, every test. detect_happy_path_difference_with_partitions checks the partition half
+ * of the delta through the #6 seam ([PartitionIntrospection.compare]).
  */
 class table_partitioning {
     private val schema = "part_table"
@@ -64,5 +64,36 @@ class table_partitioning {
 
         PartitionTesting.create(table)
         assertTrue(existsInDatabase(table))
+    }
+
+    @Test
+    fun detect_happy_path_difference_with_partitions() {
+        val table = Table("part_table.people")
+        table.addColumn("id", "integer").asPrimaryKey().partitionByRange()
+        table.addColumn("first_name", "varchar")
+        table.addColumn("last_name", "varchar")
+
+        PartitionTesting.create(table)
+
+        table.partitionByRange("id")
+
+        assertEquals(PartitionComparison.Kind.NONE, PartitionTesting.compare(table).kind)
+    }
+
+    @Test
+    fun fetch_existing_table_with_range_partition() {
+        val table = Table("part_table.people")
+        table.addColumn("id", "integer").asPrimaryKey().partitionByRange()
+        table.addColumn("first_name", "varchar")
+        table.addColumn("last_name", "varchar")
+        table.addColumn("last_modified", "timestamp")
+
+        PartitionTesting.create(table)
+
+        val existing = PartitionTesting.fetchPartitioning(table)
+
+        // Weasel asserts on the expected table here; the read-back is the point
+        assertEquals(listOf("id"), (existing as RangePartitioning).columns)
+        assertEquals(listOf("id"), (table.partitioning as RangePartitioning).columns)
     }
 }

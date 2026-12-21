@@ -7,9 +7,8 @@ import org.junit.jupiter.api.Test
  * Weasel's partition_manager_guards (weasel#524): a manager owns the whole partition set, so a statically declared
  * partition beside one is refused, in either order. `InvalidOperationException` is [IllegalStateException] here.
  *
- * Not ported: the_internal_literal_overload_is_not_guarded (`AddPartitionWithSqlLiterals` is the introspection read
- * path, issue #6; there is no SQL-literal overload in this port), a_null_manager_is_still_an_argument_null_exception
- * (the parameter is non-null in Kotlin, so the compiler refuses a null).
+ * Not ported: a_null_manager_is_still_an_argument_null_exception (the parameter is non-null in Kotlin, so the
+ * compiler refuses a null).
  */
 class partition_manager_guards {
     private val stubListManager = ListPartitionManager { listOf(ListPartition("one", "one")) }
@@ -71,5 +70,13 @@ class partition_manager_guards {
         partitioning.usePartitionManager(stubListManager)
 
         assertFalse(partitioning.enableDefaultPartition)
+    }
+
+    /** Weasel's `AddPartitionWithSqlLiterals`, the read-back path, takes the catalog's partitions whatever owns the set. */
+    @Test
+    fun the_internal_literal_overload_is_not_guarded() {
+        val partitioning = ListPartitioning(listOf("tenant_id")).usePartitionManager(stubListManager)
+
+        assertDoesNotThrow { partitioning.addPartitionWithSqlLiterals("read_back", "'x'") }
     }
 }

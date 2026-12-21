@@ -1,5 +1,9 @@
 # Weasel port, issue #5: indexes
 
+> **Issue #6 update:** parsing, matching, deltas, partition introspection and the managed partitions' database
+> operations are ported: see [port-notes-6-indexes-partitioning.md](port-notes-6-indexes-partitioning.md). The
+> "not ported (#6)" entries below are superseded by it and by [ledger/indexes-partitioning.tsv](ledger/indexes-partitioning.tsv).
+
 Ported from `Weasel.Postgresql/Tables/IndexDefinition.cs`, `IndexMethod.cs`, `SortOrder.cs`, `NullsSortOrder.cs`
 and `Tables/Indexes/FullTextIndexDefinition.cs` to `critterstack.weasel.tables` and `critterstack.weasel.tables.indexes`.
 DDL generation only: parsing an index read back from `pg_indexes`, canonicalising and matching are introspection and
