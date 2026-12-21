@@ -21,7 +21,7 @@ internal class Emitter(private val logger: KSPLogger) {
     }
 
     fun emit(c: Candidate): String? {
-        val agg = Analyzer.qualified(c.aggregate)
+        val agg = c.aggregateName
         val typeName = Analyzer.qualified(c.type)
         val async = c.async
         val out = StringBuilder()
@@ -117,7 +117,7 @@ internal class Emitter(private val logger: KSPLogger) {
         out.appendLine("    private companion object {")
         out.appendLine("        val HANDLED: Set<Class<*>> = java.util.Set.of(${handled.joinToString(", ") { "$it::class.java" }})")
         if (construct == REFLECTIVE_CALL)
-            out.appendLine("        val CTOR: java.lang.reflect.Constructor<$agg> = $agg::class.java.getDeclaredConstructor().also { it.isAccessible = true }")
+            out.appendLine("        val CTOR: java.lang.reflect.Constructor<$agg> = (${Analyzer.qualified(c.aggregate)}::class.java as Class<$agg>).getDeclaredConstructor().also { it.isAccessible = true }")
         out.appendLine("    }")
         out.appendLine("}")
         return out.toString()
@@ -127,7 +127,7 @@ internal class Emitter(private val logger: KSPLogger) {
     private val REFLECTIVE_CALL = "CTOR.newInstance()"
 
     private fun constructExpression(c: Candidate): String? = when (c.construction) {
-        Construction.Direct -> "${Analyzer.qualified(c.aggregate)}()"
+        Construction.Direct -> "${c.aggregateName}()"
         Construction.Reflective -> REFLECTIVE_CALL
         Construction.None -> NONE
     }
@@ -148,7 +148,7 @@ internal class Emitter(private val logger: KSPLogger) {
             Owner.AGGREGATE_STATIC -> "${Analyzer.qualified(c.aggregate)}.${h.name}($args)"
             Owner.PROJECTION_INSTANCE -> "projection.${h.name}($args)"
             Owner.PROJECTION_STATIC -> "${Analyzer.qualified(c.type)}.${h.name}($args)"
-            Owner.CONSTRUCTOR -> "${Analyzer.qualified(c.aggregate)}($args)"
+            Owner.CONSTRUCTOR -> "${c.aggregateName}($args)"
         }
         return if (h.returnsStage) "$target.await()" else target
     }

@@ -26,14 +26,19 @@ class ConventionalProjectionProcessor(
     override fun process(resolver: Resolver): List<KSAnnotated> {
         val analyzer = Analyzer(resolver, logger)
         val emitter = Emitter(logger)
-        for (file in resolver.getNewFiles()) {
-            for (decl in allClasses(file)) {
-                val qn = decl.qualifiedName?.asString() ?: continue
-                if (!done.add(qn)) continue
+        val files = resolver.getNewFiles().toList()
+        val decls = files.flatMap { f -> allClasses(f).map { f to it } }
+        // Projections first: the aggregates they cover get no self-aggregating evolver of their own.
+        for ((_, d) in decls) analyzer.projectionAggregate(d)?.let { analyzer.coveredByProjection += it }
+        val ordered = decls.sortedBy { (_, d) -> if (analyzer.projectionAggregate(d) != null) 0 else 1 }
+        for ((file, decl) in ordered) {
+            run {
+                val qn = decl.qualifiedName?.asString() ?: return@run
+                if (!done.add(qn)) return@run
                 val candidate = try { analyzer.analyze(decl) } catch (e: Exception) {
                     logger.exception(e); null
-                } ?: continue
-                val source = emitter.emit(candidate) ?: continue
+                } ?: return@run
+                val source = emitter.emit(candidate) ?: return@run
                 val deps = listOfNotNull(file, candidate.aggregate.containingFile).distinct().toTypedArray()
                 codeGenerator.createNewFile(
                     Dependencies(aggregating = false, *deps),

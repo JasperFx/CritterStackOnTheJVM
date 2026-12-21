@@ -80,6 +80,8 @@ internal class Candidate(
     /** The class the evolver is generated for: the projection, or the self-aggregating type. */
     val type: KSClassDeclaration,
     val aggregate: KSClassDeclaration,
+    /** The aggregate as Kotlin source, with type arguments for a projection over a closed generic (`Doc<Int>`). */
+    val aggregateName: String,
     val isProjection: Boolean,
     val handlers: List<Handler>,
     val deleteOn: List<KSClassDeclaration>,
@@ -108,10 +110,33 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
     /** Non-public handlers already reported, so a method is reported once (#15). */
     private val reportedNonPublic = HashSet<String>()
 
+    /** Non-public handler-shaped members found by the current analysis, reported only if something names the type. */
+    private val pendingNonPublic = ArrayList<Triple<String, KSNode, String>>()
+
+    private fun reportPending(report: Boolean) {
+        if (report) for ((display, node, remedy) in pendingNonPublic)
+            if (reportedNonPublic.add(display))
+                logger.warn("${Diag.NON_PUBLIC}: '$display' looks like a projection handler but is not public, so it will not be called. $remedy", node)
+        pendingNonPublic.clear()
+    }
+
+    /** Aggregates a projection in this compilation covers: no self-aggregating evolver for them (#2). */
+    val coveredByProjection = HashSet<String>()
+
+    /** The aggregate a projection subclass is over, if [decl] is one. */
+    fun projectionAggregate(decl: KSClassDeclaration): String? {
+        if (decl.classKind != ClassKind.CLASS || decl.isAbstract()) return null
+        val base = projectionBase(decl) ?: return null
+        return base.arguments.firstOrNull()?.type?.resolve()?.declaration?.qualifiedName?.asString()
+    }
+
     fun analyze(decl: KSClassDeclaration): Candidate? {
         if (decl.classKind != ClassKind.CLASS || decl.isAbstract()) return null
         val base = projectionBase(decl)
-        return if (base != null) analyzeProjection(decl, base) else analyzeSelfAggregating(decl)
+        if (base != null) return analyzeProjection(decl, base)
+        // partial_projection_for_required_member_aggregate_suppresses_snapshot_fallback
+        if (decl.qualifiedName?.asString() in coveredByProjection && !hasAnnotation(decl, Names.AGGREGATE)) return null
+        return analyzeSelfAggregating(decl)
     }
 
     // ---- projection subclasses ----
@@ -133,15 +158,22 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
         handlers += discover(decl, aggregate = agg, onAggregate = false, ownMethodsOnly = false)
         handlers += eventConstructors(agg)
         val deleteOn = classArgs(decl, Names.DELETE_ON)
+        reportPending(true) // a projection names its handlers (a_projection_whose_only_handlers_are_non_public_is_reported)
         if (handlers.isEmpty() && deleteOn.isEmpty()) return null
         if (!nameable(decl) || !nameable(agg)) return null
-        return Candidate(decl, agg, true, dedupe(handlers), deleteOn, null, null, construction(agg))
+        return Candidate(decl, agg, render(aggType), true, dedupe(handlers), deleteOn, null, null, construction(agg))
     }
 
     // ---- self-aggregating types ----
 
     private fun analyzeSelfAggregating(decl: KSClassDeclaration): Candidate? {
         val marked = hasAnnotation(decl, Names.AGGREGATE)
+        if (decl.typeParameters.isNotEmpty()) {
+            val hasHandlers = decl.getDeclaredFunctions().any { it.simpleName.asString() in Names.HANDLER_NAMES || it.simpleName.asString() == "evolve" }
+            if (hasHandlers && (hasIdentity(decl) || marked))
+                logger.warn("${Diag.UNNAMEABLE}: No evolver is generated from '${decl.simpleName.asString()}' because it is an open generic type, so a generated file cannot name one closed form; register a projection over the closed form (SingleStreamProjection<${decl.simpleName.asString()}<X>, ...>).", decl)
+            return null
+        }
         val evolve = decl.getDeclaredFunctions().firstOrNull {
             it.simpleName.asString().let { n -> n == "evolve" || n == "evolveAsync" } && isPublic(it) && !hasAnnotation(it, Names.IGNORE)
         }
@@ -150,7 +182,9 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
             return null
         }
         if (isValueClass(decl)) {
-            if (evolve != null || discover(decl, decl, true, false).isNotEmpty() || marked)
+            val found = discover(decl, decl, true, false)
+            reportPending(false)
+            if (evolve != null || found.isNotEmpty() || marked)
                 logger.error("${Diag.VALUE_TYPE}: Aggregate type '${decl.simpleName.asString()}' is a value class; event-sourced aggregates must be reference types (class, data class or record).", decl)
             return null
         }
@@ -159,19 +193,22 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
             // EvolveWithInheritedConventionalMethodsTests: evolve owns everything the type declares itself; only
             // conventional methods inherited from base classes are collected.
             val inherited = discover(decl, decl, onAggregate = true, ownMethodsOnly = false).filter { it.inherited }
+            reportPending(false) // evolve owns the type's own methods (a_self_aggregate_with_an_evolve_method_is_not_reported)
             if (!nameable(decl)) return null
             val types = evolveEventTypes(decl, evolve)
             if (types == null)
                 logger.info("${Diag.CATCH_ALL}: '${decl.simpleName.asString()}.evolve' declares no event set (no sealed parameter type, no @Handles), so every event reaches it and the store cannot filter.", evolve)
-            return Candidate(decl, decl, false, dedupe(inherited), classArgs(decl, Names.DELETE_ON), evolve, types, construction(decl))
+            return Candidate(decl, decl, qualified(decl), false, dedupe(inherited), classArgs(decl, Names.DELETE_ON), evolve, types, construction(decl))
         }
         val handlers = discover(decl, decl, onAggregate = true, ownMethodsOnly = false) + eventConstructors(decl)
+        // Reported only when something names the type: a public handler, or @Aggregate (the Snapshot<T>() stand-in).
+        reportPending(handlers.isNotEmpty() || marked)
         if (handlers.isEmpty()) {
             if (marked) logger.error("${Diag.NOTHING_TO_FOLD}: '${decl.simpleName.asString()}' is marked @Aggregate but has no public create, apply, shouldDelete, event constructor or evolve to fold events with.", decl)
             return null
         }
         if (!nameable(decl)) return null
-        return Candidate(decl, decl, false, dedupe(handlers), classArgs(decl, Names.DELETE_ON), null, null, construction(decl))
+        return Candidate(decl, decl, qualified(decl), false, dedupe(handlers), classArgs(decl, Names.DELETE_ON), null, null, construction(decl))
     }
 
     // ---- handler discovery (AggregateAnalyzer.DiscoverMethodsOnType / AnalyzeMethod) ----
@@ -226,8 +263,7 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
             if (sig in publicSignatures) continue
             val owner = (fn.parentDeclaration as? KSClassDeclaration)?.let { if (it.isCompanionObject) it.parentDeclaration else it }?.simpleName?.asString()
             val display = "$owner.${fn.simpleName.asString()}(${fn.parameters.joinToString(", ") { it.type.resolve().declaration.simpleName.asString() }})"
-            if (reportedNonPublic.add(display))
-                logger.warn("${Diag.NON_PUBLIC}: '$display' looks like a projection handler but is not public, so it will not be called. Make it public, or rename it if it is not a handler.", fn)
+            pendingNonPublic += Triple(display, fn as KSNode, "Make it public, or rename it if it is not a handler.")
         }
         return out
     }
@@ -302,8 +338,7 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
             if (!isEventLike(d) || isIdentityType(agg, p)) continue // StringIdentityConstructorTests
             if (!isPublic(ctor)) {
                 val display = "${agg.simpleName.asString()}.${agg.simpleName.asString()}(${d.simpleName.asString()})"
-                if (reportedNonPublic.add(display))
-                    logger.warn("${Diag.NON_PUBLIC}: '$display' looks like a projection handler but is not public, so it will not be called. Make it public if it should create the aggregate from that event.", ctor)
+                pendingNonPublic += Triple(display, ctor as KSNode, "Make it public if it should create the aggregate from that event.")
                 continue
             }
             out += Handler(Kind.CREATE, Owner.CONSTRUCTOR, "<init>", qualified(d), d, listOf(Param.DATA), false, false, false, false, ctor)
@@ -393,6 +428,13 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
             .toList()
 
     companion object {
+        /** A resolved type as Kotlin source, keeping type arguments (`a.b.Doc<kotlin.Int>`). */
+        fun render(t: KSType): String {
+            val base = t.declaration.qualifiedName!!.asString()
+            if (t.arguments.isEmpty()) return base
+            return base + t.arguments.joinToString(", ", "<", ">") { a -> a.type?.resolve()?.let { render(it) } ?: "*" }
+        }
+
         /** `a.b.Outer.Inner` from the declaration, which is how Kotlin names it. */
         fun qualified(d: KSClassDeclaration): String = d.qualifiedName!!.asString()
 
