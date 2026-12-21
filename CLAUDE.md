@@ -43,7 +43,7 @@ let's keep a separate test run for the migrations and low level database executi
   needs pgJDBC and HikariCP. Nothing is renamed or moved until that is sorted out.
 - **Fixed, wherever the code ends up:** the migrations and the low-level database execution code (command building,
   batched execution, retries) keep their own separate test run: their own test task or module, and their own CI job.
-  Today that is `./gradlew :weasel:test`.
+  Its stable entry point is `./gradlew databaseLayerTest` (today `:weasel:test`), CI's "Database layer" job.
 
 ## Decisions made during the spikes (2026-12-21)
 
