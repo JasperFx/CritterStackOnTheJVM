@@ -312,7 +312,8 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
             return badShape(fn, "a return type '${payload?.declaration?.simpleName?.asString()}': apply returns Unit (mutates) or the aggregate")
         if (Param.AGGREGATE !in params && kind == Kind.APPLY && owner != Owner.AGGREGATE_INSTANCE)
             return badShape(fn, "no aggregate parameter: an apply outside the aggregate takes the aggregate")
-        if (isEventLike(event).not())
+        val catchAll = event.qualifiedName?.asString() in setOf("kotlin.Any", "java.lang.Object")
+        if (!catchAll && isEventLike(event).not())
             return badShape(fn, "an event parameter of type '${event.simpleName.asString()}', which cannot be an event (a primitive, String, enum, collection or JDK type)")
         return Handler(kind, owner, name, eventName!!, event, params, isSuspend, returnsStage, returnsUnit, inherited, fn)
     }
@@ -416,6 +417,13 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
     /** Public, or callable from a generated file in the same module and package (Kotlin internal, Java package-private). */
     private fun isPublic(d: KSDeclaration): Boolean =
         !(d.isPrivate() || d.isProtected())
+
+    /** Is [d] or anything enclosing it `internal`? Then the generated evolver must be internal too. */
+    fun anyInternal(d: KSDeclaration): Boolean {
+        var c: KSDeclaration? = d
+        while (c != null) { if (Modifier.INTERNAL in c.modifiers) return true; c = c.parentDeclaration }
+        return false
+    }
 
     private fun isValueClass(d: KSClassDeclaration) = Modifier.VALUE in d.modifiers || Modifier.INLINE in d.modifiers
 

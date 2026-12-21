@@ -34,7 +34,8 @@ internal class Emitter(private val logger: KSPLogger) {
         val name = generatedSimpleName(c.type)
         val ctorParam = if (c.isProjection) "(private val projection: $typeName)" else "()"
         val iface = if (async) "critterstack.projections.SuspendEvolver<$agg>" else "critterstack.projections.Evolver<$agg>"
-        out.appendLine("class $name$ctorParam : $iface {")
+        val visibility = if (Modifier.INTERNAL in c.type.modifiers || generateInternal(c)) "internal " else ""
+        out.appendLine("${visibility}class $name$ctorParam : $iface {")
         out.appendLine("    override fun handledEventTypes(): Set<Class<*>> = HANDLED")
         out.appendLine()
         val signature = if (async)
@@ -112,7 +113,8 @@ internal class Emitter(private val logger: KSPLogger) {
         out.appendLine("    }")
         out.appendLine()
         // handled event types: a catch-all evolve means every event (empty set).
-        val handled = if (c.explicitEvolve != null && evolveTypes == null) emptyList()
+        val catchAll = c.handlers.any { it.eventType == "kotlin.Any" || it.eventType == "java.lang.Object" }
+        val handled = if ((c.explicitEvolve != null && evolveTypes == null) || catchAll) emptyList()
         else (c.handlers.map { it.eventType } + c.deleteOn.map { Analyzer.qualified(it) } + (evolveTypes ?: emptyList()).map { Analyzer.qualified(it) }).distinct()
         out.appendLine("    private companion object {")
         out.appendLine("        val HANDLED: Set<Class<*>> = java.util.Set.of(${handled.joinToString(", ") { "$it::class.java" }})")
@@ -121,6 +123,15 @@ internal class Emitter(private val logger: KSPLogger) {
         out.appendLine("    }")
         out.appendLine("}")
         return out.toString()
+    }
+
+    private fun generateInternal(c: Candidate): Boolean {
+        fun internal(d: com.google.devtools.ksp.symbol.KSDeclaration?): Boolean {
+            var x = d
+            while (x != null) { if (Modifier.INTERNAL in x.modifiers) return true; x = x.parentDeclaration }
+            return false
+        }
+        return internal(c.type) || internal(c.aggregate)
     }
 
     private val NONE = "<none>"
