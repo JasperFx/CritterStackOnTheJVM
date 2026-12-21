@@ -8,12 +8,14 @@ import critterstack.weasel.schema.CascadeAction
 import critterstack.weasel.schema.CreationStyle
 import critterstack.weasel.schema.Migrator
 import critterstack.weasel.schema.PostgresqlMigrator
+import critterstack.weasel.schema.SchemaUtils
 import critterstack.weasel.schema.SchemaObject
 import critterstack.weasel.schema.SqlFormatting
 import critterstack.weasel.tables.partitioning.HashPartitioning
 import critterstack.weasel.tables.partitioning.ListPartitioning
 import critterstack.weasel.tables.partitioning.RangePartitioning
 import critterstack.weasel.tables.partitioning.TablePartitioning
+import java.time.Duration
 
 /**
  * A PostgreSQL table and its DDL: Weasel's `Table` (with `TableBase`), for issue #5. Columns, primary key, check
@@ -21,21 +23,24 @@ import critterstack.weasel.tables.partitioning.TablePartitioning
  * column types and expressions are SQL the developer writes. Introspection and deltas are issue #6.
  */
 open class Table(identifier: DbObjectName) : SchemaObject {
-    /** `schema.name`, or `name` in `public`. */
-    constructor(name: String) : this(DbObjectName.parse(name))
+    /** `schema.name`, or `name` in `public`; a part the caller delimited (`"Mixed".things`) is unquoted. */
+    constructor(name: String) : this(SchemaUtils.parseObjectName(name))
 
-    final override var identifier: DbObjectName = identifier
+    /** Delimiters a caller put on either part are stripped: the model holds what the catalog reports (weasel#499). */
+    final override var identifier: DbObjectName = SchemaUtils.normalize(identifier)
         private set
 
     private val columnList = ArrayList<TableColumn>()
     private val primaryKeyColumnList = ArrayList<String>()
     private var primaryKeyNameOverride: String? = null
+    private var primaryKeyOrder: List<String>? = null
 
     val columns: List<TableColumn> get() = columnList
     val foreignKeys: MutableList<ForeignKey> = ArrayList()
     val indexes: MutableList<TableIndex> = ArrayList()
     val checkConstraints: MutableList<CheckConstraint> = ArrayList()
     val ignoredIndexes: MutableSet<String> = HashSet()
+    /** `WITH (…)` storage parameters: see [StorageParameters] and the fluent `with…` methods below. */
     val storageParameters: StorageParameters = StorageParameters()
 
     var partitioning: TablePartitioning? = null
@@ -43,16 +48,64 @@ open class Table(identifier: DbObjectName) : SchemaObject {
     /** Keep column names' case instead of lower-casing them. */
     var preserveIdentifierCase: Boolean = false
 
+    /** Weasel's `IgnorePartitionsInMigration`: something else (pg_partman) owns the partitions. */
+    var ignorePartitionsInMigration: Boolean = false
+
+    /** Weasel's `AddOnlyMigrations`, read by the migration (issue #6). */
+    var addOnlyMigrations: Boolean = false
+
+    /** Weasel's `DetectColumnDrift`, read by the migration (issue #6). */
+    var detectColumnDrift: Boolean = false
+
     /** Weasel's `MaxIdentifierLength`: PostgreSQL's NAMEDATALEN - 1. */
     var maxIdentifierLength: Int = Identifier.MAX_BYTES
 
-    val primaryKeyColumns: List<String> get() = primaryKeyColumnList
+    /** The key's columns: in the order they were flagged, unless pinned with [setPrimaryKeyOrder]. */
+    val primaryKeyColumns: List<String> get() = applyPrimaryKeyOrder(primaryKeyColumnList)
 
-    /** `pkey_<table>_<columns>` unless set, clipped as PostgreSQL clips it. Empty without a key. */
+    /**
+     * `pkey_<table>_<columns>` unless set, clipped as PostgreSQL clips it (Weasel reports the unclipped name; the
+     * catalog holds the clipped one). Empty without a key (wolverine#4989). A name the caller delimited is unquoted.
+     */
     var primaryKeyName: String
-        get() = primaryKeyNameOverride
-            ?: if (primaryKeyColumnList.isEmpty()) "" else Identifier.ofTruncated("pkey_${identifier.name.value}_${primaryKeyColumnList.joinToString("_")}").value
-        set(value) { primaryKeyNameOverride = value }
+        get() = primaryKeyNameOverride?.takeIf { it.isNotEmpty() }
+            ?: if (primaryKeyColumnList.isEmpty()) "" else Identifier.ofTruncated("pkey_" + identifier.name.value + "_" + primaryKeyColumns.joinToString("_")).value
+        set(value) { primaryKeyNameOverride = SchemaUtils.unquote(value) }
+
+    /** Whether the key's column order was pinned with [setPrimaryKeyOrder]. */
+    val hasExplicitPrimaryKeyOrder: Boolean get() = primaryKeyOrder != null
+
+    /**
+     * Pin the primary key's column order, rather than the order the columns were flagged in: Weasel's
+     * `SetPrimaryKeyOrder`. An empty list clears the pin. The pin orders the key's columns rather than replacing
+     * them, so a column removed later leaves the key. Refuses a repeated column, a column outside the key, and a
+     * partial order.
+     */
+    fun setPrimaryKeyOrder(columnNames: Iterable<String>) {
+        val ordered = columnNames.toList()
+        if (ordered.isEmpty()) { primaryKeyOrder = null; return }
+
+        val duplicates = ordered.groupBy { it.lowercase() }.filter { it.value.size > 1 }.map { it.value.first() }
+        require(duplicates.isEmpty()) { "Primary key order for $identifier repeats ${duplicates.joinToString(", ")}." }
+
+        val keyColumns = primaryKeyColumns
+        val unknown = ordered.filter { o -> keyColumns.none { it.equals(o, ignoreCase = true) } }
+        require(unknown.isEmpty()) {
+            "Primary key order for $identifier names ${unknown.joinToString(", ")}, which is not part of the key. The key is: " +
+                (if (keyColumns.isEmpty()) "(no columns flagged as primary key)" else keyColumns.joinToString(", ")) + "."
+        }
+        require(ordered.size == keyColumns.size) {
+            "Primary key order for $identifier lists ${ordered.size} of ${keyColumns.size} key columns. Name every column of the key, in order. The key is: ${keyColumns.joinToString(", ")}."
+        }
+        primaryKeyOrder = ordered
+    }
+
+    fun setPrimaryKeyOrder(vararg columnNames: String) = setPrimaryKeyOrder(columnNames.asList())
+
+    private fun applyPrimaryKeyOrder(declared: List<String>): List<String> {
+        val pinned = primaryKeyOrder ?: return declared.toList()
+        return declared.sortedBy { name -> pinned.indexOfFirst { it.equals(name, ignoreCase = true) }.let { if (it < 0) Int.MAX_VALUE else it } }
+    }
 
     // ------------------------------------------------------------------ columns
 
@@ -82,6 +135,28 @@ open class Table(identifier: DbObjectName) : SchemaObject {
 
     fun hasIgnoredIndex(name: String): Boolean = name in ignoredIndexes
 
+    /** An index named [name] over [columnNames]: `ITable.AddIndex`. */
+    fun addIndex(name: String, vararg columnNames: String): IndexDefinition {
+        val index = IndexDefinition(name)
+        index.columns = columnNames.toList()
+        indexes.add(index)
+        return index
+    }
+
+    /** A named table-level CHECK constraint: `ITable.AddCheckConstraint`. [expression] is SQL written in code. */
+    fun addCheckConstraint(name: String, expression: String): CheckConstraint =
+        CheckConstraint(name, expression).also { checkConstraints.add(it) }
+
+    /** A foreign key named [name]: `ITable.AddForeignKey`. */
+    fun addForeignKey(name: String, linkedTable: DbObjectName, columnNames: List<String>, linkedColumnNames: List<String>): ForeignKey {
+        val fk = ForeignKey(name)
+        fk.linkedTable = linkedTable
+        fk.columnNames = columnNames
+        fk.linkedNames = linkedColumnNames
+        foreignKeys.add(fk)
+        return fk
+    }
+
     fun ignoreIndex(name: String) {
         require(!hasIndex(name)) { "Cannot ignore defined index $name on table ${identifier.qualifiedName}" }
         ignoredIndexes.add(name)
@@ -97,6 +172,64 @@ open class Table(identifier: DbObjectName) : SchemaObject {
         if (primaryKeyColumnList.none { it.equals(column.name, ignoreCase = true) }) primaryKeyColumnList.add(column.name)
     }
 
+    // ------------------------------------------------------------------ storage parameters
+
+    /** Shorthand for the `fillfactor` storage parameter; null removes it. */
+    var fillFactor: Int?
+        get() = when (val value = storageParameters[StorageParameterNames.FILL_FACTOR]) {
+            null -> null
+            is Number -> value.toInt()
+            else -> value.toString().trim().toInt()
+        }
+        set(value) { storageParameters[StorageParameterNames.FILL_FACTOR] = value }
+
+    /** Declare a storage parameter, its name lower-cased; null removes the declaration (it does not reset it). */
+    fun withStorageParameter(name: String, value: Any?): Table {
+        require(name.isNotBlank()) { "A storage parameter needs a name" }
+        storageParameters[name.trim().lowercase()] = value
+        return this
+    }
+
+    /** The fill factor (10-100). Null removes the declaration. */
+    fun withFillFactor(fillFactor: Int?): Table = withStorageParameter(StorageParameterNames.FILL_FACTOR, fillFactor)
+
+    /** Autovacuum thresholds: only the arguments supplied are declared, so calls build the set up. */
+    @JvmOverloads
+    fun withAutovacuum(
+        enabled: Boolean? = null,
+        vacuumThreshold: Int? = null,
+        vacuumScaleFactor: Double? = null,
+        analyzeThreshold: Int? = null,
+        analyzeScaleFactor: Double? = null,
+        insertThreshold: Int? = null,
+        insertScaleFactor: Double? = null,
+    ): Table {
+        enabled?.let { withStorageParameter(StorageParameterNames.AUTOVACUUM_ENABLED, it) }
+        vacuumThreshold?.let { withStorageParameter(StorageParameterNames.AUTOVACUUM_VACUUM_THRESHOLD, it) }
+        vacuumScaleFactor?.let { withStorageParameter(StorageParameterNames.AUTOVACUUM_VACUUM_SCALE_FACTOR, it) }
+        analyzeThreshold?.let { withStorageParameter(StorageParameterNames.AUTOVACUUM_ANALYZE_THRESHOLD, it) }
+        analyzeScaleFactor?.let { withStorageParameter(StorageParameterNames.AUTOVACUUM_ANALYZE_SCALE_FACTOR, it) }
+        insertThreshold?.let { withStorageParameter(StorageParameterNames.AUTOVACUUM_VACUUM_INSERT_THRESHOLD, it) }
+        insertScaleFactor?.let { withStorageParameter(StorageParameterNames.AUTOVACUUM_VACUUM_INSERT_SCALE_FACTOR, it) }
+        return this
+    }
+
+    /** Parallel workers for a parallel scan of this table. Null removes the declaration. */
+    fun withParallelWorkers(workers: Int?): Table = withStorageParameter(StorageParameterNames.PARALLEL_WORKERS, workers)
+
+    /**
+     * Log autovacuums of this table longer than [duration], in milliseconds. Zero logs every one; a negative duration
+     * is PostgreSQL's -1, never (Weasel's `Timeout.InfiniteTimeSpan`); null removes the declaration.
+     */
+    fun withAutovacuumLogging(duration: Duration?): Table = withStorageParameter(
+        StorageParameterNames.LOG_AUTOVACUUM_MIN_DURATION,
+        when {
+            duration == null -> null
+            duration.isNegative -> -1
+            else -> duration.toMillis().toInt()
+        },
+    )
+
     // ------------------------------------------------------------------ partitioning
 
     fun partitionByRange(vararg columnNames: String): RangePartitioning = RangePartitioning(columnNames.toList()).also { partitioning = it }
@@ -106,6 +239,28 @@ open class Table(identifier: DbObjectName) : SchemaObject {
     fun partitionByHash(partitioning: HashPartitioning): HashPartitioning = partitioning.also { this.partitioning = it }
 
     fun partitionTableNames(): List<String> = partitioning?.partitionTableNames(this) ?: emptyList()
+
+    /** Weasel's `ReadOtherTables`: drop foreign keys that point at a partition of a partitioned table in [tables]. */
+    fun readOtherTables(tables: List<Table>) {
+        for (fk in foreignKeys.toList()) {
+            val other = tables.firstOrNull { it.identifier == fk.linkedTable }
+            if (other?.partitioning != null) {
+                val partitionNames = other.partitionTableNames()
+                foreignKeys.removeAll { it.linkedTable?.name?.value in partitionNames }
+            }
+        }
+    }
+
+    /**
+     * Weasel's `PostProcess`: widen each foreign key to the primary key of its linked table when that table is in
+     * [allObjects] (Marten's conjoined tenancy keys).
+     */
+    fun postProcess(allObjects: List<SchemaObject>) {
+        for (fk in foreignKeys) {
+            val matching = allObjects.filterIsInstance<Table>().firstOrNull { it.identifier == fk.linkedTable }
+            if (matching != null) fk.tryToCorrectForLink(this, matching)
+        }
+    }
 
     /** Move the table, and foreign keys that point at its old schema, to [schemaName]. */
     fun moveToSchema(schemaName: String) {
@@ -127,7 +282,8 @@ open class Table(identifier: DbObjectName) : SchemaObject {
      */
     fun writeCreateStatement(migrator: Migrator, writer: SqlText, deferredForeignKeys: Set<String>?, allowConcurrentIndexes: Boolean) {
         if (migrator.tableCreation == CreationStyle.DROP_THEN_CREATE) writeDropTable(writer)
-        if (migrator.tableCreation == CreationStyle.DROP_THEN_CREATE) writer.append("CREATE TABLE ") else writer.append("CREATE TABLE IF NOT EXISTS ")
+        if (migrator.tableCreation == CreationStyle.DROP_THEN_CREATE) writer.append("CREATE TABLE ")
+        else writer.append("CREATE TABLE IF NOT EXISTS ")
         writer.appendIdentifier(identifier).append(" (").appendLine()
 
         val lines = ArrayList<String>()
@@ -144,7 +300,12 @@ open class Table(identifier: DbObjectName) : SchemaObject {
 
         val partitioned = partitioning
         if (partitioned != null) partitioned.writePartitionBy(writer)
-        else writer.append(")").appendFragment(storageParameters.clause()).append(";").appendLine()
+        else {
+            // A partitioned parent rejects storage parameters; the partitions carry them instead
+            writer.append(")")
+            storageParameters.writeClause(writer, identifier.toString())
+            writer.append(";").appendLine()
+        }
 
         for (fk in foreignKeys) {
             if (deferredForeignKeys?.contains(fk.name.value) == true) continue
@@ -155,6 +316,7 @@ open class Table(identifier: DbObjectName) : SchemaObject {
             writer.appendLine()
             partitioned.writeCreateStatement(writer, this)
         }
+        // After the partitions: a concurrent index on a partitioned table is built per partition (weasel#494)
         for (index in indexes) {
             writer.appendLine()
             writer.appendFragment(index.toCreateSql(this, allowConcurrentIndexes)).appendLine()
@@ -170,7 +332,7 @@ open class Table(identifier: DbObjectName) : SchemaObject {
     /** `CONSTRAINT pkey PRIMARY KEY (columns)`. */
     fun primaryKeyDeclaration(): String {
         val sql = SqlText().append("CONSTRAINT ").appendIdentifier(Identifier.of(primaryKeyName)).append(" PRIMARY KEY (")
-        primaryKeyColumnList.forEachIndexed { i, c -> if (i > 0) sql.append(", "); sql.appendIdentifier(Identifier.of(c)) }
+        primaryKeyColumns.forEachIndexed { i, c -> if (i > 0) sql.append(", "); sql.appendIdentifier(Identifier.of(c)) }
         return sql.append(")").toString()
     }
 
@@ -184,7 +346,28 @@ open class Table(identifier: DbObjectName) : SchemaObject {
         foreignKeys.forEach { add(DbObjectName(identifier.schema, it.name)) }
     }
 
-    override fun toString(): String = "Table: ${identifier.qualifiedName}"
+    /**
+     * The names this table writes that are not objects of their own: every column, the primary key constraint (only
+     * when there is a key) and every check constraint. Weasel's `LocalIdentifiers`.
+     */
+    fun localIdentifiers(): List<String> = buildList {
+        columnList.forEach { add(it.name) }
+        if (primaryKeyColumnList.isNotEmpty()) add(primaryKeyName)
+        checkConstraints.forEach { add(it.name.value) }
+    }
+
+    override fun toString(): String = "Table: " + identifier.sql
+
+    companion object {
+        /**
+         * Mark the primary key columns of a table read back from the catalog, skipping a name with no matching
+         * column: a torn read under concurrent DDL (weasel#307). For the introspection of issue #6.
+         */
+        @JvmStatic
+        internal fun markPrimaryKeyColumns(existing: Table, pks: Iterable<String>) {
+            for (pk in pks) existing.columnFor(pk)?.isPrimaryKey = true
+        }
+    }
 
     /** The fluent column API: Weasel's `Table.ColumnExpression`. */
     class ColumnExpression internal constructor(private val parent: Table, val column: TableColumn) {
@@ -242,15 +425,24 @@ open class Table(identifier: DbObjectName) : SchemaObject {
             return this
         }
 
-        fun autoIncrement(): ColumnExpression { column.type = "serial"; return this }
-        fun bigAutoIncrement(): ColumnExpression { column.type = "bigserial"; return this }
-        fun smallAutoIncrement(): ColumnExpression { column.type = "smallserial"; return this }
+        /** `SERIAL`, upper case as Weasel writes it. */
+        fun autoIncrement(): ColumnExpression { column.type = "SERIAL"; return this }
+        fun bigAutoIncrement(): ColumnExpression { column.type = "BIGSERIAL"; return this }
+        fun smallAutoIncrement(): ColumnExpression { column.type = "SMALLSERIAL"; return this }
+
+        /** Weasel's obsolete spellings of [autoIncrement], [bigAutoIncrement] and [smallAutoIncrement]. */
+        fun serial(): ColumnExpression = autoIncrement()
+        fun bigSerial(): ColumnExpression = bigAutoIncrement()
+        fun smallSerial(): ColumnExpression = smallAutoIncrement()
 
         /** A text default, escaped like `quote_literal` (Weasel spliced it between quotes; issue #1). */
         fun defaultValueByString(value: String): ColumnExpression = defaultValueByExpression(SqlLiterals.quoteLiteral(value))
         fun defaultValue(value: Int): ColumnExpression = defaultValueByExpression(value.toString())
         fun defaultValue(value: Long): ColumnExpression = defaultValueByExpression(value.toString())
-        fun defaultValue(value: Double): ColumnExpression = defaultValueByExpression(value.toString())
+        fun defaultValue(value: Double): ColumnExpression {
+            require(value.isFinite()) { "A default value must be finite, not $value" }
+            return defaultValueByExpression(java.math.BigDecimal(value.toString()).stripTrailingZeros().toPlainString())
+        }
 
         /** `DEFAULT nextval('<sequence>')`, the name escaped as a literal. */
         fun defaultValueFromSequence(sequenceName: DbObjectName): ColumnExpression =
