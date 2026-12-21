@@ -7,6 +7,7 @@ Exploratory port of the Critter Stack's storage layer (Marten, with the parts of
 These are the owner's initial thoughts. Treat them as the brief, and ask before working against one.
 
 - **Name:** no strong opinion yet. Candidates considered: "Stoat" (reuses existing graphics), "JMarten" (disliked).
+- **Naming, provisional:** "For right now, let's call the JVM libraries `CritterStack.*`". This is the working name; the final call stays open (the `choose-name` node in the critterstack plan `jvm-phase-1`). The spike code has not been renamed yet: its packages are still `marten.spike`, and the Gradle project is still `marten-jvm-spikes`.
 - **Language:** Kotlin. Concern: intended Wolverine-style capabilities could cut off usage from plain Java. Every public API needs a usable Java path. Kotlin-only mechanisms (`inline`/`reified`, `suspend`, compiler plugins, property-reference DSLs) must not be the only way in.
 - **Projections:** shrink to `Evolve()` / `EvolveAsync()` signatures only. How far to go depends on what Kotlin's source generation (KSP) can actually do. No convention-discovered `Apply`/`Create`/`ShouldDelete` methods.
 - **JSON serialization is not pluggable.**
@@ -15,6 +16,7 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 - **Database naming and schema design are exactly Marten's**, for easier convergence later: same table, column, function and index names and layouts.
 - **Outbox: not in the initial phase.** When it comes, design it completely on Wolverine's outbox, with a **single commit just like Wolverine**: outbox rows ride the same composite as the events and documents. *Also* support integration with namastack-outbox and Spring Modulith as options. Background: `docs/research/outbox-mechanics/`.
 - **Port the tests and the implementation.** At every point, adapt Marten, Weasel, JasperFx and Wolverine tests, and whatever implementation makes sense, instead of designing from scratch. The C# tests are the specification; name ported tests so the original can be found (class and test name).
+- **The shared compliance suites are the JVM's specification:** "we'll assume that everything in the jasperfx compliance tests are a candidate for the JVM work, except that we will NOT support the automatic dirty checking for documents in the JVM." That is JasperFx.Events.ComplianceTests (90 suites, 1,096 facts); the document session-tracking/dirty-tracking facts are out.
 
 ## Packages (Jeremy, 2026-12-21; "for now")
 
