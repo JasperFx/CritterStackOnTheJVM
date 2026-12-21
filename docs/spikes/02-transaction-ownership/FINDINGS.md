@@ -270,7 +270,7 @@ Spring transaction on another database does not trip it.
 4. Spring Framework: nothing to file. The silent rollback for local rollback-only is documented behaviour. The
    library has to choose global rollback-only, as joined mode does.
 
-## Decisions taken from the plan's recommendations (please confirm or overrule)
+## Decisions taken from the plan's recommendations (confirmed by Jeremy, 2026-12-21)
 
 - **Q6 guard:** fail fast by default, opt out with `PipelineOptions.allowAmbientTransaction` (implemented).
 - **Optimistic version conflicts:** re-run by default inside the pipeline (implemented). Direct session use is not part

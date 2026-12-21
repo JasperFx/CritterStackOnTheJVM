@@ -32,6 +32,9 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 - **Retries:** a hand-written Kotlin `inline` loop, 0 B/op. Go beyond Marten on .NET wherever the JVM can prove an attempt left nothing behind (`WriteRetryRules.BeyondMarten`, the default), and keep the "Better than Marten on .NET" list with evidence.
 - **Transactions:** the store owns its transaction by default. Joining a Spring-managed transaction is opt-in (spike 2, `docs/spikes/02-transaction-ownership/FINDINGS.md`). The outbox, when built, commits in the store's own transaction (mode A); namastack-outbox and Spring Modulith are reserved for the Spring-joined modes.
 - **Concurrency model:** blocking core on JDK 25 virtual threads. No `ThreadLocal` pooling.
+- **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
+- **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
+- **Store-owned outbox:** a later follow-up, out of the initial phase entirely (confirmed by Jeremy). When built it copies Wolverine's design with a single commit; namastack-outbox and Spring Modulith are options.
 
 ## Working rules
 
