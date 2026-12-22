@@ -21,10 +21,18 @@ data class PagingOptions(
     val rowReturningLast: Boolean = false,
 )
 
-/** One composite: a builder, the operations it holds, and which statement each operation ends at. */
+/**
+ * One composite: a builder, the operations it holds, and which statement each operation ends at.
+ *
+ * The page also owns the result holder its statements are dispatched through (#18). It used to belong to the
+ * [BatchExecutor], so two threads executing pages through one shared executor (the singleton command pipeline)
+ * dispatched each other's result sets. A page belongs to one unit of work, and a unit of work to one caller, so the
+ * holder is never shared; a reused unit of work reuses its pages, and with them the holder.
+ */
 class OperationPage internal constructor(@JvmField val builder: CommandBuilder) {
     internal val operations = ArrayList<StorageOperation>()
     internal var lastStatement = IntArray(16)
+    internal val result = StatementResult()
     var sql: String = ""; internal set
 
     /**
@@ -150,8 +158,10 @@ interface TransactionParticipant {
  * built pages with a NEW failure list, and returns the connection. Under a strategy that does not own its transaction
  * (joined, [CallerOwnedTransaction]) there is exactly one attempt and the library never commits or rolls back.
  *
- * Not thread-safe: one executor per thread or session (it reuses its result holder, attempt context and work object,
- * so an execution allocates nothing of its own).
+ * [execute] and [executeOn] are not thread-safe: one executor per session (they reuse the executor's attempt context
+ * and work object, so an execution allocates nothing of its own). [executePage] IS thread-safe: it keeps no state of
+ * its own (the result holder is the page's), so one executor may serve concurrent callers of [executePage], as the
+ * singleton command pipeline's does (#18), as long as no page is executed by two threads at once.
  */
 class BatchExecutor(
     private val strategy: TransactionStrategy,
@@ -163,7 +173,6 @@ class BatchExecutor(
     constructor(dataSource: DataSource, policy: RetryPolicy, isolation: Int) : this(OwnedTransactions(dataSource, isolation), policy)
     constructor(strategy: TransactionStrategy) : this(strategy, RetryPolicy())
 
-    private val result = StatementResult()
     private val ctx = AttemptContext()
 
     /** Where this executor's transactions come from. */
@@ -251,7 +260,10 @@ class BatchExecutor(
         for (i in participants.indices) participants[i].beforeCommit(conn)
     }
 
-    /** Executes one page on [conn] (no retry, no transaction handling); marten's handler pipeline drives this. */
+    /**
+     * Executes one page on [conn] (no retry, no transaction handling); marten's handler pipeline drives this.
+     * Thread-safe (#18): it touches only its arguments.
+     */
     fun executePage(conn: Connection, page: OperationPage, failures: MutableList<Throwable>) {
         conn.prepareStatement(page.sql).use { ps ->
             page.builder.bind(ps)
@@ -267,7 +279,7 @@ class BatchExecutor(
     /** Walk results strictly in statement order, one callback per statement, each with its OWN count. */
     internal fun dispatch(ps: PreparedStatement, page: OperationPage, firstIsResultSet: Boolean, failures: MutableList<Throwable>) {
         var isRs = firstIsResultSet
-        val r = result
+        val r = page.result
         val ops = page.operations
         var k = 0
         for (s in 0 until page.statementCount) {

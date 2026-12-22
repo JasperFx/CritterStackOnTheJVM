@@ -166,6 +166,11 @@ class CommandPipeline private constructor(b: Builder) {
     }
     @JvmField var beforeAppend: AttemptHook? = null
 
+    /**
+     * Shared by every thread, and used only for [BatchExecutor.executePage], which keeps no state of its own (#18): each
+     * page dispatches its results through its own holder. Everything else a command needs is per call: the attempt
+     * context, the unit of work (and its pages), the loaded state.
+     */
     private val executor = BatchExecutor(dataSource)
 
     /**

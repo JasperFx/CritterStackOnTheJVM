@@ -24,6 +24,10 @@ interface QueryHandler<T> {
  * [OwnedTransactions] a pooled connection in autocommit (no BEGIN, no COMMIT: one round trip), and under a joined
  * strategy the caller's transaction's connection, so the read sees that transaction's own writes. Reads are re-run
  * only while the strategy owns the transaction.
+ *
+ * Not thread-safe, by design: like Marten's `IBatchedQuery`, a batch is one caller's, built, executed and reset by that
+ * caller (it reuses its builder, handler list and read work, so an execution allocates nothing of its own). Never share
+ * one across threads or hold one per store (#18).
  */
 class BatchedQuery(
     private val strategy: TransactionStrategy,

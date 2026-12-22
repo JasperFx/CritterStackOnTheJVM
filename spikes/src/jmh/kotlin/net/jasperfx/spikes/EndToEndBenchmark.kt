@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit
  * - rawJdbcNaiveArrays: what a hand-writer gets with plain JDBC arrays (createArrayOf + getArray), for scale.
  * - libraryOnConnection: UnitOfWork build + executePage + dispatch + rollback + reset, on the same raw connection.
  * - libraryThroughHikari: the full BatchExecutor.execute path: pool checkout, retry loop, phases, rollback, close.
+ * - pipelineThroughHikari (#18): one command through a shared CommandPipeline: load composite (stream version + events),
+ *   decide, append composite (quick append + snapshot upsert), rollback. The decider allocates nothing of its own.
  * - executeBatchLiterals: Statement.addBatch with literals for the writes (executeBatch discards results), then the
  *   select separately: two round trips plus rollback.
  * - separateExecutes: four PreparedStatements, four round trips, plus rollback.
@@ -83,6 +85,20 @@ open class EndToEndBenchmark {
     private lateinit var h2: JsonInto
     private lateinit var h3: VersionInto
 
+    // ---- the command pipeline (#18) ----
+    private val pipelineStream = UUID.fromString("00000000-0000-0000-0000-0000000018ff")
+    private lateinit var pipeline: CommandPipeline
+
+    /** A decider that allocates nothing: a constant event, a constant snapshot, small (cached) boxed longs as state. */
+    object CountingDecider : Decider<UUID, Long> {
+        private val deposited = listOf(NewEvent("deposited", "{\"amount\":1}"))
+        override fun streamId(command: UUID): UUID = command
+        override fun initial(): Long = 0L
+        override fun evolve(state: Long, type: String, json: String): Long = state + 1
+        override fun decide(command: UUID, state: Long): List<NewEvent> = deposited
+        override fun snapshot(state: Long): String = "{\"balance\":1}"
+    }
+
     @Setup
     fun setup() {
         val url = "jdbc:postgresql://localhost:15432/spike"
@@ -121,6 +137,11 @@ open class EndToEndBenchmark {
         h1 = JsonInto("mt_doc_target", docA); h2 = JsonInto("mt_doc_user", docB); h3 = VersionInto(readStream)
         readQuery = BatchedQuery(SingleConnectionDataSource(readConn), RetryPolicy(), CompositeCache())
         readQueryHikari = BatchedQuery(ds, RetryPolicy(), CompositeCache())
+
+        // One committed event, so every load folds one; the benchmark's own commands roll back.
+        DriverManager.getConnection(url, props()).use { c -> Db.execOn(c, "delete from mt_events where stream_id = ?", pipelineStream); Db.execOn(c, "delete from mt_streams where id = ?", pipelineStream) }
+        CommandPipeline(ds).handle(CountingDecider, pipelineStream)
+        pipeline = CommandPipeline.builder(ds).transactionStrategy(OwnedTransactions(ds).also { it.rollbackInsteadOfCommit = true }).build()
     }
 
     @TearDown
@@ -256,6 +277,11 @@ open class EndToEndBenchmark {
         hikariExecutor.execute(u)
         bh.consume(append.sequences[0])
         u.reset()
+    }
+
+    @Benchmark
+    fun pipelineThroughHikari(bh: Blackhole) {
+        bh.consume(pipeline.handle(CountingDecider, pipelineStream).version)
     }
 
     @Benchmark
