@@ -18,30 +18,29 @@ row then says what), so a node's count below is what it really has to port.
 | Node | Plan assigned | Ported | Adapted | Deferred | Out of scope | Owns |
 |---|---|---|---|---|---|---|
 | `event-append-complete` | 99 | 0 | 0 | 62 | 0 | 62 |
-| `event-reads` | 48 | 0 | 0 | 51 | 0 | 51 |
+| `event-reads` | 71 | 0 | 0 | 51 | 0 | 51 |
 | `aggregation-live-inline` | 48 | 0 | 0 | 52 | 0 | 52 |
 | `fetch-for-writing` | 70 | 0 | 0 | 82 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
-| `dcb-tags-append` | 112 | 0 | 0 | 25 | 0 | 25 |
-| `dcb-boundary` | 67 | 0 | 0 | 142 | 0 | 142 |
+| `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
 | `documents-core` | 91 | 0 | 0 | 78 | 0 | 78 |
 | `documents-versioning-metadata` | 68 | 0 | 0 | 40 | 0 | 40 |
 | `query-where-order` | 100 | 0 | 0 | 142 | 0 | 142 |
 | `query-collections-select` | 72 | 0 | 0 | 72 | 0 | 72 |
 | `query-groupby-join-include` | 55 | 0 | 0 | 55 | 0 | 55 |
-| `event-linq-queries` | 63 | 0 | 0 | 40 | 0 | 40 |
+| `event-linq-queries` | 40 | 0 | 0 | 40 | 0 | 40 |
 | `document-indexes-search` | 10 | 0 | 0 | 10 | 0 | 10 |
 | `patching` | 63 | 0 | 0 | 63 | 0 | 63 |
 | `inline-projections` | 43 | 0 | 0 | 31 | 0 | 31 |
-| `daemon-core` | 97 | 0 | 0 | 113 | 0 | 113 |
+| `daemon-core` | 93 | 0 | 0 | 113 | 0 | 113 |
 | `daemon-errors` | 58 | 0 | 0 | 55 | 0 | 55 |
 | `rebuilds` | 54 | 0 | 0 | 63 | 0 | 63 |
 | `subscriptions-side-effects` | 28 | 0 | 0 | 31 | 0 | 31 |
-| `dcb-queries-projections` | 32 | 0 | 0 | 37 | 0 | 37 |
+| `dcb-queries-projections` | 32 | 0 | 0 | 34 | 0 | 34 |
 | `natural-keys` | 47 | 0 | 0 | 43 | 0 | 43 |
-| `stream-lifecycle` | 91 | 0 | 0 | 136 | 0 | 136 |
-| `partitioning-tenancy` | 48 | 0 | 0 | 36 | 0 | 36 |
-| `diagnostics-explorer` | 119 | 0 | 0 | 129 | 0 | 129 |
+| `stream-lifecycle` | 119 | 0 | 0 | 142 | 0 | 142 |
+| `partitioning-tenancy` | 35 | 0 | 0 | 42 | 0 | 42 |
+| `diagnostics-explorer` | 136 | 0 | 0 | 122 | 0 | 122 |
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `later` | 0 | 0 | 0 | 6 | 0 | 6 |
@@ -51,85 +50,42 @@ row then says what), so a node's count below is what it really has to port.
 
 | Suite | Plan's node | Facts | Where the ledger puts them |
 |---|---|---|---|
+| `AggregateStreamStatsCompliance` | `diagnostics-explorer` | 13 | `diagnostics-explorer` 12, `stream-lifecycle` 1 |
 | `AsyncDaemonCompliance` | `daemon-core` | 7 | `daemon-core` 6, `rebuilds` 1 |
 | `ConjoinedEventTenancyCompliance` | `event-conjoined-tenancy` | 26 | `event-conjoined-tenancy` 14, `event-linq-queries` 5, `stream-lifecycle` 2, `rebuilds` 2, `daemon-core` 1, `subscriptions-side-effects` 1, `inline-projections` 1 |
 | `DateOnlyIdDocumentCompliance` | `documents-core` | 7 | `documents-core` 5, `query-where-order` 2 |
-| `DcbAppendConditionCompliance` | `dcb-tags-append` | 32 | `dcb-boundary` 32 |
-| `DcbConjoinedTenancyCompliance` | `dcb-tags-append` | 11 | `dcb-boundary` 7, `stream-lifecycle` 3, `dcb-queries-projections` 1 |
-| `DcbDateOnlyTagCompliance` | `dcb-tags-append` | 6 | `dcb-boundary` 5, `dcb-queries-projections` 1 |
-| `DcbStreamIdentityTagCompliance` | `dcb-tags-append` | 13 | `dcb-boundary` 12, `dcb-tags-append` 1 |
-| `DcbTagAttributeCompliance` | `dcb-tags-append` | 12 | `dcb-boundary` 9, `dcb-tags-append` 3 |
-| `DcbTagLifecycleCompliance` | `dcb-tags-append` | 28 | `stream-lifecycle` 23, `dcb-queries-projections` 3, `dcb-boundary` 2 |
-| `DcbTagRuleCompliance` | `dcb-tags-append` | 10 | `dcb-boundary` 9, `dcb-tags-append` 1 |
+| `DcbConjoinedTenancyCompliance` | `dcb-core` | 11 | `dcb-core` 7, `stream-lifecycle` 3, `dcb-queries-projections` 1 |
+| `DcbDateOnlyTagCompliance` | `dcb-core` | 6 | `dcb-core` 5, `dcb-queries-projections` 1 |
 | `DocumentConjoinedTenancyCompliance` | `documents-versioning-metadata` | 13 | `documents-versioning-metadata` 8, `query-where-order` 5 |
 | `DocumentConjoinedTenancyCompliance.OrPredicates` | `documents-versioning-metadata` | 2 | `query-where-order` 2 |
 | `DocumentDeleteCompliance` | `documents-core` | 10 | `documents-core` 5, `query-where-order` 5 |
 | `DocumentHierarchyCompliance` | `documents-versioning-metadata` | 15 | `query-where-order` 8, `documents-versioning-metadata` 7 |
 | `DocumentLoadAndStoreCompliance` | `documents-core` | 15 | `documents-core` 13, `query-where-order` 2 |
 | `EventAppendCompliance` | `event-append-complete` | 11 | `event-append-complete` 10, `event-conjoined-tenancy` 1 |
-| `EventDataQueryCompliance` | `event-reads` | 15 | `event-linq-queries` 15 |
 | `EventFailureCategoryCompliance` | `event-append-complete` | 6 | `event-append-complete` 5, `fetch-for-writing` 1 |
 | `EventProjectionRegistrationCompliance` | `inline-projections` | 9 | `inline-projections` 7, `subscriptions-side-effects` 2 |
-| `EventQueryCompliance` | `event-linq-queries` | 53 | `event-reads` 33, `dcb-tags-append` 20 |
+| `EventQueryCompliance` | `event-reads` | 53 | `event-reads` 33, `dcb-core` 20 |
 | `EventTypeMappingCompliance` | `event-append-complete` | 5 | `event-append-complete` 3, `aggregation-live-inline` 2 |
 | `FetchForWritingCompliance` | `fetch-for-writing` | 28 | `fetch-for-writing` 24, `daemon-core` 4 |
 | `FetchLatestCompliance` | `fetch-for-writing` | 17 | `fetch-for-writing` 12, `daemon-core` 5 |
 | `FlatTableProjectionCompliance` | `inline-projections` | 10 | `inline-projections` 8, `daemon-core` 1, `stream-lifecycle` 1 |
-| `MultiDatabaseExplorerCompliance` | `partitioning-tenancy` | 13 | `diagnostics-explorer` 6, `later` 6, `partitioning-tenancy` 1 |
+| `MultiDatabaseExplorerCompliance` | `diagnostics-explorer` | 13 | `partitioning-tenancy` 7, `later` 6 |
 | `MultiStreamParkedIdentityCompliance` | `daemon-errors` | 18 | `daemon-errors` 17, `rebuilds` 1 |
 | `MultiStreamProjectionCompliance` | `inline-projections` | 14 | `inline-projections` 10, `rebuilds` 3, `daemon-core` 1 |
 | `NaturalKeyCompliance` | `natural-keys` | 27 | `natural-keys` 23, `stream-lifecycle` 4 |
 | `ParkedIdentityCompliance` | `daemon-errors` | 22 | `daemon-errors` 20, `rebuilds` 2 |
 | `PendingEventAgeCompliance` | `daemon-core` | 12 | `daemon-core` 10, `stream-lifecycle` 2 |
 | `PendingStreamActionsCompliance` | `event-append-complete` | 9 | `event-append-complete` 8, `documents-core` 1 |
-| `ProjectionStepThroughCompliance` | `daemon-core` | 4 | `diagnostics-explorer` 4 |
 | `ProjectionValidationCompliance` | `inline-projections` | 7 | `daemon-core` 5, `inline-projections` 2 |
 | `SnapshotLifecycleCompliance` | `aggregation-live-inline` | 15 | `aggregation-live-inline` 10, `daemon-core` 4, `fetch-for-writing` 1 |
 | `SoftDeleteCompliance` | `documents-versioning-metadata` | 12 | `query-where-order` 11, `documents-versioning-metadata` 1 |
 | `SoftDeleteCompliance.OrPredicates` | `documents-versioning-metadata` | 2 | `query-where-order` 2 |
 | `StreamIdentityGuardCompliance` | `event-append-complete` | 12 | `event-append-complete` 4, `fetch-for-writing` 3, `stream-lifecycle` 3, `aggregation-live-inline` 2 |
-| `StreamStateQueryCompliance` | `event-reads` | 15 | `event-linq-queries` 10, `stream-lifecycle` 5 |
+| `StreamStateQueryCompliance` | `event-linq-queries` | 15 | `event-linq-queries` 10, `stream-lifecycle` 5 |
 | `StringStreamIdentityCompliance` | `event-append-complete` | 21 | `event-append-complete` 9, `fetch-for-writing` 8, `aggregation-live-inline` 3, `stream-lifecycle` 1 |
 | `StrongTypedDocumentIdCompliance` | `documents-core` | 16 | `documents-core` 11, `query-where-order` 5 |
 | `StrongTypedIdentityCompliance` | `event-append-complete` | 12 | `fetch-for-writing` 8, `aggregation-live-inline` 2, `daemon-core` 2 |
-| `TagValueListingCompliance` | `dcb-boundary` | 16 | `dcb-boundary` 15, `stream-lifecycle` 1 |
-
-## Orderings the plan has no edge for
-
-A fact here is owned by a node that does not depend, directly or through other nodes, on a node that
-provides something the fact uses. The plan's milestone order covers each today; an edge would make it
-hold if the order changes.
-
-| Owner | Also needs | Facts |
-|---|---|---|
-| `event-conjoined-tenancy` | `aggregation-live-inline` | 1 |
-| `patching` | `query-where-order` | 2 |
-| `inline-projections` | `documents-core` | 1 |
-| `daemon-core` | `fetch-for-writing` | 2 |
-| `daemon-core` | `event-conjoined-tenancy` | 3 |
-| `daemon-core` | `documents-core` | 2 |
-| `daemon-errors` | `fetch-for-writing` | 5 |
-| `daemon-errors` | `event-conjoined-tenancy` | 1 |
-| `daemon-errors` | `dcb-tags-append` | 15 |
-| `daemon-errors` | `documents-core` | 2 |
-| `rebuilds` | `event-conjoined-tenancy` | 3 |
-| `rebuilds` | `dcb-tags-append` | 1 |
-| `rebuilds` | `documents-core` | 26 |
-| `subscriptions-side-effects` | `documents-core` | 4 |
-| `subscriptions-side-effects` | `rebuilds` | 5 |
-| `dcb-queries-projections` | `rebuilds` | 8 |
-| `natural-keys` | `event-conjoined-tenancy` | 2 |
-| `natural-keys` | `daemon-core` | 10 |
-| `natural-keys` | `rebuilds` | 3 |
-| `stream-lifecycle` | `dcb-tags-append` | 1 |
-| `stream-lifecycle` | `dcb-boundary` | 26 |
-| `stream-lifecycle` | `event-linq-queries` | 1 |
-| `stream-lifecycle` | `daemon-core` | 13 |
-| `stream-lifecycle` | `rebuilds` | 4 |
-| `stream-lifecycle` | `subscriptions-side-effects` | 1 |
-| `stream-lifecycle` | `dcb-queries-projections` | 2 |
-| `partitioning-tenancy` | `rebuilds` | 4 |
-| `diagnostics-explorer` | `stream-lifecycle` | 1 |
+| `TagValueListingCompliance` | `dcb-core` | 16 | `dcb-core` 15, `stream-lifecycle` 1 |
 
 ## Fixture axes
 
@@ -142,7 +98,7 @@ has no row below. The owner's scope decisions that are axes, or that no shared f
 | `AppendModeAxis` | `Quick` (database timestamps) | deferred | `event-append-complete` | A second run of event suites once the mode exists; Marten on .NET re-ran 19 of its tests this way. |
 | `AppendModeAxis` | `Rich` | out of scope | Rich append is not ported (Jeremy, 2026-12-22) | No shared fact needs rich append, so no row below is out of scope for it. |
 | `TagStorageAxis` | `TagTables` | runs | The JVM's tag storage | Every DCB suite runs on tag tables. |
-| `TagStorageAxis` | `HStore` | deferred | `later` | Tag tables first, `hstore` storage later (Jeremy, 2026-12-22); `dcb-tags-append` says in its findings whether it is worth porting. It would be a second run of the DCB suites, with the facts gated by `SupportsSeveralValuesOfOneTagType` skipped. |
+| `TagStorageAxis` | `HStore` | deferred | `later` | Tag tables first, `hstore` storage later (Jeremy, 2026-12-22); `dcb-core` says in its findings whether it is worth porting. It would be a second run of the DCB suites, with the facts gated by `SupportsSeveralValuesOfOneTagType` skipped. |
 | `TenantPartitionedAxis` | true | deferred | `partitioning-tenancy` | A second run of the event suites with a partition per tenant, beside `TenantPartitionedEventsCompliance`. |
 |  | Automatic dirty checking | out of scope | No dirty checking on the JVM (Jeremy, 2026-12-21) | No shared suite has a dirty-tracking fact: JasperFx keeps session tracking in each store's own tests. If a suite gains one, it is out of scope here. |
 |  | Compiled queries | out of scope | Not in this plan (Jeremy, 2026-12-22) | No shared fact uses a compiled query. Query plans stay: `StreamQueryPlanCompliance` is on `event-reads`. |
@@ -175,7 +131,7 @@ Node: `diagnostics-explorer`.
 | `no_thresholds_means_no_buckets` | deferred | `diagnostics-explorer` | gated by `SupportsAggregateStreamStats` |
 | `the_longest_streams_come_back_longest_first_per_type` | deferred | `diagnostics-explorer` | gated by `SupportsAggregateStreamStats` |
 | `asking_for_no_longest_streams_returns_none` | deferred | `diagnostics-explorer` | gated by `SupportsAggregateStreamStats` |
-| `archived_streams_are_left_out_unless_asked_for` | deferred | `diagnostics-explorer` | gated by `SupportsAggregateStreamStats`, `SupportsStreamArchiving` |
+| `archived_streams_are_left_out_unless_asked_for` | deferred | `stream-lifecycle` | gated by `SupportsAggregateStreamStats`, `SupportsStreamArchiving`; Set by hand. Archives a stream. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
 | `a_tenant_counts_only_its_own_streams` | deferred | `diagnostics-explorer` | gated by `SupportsAggregateStreamStats`, `SupportsConjoinedEventTenancy` |
 | `string_keyed_streams_report_their_keys` | deferred | `diagnostics-explorer` | gated by `SupportsAggregateStreamStats` |
 
@@ -359,7 +315,7 @@ Node: `subscriptions-side-effects`.
 
 ## ConjoinedEventTenancyCompliance
 
-Node: `event-conjoined-tenancy`. Its shared configuration also registers an inline snapshot (`aggregation-live-inline`), the async daemon (`daemon-core`): register only what the ported facts use.
+Node: `event-conjoined-tenancy`. Its shared configuration also registers the async daemon (`daemon-core`): register only what the ported facts use.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
@@ -406,73 +362,73 @@ Node: `documents-core`.
 
 ## DcbAppendConditionCompliance
 
-Node: `dcb-tags-append`. Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
+Node: `dcb-core`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `two_boundaries_whose_appends_carry_no_tag_the_other_reads_both_commit` | deferred | `dcb-boundary` | theory, 2 rows; uses a tag query or a boundary fetch |
-| `an_append_matching_the_query_still_conflicts` | deferred | `dcb-boundary` | theory, 2 rows; uses a tag query or a boundary fetch |
-| `a_plain_append_matching_the_query_conflicts_with_a_boundary_appending_elsewhere` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `concurrent_boundaries_whose_appends_the_others_do_not_read_all_commit` | deferred | `dcb-boundary` | theory, 2 rows; uses a tag query or a boundary fetch |
-| `crossed_boundaries_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_boundary_appending_events_its_own_query_matches_commits_them_all` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_rejected_append_writes_nothing` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `an_event_of_a_selected_type_with_another_tag_value_does_not_conflict` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `an_event_of_a_type_the_condition_does_not_name_does_not_conflict` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `an_event_of_a_type_the_condition_names_conflicts` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_condition_naming_no_event_type_conflicts_with_any_type` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_condition_naming_several_types_conflicts_with_each_of_them_only` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `the_boundary_reads_exactly_the_events_its_condition_selects` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `an_event_in_flight_below_what_the_decision_read_still_conflicts` | deferred | `dcb-boundary` | gated by `SupportsHoldingAnAppendOpen`; uses a tag query or a boundary fetch |
-| `the_same_boundary_fetched_twice_can_still_append` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `two_boundaries_overlapping_on_one_tag_can_still_append` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_twice_fetched_boundary_is_still_checked_against_a_concurrent_append` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `the_oldest_read_of_a_boundary_is_the_one_enforced` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `appending_through_both_of_two_boundaries_over_one_tag` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `two_disjoint_boundaries_in_one_session_can_append` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_boundary_re_fetched_after_a_committed_save_is_still_enforced` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `two_sessions_that_append_nothing_do_not_conflict` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_session_that_appends_nothing_does_not_invalidate_a_concurrent_append` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_session_that_appends_nothing_does_not_throw_when_the_boundary_moved` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_boundary_re_fetched_after_a_no_op_save_can_append` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `disjoint_boundaries_in_parallel_never_conflict` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `concurrent_decisions_appending_types_the_others_do_not_select_all_commit` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `concurrent_decisions_appending_the_type_they_select_elect_one_winner` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `decisions_crossed_by_event_type_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_raced_username_is_claimed_exactly_once` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `concurrently_allocated_invoice_numbers_are_gapless_and_unique` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `raced_course_subscriptions_respect_both_limits` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
+| `two_boundaries_whose_appends_carry_no_tag_the_other_reads_both_commit` | deferred | `dcb-core` | theory, 2 rows |
+| `an_append_matching_the_query_still_conflicts` | deferred | `dcb-core` | theory, 2 rows |
+| `a_plain_append_matching_the_query_conflicts_with_a_boundary_appending_elsewhere` | deferred | `dcb-core` |  |
+| `concurrent_boundaries_whose_appends_the_others_do_not_read_all_commit` | deferred | `dcb-core` | theory, 2 rows |
+| `crossed_boundaries_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-core` |  |
+| `a_boundary_appending_events_its_own_query_matches_commits_them_all` | deferred | `dcb-core` |  |
+| `a_rejected_append_writes_nothing` | deferred | `dcb-core` |  |
+| `an_event_of_a_selected_type_with_another_tag_value_does_not_conflict` | deferred | `dcb-core` |  |
+| `an_event_of_a_type_the_condition_does_not_name_does_not_conflict` | deferred | `dcb-core` |  |
+| `an_event_of_a_type_the_condition_names_conflicts` | deferred | `dcb-core` |  |
+| `a_condition_naming_no_event_type_conflicts_with_any_type` | deferred | `dcb-core` |  |
+| `a_condition_naming_several_types_conflicts_with_each_of_them_only` | deferred | `dcb-core` |  |
+| `the_boundary_reads_exactly_the_events_its_condition_selects` | deferred | `dcb-core` |  |
+| `an_event_in_flight_below_what_the_decision_read_still_conflicts` | deferred | `dcb-core` | gated by `SupportsHoldingAnAppendOpen` |
+| `the_same_boundary_fetched_twice_can_still_append` | deferred | `dcb-core` |  |
+| `two_boundaries_overlapping_on_one_tag_can_still_append` | deferred | `dcb-core` |  |
+| `a_twice_fetched_boundary_is_still_checked_against_a_concurrent_append` | deferred | `dcb-core` |  |
+| `the_oldest_read_of_a_boundary_is_the_one_enforced` | deferred | `dcb-core` |  |
+| `appending_through_both_of_two_boundaries_over_one_tag` | deferred | `dcb-core` |  |
+| `two_disjoint_boundaries_in_one_session_can_append` | deferred | `dcb-core` |  |
+| `a_boundary_re_fetched_after_a_committed_save_is_still_enforced` | deferred | `dcb-core` |  |
+| `two_sessions_that_append_nothing_do_not_conflict` | deferred | `dcb-core` |  |
+| `a_session_that_appends_nothing_does_not_invalidate_a_concurrent_append` | deferred | `dcb-core` |  |
+| `a_session_that_appends_nothing_does_not_throw_when_the_boundary_moved` | deferred | `dcb-core` |  |
+| `a_boundary_re_fetched_after_a_no_op_save_can_append` | deferred | `dcb-core` |  |
+| `disjoint_boundaries_in_parallel_never_conflict` | deferred | `dcb-core` |  |
+| `concurrent_decisions_appending_types_the_others_do_not_select_all_commit` | deferred | `dcb-core` |  |
+| `concurrent_decisions_appending_the_type_they_select_elect_one_winner` | deferred | `dcb-core` |  |
+| `decisions_crossed_by_event_type_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-core` |  |
+| `a_raced_username_is_claimed_exactly_once` | deferred | `dcb-core` |  |
+| `concurrently_allocated_invoice_numbers_are_gapless_and_unique` | deferred | `dcb-core` |  |
+| `raced_course_subscriptions_respect_both_limits` | deferred | `dcb-core` |  |
 
 ## DcbConjoinedTenancyCompliance
 
-Node: `dcb-tags-append`. Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
+Node: `dcb-core`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `tag_queries_are_isolated_by_tenant` | deferred | `dcb-boundary` | gated by `SupportsConjoinedEventTenancy`; uses a tag query or a boundary fetch |
-| `events_exist_is_isolated_by_tenant` | deferred | `dcb-boundary` | gated by `SupportsConjoinedEventTenancy`; uses a tag query or a boundary fetch |
-| `aggregate_by_tags_is_isolated_by_tenant` | deferred | `dcb-boundary` | gated by `SupportsConjoinedEventTenancy`; uses a tag query or a boundary fetch |
-| `batched_tag_queries_are_isolated_by_tenant` | deferred | `dcb-boundary` | gated by `SupportsBatchedTagQueries`, `SupportsConjoinedEventTenancy`; uses a tag query or a boundary fetch |
-| `fetch_for_writing_by_tags_is_isolated_by_tenant` | deferred | `dcb-boundary` | gated by `SupportsConjoinedEventTenancy`; uses a tag query or a boundary fetch |
-| `another_tenants_append_under_the_same_tag_is_not_a_conflict` | deferred | `dcb-boundary` | gated by `SupportsConjoinedEventTenancy`; uses a tag query or a boundary fetch |
-| `the_same_tenants_append_under_the_tag_is_a_conflict` | deferred | `dcb-boundary` | gated by `SupportsConjoinedEventTenancy`; uses a tag query or a boundary fetch |
-| `a_tombstone_erases_a_tag_from_its_own_tenant_only` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `archiving_one_tenants_stream_conflicts_with_that_tenants_boundary_only` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsStreamArchiving`; uses a tag query or a boundary fetch, stream archiving |
-| `assign_tag_where_tags_only_the_session_tenants_events` | deferred | `dcb-queries-projections` | gated by `SupportsConjoinedEventTenancy`; uses a tag query or a boundary fetch, the has-tag operator or assignTagWhere |
-| `assign_tag_where_can_tag_an_archived_event` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsStreamArchiving`, `SupportsUnarchiveStream`; uses a tag query or a boundary fetch, the has-tag operator or assignTagWhere, stream archiving |
+| `tag_queries_are_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
+| `events_exist_is_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
+| `aggregate_by_tags_is_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
+| `batched_tag_queries_are_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsBatchedTagQueries`, `SupportsConjoinedEventTenancy` |
+| `fetch_for_writing_by_tags_is_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
+| `another_tenants_append_under_the_same_tag_is_not_a_conflict` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
+| `the_same_tenants_append_under_the_tag_is_a_conflict` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
+| `a_tombstone_erases_a_tag_from_its_own_tenant_only` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsTombstoneStream`; uses stream tombstoning |
+| `archiving_one_tenants_stream_conflicts_with_that_tenants_boundary_only` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsStreamArchiving`; uses stream archiving |
+| `assign_tag_where_tags_only_the_session_tenants_events` | deferred | `dcb-queries-projections` | gated by `SupportsConjoinedEventTenancy`; uses the has-tag operator or assignTagWhere |
+| `assign_tag_where_can_tag_an_archived_event` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsStreamArchiving`, `SupportsUnarchiveStream`; uses the has-tag operator or assignTagWhere, stream archiving |
 
 ## DcbDateOnlyTagCompliance
 
-Node: `dcb-tags-append`. Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
+Node: `dcb-core`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_date_tag_written_under_one_culture_is_found_under_another` | deferred | `dcb-boundary` | gated by `SupportsDateOnlyTags`, `SupportsReadingEventTags`; uses a tag query or a boundary fetch |
-| `a_date_tag_is_read_back_as_the_tag_type` | deferred | `dcb-boundary` | gated by `SupportsDateOnlyTags`; uses a tag query or a boundary fetch |
-| `the_dcb_check_sees_a_conflict_written_under_another_culture` | deferred | `dcb-boundary` | gated by `SupportsDateOnlyTags`; uses a tag query or a boundary fetch |
-| `an_unrelated_day_is_not_a_conflict` | deferred | `dcb-boundary` | gated by `SupportsDateOnlyTags`; uses a tag query or a boundary fetch |
+| `a_date_tag_written_under_one_culture_is_found_under_another` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags`, `SupportsReadingEventTags` |
+| `a_date_tag_is_read_back_as_the_tag_type` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags` |
+| `the_dcb_check_sees_a_conflict_written_under_another_culture` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags` |
+| `an_unrelated_day_is_not_a_conflict` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags` |
 | `a_projection_keyed_by_the_raw_day_folds_each_days_events` | deferred | `dcb-queries-projections` | gated by `SupportsDateOnlyTags`, `SupportsSingleTagProjections`; uses a tag-identified projection |
-| `the_tag_value_listing_shows_the_canonical_text_in_date_order` | deferred | `dcb-boundary` | gated by `SupportsDateOnlyTags`, `SupportsTagValueListing`; uses a tag query or a boundary fetch |
+| `the_tag_value_listing_shows_the_canonical_text_in_date_order` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags`, `SupportsTagValueListing` |
 
 ## DcbHasTagLinqCompliance
 
@@ -502,142 +458,142 @@ Node: `dcb-queries-projections`.
 
 ## DcbStreamIdentityTagCompliance
 
-Node: `dcb-tags-append`. Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
+Node: `dcb-core`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_boundary_appends_a_voyages_events_to_the_voyages_stream` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `the_document_over_the_tag_can_be_a_plain_single_stream_snapshot` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `a_plain_tag_beside_it_does_not_change_the_stream` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `a_stream_identity_tag_routes_before_a_for_aggregate_tag_written_ahead_of_it` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `an_event_with_no_stream_identity_tag_routes_by_for_aggregate_as_before` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `without_the_declaration_each_event_gets_a_stream_of_its_own` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `a_string_stream_identity_keys_a_string_stream` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `two_stream_identity_values_and_no_primary_are_refused_and_nothing_is_written` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `the_same_value_tagged_twice_is_one_stream` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `the_primary_stream_identity_names_the_stream` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `two_decisions_over_one_voyage_conflict_on_the_dcb_check` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `a_writer_holding_the_stream_still_has_its_version_checked` | deferred | `dcb-boundary` | gated by `SupportsStreamIdentityTags`; uses a tag query or a boundary fetch |
-| `a_string_stream_identity_on_a_guid_store_is_refused` | deferred | `dcb-tags-append` | gated by `SupportsStreamIdentityTags` |
+| `a_boundary_appends_a_voyages_events_to_the_voyages_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `the_document_over_the_tag_can_be_a_plain_single_stream_snapshot` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `a_plain_tag_beside_it_does_not_change_the_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `a_stream_identity_tag_routes_before_a_for_aggregate_tag_written_ahead_of_it` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `an_event_with_no_stream_identity_tag_routes_by_for_aggregate_as_before` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `without_the_declaration_each_event_gets_a_stream_of_its_own` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `a_string_stream_identity_keys_a_string_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `two_stream_identity_values_and_no_primary_are_refused_and_nothing_is_written` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `the_same_value_tagged_twice_is_one_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `the_primary_stream_identity_names_the_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `two_decisions_over_one_voyage_conflict_on_the_dcb_check` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `a_writer_holding_the_stream_still_has_its_version_checked` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `a_string_stream_identity_on_a_guid_store_is_refused` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
 
 ## DcbTagAttributeCompliance
 
-Node: `dcb-tags-append`. Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
+Node: `dcb-core`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `dcb_tag_members_tag_an_ordinary_append` | deferred | `dcb-boundary` | gated by `SupportsSharedTagSources`; uses a tag query or a boundary fetch |
-| `an_envelope_built_first_carries_the_tags` | deferred | `dcb-tags-append` | gated by `SupportsSharedTagSources` |
-| `a_null_member_adds_no_tag` | deferred | `dcb-boundary` | gated by `SupportsSharedTagSources`; uses a tag query or a boundary fetch |
-| `an_explicit_tag_wins_over_the_member` | deferred | `dcb-boundary` | gated by `SupportsSharedTagSources`; uses a tag query or a boundary fetch |
-| `a_member_declared_on_a_base_type_tags_the_derived_event` | deferred | `dcb-boundary` | gated by `SupportsSharedTagSources`; uses a tag query or a boundary fetch |
-| `a_field_can_carry_the_tag` | deferred | `dcb-boundary` | gated by `SupportsSharedTagSources`; uses a tag query or a boundary fetch |
-| `a_dcb_tag_member_type_is_discovered_without_registering_it` | deferred | `dcb-boundary` | gated by `SupportsDcbTagMemberDiscovery`, `SupportsSharedTagSources`; uses a tag query or a boundary fetch |
-| `a_member_of_an_unregistered_tag_type_is_refused` | deferred | `dcb-tags-append` | gated by `SupportsSharedTagSources` |
-| `an_explicit_tag_of_an_unregistered_tag_type_is_refused` | deferred | `dcb-tags-append` | gated by `SupportsSharedTagSources` |
-| `a_boundary_appends_by_the_declared_tags` | deferred | `dcb-boundary` | gated by `SupportsSharedTagSources`; uses a tag query or a boundary fetch |
-| `a_declared_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-boundary` | gated by `SupportsSharedTagSources`; uses a tag query or a boundary fetch |
-| `declared_tags_compose_with_tag_rules` | deferred | `dcb-boundary` | gated by `SupportsSharedTagSources`, `SupportsTagRules`; uses a tag query or a boundary fetch |
+| `dcb_tag_members_tag_an_ordinary_append` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `an_envelope_built_first_carries_the_tags` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `a_null_member_adds_no_tag` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `an_explicit_tag_wins_over_the_member` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `a_member_declared_on_a_base_type_tags_the_derived_event` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `a_field_can_carry_the_tag` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `a_dcb_tag_member_type_is_discovered_without_registering_it` | deferred | `dcb-core` | gated by `SupportsDcbTagMemberDiscovery`, `SupportsSharedTagSources` |
+| `a_member_of_an_unregistered_tag_type_is_refused` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `an_explicit_tag_of_an_unregistered_tag_type_is_refused` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `a_boundary_appends_by_the_declared_tags` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `a_declared_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
+| `declared_tags_compose_with_tag_rules` | deferred | `dcb-core` | gated by `SupportsSharedTagSources`, `SupportsTagRules` |
 
 ## DcbTagLifecycleCompliance
 
-Node: `dcb-tags-append`. Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
+Node: `stream-lifecycle`. 23 of its 28 facts tombstone, archive or compact a stream, so the suite is here and not on `dcb-core`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_stale_read_cannot_match_the_tag_written_again_after_a_tombstone` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `a_tag_value_goes_from_tag_reads_with_the_last_stream_carrying_it` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `the_same_value_under_another_tag_type_survives_a_tombstone` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `a_boundary_over_a_tag_another_stream_still_carries_loses_and_the_retry_saves` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `a_boundary_that_read_a_tombstoned_streams_events_loses_and_the_retry_starts_empty` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `a_boundary_fetched_in_a_batch_loses_to_a_tombstone_too` | deferred | `stream-lifecycle` | gated by `SupportsBatchedQueries`, `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `tombstoning_a_stream_the_boundary_did_not_read_leaves_it_alone` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `a_boundary_over_a_new_tag_and_an_old_one_saves` | deferred | `dcb-boundary` | uses a tag query or a boundary fetch |
-| `a_boundary_over_a_new_tag_and_a_tombstoned_one_loses` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `two_boundaries_in_one_session_either_side_of_a_tombstone_lose` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `a_tag_assigned_after_the_fact_still_conflicts_with_a_tombstone` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, the has-tag operator or assignTagWhere, stream tombstoning |
-| `an_archived_stream_still_carries_the_tag_through_a_tombstone` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving`, `SupportsTombstoneStream`, `SupportsUnarchiveStream`; uses a tag query or a boundary fetch, stream archiving, stream tombstoning |
-| `an_append_in_the_same_save_keeps_the_tag` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `an_append_to_the_tombstoned_stream_in_the_same_save_does_not_keep_the_tag` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `two_tombstones_in_one_save_erase_the_tag_they_share` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `every_kind_of_tag_value_is_erased` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `a_string_keyed_stream_is_erased_the_same_way` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `a_tombstoned_value_is_no_longer_listed` | deferred | `stream-lifecycle` | gated by `SupportsTagValueListing`, `SupportsTombstoneStream`; uses a tag query or a boundary fetch, stream tombstoning |
-| `a_boundary_that_read_a_stream_conflicts_when_it_is_archived` | deferred | `stream-lifecycle` | theory, 2 rows; gated by `SupportsStreamArchiving`; uses a tag query or a boundary fetch, stream archiving |
-| `a_boundary_that_read_while_the_stream_was_archived_conflicts_with_the_un_archive` | deferred | `stream-lifecycle` | theory, 2 rows; gated by `SupportsStreamArchiving`, `SupportsUnarchiveStream`; uses a tag query or a boundary fetch, stream archiving |
-| `archiving_reaches_a_boundary_over_any_tag_type_on_the_stream` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving`; uses a tag query or a boundary fetch, stream archiving |
-| `archiving_leaves_a_boundary_over_another_tag_value_alone` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving`; uses a tag query or a boundary fetch, stream archiving |
-| `archiving_and_un_archiving_an_untagged_stream_still_works` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving`, `SupportsUnarchiveStream`; uses stream archiving |
-| `a_boundary_conflicts_with_a_tag_assigned_to_events_it_did_not_read` | deferred | `dcb-queries-projections` | theory, 2 rows; uses a tag query or a boundary fetch, the has-tag operator or assignTagWhere |
-| `a_boundary_over_a_tag_nothing_carried_conflicts_with_its_first_assignment` | deferred | `dcb-queries-projections` | uses a tag query or a boundary fetch, the has-tag operator or assignTagWhere |
-| `an_assignment_that_matches_nothing_leaves_a_boundary_alone` | deferred | `dcb-queries-projections` | uses a tag query or a boundary fetch, the has-tag operator or assignTagWhere |
-| `compacting_a_tagged_stream_leaves_its_survivor_and_its_neighbour_in_the_tag_reads` | deferred | `stream-lifecycle` | gated by `SupportsStreamCompacting`; uses a tag query or a boundary fetch, stream compacting |
-| `tags_queries_and_the_boundary_work_from_an_explicit_registration` | deferred | `dcb-boundary` | gated by `SupportsExplicitTagTypeRegistration`; uses a tag query or a boundary fetch |
+| `a_stale_read_cannot_match_the_tag_written_again_after_a_tombstone` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `a_tag_value_goes_from_tag_reads_with_the_last_stream_carrying_it` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `the_same_value_under_another_tag_type_survives_a_tombstone` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `a_boundary_over_a_tag_another_stream_still_carries_loses_and_the_retry_saves` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `a_boundary_that_read_a_tombstoned_streams_events_loses_and_the_retry_starts_empty` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `a_boundary_fetched_in_a_batch_loses_to_a_tombstone_too` | deferred | `stream-lifecycle` | gated by `SupportsBatchedQueries`, `SupportsTombstoneStream` |
+| `tombstoning_a_stream_the_boundary_did_not_read_leaves_it_alone` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `a_boundary_over_a_new_tag_and_an_old_one_saves` | deferred | `stream-lifecycle` |  |
+| `a_boundary_over_a_new_tag_and_a_tombstoned_one_loses` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `two_boundaries_in_one_session_either_side_of_a_tombstone_lose` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `a_tag_assigned_after_the_fact_still_conflicts_with_a_tombstone` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `an_archived_stream_still_carries_the_tag_through_a_tombstone` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving`, `SupportsTombstoneStream`, `SupportsUnarchiveStream` |
+| `an_append_in_the_same_save_keeps_the_tag` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `an_append_to_the_tombstoned_stream_in_the_same_save_does_not_keep_the_tag` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `two_tombstones_in_one_save_erase_the_tag_they_share` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `every_kind_of_tag_value_is_erased` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `a_string_keyed_stream_is_erased_the_same_way` | deferred | `stream-lifecycle` | gated by `SupportsTombstoneStream` |
+| `a_tombstoned_value_is_no_longer_listed` | deferred | `stream-lifecycle` | gated by `SupportsTagValueListing`, `SupportsTombstoneStream` |
+| `a_boundary_that_read_a_stream_conflicts_when_it_is_archived` | deferred | `stream-lifecycle` | theory, 2 rows; gated by `SupportsStreamArchiving` |
+| `a_boundary_that_read_while_the_stream_was_archived_conflicts_with_the_un_archive` | deferred | `stream-lifecycle` | theory, 2 rows; gated by `SupportsStreamArchiving`, `SupportsUnarchiveStream` |
+| `archiving_reaches_a_boundary_over_any_tag_type_on_the_stream` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving` |
+| `archiving_leaves_a_boundary_over_another_tag_value_alone` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving` |
+| `archiving_and_un_archiving_an_untagged_stream_still_works` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving`, `SupportsUnarchiveStream` |
+| `a_boundary_conflicts_with_a_tag_assigned_to_events_it_did_not_read` | deferred | `stream-lifecycle` | theory, 2 rows |
+| `a_boundary_over_a_tag_nothing_carried_conflicts_with_its_first_assignment` | deferred | `stream-lifecycle` |  |
+| `an_assignment_that_matches_nothing_leaves_a_boundary_alone` | deferred | `stream-lifecycle` |  |
+| `compacting_a_tagged_stream_leaves_its_survivor_and_its_neighbour_in_the_tag_reads` | deferred | `stream-lifecycle` | gated by `SupportsStreamCompacting` |
+| `tags_queries_and_the_boundary_work_from_an_explicit_registration` | deferred | `stream-lifecycle` | gated by `SupportsExplicitTagTypeRegistration` |
 
 ## DcbTagQueryAndConsistencyCompliance
 
-Node: `dcb-boundary`. Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. The two tag-type discovery facts register an inline snapshot (`aggregation-live-inline`, upstream).
+Node: `dcb-core`. Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. The two tag-type discovery facts register an inline snapshot (`aggregation-live-inline`, upstream).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `can_query_events_by_single_tag` | deferred | `dcb-boundary` |  |
-| `can_query_events_by_multiple_tags_with_or` | deferred | `dcb-boundary` |  |
-| `can_query_events_across_distinct_tag_types_with_or` | deferred | `dcb-boundary` |  |
-| `can_query_events_by_tag_with_event_type_filter` | deferred | `dcb-boundary` |  |
-| `query_returns_empty_when_no_matching_tags` | deferred | `dcb-boundary` |  |
-| `can_aggregate_events_by_tags` | deferred | `dcb-boundary` |  |
-| `aggregate_by_tags_returns_null_when_no_events` | deferred | `dcb-boundary` |  |
-| `can_aggregate_by_tags_into_identity_less_boundary_aggregate` | deferred | `dcb-boundary` |  |
-| `can_fetch_for_writing_by_tags_with_identity_less_boundary_aggregate` | deferred | `dcb-boundary` |  |
-| `can_fetch_for_writing_by_tags_with_a_boundary_aggregate_inferred_from_its_use` | deferred | `dcb-boundary` | gated by `SupportsInferredBoundaryAggregates` |
-| `can_fetch_for_writing_by_tags_happy_path` | deferred | `dcb-boundary` |  |
-| `fetch_for_writing_appends_to_existing_tag_derived_stream_without_collision` | deferred | `dcb-boundary` |  |
-| `fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-boundary` |  |
-| `fetch_for_writing_by_tags_no_violation_when_unrelated_events_appended` | deferred | `dcb-boundary` |  |
-| `events_across_multiple_streams_can_be_queried_by_tag` | deferred | `dcb-boundary` |  |
-| `query_events_ordered_by_sequence` | deferred | `dcb-boundary` |  |
-| `fetch_for_writing_with_empty_result_still_enforces_consistency` | deferred | `dcb-boundary` |  |
-| `can_fetch_for_writing_by_tags_via_batch_query` | deferred | `dcb-boundary` | gated by `SupportsBatchedQueries` |
-| `batch_query_fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-boundary` | gated by `SupportsBatchedQueries` |
-| `events_exist_returns_true_when_matching_events_found` | deferred | `dcb-boundary` |  |
-| `events_exist_returns_false_when_no_matching_events` | deferred | `dcb-boundary` |  |
-| `events_exist_with_event_type_filter` | deferred | `dcb-boundary` |  |
-| `events_exist_via_batch_query_positive` | deferred | `dcb-boundary` | gated by `SupportsBatchedQueries` |
-| `events_exist_via_batch_query_negative` | deferred | `dcb-boundary` | gated by `SupportsBatchedQueries` |
-| `query_and_aggregate_by_tags_in_a_query_session_batch` | deferred | `dcb-boundary` | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
-| `a_batched_aggregate_by_tags_adds_no_boundary_check_to_the_save` | deferred | `dcb-boundary` | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
-| `a_batched_tag_query_needs_a_condition` | deferred | `dcb-boundary` | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
-| `fetch_for_writing_by_tags_throws_on_empty_query` | deferred | `dcb-boundary` |  |
-| `append_event_with_inferred_tags_from_properties` | deferred | `dcb-boundary` |  |
-| `append_event_with_no_tags_and_no_inferable_properties_throws` | deferred | `dcb-boundary` |  |
-| `append_already_wrapped_event_with_explicit_tags_works` | deferred | `dcb-boundary` |  |
-| `append_event_with_tag_having_no_aggregate_type_creates_new_stream` | deferred | `dcb-boundary` |  |
-| `a_concurrency_violation_names_the_conflicting_sequence_and_event_type` | deferred | `dcb-boundary` | gated by `SupportsDcbConflictDetails` |
-| `a_concurrency_violation_names_only_the_tags_that_moved` | deferred | `dcb-boundary` | gated by `SupportsDcbConflictDetails` |
-| `a_concurrency_violation_reports_the_first_conflicting_event_and_every_tag_that_moved` | deferred | `dcb-boundary` | gated by `SupportsDcbConflictDetails` |
-| `a_batched_boundary_violation_names_the_conflicting_sequence` | deferred | `dcb-boundary` | gated by `SupportsBatchedQueries`, `SupportsDcbConflictDetails` |
-| `a_violation_of_an_empty_boundary_names_the_event_that_appeared` | deferred | `dcb-boundary` | gated by `SupportsDcbConflictDetails` |
-| `a_projection_identity_can_be_queried_as_a_tag_without_registering_it` | deferred | `dcb-boundary` | gated by `SupportsTagTypeDiscovery` |
-| `a_discovered_tag_type_bounds_the_projected_aggregate` | deferred | `dcb-boundary` | gated by `SupportsTagTypeDiscovery` |
-| `tag_queries_answer_through_a_plain_query_session` | deferred | `dcb-boundary` | gated by `SupportsTagQueriesThroughQuerySession` |
-| `a_query_session_reads_tags_back_when_asked` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags`, `SupportsTagQueriesThroughQuerySession` |
+| `can_query_events_by_single_tag` | deferred | `dcb-core` |  |
+| `can_query_events_by_multiple_tags_with_or` | deferred | `dcb-core` |  |
+| `can_query_events_across_distinct_tag_types_with_or` | deferred | `dcb-core` |  |
+| `can_query_events_by_tag_with_event_type_filter` | deferred | `dcb-core` |  |
+| `query_returns_empty_when_no_matching_tags` | deferred | `dcb-core` |  |
+| `can_aggregate_events_by_tags` | deferred | `dcb-core` |  |
+| `aggregate_by_tags_returns_null_when_no_events` | deferred | `dcb-core` |  |
+| `can_aggregate_by_tags_into_identity_less_boundary_aggregate` | deferred | `dcb-core` |  |
+| `can_fetch_for_writing_by_tags_with_identity_less_boundary_aggregate` | deferred | `dcb-core` |  |
+| `can_fetch_for_writing_by_tags_with_a_boundary_aggregate_inferred_from_its_use` | deferred | `dcb-core` | gated by `SupportsInferredBoundaryAggregates` |
+| `can_fetch_for_writing_by_tags_happy_path` | deferred | `dcb-core` |  |
+| `fetch_for_writing_appends_to_existing_tag_derived_stream_without_collision` | deferred | `dcb-core` |  |
+| `fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-core` |  |
+| `fetch_for_writing_by_tags_no_violation_when_unrelated_events_appended` | deferred | `dcb-core` |  |
+| `events_across_multiple_streams_can_be_queried_by_tag` | deferred | `dcb-core` |  |
+| `query_events_ordered_by_sequence` | deferred | `dcb-core` |  |
+| `fetch_for_writing_with_empty_result_still_enforces_consistency` | deferred | `dcb-core` |  |
+| `can_fetch_for_writing_by_tags_via_batch_query` | deferred | `dcb-core` | gated by `SupportsBatchedQueries` |
+| `batch_query_fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-core` | gated by `SupportsBatchedQueries` |
+| `events_exist_returns_true_when_matching_events_found` | deferred | `dcb-core` |  |
+| `events_exist_returns_false_when_no_matching_events` | deferred | `dcb-core` |  |
+| `events_exist_with_event_type_filter` | deferred | `dcb-core` |  |
+| `events_exist_via_batch_query_positive` | deferred | `dcb-core` | gated by `SupportsBatchedQueries` |
+| `events_exist_via_batch_query_negative` | deferred | `dcb-core` | gated by `SupportsBatchedQueries` |
+| `query_and_aggregate_by_tags_in_a_query_session_batch` | deferred | `dcb-core` | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
+| `a_batched_aggregate_by_tags_adds_no_boundary_check_to_the_save` | deferred | `dcb-core` | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
+| `a_batched_tag_query_needs_a_condition` | deferred | `dcb-core` | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
+| `fetch_for_writing_by_tags_throws_on_empty_query` | deferred | `dcb-core` |  |
+| `append_event_with_inferred_tags_from_properties` | deferred | `dcb-core` |  |
+| `append_event_with_no_tags_and_no_inferable_properties_throws` | deferred | `dcb-core` |  |
+| `append_already_wrapped_event_with_explicit_tags_works` | deferred | `dcb-core` |  |
+| `append_event_with_tag_having_no_aggregate_type_creates_new_stream` | deferred | `dcb-core` |  |
+| `a_concurrency_violation_names_the_conflicting_sequence_and_event_type` | deferred | `dcb-core` | gated by `SupportsDcbConflictDetails` |
+| `a_concurrency_violation_names_only_the_tags_that_moved` | deferred | `dcb-core` | gated by `SupportsDcbConflictDetails` |
+| `a_concurrency_violation_reports_the_first_conflicting_event_and_every_tag_that_moved` | deferred | `dcb-core` | gated by `SupportsDcbConflictDetails` |
+| `a_batched_boundary_violation_names_the_conflicting_sequence` | deferred | `dcb-core` | gated by `SupportsBatchedQueries`, `SupportsDcbConflictDetails` |
+| `a_violation_of_an_empty_boundary_names_the_event_that_appeared` | deferred | `dcb-core` | gated by `SupportsDcbConflictDetails` |
+| `a_projection_identity_can_be_queried_as_a_tag_without_registering_it` | deferred | `dcb-core` | gated by `SupportsTagTypeDiscovery` |
+| `a_discovered_tag_type_bounds_the_projected_aggregate` | deferred | `dcb-core` | gated by `SupportsTagTypeDiscovery` |
+| `tag_queries_answer_through_a_plain_query_session` | deferred | `dcb-core` | gated by `SupportsTagQueriesThroughQuerySession` |
+| `a_query_session_reads_tags_back_when_asked` | deferred | `dcb-core` | gated by `SupportsReadingEventTags`, `SupportsTagQueriesThroughQuerySession` |
 
 ## DcbTagRuleCompliance
 
-Node: `dcb-tags-append`. Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
+Node: `dcb-core`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_rule_tags_an_ordinary_append` | deferred | `dcb-boundary` | gated by `SupportsTagRules`; uses a tag query or a boundary fetch |
-| `an_event_no_rule_matches_is_left_alone` | deferred | `dcb-boundary` | gated by `SupportsTagRules`; uses a tag query or a boundary fetch |
-| `a_rule_that_returns_null_leaves_the_event_untagged` | deferred | `dcb-boundary` | gated by `SupportsTagRules`; uses a tag query or a boundary fetch |
-| `a_typed_rule_tags_exactly_like_an_untyped_one` | deferred | `dcb-boundary` | gated by `SupportsTagRules`; uses a tag query or a boundary fetch |
-| `an_explicit_tag_wins_over_the_rule` | deferred | `dcb-boundary` | gated by `SupportsTagRules`; uses a tag query or a boundary fetch |
-| `a_rule_and_an_explicit_tag_of_another_type_both_land` | deferred | `dcb-boundary` | gated by `SupportsTagRules`; uses a tag query or a boundary fetch |
-| `one_store_wide_rule_can_carry_every_tag` | deferred | `dcb-boundary` | gated by `SupportsTagRules`; uses a tag query or a boundary fetch |
-| `a_rule_producing_an_unregistered_tag_type_says_so` | deferred | `dcb-tags-append` | gated by `SupportsTagRules` |
-| `a_rule_tags_what_a_boundary_appends` | deferred | `dcb-boundary` | gated by `SupportsTagRules`; uses a tag query or a boundary fetch |
-| `a_rule_derived_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-boundary` | gated by `SupportsTagRules`; uses a tag query or a boundary fetch |
+| `a_rule_tags_an_ordinary_append` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `an_event_no_rule_matches_is_left_alone` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `a_rule_that_returns_null_leaves_the_event_untagged` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `a_typed_rule_tags_exactly_like_an_untyped_one` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `an_explicit_tag_wins_over_the_rule` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `a_rule_and_an_explicit_tag_of_another_type_both_land` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `one_store_wide_rule_can_carry_every_tag` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `a_rule_producing_an_unregistered_tag_type_says_so` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `a_rule_tags_what_a_boundary_appends` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `a_rule_derived_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-core` | gated by `SupportsTagRules` |
 
 ## DeadLetterCompliance
 
@@ -1026,7 +982,7 @@ Node: `stream-lifecycle`.
 
 ## EventDataQueryCompliance
 
-Node: `event-linq-queries`. The plan assigned it to `event-reads`. Every fact goes through `QueryEventData<T>()` or a raw-event predicate, both on the query model: the typed event queries the plan leaves to `event-linq-queries`.
+Node: `event-linq-queries`. Every fact goes through `QueryEventData<T>()` or a raw-event predicate, both on the query model.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
@@ -1117,7 +1073,7 @@ Node: `inline-projections`.
 
 ## EventQueryCompliance
 
-Node: `event-reads`. The plan assigned it to `event-linq-queries`. Every fact queries through `QueryEventsAsync(EventQuery)`, a criteria object and not the query model: these are the event queries `event-reads` says it covers. Its shared configuration also registers DCB tags (`dcb-tags-append`): register only what the ported facts use.
+Node: `event-reads`. Every fact queries through `QueryEventsAsync(EventQuery)`, a criteria object and not the query model. Its tag filters need `dcb-core`. Its shared configuration also registers DCB tags (`dcb-core`): register only what the ported facts use.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
@@ -1132,19 +1088,19 @@ Node: `event-reads`. The plan assigned it to `event-linq-queries`. Every fact qu
 | `filters_by_user_name` | deferred | `event-reads` |  |
 | `timestamp_window_is_inclusive_and_filters` | deferred | `event-reads` |  |
 | `sequence_window_is_inclusive_and_filters` | deferred | `event-reads` |  |
-| `filters_by_tag_conditions` | deferred | `dcb-tags-append` | uses DCB tags |
-| `tag_conditions_combine_with_the_other_filters_as_and` | deferred | `dcb-tags-append` | uses DCB tags |
+| `filters_by_tag_conditions` | deferred | `dcb-core` | uses DCB tags |
+| `tag_conditions_combine_with_the_other_filters_as_and` | deferred | `dcb-core` | uses DCB tags |
 | `filters_by_event_type_and_stream_together` | deferred | `event-reads` |  |
 | `filters_by_event_type_and_timestamp_window_together` | deferred | `event-reads` |  |
 | `filters_by_event_type_and_sequence_window_together` | deferred | `event-reads` |  |
 | `filters_by_stream_and_sequence_window_together` | deferred | `event-reads` |  |
 | `filters_by_correlation_id_and_event_type_together` | deferred | `event-reads` |  |
 | `filters_by_correlation_id_and_timestamp_window_together` | deferred | `event-reads` |  |
-| `filters_by_tags_and_sequence_window_together` | deferred | `dcb-tags-append` | uses DCB tags |
+| `filters_by_tags_and_sequence_window_together` | deferred | `dcb-core` | uses DCB tags |
 | `filters_by_user_name_and_event_type_together` | deferred | `event-reads` |  |
 | `filters_by_multiple_event_types_and_stream_together` | deferred | `event-reads` |  |
 | `type_and_both_windows_intersect_as_and` | deferred | `event-reads` |  |
-| `a_kitchen_sink_query_isolates_exactly_one_event` | deferred | `dcb-tags-append` | uses DCB tags |
+| `a_kitchen_sink_query_isolates_exactly_one_event` | deferred | `dcb-core` | uses DCB tags |
 | `timestamp_from_alone_is_a_half_open_window` | deferred | `event-reads` |  |
 | `timestamp_to_alone_is_a_half_open_window` | deferred | `event-reads` |  |
 | `sequence_floor_alone_is_a_half_open_window` | deferred | `event-reads` |  |
@@ -1158,22 +1114,22 @@ Node: `event-reads`. The plan assigned it to `event-linq-queries`. Every fact qu
 | `an_unknown_event_type_name_unions_quietly_with_known_ones` | deferred | `event-reads` |  |
 | `duplicate_event_type_names_do_not_double_count` | deferred | `event-reads` |  |
 | `a_single_name_overlapping_the_list_dedupes` | deferred | `event-reads` |  |
-| `overlapping_tag_conditions_do_not_duplicate_events` | deferred | `dcb-tags-append` | uses DCB tags |
-| `a_tag_condition_scoped_to_an_event_type_narrows_the_unscoped_match` | deferred | `dcb-tags-append` | uses DCB tags |
-| `tagged_events_across_streams_return_in_global_sequence_order` | deferred | `dcb-tags-append` | uses DCB tags |
-| `filters_by_a_tag_name_and_value` | deferred | `dcb-tags-append` | uses DCB tags |
-| `a_tag_name_is_either_the_table_suffix_or_the_clr_type_name` | deferred | `dcb-tags-append` | uses DCB tags |
-| `tag_name_matching_is_case_insensitive` | deferred | `dcb-tags-append` | uses DCB tags |
-| `a_tag_value_matches_regardless_of_its_casing` | deferred | `dcb-tags-append` | uses DCB tags |
-| `multiple_tag_entries_are_combined_with_and` | deferred | `dcb-tags-append` | uses DCB tags |
-| `tag_values_combine_with_the_other_filters_as_and` | deferred | `dcb-tags-append` | uses DCB tags |
-| `the_lossy_tag_filter_keeps_paging_and_the_total_count` | deferred | `dcb-tags-append` | uses DCB tags |
-| `a_tag_value_matching_nothing_is_an_empty_answer_not_an_error` | deferred | `dcb-tags-append` | uses DCB tags |
-| `an_unregistered_tag_name_is_refused` | deferred | `dcb-tags-append` | uses DCB tags |
-| `supplying_both_tag_spellings_is_refused` | deferred | `dcb-tags-append` | uses DCB tags |
-| `the_event_query_commands_tags_flag_builds_a_filter_this_store_can_answer` | deferred | `dcb-tags-append` | uses DCB tags |
-| `a_kitchen_sink_query_with_the_lossy_tag_filter_isolates_exactly_one_event` | deferred | `dcb-tags-append` | uses DCB tags |
-| `every_filter_alone_returns_an_empty_answer_when_nothing_matches` | deferred | `dcb-tags-append` | uses DCB tags |
+| `overlapping_tag_conditions_do_not_duplicate_events` | deferred | `dcb-core` | uses DCB tags |
+| `a_tag_condition_scoped_to_an_event_type_narrows_the_unscoped_match` | deferred | `dcb-core` | uses DCB tags |
+| `tagged_events_across_streams_return_in_global_sequence_order` | deferred | `dcb-core` | uses DCB tags |
+| `filters_by_a_tag_name_and_value` | deferred | `dcb-core` | uses DCB tags |
+| `a_tag_name_is_either_the_table_suffix_or_the_clr_type_name` | deferred | `dcb-core` | uses DCB tags |
+| `tag_name_matching_is_case_insensitive` | deferred | `dcb-core` | uses DCB tags |
+| `a_tag_value_matches_regardless_of_its_casing` | deferred | `dcb-core` | uses DCB tags |
+| `multiple_tag_entries_are_combined_with_and` | deferred | `dcb-core` | uses DCB tags |
+| `tag_values_combine_with_the_other_filters_as_and` | deferred | `dcb-core` | uses DCB tags |
+| `the_lossy_tag_filter_keeps_paging_and_the_total_count` | deferred | `dcb-core` | uses DCB tags |
+| `a_tag_value_matching_nothing_is_an_empty_answer_not_an_error` | deferred | `dcb-core` | uses DCB tags |
+| `an_unregistered_tag_name_is_refused` | deferred | `dcb-core` | uses DCB tags |
+| `supplying_both_tag_spellings_is_refused` | deferred | `dcb-core` | uses DCB tags |
+| `the_event_query_commands_tags_flag_builds_a_filter_this_store_can_answer` | deferred | `dcb-core` | uses DCB tags |
+| `a_kitchen_sink_query_with_the_lossy_tag_filter_isolates_exactly_one_event` | deferred | `dcb-core` | uses DCB tags |
+| `every_filter_alone_returns_an_empty_answer_when_nothing_matches` | deferred | `dcb-core` | uses DCB tags |
 
 ## EventRangeCountCompliance
 
@@ -1268,20 +1224,20 @@ Node: `diagnostics-explorer`.
 
 ## EventTagReadCompliance
 
-Node: `dcb-boundary`. Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. `EventQuery { IncludeTags }` is the criteria query of `event-reads`.
+Node: `dcb-core`. Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. `EventQuery { IncludeTags }` is the criteria query of `event-reads`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `an_event_query_including_tags_carries_every_tag_of_each_event` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags` |
-| `an_untagged_event_read_with_its_tags_carries_an_empty_list` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags` |
-| `including_tags_returns_the_same_events_and_total` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags` |
-| `a_later_page_carries_its_own_events_tags` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags` |
-| `a_tag_condition_query_including_tags_carries_the_tags_it_did_not_select_on` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags` |
-| `a_tag_values_query_including_tags_carries_every_tag` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags` |
-| `an_event_matching_several_conditions_carries_each_tag_once` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags` |
-| `query_by_tags_including_tags_carries_every_tag` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags` |
-| `query_by_tags_without_including_tags_answers_as_the_original_overload` | deferred | `dcb-boundary` | gated by `SupportsReadingEventTags` |
-| `a_tenant_query_reads_its_own_events_tags` | deferred | `dcb-boundary` | gated by `SupportsConjoinedEventTenancy`, `SupportsReadingEventTags` |
+| `an_event_query_including_tags_carries_every_tag_of_each_event` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
+| `an_untagged_event_read_with_its_tags_carries_an_empty_list` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
+| `including_tags_returns_the_same_events_and_total` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
+| `a_later_page_carries_its_own_events_tags` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
+| `a_tag_condition_query_including_tags_carries_the_tags_it_did_not_select_on` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
+| `a_tag_values_query_including_tags_carries_every_tag` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
+| `an_event_matching_several_conditions_carries_each_tag_once` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
+| `query_by_tags_including_tags_carries_every_tag` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
+| `query_by_tags_without_including_tags_answers_as_the_original_overload` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
+| `a_tenant_query_reads_its_own_events_tags` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy`, `SupportsReadingEventTags` |
 
 ## EventTypeMappingCompliance
 
@@ -1737,7 +1693,7 @@ Node: `aggregation-live-inline`.
 
 ## MappedNaturalKeyCompliance
 
-Node: `natural-keys`. Its shared configuration also registers the async daemon (`daemon-core`): register only what the ported facts use.
+Node: `natural-keys`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
@@ -1751,17 +1707,17 @@ Node: `natural-keys`. Its shared configuration also registers the async daemon (
 
 ## MultiDatabaseExplorerCompliance
 
-Node: `partitioning-tenancy`.
+Node: `diagnostics-explorer`. The explorer over tenant databases. The plan has no edge from `diagnostics-explorer` to `partitioning-tenancy`, on purpose (the CritterWatch agent does not wait for the advanced event store), so its facts are deferred by hand in `facts.tsv`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `the_store_is_genuinely_backed_by_more_than_one_database` (in `MultiDatabaseExplorerComplianceBase`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases` |
-| `a_database_scoped_listing_answers_only_that_database` (in `DatabasePerTenantExplorerCompliance`) | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; uses the event store explorer |
-| `a_database_scoped_stream_read_does_not_see_another_databases_stream` (in `DatabasePerTenantExplorerCompliance`) | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; uses the event store explorer |
-| `a_database_scoped_metadata_read_answers_only_that_database` (in `DatabasePerTenantExplorerCompliance`) | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; uses the event store explorer |
-| `a_store_global_listing_is_not_a_silent_partial_answer` (in `DatabasePerTenantExplorerCompliance`) | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; uses the event store explorer |
-| `a_store_global_stream_read_is_not_a_silent_partial_answer` (in `DatabasePerTenantExplorerCompliance`) | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; uses the event store explorer |
-| `a_tenant_scoped_listing_answers_from_that_tenants_database` (in `DatabasePerTenantExplorerCompliance`) | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; uses the event store explorer |
+| `the_store_is_genuinely_backed_by_more_than_one_database` (in `MultiDatabaseExplorerComplianceBase`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
+| `a_database_scoped_listing_answers_only_that_database` (in `DatabasePerTenantExplorerCompliance`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
+| `a_database_scoped_stream_read_does_not_see_another_databases_stream` (in `DatabasePerTenantExplorerCompliance`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
+| `a_database_scoped_metadata_read_answers_only_that_database` (in `DatabasePerTenantExplorerCompliance`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
+| `a_store_global_listing_is_not_a_silent_partial_answer` (in `DatabasePerTenantExplorerCompliance`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
+| `a_store_global_stream_read_is_not_a_silent_partial_answer` (in `DatabasePerTenantExplorerCompliance`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
+| `a_tenant_scoped_listing_answers_from_that_tenants_database` (in `DatabasePerTenantExplorerCompliance`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
 | `a_database_scoped_listing_with_no_tenant_sees_every_co_located_tenant` (in `ShardedTenancyExplorerCompliance`) | deferred | `later` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; `ShardedTenancyExplorerCompliance`: sharded databases are later than this plan (the tenancy group Jeremy accepted on 2026-12-22) |
 | `a_tenant_scoped_listing_does_not_leak_a_co_located_tenants_streams` (in `ShardedTenancyExplorerCompliance`) | deferred | `later` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; `ShardedTenancyExplorerCompliance`: sharded databases are later than this plan (the tenancy group Jeremy accepted on 2026-12-22) |
 | `a_tenant_scoped_stream_read_does_not_leak_a_co_located_tenants_events` (in `ShardedTenancyExplorerCompliance`) | deferred | `later` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; `ShardedTenancyExplorerCompliance`: sharded databases are later than this plan (the tenancy group Jeremy accepted on 2026-12-22) |
@@ -1771,7 +1727,7 @@ Node: `partitioning-tenancy`.
 
 ## MultiStreamParkedIdentityCompliance
 
-Node: `daemon-errors`. Its shared configuration also registers DCB tags (`dcb-tags-append`): register only what the ported facts use.
+Node: `daemon-errors`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
@@ -1786,7 +1742,7 @@ Node: `daemon-errors`. Its shared configuration also registers DCB tags (`dcb-ta
 | `an_event_for_two_identities_parks_only_the_one_that_fails` | deferred | `daemon-errors` | theory, 1 rows; gated by `SupportsIdentityEventSource`, `SupportsParkedIdentities` |
 | `passing_the_cap_pauses_the_shard_and_keeps_the_parks` | deferred | `daemon-errors` | gated by `SupportsIdentityEventSource`, `SupportsParkedIdentities` |
 | `parked_identities_and_a_pending_request_survive_a_restart` | deferred | `daemon-errors` | gated by `SupportsIdentityEventSource`, `SupportsParkedIdentities` |
-| `an_index_that_starts_after_existing_data_parks_and_replays_but_cannot_rebuild_from_nothing` | deferred | `rebuilds` | gated by `SupportsIdentityEventSource`, `SupportsParkedIdentities`; uses DCB tags, a projection rebuild |
+| `an_index_that_starts_after_existing_data_parks_and_replays_but_cannot_rebuild_from_nothing` | deferred | `rebuilds` | gated by `SupportsIdentityEventSource`, `SupportsParkedIdentities`; uses a projection rebuild |
 | `pruning_the_index_keeps_what_a_parked_identity_needs` | deferred | `daemon-errors` | gated by `SupportsIdentityEventSource`, `SupportsParkedIdentities` |
 | `a_lookup_grouping_is_replayed_as_recorded_by_default` | deferred | `daemon-errors` | gated by `SupportsIdentityEventSource`, `SupportsParkedIdentities` |
 | `a_lookup_grouping_runs_again_when_the_projection_opts_out` | deferred | `daemon-errors` | gated by `SupportsIdentityEventSource`, `SupportsParkedIdentities` |
@@ -1837,11 +1793,11 @@ Node: `natural-keys`.
 | `string_identity_fetch_for_writing_by_natural_key` | deferred | `natural-keys` | gated by `SupportsNaturalKeys` |
 | `string_identity_fetch_latest_by_natural_key` | deferred | `natural-keys` | gated by `SupportsNaturalKeys` |
 | `a_tombstoned_streams_natural_key_can_be_claimed_by_a_new_stream` | deferred | `stream-lifecycle` | gated by `SupportsNaturalKeys`, `SupportsTombstoneStream`; uses stream tombstoning |
-| `under_conjoined_tenancy_a_tombstoned_natural_key_can_be_claimed_and_other_tenants_keep_theirs` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsNaturalKeys`, `SupportsTombstoneStream`; uses conjoined event tenancy, stream tombstoning |
+| `under_conjoined_tenancy_a_tombstoned_natural_key_can_be_claimed_and_other_tenants_keep_theirs` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsNaturalKeys`, `SupportsTombstoneStream`; uses stream tombstoning |
 | `the_natural_key_lookup_is_isolated_by_tenant` | deferred | `natural-keys` | gated by `SupportsConjoinedEventTenancy`, `SupportsNaturalKeys` |
 | `natural_key_resolves_after_a_projection_rebuild` | deferred | `natural-keys` | gated by `SupportsAsyncDaemon`, `SupportsNaturalKeys` |
 | `a_renamed_natural_key_resolves_after_a_projection_rebuild` | deferred | `natural-keys` | gated by `SupportsAsyncDaemon`, `SupportsNaturalKeys` |
-| `an_archived_stream_does_not_come_back_on_rebuild` | deferred | `stream-lifecycle` | gated by `SupportsAsyncDaemon`, `SupportsNaturalKeys`; uses the async daemon, a projection rebuild, stream archiving |
+| `an_archived_stream_does_not_come_back_on_rebuild` | deferred | `stream-lifecycle` | gated by `SupportsAsyncDaemon`, `SupportsNaturalKeys`; uses stream archiving |
 | `several_streams_claiming_distinct_keys_in_one_save_all_commit` | deferred | `natural-keys` | gated by `SupportsNaturalKeys` |
 | `a_duplicate_among_several_claims_in_one_save_is_refused_and_names_both_streams` | deferred | `natural-keys` | gated by `SupportsNaturalKeys` |
 | `fetch_for_writing_by_natural_key_at_the_expected_version` | deferred | `natural-keys` | gated by `SupportsNaturalKeys` |
@@ -2125,14 +2081,14 @@ Node: `daemon-core`. Its shared configuration also registers a subscription (`su
 
 ## ProjectionStepThroughCompliance
 
-Node: `daemon-core`.
+Node: `diagnostics-explorer`. Reads its events through the explorer (`EventStore.ReadStreamAsync`).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `each_typed_step_holds_the_state_as_of_that_step` | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`; uses the event store explorer |
-| `each_step_by_name_holds_the_state_as_of_that_step` | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`; uses the event store explorer |
-| `a_starting_state_is_left_as_it_was` | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`; uses the event store explorer |
-| `an_event_type_the_store_does_not_know_changes_nothing` | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface`; uses the event store explorer |
+| `each_typed_step_holds_the_state_as_of_that_step` | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface` |
+| `each_step_by_name_holds_the_state_as_of_that_step` | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface` |
+| `a_starting_state_is_left_as_it_was` | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface` |
+| `an_event_type_the_store_does_not_know_changes_nothing` | deferred | `diagnostics-explorer` | gated by `SupportsExplorerSurface` |
 
 ## ProjectionValidationCompliance
 
@@ -2420,7 +2376,7 @@ Node: `event-reads`.
 
 ## StreamStateQueryCompliance
 
-Node: `event-linq-queries`. The plan assigned it to `event-reads`. Every fact goes through `QueryStreamStates()`, an `IQueryable<StreamState>`: the typed event queries the plan leaves to `event-linq-queries`.
+Node: `event-linq-queries`. Every fact goes through `QueryStreamStates()`, an `IQueryable<StreamState>`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
@@ -2442,7 +2398,7 @@ Node: `event-linq-queries`. The plan assigned it to `event-reads`. Every fact go
 
 ## StreamTombstoningCompliance
 
-Node: `stream-lifecycle`. Its shared configuration also registers DCB tags (`dcb-tags-append`): register only what the ported facts use.
+Node: `stream-lifecycle`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
@@ -2559,26 +2515,26 @@ Node: `subscriptions-side-effects`.
 
 ## TagValueListingCompliance
 
-Node: `dcb-boundary`. Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon; one needs stream archiving.
+Node: `dcb-core`. Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon; one needs stream archiving.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_tag_no_event_carries_lists_no_values` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `each_value_is_listed_once_with_its_event_count_and_sequence_span` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `values_are_listed_in_order_whatever_order_they_were_appended_in` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `the_tag_is_named_by_its_clr_name_or_its_suffix_in_any_case` | deferred | `dcb-boundary` | theory, 4 rows; gated by `SupportsTagValueListing` |
-| `an_unknown_tag_name_is_refused_not_answered_empty` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `a_page_size_below_one_is_refused` | deferred | `dcb-boundary` | theory, 2 rows; gated by `SupportsTagValueListing` |
-| `only_the_named_tag_types_values_are_listed` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `an_event_carrying_two_tag_types_counts_for_each` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `a_guid_value_is_listed_in_its_canonical_form` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `paging_walks_every_value_once_and_ends_on_the_last_page` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `a_full_last_page_is_not_followed_by_an_empty_one` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `after_is_exclusive_and_need_not_be_a_listed_value` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `a_prefix_narrows_the_values_and_pages_with_after` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
-| `a_prefix_is_matched_case_insensitively` | deferred | `dcb-boundary` | gated by `SupportsTagValueListing` |
+| `a_tag_no_event_carries_lists_no_values` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `each_value_is_listed_once_with_its_event_count_and_sequence_span` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `values_are_listed_in_order_whatever_order_they_were_appended_in` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `the_tag_is_named_by_its_clr_name_or_its_suffix_in_any_case` | deferred | `dcb-core` | theory, 4 rows; gated by `SupportsTagValueListing` |
+| `an_unknown_tag_name_is_refused_not_answered_empty` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `a_page_size_below_one_is_refused` | deferred | `dcb-core` | theory, 2 rows; gated by `SupportsTagValueListing` |
+| `only_the_named_tag_types_values_are_listed` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `an_event_carrying_two_tag_types_counts_for_each` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `a_guid_value_is_listed_in_its_canonical_form` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `paging_walks_every_value_once_and_ends_on_the_last_page` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `a_full_last_page_is_not_followed_by_an_empty_one` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `after_is_exclusive_and_need_not_be_a_listed_value` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `a_prefix_narrows_the_values_and_pages_with_after` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `a_prefix_is_matched_case_insensitively` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
 | `archived_events_do_not_count` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving`, `SupportsTagValueListing`; uses stream archiving |
-| `a_tenant_lists_only_its_own_values_and_counts` | deferred | `dcb-boundary` | gated by `SupportsConjoinedEventTenancy`, `SupportsTagValueListing` |
+| `a_tenant_lists_only_its_own_values_and_counts` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy`, `SupportsTagValueListing` |
 
 ## TenantPartitionedEventsCompliance
 
@@ -2600,7 +2556,7 @@ Node: `partitioning-tenancy`.
 
 ## UpcastingCompliance
 
-Node: `stream-lifecycle`. Its shared configuration also registers the async daemon (`daemon-core`): register only what the ported facts use.
+Node: `stream-lifecycle`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|

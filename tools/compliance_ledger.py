@@ -43,10 +43,10 @@ FEATURES = [
      r"ConjoinedEventTenancy\s*=\s*true|\bForTenant\(|\bOpenSession\(\s*(?:Tenant\w*|\"[^\"]*\"|ComplianceTenants\.\w+)\s*\)|"
      r"OpenReadOnlyEventStore\(\s*[^)\s]|QueryStreamStates\(\s*[^)\s]|QueryStreamStatesForAllTenants|"
      r"TenantId\s*=(?!=)"),
-    ("dcb-tags", "dcb-tags-append", "DCB tags",
+    ("dcb-tags", "dcb-core", "DCB tags",
      r"RegisterTagType|RegisterStreamIdentityTagType|\bTagWith|TagEventsBy|AutoDiscoverTagTypes|\.WithTag\(|"
      r"AppendTaggedEventAsync|EventTagQuery|TagValues|TagConditions"),
-    ("dcb-boundary", "dcb-boundary", "a tag query or a boundary fetch",
+    ("tag-query", "dcb-core", "a tag query or a boundary fetch",
      r"FetchForWritingByTags|QueryByTags|AggregateByTags|EventsExist|FetchTagValuesAsync|IncludeTags"),
     ("doc:doc-tenancy", "documents-versioning-metadata", "conjoined document tenancy",
      r"LightweightSession\(\s*[^)\s]|\bQuerySession\(\s*[^)\s]|ConjoinedTenancy|MultiTenanted"),
@@ -343,6 +343,8 @@ def main():
         order.append(node)
     for node, n in nodes.items():
         problems += [f"nodes.tsv: {node} depends on unknown node {d}" for d in n["depends"] if d not in nodes]
+        problems += [f"nodes.tsv: {node} is listed before {d}, which it depends on" for d in n["depends"]
+                     if d in nodes and order.index(d) > order.index(node)]
 
     def upstream(node, seen=None):
         seen = set() if seen is None else seen

@@ -17,16 +17,16 @@ CompositeKeepUnchangedMembersCompliance	subscriptions-side-effects	-
 CompositeProjectionCompliance	subscriptions-side-effects	-	
 ConjoinedEventTenancyCompliance	event-conjoined-tenancy	-	
 DateOnlyIdDocumentCompliance	documents-core	-	
-DcbAppendConditionCompliance	dcb-tags-append	-	Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
-DcbConjoinedTenancyCompliance	dcb-tags-append	-	Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
-DcbDateOnlyTagCompliance	dcb-tags-append	-	Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
+DcbAppendConditionCompliance	dcb-core	-	
+DcbConjoinedTenancyCompliance	dcb-core	-	
+DcbDateOnlyTagCompliance	dcb-core	-	
 DcbHasTagLinqCompliance	dcb-queries-projections	-	
 DcbIdentityFromTagCompliance	dcb-queries-projections	-	
-DcbStreamIdentityTagCompliance	dcb-tags-append	-	Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
-DcbTagAttributeCompliance	dcb-tags-append	-	Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
-DcbTagLifecycleCompliance	dcb-tags-append	-	Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
-DcbTagQueryAndConsistencyCompliance	dcb-boundary	-	Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. The two tag-type discovery facts register an inline snapshot (`aggregation-live-inline`, upstream).
-DcbTagRuleCompliance	dcb-tags-append	-	Most facts read their tags back with `QueryByTagsAsync` or assert through `FetchForWritingByTags`, which the plan builds in `dcb-boundary`: this node cannot prove them alone.
+DcbStreamIdentityTagCompliance	dcb-core	-	
+DcbTagAttributeCompliance	dcb-core	-	
+DcbTagLifecycleCompliance	stream-lifecycle	-	23 of its 28 facts tombstone, archive or compact a stream, so the suite is here and not on `dcb-core`.
+DcbTagQueryAndConsistencyCompliance	dcb-core	-	Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. The two tag-type discovery facts register an inline snapshot (`aggregation-live-inline`, upstream).
+DcbTagRuleCompliance	dcb-core	-	
 DeadLetterCompliance	daemon-errors	-	
 DocumentCommitListenerCompliance	documents-core	-	
 DocumentConjoinedTenancyCompliance	documents-versioning-metadata	-	
@@ -45,18 +45,18 @@ DocumentStoreDiagnosticsCompliance	diagnostics-explorer	-
 DocumentWriteContractCompliance	documents-core	-	
 EventAppendCompliance	event-append-complete	-	
 EventDataMaskingCompliance	stream-lifecycle	-	
-EventDataQueryCompliance	event-linq-queries	event-reads	Every fact goes through `QueryEventData<T>()` or a raw-event predicate, both on the query model: the typed event queries the plan leaves to `event-linq-queries`.
+EventDataQueryCompliance	event-linq-queries	-	Every fact goes through `QueryEventData<T>()` or a raw-event predicate, both on the query model.
 EventFailureCategoryCompliance	event-append-complete	-	
 EventMetadataCompliance	event-append-complete	-	
 EventProjectionEnrichmentCompliance	inline-projections	-	
 EventProjectionRegistrationCompliance	inline-projections	-	
-EventQueryCompliance	event-reads	event-linq-queries	Every fact queries through `QueryEventsAsync(EventQuery)`, a criteria object and not the query model: these are the event queries `event-reads` says it covers.
+EventQueryCompliance	event-reads	-	Every fact queries through `QueryEventsAsync(EventQuery)`, a criteria object and not the query model. Its tag filters need `dcb-core`.
 EventRangeCountCompliance	partitioning-tenancy	-	
 EventRangeMarkCompliance	partitioning-tenancy	-	
 EventRewriteCompliance	stream-lifecycle	-	
 EventSkippingCompliance	daemon-errors	-	
 EventStoreExplorerCompliance	diagnostics-explorer	-	
-EventTagReadCompliance	dcb-boundary	-	Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. `EventQuery { IncludeTags }` is the criteria query of `event-reads`.
+EventTagReadCompliance	dcb-core	-	Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. `EventQuery { IncludeTags }` is the criteria query of `event-reads`.
 EventTypeMappingCompliance	event-append-complete	-	
 ExtendedProgressionCompliance	daemon-core	-	
 FetchForWritingCompliance	fetch-for-writing	-	
@@ -76,7 +76,7 @@ LinqStringCompliance	query-where-order	-
 LinqWhereCompliance	query-where-order	-	
 LiveAggregationCompliance	aggregation-live-inline	-	
 MappedNaturalKeyCompliance	natural-keys	-	
-MultiDatabaseExplorerCompliance	partitioning-tenancy	-	
+MultiDatabaseExplorerCompliance	diagnostics-explorer	-	The explorer over tenant databases. The plan has no edge from `diagnostics-explorer` to `partitioning-tenancy`, on purpose (the CritterWatch agent does not wait for the advanced event store), so its facts are deferred by hand in `facts.tsv`.
 MultiStreamParkedIdentityCompliance	daemon-errors	-	
 MultiStreamProjectionCompliance	inline-projections	-	
 NaturalKeyCompliance	natural-keys	-	
@@ -92,7 +92,7 @@ ProjectionLagHealthCheckCompliance	daemon-errors	-
 ProjectionScenarioCompliance	daemon-core	-	
 ProjectionSideEffectCompliance	subscriptions-side-effects	-	
 ProjectionStatusCompliance	daemon-core	-	
-ProjectionStepThroughCompliance	daemon-core	-	
+ProjectionStepThroughCompliance	diagnostics-explorer	-	Reads its events through the explorer (`EventStore.ReadStreamAsync`).
 ProjectionValidationCompliance	inline-projections	-	
 ReadYourWritesCompliance	daemon-core	-	
 RebuildAndCatchUpCompliance	rebuilds	-	
@@ -108,13 +108,13 @@ StreamCompactingCompliance	stream-lifecycle	-
 StreamIdentityGuardCompliance	event-append-complete	-	
 StreamQueryPlanCompliance	event-reads	-	
 StreamReadCompliance	event-reads	-	
-StreamStateQueryCompliance	event-linq-queries	event-reads	Every fact goes through `QueryStreamStates()`, an `IQueryable<StreamState>`: the typed event queries the plan leaves to `event-linq-queries`.
+StreamStateQueryCompliance	event-linq-queries	-	Every fact goes through `QueryStreamStates()`, an `IQueryable<StreamState>`.
 StreamTombstoningCompliance	stream-lifecycle	-	
 StringIdentitySingleStreamCompliance	aggregation-live-inline	-	
 StringStreamIdentityCompliance	event-append-complete	-	
 StrongTypedDocumentIdCompliance	documents-core	-	
 StrongTypedIdentityCompliance	event-append-complete	-	
 SubscriptionCompliance	subscriptions-side-effects	-	
-TagValueListingCompliance	dcb-boundary	-	Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon; one needs stream archiving.
+TagValueListingCompliance	dcb-core	-	Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon; one needs stream archiving.
 TenantPartitionedEventsCompliance	partitioning-tenancy	-	
 UpcastingCompliance	stream-lifecycle	-	
