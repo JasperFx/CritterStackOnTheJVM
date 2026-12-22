@@ -58,7 +58,7 @@ let's keep a separate test run for the migrations and low level database executi
   Nothing moves until that is sorted out.
 - **Fixed, wherever the code ends up:** the migrations and the low-level database execution code (command building,
   batched execution, retries) keep their own separate test run: their own test task or module, and their own CI job.
-  Its stable entry point is `./gradlew databaseLayerTest` (today `:weasel:test`), CI's "Database layer" job.
+  Its stable entry point is `./gradlew databaseLayerTest` (today `:weasel:test`), run locally before every push (CI's "Database layer" job while CI ran).
 
 ## Decisions made during the spikes (2026-12-21)
 
@@ -132,10 +132,21 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
   bound parameter (`appendParameter`, `?`), a name only through `Identifier` / `DbObjectName` (`appendIdentifier`,
   quoted like `quote_ident`), and a literal that cannot be a parameter only through `appendEscapedLiteral`.
   `append(String)` and `SqlText.append` take SQL written in code, never a value. Stored values (tenant ids, stream
-  keys) are untrusted. `./gradlew sqlInjectionGate` enforces it in CI; a deliberate exception takes a trailing
+  keys) are untrusted. `./gradlew sqlInjectionGate` enforces it (run locally before every push); a deliberate exception takes a trailing
   `// sql-gate: <reason>`. Port Marten's injection regression tests, with their names, as each feature lands.
 
-- Push straight to `main`; no PRs for now. Never force-push.
+- **No pull requests, no GitHub Actions runners (Jeremy, 2026-12-21):** "No pull requests to the CritterStackOnTheJVM
+  repository. Let's do pushes directly to main until I say otherwise. Avoid using GitHub Action runners on that
+  project". Push straight to `main`, normally; never force-push. The `CI` workflow is disabled
+  (`gh workflow disable CI`): don't re-enable or dispatch it. So **verify locally before every push**, holding
+  critterstack's `heavy` resource for the runs:
+  - `./gradlew databaseLayerTest -PskipDisruptive`;
+  - `./gradlew modulesTest -PskipDisruptive`;
+  - `./gradlew sqlInjectionGate`;
+  - all on PostgreSQL latest, plus `-Dspike.pg=15` when the database layer changed.
+
+  Report the local results in the commit message or the issue comment. Tell any agent or session started in this
+  repository.
 - This repository is public. Never commit machine-specific paths, credentials or anything private.
 - Measured vs inferred: findings mark anything not measured as *(inferred)*.
 - **Nothing gets published (released) until [issue #1](https://github.com/JasperFx/CritterStackOnTheJVM/issues/1) closes:** eliminate SQL injection by construction (values only bind as parameters, identifiers go through a quote_ident-style type, stored values are untrusted, no `${…}` inside SQL strings, a build gate for both quoting styles, fuzz tests, and Marten's injection tests ported with each feature).
@@ -157,8 +168,8 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 
 | Command | What it runs |
 |---|---|
-| `./gradlew databaseLayerTest -PskipDisruptive` | **the database layer's own test run**, CI's first job: the low-level database code (command building, batched execution, retries, migrations). Today that is `:weasel:test`; this name stays when the code moves (the list is `databaseLayerProjects` in the root `build.gradle.kts`) |
-| `./gradlew modulesTest -PskipDisruptive` | every other module's tests, KSP and javac integration modules included: CI's second job |
+| `./gradlew databaseLayerTest -PskipDisruptive` | **the database layer's own test run**, run before every push: the low-level database code (command building, batched execution, retries, migrations). Today that is `:weasel:test`; this name stays when the code moves (the list is `databaseLayerProjects` in the root `build.gradle.kts`) |
+| `./gradlew modulesTest -PskipDisruptive` | every other module's tests, KSP and javac integration modules included; run before every push |
 | `./gradlew :weasel:test` | weasel: spike 1's command builder and the retry classifiers |
 | `./gradlew :marten:test` | marten: spike 1's execution and retries over Marten-shaped operations, and spike 2 Q1 (handler pipeline) |
 | `./gradlew :spikes:test` | spike-only experiments: the pgJDBC internal-API attribution, composite caching, and the error matrix |
@@ -207,7 +218,11 @@ Planned modules (#10 to #16, named in #17): `critterstack-spring-modulith`, `cri
 
 `tools/` holds the allocation-attribution scripts and the Weasel test ledger (`weasel_test_ledger.py`).
 
-## CI
+## CI (disabled on purpose)
+
+**The `CI` workflow is disabled** (Jeremy, 2026-12-21: no GitHub Actions runners on this project; see "Working rules").
+`.github/workflows/ci.yml` stays in the tree, disabled on purpose, as the record of what a full check runs. The same
+commands run locally before every push. What it did while enabled:
 
 GitHub Actions, `.github/workflows/ci.yml` (issue #3), on every push to `main`, every pull request and by hand. One
 matrix of four jobs, each on its own runner:
@@ -216,7 +231,7 @@ matrix of four jobs, each on its own runner:
 |---|---|---|
 | Database layer (weasel) | `./gradlew databaseLayerTest -PskipDisruptive` | latest, and 15 (`-Dspike.pg=15`) |
 | Modules | `./gradlew modulesTest -PskipDisruptive` | latest, and 15 |
-| SQL injection build gate (#1, placeholder) | nothing yet: replace its step with #1's gate task when #1 lands | none |
+| SQL injection build gate (#1) | `./gradlew sqlInjectionGate` | none |
 
 - Each job starts the repository's `docker-compose.yml` (`docker compose up -d --wait`), not GitHub service containers:
   Compose also brings Toxiproxy with its config mounted from `toxiproxy/`, which service containers cannot do, and CI
