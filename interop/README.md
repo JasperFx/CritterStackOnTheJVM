@@ -1,0 +1,182 @@
+# Interop harness: .NET Marten and the JVM store on one database
+
+Issue [#24](https://github.com/JasperFx/CritterStackOnTheJVM/issues/24). A small .NET console on **released Marten 10**
+(`dotnet/MartenInterop`, restored from nuget.org, never a local build) and the JVM tests that drive it against the
+Compose databases. It answers one question from both sides: can a .NET Marten store and the JVM store use the same
+schema?
+
+## What you need
+
+- **A .NET SDK, version 10 or later**, on the `PATH` (`dotnet --list-sdks`). The console targets `net10.0` and rolls
+  forward to a later runtime.
+- The Compose databases (`docker compose up -d`, see the root `CLAUDE.md`).
+- Network access to nuget.org the first time the console is built (the restore). Later builds are offline.
+
+**Where there is no .NET SDK, nothing fails.** The `:interop:dotnetBuild` and `:interop:test` tasks are skipped, and
+Gradle prints:
+
+```
+interop harness SKIPPED: no .NET SDK found on the PATH. Install the .NET SDK 10 or later (https://dot.net/download)
+to run the .NET Marten interop checks; see interop/README.md.
+```
+
+Run from an IDE, without Gradle's build of the console, every test is skipped with the same message.
+
+## Running it
+
+```bash
+./gradlew interopTest
+```
+
+```bash
+./gradlew interopTest -Dspike.pg=15
+```
+
+`interopTest` is the stable entry point (today `:interop:test`). The harness is also part of `modulesTest`: the whole
+run takes seconds, and schema parity is worth guarding on every push. It injects no faults and restarts nothing, so
+`-PskipDisruptive` leaves nothing of it out.
+
+It works in schemas of its own inside the test database (`Db.database`, so a Bobcat lane's database when one is set).
+Every schema it creates starts with `interop_`, each test class drops and recreates the ones it uses, and nothing in
+`public` is touched. The schemas are left in place after a run, so a failure can be looked at with `psql`.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `dotnet/nuget.config` | Clears every package source except nuget.org, so a local feed can never supply Marten |
+| `dotnet/MartenInterop/MartenInterop.csproj` | The console. **Marten is pinned** (`10.6.0`): raise it on purpose |
+| `dotnet/MartenInterop/Shapes.cs` | The named `StoreOptions` shapes |
+| `dotnet/MartenInterop/Fixtures.cs` | The fixture events, aggregate and document |
+| `dotnet/MartenInterop/Program.cs` | The commands |
+| `build.gradle.kts` | Builds the console (`dotnetBuild`), passes its path to the tests, skips both without an SDK |
+| `src/test/kotlin/net/jasperfx/interop/` | The JVM side: `DotnetHarness` (runs the console), `SchemaSnapshot` (a whole schema read through weasel), `MartenQuickAppend`, and the checks |
+
+### The console's commands
+
+One process per command, about 0.4 s each: `dotnet MartenInterop.dll <command> --host --port --database [--shape] [--schema] [--in file] --out file`.
+The answer is one JSON document. A schema difference or a failed append is data in the answer, not an exit code.
+
+| Command | Does |
+|---|---|
+| `shapes` | Lists the shapes and the Marten version |
+| `create-schema` | Drops the schema and creates it from the shape (`ApplyAllConfiguredChangesToDatabaseAsync`) |
+| `apply-schema` | Migrates an existing schema to the shape, as a second store with `AutoCreate.CreateOrUpdate` would |
+| `assert-schema` | Marten's own migration of the shape against a schema it did not necessarily create: the deltas, and the DDL it would run |
+| `write-fixtures` | Writes the fixture streams and document through Marten's session, and answers with their ids |
+| `read` | Reads streams (events, live aggregate) and documents through Marten's session, whoever wrote them |
+| `append` | Appends to streams in the shape's append mode, one commit per iteration, and reports every outcome |
+
+### The shapes
+
+| Shape | `StoreOptions` |
+|---|---|
+| `default` | Marten 10's defaults, which are the JVM store's fixed settings: `QuickWithServerTimestamps`, bigint events, Guid stream ids, single tenancy, no optional metadata |
+| `rich`, `quick` | `Events.AppendMode` |
+| `no-bigint-events`, `no-advanced-async-tracking`, `no-extended-progression-tracking`, `no-event-skipping`, `no-inline-side-effects` | The default with one default-on event feature turned off |
+| `metadata` | `Events.MetadataConfig.EnableAll()` |
+| `string-streams` | `Events.StreamIdentity = AsString`. Today only the schema diff's control; its fixtures are a later node's |
+
+Every shape also registers the fixture event types and the `InteropUser` document.
+
+## The three checks, and what is live
+
+| Check | Test class | Status |
+|---|---|---|
+| **Schema parity, .NET to JVM**: weasel's diff of the JVM's schema objects against a schema .NET Marten created is empty | `SchemaParityTests` | **Plumbing live, on a stand-in.** The JVM store has no schema objects yet, so the objects compared are weasel's own model of that schema, read back by introspection: 12 tables, 26 functions and a sequence in the `default` shape (39 objects). The same test on the store's own objects is written and **skipped, waiting on the node `store-options-and-schema`** |
+| **Schema parity, JVM to .NET**: .NET Marten's migration finds nothing to change in a schema the JVM created | `SchemaParityTests` | **Plumbing live, on the same stand-in**: weasel writes that model out as its own DDL into a second schema, and Marten's migration against it is empty. On the store's own objects: **skipped, waiting on `store-options-and-schema`** |
+| **.NET writes, the JVM reads**: event type aliases, metadata, JSON shapes, enum storage | `DotnetWritesJvmReadsTests` | **Live** at the row level: read through weasel's batched query and the spike's `StreamVersion` and `LoadJson`, JSON compared as trees. Binding the JSON to JVM classes **waits on `json-serialization`** |
+| **The JVM writes, .NET reads** | `JvmWritesDotnetReadsTests` | **Live**: the JVM appends through Marten's real `mt_quick_append_events` and upserts a document in one composite; Marten reads the stream, builds its aggregate, loads the document, and appends on from there. The append is a harness-side operation (`MartenQuickAppend`) and the bodies are hand-written in Marten's stored form; the store's own append operation and its serializer **replace them in later nodes** |
+
+Issue #24 stays open until the two skipped schema checks run on the JVM store's own objects.
+
+## Extension points for later nodes
+
+Each is marked `EXTENSION POINT (issue #24)` in the code.
+
+- **A feature's shape**: add it to `Shapes.All` in `Shapes.cs`, add its name to `InteropShapes` (and to
+  `InteropShapes.parity` so the schema checks cover it), and add its fixtures to `Fixtures.cs`.
+- **The JVM store's schema objects** (`store-options-and-schema`): `JvmStoreSchema.objectsFor(shape, schema)` returns
+  `null` today. Returning the store's objects turns the two skipped checks on; nothing else changes.
+- **The store's append operation**: `MartenQuickAppend` is the harness's stand-in, for the `default` shape only. The
+  `metadata` shape's function takes four more arrays, which nothing sends yet.
+- **The store's serializer** (`json-serialization`): `StoredForm` holds Marten's stored JSON for the fixtures, measured.
+  The serializer's output for the same values has to equal those trees, and its input is what
+  `DotnetWritesJvmReadsTests` reads.
+- **The aggregate alias**: Marten stores `task_summary` in `mt_streams.type` for `StartStream<TaskSummary>`. jasperfx's
+  `EventRegistry.aliasFor` is the store's to supply; the value is pinned in `DotnetWritesJvmReadsTests`.
+
+## Findings
+
+Both are **measured** by tests in this module, against Marten 10.6.0 on PostgreSQL latest and 15, and regenerated
+into `build/spike-results/` on every run. Anything not measured is marked *(inferred)*.
+
+### 1. Can a JVM store in the default append mode run beside a .NET store in Rich append mode?
+
+**Measured: the appends can, the schema cannot, unless one store never migrates it.**
+`RichAppendCoexistenceTests`, written to `build/spike-results/interop-rich-append.md`. Numbers are from one run on
+PostgreSQL 18; the counts in step 3 depend on timing.
+
+1. **"Rich never calls the quick-append function" holds, but a Rich store still creates the function**, in the form
+   without `timestamps`: `mt_quick_append_events(…, bdatas bytea[], expected_version bigint)`. The JVM's default-mode
+   call sends `timestamps timestamptz[]`, and on a schema a Rich store created it fails with SQLSTATE `42883`
+   (undefined function).
+2. **The two stores disagree about that one object, and each one's migration breaks the other.** Marten's migration
+   replaces the function (one overload, never two). After a default-mode store migrates the schema, the Rich store sees
+   `mt_quick_append_events: Update`; when the Rich store migrates (`AutoCreate.CreateOrUpdate` or `All`), it puts its
+   own form back and the JVM's call fails again. Nothing else in the schema differs between the two modes.
+3. **With the function left in the JVM's form and the Rich store not migrating, both stores append to one database:**
+   - taking turns on one stream (JVM, Rich, JVM with an expected version, Rich): versions 1 to 4 with no gap, and the
+     Rich store reads and aggregates all four;
+   - at once on separate streams: 150 Rich appends and 2,141 JVM appends, none failed, no `seq_id` handed out twice;
+   - at once on one stream, neither application retrying and the JVM pausing 4 ms between appends: the JVM's 518
+     appends all succeeded; 46 of the Rich store's 300 succeeded and 254 failed with Marten's
+     `EventStreamUnexpectedMaxEventIdException` (no SQLSTATE in its cause chain). No deadlock (`40P01`) on either
+     side, and no attempt was re-run by the JVM executor's retry policy. Afterwards the stream is whole: versions 1
+     to 565, `mt_streams.version` equal to the last, every success stored once. Without the pause the JVM won every
+     race and all 300 Rich attempts failed the same way: the loser fails cleanly, and under contention the loser is
+     the Rich store.
+
+**What that means for a deployment.** A JVM store and a Rich .NET store can share a database only if the function is
+in the JVM's form and stays there: the .NET store runs with `AutoCreate.None` (or its migrations are otherwise kept
+from that function), and the JVM store or a script owns the schema. Two stores that both migrate will take turns
+breaking each other. The other way round, adapting the JVM's call to the function it finds, is *(inferred, not
+built)*: the form a Rich store creates takes no timestamps, so the JVM's events would carry the server's `now()`.
+Which of these to support is the owner's decision.
+
+*Not measured:* the async daemon and its high-water mark with two writers, conjoined tenancy, archived streams, and
+any append shape other than a plain append with or without an expected version. Until the JVM store has schema
+objects, "the JVM makes the function its own" was done by a .NET store with the default settings migrating the
+shared schema: the same DDL, since it is Marten's.
+
+### 2. Which of Marten 10's default-on event features change the schema?
+
+**Measured: of the five, only `EnableBigIntEvents`, and only the append function.**
+`DefaultOnFeatureSchemaTests`, written to `build/spike-results/interop-default-on-features.md`. .NET Marten creates
+one schema per shape; weasel's diff of the default schema's model against each other schema says what differs, and
+Marten's own migration (the default configuration against that schema) is recorded beside it. The two agree on every
+row.
+
+| Setting on the .NET store | Changes the schema | What differs from the default |
+|---|---|---|
+| `Events.EnableBigIntEvents = false` | **yes** | `mt_quick_append_events` only: `expected_version integer` and it returns `integer[]`, where the default has `bigint` and `bigint[]`. No table changes: `mt_events.seq_id`, `mt_events.version` and `mt_streams.version` are `bigint` either way |
+| `Events.EnableAdvancedAsyncTracking = false` | no | nothing |
+| `Events.EnableExtendedProgressionTracking = false` | no | nothing |
+| `Events.EnableEventSkippingInProjectionsOrSubscriptions = false` | no | nothing |
+| `Events.EnableSideEffectsOnInlineProjections = false` | no | nothing |
+| `Events.AppendMode = Rich` or `Quick` | **yes** | `mt_quick_append_events` only: no `timestamps` parameter |
+| `Events.MetadataConfig.EnableAll()` | **yes** | `mt_quick_append_events` only: four more array parameters. The four columns are in `mt_events` either way |
+| `Events.StreamIdentity = AsString` (the control) | **yes** | `mt_events`, `mt_streams`, `mt_quick_append_events`, `mt_archive_stream`, `mt_unarchive_stream` |
+
+**What the documentation can say.** A .NET store that shares a schema with the JVM store:
+
+- **must not turn off `Events.EnableBigIntEvents`**;
+- **must keep `Events.AppendMode = QuickWithServerTimestamps`** (the default), or never migrate the schema (finding 1);
+- **must have the same `Events.MetadataConfig` as the JVM store**: the append function's parameter list follows it.
+
+Every one of these lands on the same object, `mt_quick_append_events`: it is the one place where two stores with
+different settings collide in an otherwise identical event store schema.
+
+The other four default-on features leave the schema the same by both diffs, so the schema does not stop a .NET
+store from turning them off. *Not measured:* whether a .NET store with one of them off behaves in a way the JVM
+store's daemon or projections would trip over. That belongs to the nodes that build those.

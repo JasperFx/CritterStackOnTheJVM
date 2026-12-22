@@ -1,0 +1,113 @@
+namespace MartenInterop;
+
+// The fixture events and documents. The JVM side mirrors each event as a class of the same simple name
+// (interop/src/test/kotlin/.../Fixtures.kt), so the alias it computes can be compared with the one Marten stored.
+// Every member type here is one whose JSON shape or column form the JVM has to match: Guid, enum, DateTimeOffset,
+// DateOnly, TimeSpan, decimal, double, long, nullable, array, dictionary, nested record.
+
+public enum TaskPriority
+{
+    Low,
+    Normal,
+    High
+}
+
+public record TaskDetails(string Notes, Dictionary<string, int> Counts);
+
+public record TaskStarted(
+    Guid TaskId,
+    string Title,
+    TaskPriority Priority,
+    TaskPriority? Escalation,
+    DateTimeOffset StartedAt,
+    decimal Estimate,
+    double Weight,
+    long Budget,
+    int? AssigneeNumber,
+    string[] Labels,
+    TaskDetails Details);
+
+public record TaskNoted(string Note, int Number);
+
+public record TaskCompleted(Guid TaskId, DateOnly CompletedOn, TimeSpan Elapsed, bool OnTime);
+
+/// <summary>A run of capitals in the name: the alias rule has to agree on where the underscores go.</summary>
+public record HTTPRequestLogged(string Path, int Status);
+
+/// <summary>A nested event type: Marten's alias for it is not just the snake-cased simple name.</summary>
+public static class Shipment
+{
+    public record Dispatched(string Carrier);
+}
+
+/// <summary>The aggregate .NET builds live from a stream, whoever wrote the events.</summary>
+public class TaskSummary
+{
+    public Guid Id { get; set; }
+    public string Title { get; set; } = "";
+    public TaskPriority Priority { get; set; }
+    public int Notes { get; set; }
+    public int LastNoteNumber { get; set; }
+    public bool Completed { get; set; }
+
+    public void Apply(TaskStarted e)
+    {
+        Title = e.Title;
+        Priority = e.Priority;
+    }
+
+    public void Apply(TaskNoted e)
+    {
+        Notes++;
+        LastNoteNumber = e.Number;
+    }
+
+    public void Apply(TaskCompleted e) => Completed = true;
+}
+
+public record Address(string Street, string City);
+
+public class InteropUser
+{
+    public Guid Id { get; set; }
+    public string UserName { get; set; } = "";
+    public int Age { get; set; }
+    public TaskPriority Priority { get; set; }
+    public DateTimeOffset Joined { get; set; }
+    public List<string> Tags { get; set; } = [];
+    public Address? Address { get; set; }
+}
+
+public static class FixtureData
+{
+    public static readonly Guid TaskId = Guid.Parse("0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9");
+
+    public static TaskStarted Started() => new(
+        TaskId,
+        "Port the event store",
+        TaskPriority.High,
+        null,
+        new DateTimeOffset(2026, 3, 4, 5, 6, 7, 123, TimeSpan.FromHours(2)),
+        12.50m,
+        0.75,
+        9_007_199_254_740_993L, // 2^53 + 1: a long a double cannot hold
+        null,
+        ["jvm", "interop"],
+        new TaskDetails("first \"quoted\" note", new Dictionary<string, int> { ["open"] = 3, ["closed"] = 1 }));
+
+    public static TaskNoted Noted(int number) => new($"note {number}", number);
+
+    public static TaskCompleted Completed() =>
+        new(TaskId, new DateOnly(2026, 3, 9), new TimeSpan(1, 2, 3, 4, 5), true);
+
+    public static InteropUser User(Guid id) => new()
+    {
+        Id = id,
+        UserName = "ada",
+        Age = 36,
+        Priority = TaskPriority.Normal,
+        Joined = new DateTimeOffset(2025, 12, 31, 23, 59, 58, TimeSpan.Zero),
+        Tags = ["admin", "ops"],
+        Address = new Address("1 Main St", "Austin")
+    };
+}

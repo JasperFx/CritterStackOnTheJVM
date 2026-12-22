@@ -20,4 +20,5 @@ include("jasperfx-ksp-it")     // aggregates compiled through the KSP processor 
 include("jasperfx-javac-it")   // the javac-only Java path: no Kotlin, no KSP
 include("marten-javac-it")     // #10: the pipeline from plain Java: builders, a Java TransactionStrategy, no HikariCP
 include("spikes")              // experiments, benchmarks and the disruptive error matrix, kept out of the packages
+include("interop")             // #24: the interop harness: a .NET console on released Marten 10 and the JVM checks that drive it
 include("sql-gate")            // issue #1's build gate: no runtime value reaches SQL except as a parameter or an Identifier

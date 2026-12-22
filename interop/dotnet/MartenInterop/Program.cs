@@ -1,0 +1,357 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using JasperFx;
+using JasperFx.Events;
+using Marten;
+using Npgsql;
+
+namespace MartenInterop;
+
+/// <summary>
+/// The .NET side of the interop harness (issue #24). One command per run, driven by the JVM tests:
+///
+///   dotnet MartenInterop.dll &lt;command&gt; --host H --port P --database D [--shape S] [--schema N] [--in file] --out file
+///
+/// The answer is one JSON document written to --out. The exit code is 0 unless the command itself could not run;
+/// a schema difference or a failed append is DATA in the answer, for the JVM test to assert on.
+/// </summary>
+public static class Program
+{
+    // The console's own report format, deliberately not Marten's serializer: enums by name, so a report shows that
+    // .NET decoded a stored integer into the member it stands for.
+    private static readonly JsonSerializerOptions Report = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    public static async Task<int> Main(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("usage: MartenInterop <command> [--host --port --database --shape --schema --in --out]");
+            return 2;
+        }
+
+        var command = args[0];
+        var options = new Dictionary<string, string>();
+        for (var i = 1; i + 1 < args.Length; i += 2) options[args[i].TrimStart('-')] = args[i + 1];
+
+        try
+        {
+            var result = command switch
+            {
+                "shapes" => ListShapes(),
+                "create-schema" => await CreateSchema(options),
+                "apply-schema" => await ApplySchema(options),
+                "assert-schema" => await AssertSchema(options),
+                "write-fixtures" => await WriteFixtures(options),
+                "read" => await Read(options),
+                "append" => await Append(options),
+                _ => throw new ArgumentException($"Unknown command '{command}'")
+            };
+
+            var json = JsonSerializer.Serialize(result, Report);
+            if (options.TryGetValue("out", out var file)) await File.WriteAllTextAsync(file, json);
+            else Console.WriteLine(json);
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(e);
+            return 1;
+        }
+    }
+
+    private static string MartenVersion =>
+        typeof(DocumentStore).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(DocumentStore).Assembly.GetName().Version?.ToString() ?? "unknown";
+
+    private static string ConnectionString(Dictionary<string, string> o) =>
+        new NpgsqlConnectionStringBuilder
+        {
+            Host = o.GetValueOrDefault("host", "localhost"),
+            Port = int.Parse(o.GetValueOrDefault("port", "15432")),
+            Database = o.GetValueOrDefault("database", "spike"),
+            // The Compose databases' test login (docker-compose.yml), overridable for another database.
+            Username = Environment.GetEnvironmentVariable("INTEROP_PG_USER") ?? "postgres",
+            Password = Environment.GetEnvironmentVariable("INTEROP_PG_PASSWORD") ?? "postgres",
+            // One short-lived process per command: no pool to keep warm, and nothing left open for the next drop.
+            Pooling = false
+        }.ConnectionString;
+
+    private static DocumentStore OpenStore(Dictionary<string, string> o, AutoCreate autoCreate = AutoCreate.None)
+    {
+        var shape = Shapes.Find(o["shape"]);
+        var schema = o["schema"];
+        return DocumentStore.For(options =>
+        {
+            options.Connection(ConnectionString(o));
+            options.DatabaseSchemaName = schema;
+            // Nothing changes the schema behind the harness's back: only create-schema and apply-schema migrate.
+            options.AutoCreateSchemaObjects = autoCreate;
+            Shapes.Baseline(options);
+            shape.Configure(options);
+        });
+    }
+
+    private static object ListShapes() => new
+    {
+        martenVersion = MartenVersion,
+        shapes = Shapes.All.Select(s => new { name = s.Name, description = s.Description })
+    };
+
+    /// <summary>Drop the schema, then create it from the shape: the schema .NET Marten makes on an empty database.</summary>
+    private static async Task<object> CreateSchema(Dictionary<string, string> o)
+    {
+        var schema = o["schema"];
+        await using (var conn = new NpgsqlConnection(ConnectionString(o)))
+        {
+            await conn.OpenAsync();
+            // The schema name is the harness's own (interop_*), quoted as an identifier.
+            await using var drop = new NpgsqlCommand($"drop schema if exists {Quote(schema)} cascade", conn);
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        await using var store = OpenStore(o, AutoCreate.All);
+        await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema };
+    }
+
+    /// <summary>
+    /// Migrate an EXISTING schema to the shape, as a store with AutoCreate.CreateOrUpdate would: what a second store
+    /// with other settings does to a schema it shares.
+    /// </summary>
+    private static async Task<object> ApplySchema(Dictionary<string, string> o)
+    {
+        await using var store = OpenStore(o, AutoCreate.CreateOrUpdate);
+        var before = await store.Storage.CreateMigrationAsync();
+        var planned = Describe(before);
+        await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync(AutoCreate.CreateOrUpdate);
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], applied = planned };
+    }
+
+    /// <summary>
+    /// Marten's own verdict on a schema it did not necessarily create: the deltas between the shape's configuration
+    /// and the database. Empty means .NET Marten would run on it without changing anything.
+    /// </summary>
+    private static async Task<object> AssertSchema(Dictionary<string, string> o)
+    {
+        await using var store = OpenStore(o);
+        var migration = await store.Storage.CreateMigrationAsync();
+        return Describe(migration);
+    }
+
+    private static object Describe(Weasel.Core.SchemaMigration migration) => new
+    {
+        martenVersion = MartenVersion,
+        difference = migration.Difference.ToString(),
+        deltas = migration.Deltas
+            .Where(d => d.Difference != Weasel.Core.SchemaPatchDifference.None)
+            .Select(d => new { name = d.SchemaObject.Identifier.QualifiedName, difference = d.Difference.ToString() })
+            .ToArray(),
+        updateSql = UpdateSql(migration)
+    };
+
+    private static string UpdateSql(Weasel.Core.SchemaMigration migration)
+    {
+        if (migration.Difference == Weasel.Core.SchemaPatchDifference.None) return "";
+        var writer = new StringWriter();
+        migration.WriteAllUpdates(writer, new Weasel.Postgresql.PostgresqlMigrator(), AutoCreate.All);
+        return writer.ToString();
+    }
+
+    /// <summary>
+    /// Write the fixture streams and documents through Marten's own session, and answer with their ids. The values
+    /// are <see cref="FixtureData"/>'s; the JVM test holds the expected stored form.
+    /// </summary>
+    private static async Task<object> WriteFixtures(Dictionary<string, string> o)
+    {
+        await using var store = OpenStore(o);
+        var metadata = store.Options.Events.MetadataConfig;
+
+        var task = Guid.NewGuid();
+        var odd = Guid.NewGuid();
+        var user = Guid.NewGuid();
+
+        await using (var session = store.LightweightSession())
+        {
+            if (metadata.CorrelationIdEnabled) session.CorrelationId = "corr-7";
+            if (metadata.CausationIdEnabled) session.CausationId = "cause-3";
+            if (metadata.UserNameEnabled) session.LastModifiedBy = "interop-user";
+            if (metadata.HeadersEnabled)
+            {
+                session.SetHeader("region", "eu-west");
+                session.SetHeader("attempt", 2);
+            }
+
+            // A typed stream: mt_streams.type carries the aggregate's alias.
+            session.Events.StartStream<TaskSummary>(task, FixtureData.Started(), FixtureData.Noted(1), FixtureData.Noted(2));
+            // An untyped stream, with the event names that test the alias rules.
+            session.Events.StartStream(odd, new HTTPRequestLogged("/health", 200), new Shipment.Dispatched("DHL"));
+            session.Store(FixtureData.User(user));
+            await session.SaveChangesAsync();
+        }
+
+        // A second commit on the first stream, so its version moves past the first append.
+        await using (var session = store.LightweightSession())
+        {
+            session.Events.Append(task, FixtureData.Completed());
+            await session.SaveChangesAsync();
+        }
+
+        return new
+        {
+            martenVersion = MartenVersion,
+            shape = o["shape"],
+            schema = o["schema"],
+            taskStream = task,
+            oddNamesStream = odd,
+            user
+        };
+    }
+
+    /// <summary>
+    /// Read streams and documents back through Marten, whoever wrote them. --in: { "streams": [guid], "users": [guid] }.
+    /// A stream Marten cannot read is reported with the exception, not thrown.
+    /// </summary>
+    private static async Task<object> Read(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+        await using var session = store.QuerySession();
+
+        var streams = new List<object>();
+        foreach (var node in request["streams"]?.AsArray() ?? [])
+        {
+            var id = node!.GetValue<Guid>();
+            try
+            {
+                var state = await session.Events.FetchStreamStateAsync(id);
+                var events = await session.Events.FetchStreamAsync(id);
+                var summary = await session.Events.AggregateStreamAsync<TaskSummary>(id);
+                streams.Add(new
+                {
+                    id,
+                    version = state?.Version,
+                    aggregateType = state?.AggregateType?.Name,
+                    isArchived = state?.IsArchived,
+                    events = events.Select(e => new
+                    {
+                        id = e.Id,
+                        version = e.Version,
+                        sequence = e.Sequence,
+                        eventTypeName = e.EventTypeName,
+                        dotNetTypeName = e.DotNetTypeName,
+                        clrType = e.EventType.FullName,
+                        timestamp = e.Timestamp,
+                        tenantId = e.TenantId,
+                        correlationId = e.CorrelationId,
+                        causationId = e.CausationId,
+                        // The event as .NET holds it after deserializing, written by the report's serializer.
+                        data = JsonSerializer.SerializeToNode(e.Data, e.Data.GetType(), Report)
+                    }).ToArray(),
+                    summary
+                });
+            }
+            catch (Exception e)
+            {
+                streams.Add(new { id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        var users = new List<object?>();
+        foreach (var node in request["users"]?.AsArray() ?? [])
+        {
+            var id = node!.GetValue<Guid>();
+            try
+            {
+                var user = await session.LoadAsync<InteropUser>(id);
+                var metadata = user == null ? null : await session.MetadataForAsync(user);
+                users.Add(new
+                {
+                    id,
+                    found = user != null,
+                    document = user,
+                    version = metadata?.CurrentVersion,
+                    dotNetType = metadata?.DotNetType
+                });
+            }
+            catch (Exception e)
+            {
+                users.Add(new { id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], streams, users };
+    }
+
+    /// <summary>
+    /// Append to streams in the shape's append mode, one commit per iteration, and report every outcome.
+    /// --in: { "streams": [guid], "iterations": n, "eventsPerAppend": m, "numberFrom": k }.
+    /// Each iteration appends to every stream in its own session; a failure is recorded and the loop goes on.
+    /// </summary>
+    private static async Task<object> Append(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        var streams = request["streams"]!.AsArray().Select(n => n!.GetValue<Guid>()).ToArray();
+        var iterations = request["iterations"]?.GetValue<int>() ?? 1;
+        var eventsPerAppend = request["eventsPerAppend"]?.GetValue<int>() ?? 1;
+        var number = request["numberFrom"]?.GetValue<int>() ?? 1;
+
+        await using var store = OpenStore(o);
+        var succeeded = 0;
+        var failures = new List<object>();
+        var clock = Stopwatch.StartNew();
+
+        for (var i = 0; i < iterations; i++)
+        {
+            foreach (var stream in streams)
+            {
+                var events = Enumerable.Range(0, eventsPerAppend).Select(_ => (object)FixtureData.Noted(number++)).ToArray();
+                try
+                {
+                    await using var session = store.LightweightSession();
+                    session.Events.Append(stream, events);
+                    await session.SaveChangesAsync();
+                    succeeded++;
+                }
+                catch (Exception e)
+                {
+                    failures.Add(new
+                    {
+                        stream,
+                        iteration = i,
+                        exception = e.GetType().FullName,
+                        sqlState = SqlStateOf(e),
+                        message = e.Message.Length > 300 ? e.Message[..300] : e.Message
+                    });
+                }
+            }
+        }
+
+        return new
+        {
+            martenVersion = MartenVersion,
+            shape = o["shape"],
+            appendMode = store.Options.Events.AppendMode.ToString(),
+            succeeded,
+            failed = failures.Count,
+            failures,
+            elapsedMs = clock.ElapsedMilliseconds
+        };
+    }
+
+    /** The SQLSTATE of the PostgreSQL error at the bottom of an exception, however deep Marten wrapped it. */
+    private static string? SqlStateOf(Exception? e)
+    {
+        for (; e != null; e = e.InnerException)
+            if (e is PostgresException pg) return pg.SqlState;
+        return null;
+    }
+
+    private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+}

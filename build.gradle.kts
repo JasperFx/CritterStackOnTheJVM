@@ -19,6 +19,17 @@ tasks.register("databaseLayerTest") {
     dependsOn(databaseLayerProjects.map { "$it:test" })
 }
 
+// The interop harness (issue #24): the checks against released .NET Marten. `interopTest` is its stable entry point.
+// It is also part of `modulesTest`, because it is fast (seconds) and schema parity is worth guarding on every push;
+// where there is no .NET SDK it is skipped with a message and fails nothing (interop/README.md).
+val interopProjects = listOf(":interop")
+
+tasks.register("interopTest") {
+    group = "verification"
+    description = "The interop harness: schema parity and both directions of reads and writes against released .NET Marten (#24)."
+    dependsOn(interopProjects.map { "$it:test" })
+}
+
 tasks.register("modulesTest") {
     group = "verification"
     description = "Every other module's tests (everything but databaseLayerTest's)."
@@ -26,7 +37,7 @@ tasks.register("modulesTest") {
 }
 
 // Issue #1's build gate (SQL injection by construction). CI runs it as its own job; `check` runs it too.
-val sqlGateDirs = listOf("jasperfx", "jasperfx-kotlin", "jasperfx-ksp", "jasperfx-ksp-it", "jasperfx-javac-it", "marten-javac-it", "weasel", "marten", "critterstack-spring", "critterstack-spring-modulith", "spikes")
+val sqlGateDirs = listOf("jasperfx", "jasperfx-kotlin", "jasperfx-ksp", "jasperfx-ksp-it", "jasperfx-javac-it", "marten-javac-it", "weasel", "marten", "critterstack-spring", "critterstack-spring-modulith", "spikes", "interop")
     .flatMap { m -> listOf("main", "test", "testFixtures", "jmh").map { "$m/src/$it" } }
 tasks.register<JavaExec>("sqlInjectionGate") {
     group = "verification"

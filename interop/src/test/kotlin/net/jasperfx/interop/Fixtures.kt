@@ -1,0 +1,95 @@
+package net.jasperfx.interop
+
+import net.jasperfx.weasel.CommandBuilder
+import net.jasperfx.weasel.QueryHandler
+import net.jasperfx.weasel.testing.Db
+import com.zaxxer.hikari.HikariDataSource
+import java.sql.ResultSet
+import java.time.OffsetDateTime
+import java.util.UUID
+
+// The JVM mirrors of the console's fixture events (interop/dotnet/MartenInterop/Fixtures.cs): same simple names, so
+// the alias the JVM computes for each can be compared with the one .NET Marten stored. They carry no members: the
+// harness compares stored JSON as trees. Binding JSON to JVM classes is the node `json-serialization`.
+class TaskStarted
+class TaskNoted
+class TaskCompleted
+class HTTPRequestLogged
+class Shipment { class Dispatched }
+
+/**
+ * The stored JSON of the console's fixtures, as Marten 10 wrote it (measured, and pinned here).
+ *
+ * EXTENSION POINT (issue #24), for the node `json-serialization`: the store's serializer has to write these trees for
+ * the same values and read them back; its tests can hold its output against these constants.
+ */
+object StoredForm {
+    const val TASK_ID = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9"
+
+    /** `FixtureData.Started()`: member names as declared, enums as integers, a null written out, a decimal with its scale. */
+    const val TASK_STARTED = """{"TaskId":"$TASK_ID","Title":"Port the event store","Priority":2,"Escalation":null,
+        "StartedAt":"2026-03-04T05:06:07.123+02:00","Estimate":12.50,"Weight":0.75,"Budget":9007199254740993,
+        "AssigneeNumber":null,"Labels":["jvm","interop"],
+        "Details":{"Notes":"first \"quoted\" note","Counts":{"open":3,"closed":1}}}"""
+
+    fun taskNoted(number: Int) = """{"Note":"note $number","Number":$number}"""
+
+    /** `FixtureData.Completed()`: DateOnly as `yyyy-MM-dd`, TimeSpan as `d.hh:mm:ss.fffffff`. */
+    const val TASK_COMPLETED = """{"TaskId":"$TASK_ID","CompletedOn":"2026-03-09","Elapsed":"1.02:03:04.0050000","OnTime":true}"""
+
+    /** `FixtureData.User(id)`. */
+    fun user(id: UUID) = """{"Id":"$id","UserName":"ada","Age":36,"Priority":1,"Joined":"2025-12-31T23:59:58+00:00",
+        "Tags":["admin","ops"],"Address":{"Street":"1 Main St","City":"Austin"}}"""
+}
+
+/** One `mt_events` row, as the JVM reads it. */
+class StoredEvent(
+    val sequence: Long, val id: UUID, val version: Long, val type: String, val dotnetType: String?, val tenantId: String?,
+    val timestamp: OffsetDateTime, val isArchived: Boolean, val data: String,
+    val correlationId: String?, val causationId: String?, val headers: String?, val userName: String?,
+)
+
+/** A stream's events in version order, through weasel's batched query. The schema is the connection's `currentSchema`. */
+class StoredEvents(private val stream: UUID) : QueryHandler<List<StoredEvent>> {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select seq_id, id, version, type, mt_dotnet_type, tenant_id, timestamp, is_archived, data::text, ")
+            .append("correlation_id, causation_id, headers::text, user_name from mt_events where stream_id = ").appendParameter(stream)
+            .append(" order by version")
+    }
+
+    override fun handle(rs: ResultSet, index: Int): List<StoredEvent> = buildList {
+        while (rs.next()) {
+            add(StoredEvent(rs.getLong(1), rs.getObject(2, UUID::class.java), rs.getLong(3), rs.getString(4), rs.getString(5), rs.getString(6),
+                rs.getObject(7, OffsetDateTime::class.java), rs.getBoolean(8), rs.getString(9),
+                rs.getString(10), rs.getString(11), rs.getString(12), rs.getString(13)))
+        }
+    }
+}
+
+/** One `mt_streams` row. */
+class StoredStream(val type: String?, val version: Long, val tenantId: String?, val isArchived: Boolean)
+
+class StoredStreamRow(private val stream: UUID) : QueryHandler<StoredStream> {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select type, version, tenant_id, is_archived from mt_streams where id = ").appendParameter(stream)
+    }
+
+    override fun handle(rs: ResultSet, index: Int): StoredStream? =
+        if (rs.next()) StoredStream(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getBoolean(4)) else null
+}
+
+/** The metadata columns of one `mt_doc_interopuser` row: `mt_version` and `mt_dotnet_type`. */
+class StoredUserMetadata(private val id: UUID) : QueryHandler<Pair<UUID?, String?>> {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select mt_version, mt_dotnet_type from mt_doc_interopuser where id = ").appendParameter(id)
+    }
+
+    override fun handle(rs: ResultSet, index: Int): Pair<UUID?, String?>? =
+        if (rs.next()) Pair(rs.getObject(1, UUID::class.java), rs.getString(2)) else null
+}
+
+/** A pool whose connections resolve unqualified names in [schema]: the spike's operations name tables without one. */
+fun dataSourceIn(schema: String, maxPool: Int = 4): HikariDataSource = Db.dataSource(maxPool = maxPool, extra = mapOf("currentSchema" to schema))
+
+/** The server's major version (18, 15), for the heading of a findings file. */
+fun postgresMajor(): Long = Db.scalarLong("select current_setting('server_version_num')::bigint") / 10000
