@@ -2,6 +2,14 @@
 
 > **Renamed (issue #17, 2026-12-21).** Modules `core` → `jasperfx`, `core-kotlin` / `core-ksp` → `jasperfx-kotlin` / `jasperfx-ksp`, `core-ksp-it` / `core-javac-it` → `jasperfx-ksp-it` / `jasperfx-javac-it`, `storage` → `marten`, `spring` → `critterstack-spring`; packages `critterstack.*` → `net.jasperfx.*` (`critterstack.storage` → `net.jasperfx.marten`). The paths and commands below use the new names; the notes on earlier moves keep the names of their day.
 
+> **Split (issue #11, 2026-12-21).** `critterstack-spring` now holds modes B and C only, on Spring Framework without
+> Boot; `SpringEventSink` and the fold-in moved to `critterstack-spring-modulith` (package
+> `net.jasperfx.critterstack.spring.modulith`). Q2, Q3 and Q6 now run on a plain Spring Framework context that
+> reproduces what Boot auto-configured (`JdbcTransactionManager`, the same Hikari settings); Q1 with Modulith, Q4 and Q5
+> still run on Spring Boot. The raw evidence `s2-q2q4.md` became `s2-q2.md` (modes A and B, plus mode C's rows without
+> Modulith, added by #11) and `s2-q4.md` (the Modulith rows). Re-run after the split, every Q2 and Q4 row below came out
+> the same.
+
 > **Code moved (issue #2, 2026-12-21).** The paths and commands below have been updated to the module layout: the low-level JDBC layer is `weasel/` (package `critterstack.weasel`), the Marten-shaped operations and handler pipeline `storage/` (package `critterstack.storage`), the Spring integration `spring/` (package `critterstack.spring`). The numbers were measured before the move.
 
 **Date:** 2026-12-21. **Plan:** [`spike_plan.md`](spike_plan.md).
@@ -20,15 +28,22 @@ Modulith 2.2.0 with the JDBC event publication registry (schema V2), and Jackson
   - `marten/src/main/kotlin/net/jasperfx/marten/Pipeline.kt`: the aggregate handler pipeline, mode A, handler-level re-run and the
     `AmbientSpring` guard.
   - The `Conflict` outcome in `Classification.kt`.
-- **`critterstack-spring/`**, a separate Gradle module (the eventual `-spring` / `-spring-modulith` split):
+- **`critterstack-spring/`** (Spring Framework only, no Boot; split from the Modulith code by #11):
   - `SpringTransactions.kt`: mode B (`SpringStartedTransactions`) and mode C (`JoinedTransactions`).
+  - Tests: Q2 (`FaultMatrixTests`), Q3 (`JoinedModeTests`) and Q6 (`FootgunAndConcurrencyTests`), on a plain Spring
+    Framework context; the shared fault-matrix harness and the mode-C service are its `testFixtures`
+    (`net.jasperfx.critterstack.spring.testing`).
+- **`critterstack-spring-modulith/`** (package `net.jasperfx.critterstack.spring.modulith`, #11):
   - `ModulithIntegration.kt`: `SpringEventSink` and the fold-in `FoldingEventPublicationRepository`.
+  - Tests: Q4 (`ModulithFaultMatrixTests`), Q5 (`CostPerCommandTests`), Q1 in mode B with Modulith
+    (`ModulithConcurrencyTests`), the smoke test and the allocation profile, on Spring Boot with Modulith.
 - **Shared test fixtures** (`weasel/` and `marten/src/testFixtures`): `Db`, `Toxi`, `WireCounter`, `Results` and the `Accounts` decider.
 
 ```bash
 docker compose up -d
-./gradlew :weasel:test :marten:test :spikes:test :critterstack-spring:test                  # core (spike 1 + spike 2 Q1) and the Spring module
-./gradlew :critterstack-spring:test -Dspike.pg=15         # the Spring module on PostgreSQL 15
+./gradlew :weasel:test :marten:test :spikes:test                                 # core (spike 1 + spike 2 Q1)
+./gradlew :critterstack-spring:test :critterstack-spring-modulith:test          # the Spring and Spring Modulith modules
+./gradlew :critterstack-spring:test :critterstack-spring-modulith:test -Dspike.pg=15   # the same on PostgreSQL 15
 ```
 
 ## Verdict

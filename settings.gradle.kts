@@ -12,7 +12,8 @@ include("marten")        // Marten (net.jasperfx.marten): the event store and do
 // Beside them:
 include("jasperfx-kotlin")     // Kotlin-only additions to jasperfx (suspend evolvers)
 include("jasperfx-ksp")        // the KSP processor for conventional projections (spike 3)
-include("critterstack-spring") // the Spring / Spring Modulith integration (spike 2); issue #11 splits it later
+include("critterstack-spring")          // the Spring Framework integration: transaction modes B and C (spike 2, #11)
+include("critterstack-spring-modulith") // the Spring Modulith event sink and publication fold-in (spike 2 Q4, #11)
 
 // Tests that need their own build shape, and spike-only code:
 include("jasperfx-ksp-it")     // aggregates compiled through the KSP processor in a real Gradle build

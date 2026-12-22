@@ -1,8 +1,8 @@
-package net.jasperfx.critterstack.spring
+package net.jasperfx.critterstack.spring.modulith
 
+import net.jasperfx.critterstack.spring.testing.JoinedService
 import net.jasperfx.marten.CommandPipeline
 import net.jasperfx.marten.PipelineOptions
-import net.jasperfx.marten.testing.Accounts
 import net.jasperfx.weasel.testing.Db
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.WebApplicationType
@@ -17,10 +17,6 @@ import org.springframework.modulith.events.ApplicationModuleListener
 import org.springframework.modulith.events.core.EventPublicationRepository
 import org.springframework.modulith.events.core.EventSerializer
 import org.springframework.scheduling.annotation.EnableAsync
-import org.springframework.transaction.annotation.Isolation
-import org.springframework.transaction.annotation.Propagation
-import org.springframework.transaction.annotation.Transactional
-import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.sql.DataSource
 
@@ -51,31 +47,6 @@ open class Recorder {
     open val received = ConcurrentLinkedQueue<StreamEvent>()
     @ApplicationModuleListener
     open fun on(e: StreamEvent) { received.add(e) }
-}
-
-/** Mode C entry points: the caller's @Transactional, with a pipeline that joins it. */
-open class JoinedService(private val ds: DataSource, open val jdbc: JdbcTemplate) {
-    /** Set by tests. Open: the bean is a CGLIB proxy, and a final accessor would read the proxy's own field. */
-    open var pipeline: CommandPipeline? = null
-
-    @Transactional
-    open fun deposit(stream: UUID, amount: Long) = pipeline!!.handle(Accounts, Accounts.Deposit(stream, amount))
-
-    @Transactional(isolation = Isolation.SERIALIZABLE)
-    open fun depositSerializable(stream: UUID, amount: Long) = pipeline!!.handle(Accounts, Accounts.Deposit(stream, amount))
-
-    @Transactional(readOnly = true)
-    open fun depositReadOnly(stream: UUID, amount: Long) = pipeline!!.handle(Accounts, Accounts.Deposit(stream, amount))
-
-    /** Runs arbitrary work in one @Transactional(REQUIRED) scope. */
-    @Transactional
-    open fun <T> inTransaction(block: () -> T): T = block()
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    open fun <T> requiresNew(block: () -> T): T = block()
-
-    @Transactional(propagation = Propagation.NESTED)
-    open fun <T> nested(block: () -> T): T = block()
 }
 
 /** Builds Spring Boot contexts with per-test properties (pool size, proxy, fold-in). */

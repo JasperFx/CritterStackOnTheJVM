@@ -2,6 +2,7 @@ package net.jasperfx.critterstack.spring
 
 import net.jasperfx.weasel.*
 
+import net.jasperfx.critterstack.spring.testing.JoinedService
 import net.jasperfx.marten.*
 import net.jasperfx.marten.testing.*
 import net.jasperfx.weasel.testing.*
@@ -185,7 +186,7 @@ class JoinedModeTests {
         Db.connect().use { lock ->
             lock.autoCommit = false
             Db.execOn(lock, "select * from mt_doc_target where id = ? for update", stream)
-            val ctx2 = SpringCtx.start(proxied = false, extra = mapOf("spring.datasource.hikari.data-source-properties.options" to "-c lock_timeout=200"))
+            val ctx2 = SpringCtx.start(proxied = false, pgOptions = "-c lock_timeout=200")
             ctx2.use {
                 val svc2 = it.getBean(JoinedService::class.java)
                 val ds2 = it.getBean(DataSource::class.java)

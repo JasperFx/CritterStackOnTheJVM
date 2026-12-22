@@ -25,9 +25,10 @@ group id is `net.jasperfx`, and every package sits under `net.jasperfx`.
 | `jasperfx-kotlin`, `jasperfx-ksp` | the same, and `net.jasperfx.projections.ksp` | Kotlin additions, and the KSP processor for conventional projections |
 | `weasel` | `net.jasperfx.weasel` | Weasel: low-level JDBC, the schema model and migrations |
 | `marten` | `net.jasperfx.marten` | Marten: the event store and document database |
-| `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring / Spring Modulith integration |
+| `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring Framework integration: transaction modes B and C |
+| `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | the Spring Modulith event sink and publication fold-in |
 
-Planned: `critterstack-spring-modulith`, `critterstack-spring-boot-*` and `critterstack-micrometer` (Spring Boot
+Planned: `critterstack-spring-boot-*` and `critterstack-micrometer` (Spring Boot
 properties keep the `critterstack.*` prefix), `wolverine-critterwatch` (the CritterWatch agent) and `wolverine` (the
 minimal Wolverine).
 
@@ -36,7 +37,7 @@ minimal Wolverine).
 ```bash
 docker compose up -d       # PostgreSQL latest and 15, plus Toxiproxy (ports 15432, 15433, 16432, 16433, 18474)
 ./gradlew :weasel:test :marten:test :spikes:test                           # spike 1 (weasel, marten) and spike 2 Q1, and the experiments
-./gradlew :critterstack-spring:test                                        # the Spring module (spike 2)
+./gradlew :critterstack-spring:test :critterstack-spring-modulith:test    # the Spring and Spring Modulith modules (spike 2)
 ./gradlew :jasperfx:test :jasperfx-kotlin:test                             # the jasperfx event model (#7), no database
 ./gradlew :jasperfx-ksp:test :jasperfx-ksp-it:test :jasperfx-javac-it:test # spike 3, no database
 ./gradlew :spikes:jmh :jasperfx-ksp-it:jmh                                 # the JMH benchmarks

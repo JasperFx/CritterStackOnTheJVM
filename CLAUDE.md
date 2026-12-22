@@ -15,7 +15,7 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
   - **Modules:** the Gradle root project is `jasperfx-jvm`; `jasperfx` (`net.jasperfx.events`,
     `net.jasperfx.projections`) with `jasperfx-kotlin` and `jasperfx-ksp`; `weasel` (`net.jasperfx.weasel`); `marten`
     (`net.jasperfx.marten`), the event store and document database only; the framework integrations are
-    `critterstack-*` (`critterstack-spring` today); the CritterWatch agent is `wolverine-critterwatch` and the
+    `critterstack-*` (`critterstack-spring` and `critterstack-spring-modulith` today, #11); the CritterWatch agent is `wolverine-critterwatch` and the
     minimal Wolverine `wolverine`. The full table is under "Layout" below.
   - **Kept:** Spring Boot properties stay `critterstack.*` ("Keep critterstack.*"), and metric names stay `marten.*`.
   - **Before the first publish:** verify the `net.jasperfx` namespace on Maven Central (a DNS TXT record on
@@ -94,7 +94,8 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
   - **Mode A:** explicit sessions; one `saveChanges()` is one composite and one round trip.
   - **Handler workflow:** the pipeline passes the session or stream to the handler as an argument, Wolverine-style.
   - **Mode C:** a transaction-bound `DocumentSession` proxy (`TransactionSynchronizationManager.bindSynchronizedResource`),
-    flushed once in `beforeCommit`. A mid-transaction flush is an explicit `saveChanges()`; there is no auto-flush
+    flushed once in `beforeCommit`. It belongs in `critterstack-spring` and waits for a document session to exist
+    ("Wait for sessions"; #11 split the modules without it). A mid-transaction flush is an explicit `saveChanges()`; there is no auto-flush
     before queries. The proxy throws outside a transaction, and a failed flush fails the commit.
   - **No request-scoped session** (unlike Marten's `AddScoped`). The proxy is registered only in mode C. In mode A a
     `FailureAnalyzer` explains the alternatives.
@@ -103,8 +104,8 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
   seam any outbox, the store's own or a third party's, uses to join the unit of work in the same composite. Here that
   is `StorageOperation` in `weasel/src/main/kotlin/net/jasperfx/weasel/Operations.kt`, and the Modulith fold-in
   already uses it.
-  - **Spring Modulith:** the event sink (`critterstack-spring-modulith`) ships in the first release, for modes B and
-    C. Its fold-in is on by default, guarded by a startup check of Modulith's schema settings (`use-legacy-structure`,
+  - **Spring Modulith:** the event sink (`critterstack-spring-modulith`, split out by #11) ships in the first release,
+    for modes B and C. `SpringEventSink` itself does not refuse mode A; the starter does (above). Its fold-in is on by default, guarded by a startup check of Modulith's schema settings (`use-legacy-structure`,
     schema name) and a CI job per supported Modulith minor. Two upstream Modulith issues (cache the default
     `JsonMapper`; an SPI to defer publication writes into a store's batch) are agreed in principle. They are not
     drafted or filed; filing needs Jeremy's go-ahead.
@@ -173,21 +174,22 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | `./gradlew :weasel:test` | weasel: spike 1's command builder and the retry classifiers |
 | `./gradlew :marten:test` | marten: spike 1's execution and retries over Marten-shaped operations, and spike 2 Q1 (handler pipeline) |
 | `./gradlew :spikes:test` | spike-only experiments: the pgJDBC internal-API attribution, composite caching, and the error matrix |
-| `./gradlew :critterstack-spring:test` | the `critterstack-spring/` module: spike 2 modes B and C, Modulith, cost per command, the footgun guard |
-| `./gradlew :weasel:test :marten:test :spikes:test :critterstack-spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
+| `./gradlew :critterstack-spring:test` | the `critterstack-spring/` module, on a plain Spring Framework context (no Boot): spike 2 modes B and C (Q2's fault matrix, A vs B, plus mode C's rows), the joined-mode rules (Q3) and the footgun guard (Q6) |
+| `./gradlew :critterstack-spring-modulith:test` | the `critterstack-spring-modulith/` module, on Spring Boot with Modulith's JDBC registry: Q4's fault matrix (B and C with Modulith, and mode A's phantom publications), cost per command (Q5), Q1 in mode B with Modulith |
+| `./gradlew :weasel:test :marten:test :spikes:test :critterstack-spring:test :critterstack-spring-modulith:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
 | `./gradlew sqlInjectionGate` | issue #1's build gate over every module's sources (its own rules: `:sql-gate:test`) |
 | `./gradlew :jasperfx:test :jasperfx-kotlin:test` | the jasperfx event model: the ported JasperFx.Events unit tests. No database |
 | `./gradlew :jasperfx-ksp:test :jasperfx-ksp-it:test :jasperfx-javac-it:test` | spike 3: the KSP processor's ported generator tests (kctfork, in-process), Gradle-built subjects, and the plain-`javac` Java path. No database |
 | `./gradlew :weasel:test :marten:test :spikes:test -PskipDisruptive` | leaves out the `@Tag("disruptive")` tests (below) |
 | `./gradlew :spikes:jmh` | spike 1's JMH benchmarks with `-prof gc`. Filter with `-Pjmh.includes=Builder`; `-Pjmh.fork`, `-Pjmh.wi`, `-Pjmh.i`, `-Pjmh.jvmArgsAppend="-XX:-DoEscapeAnalysis"`, `-Pjmh.profilers="gc\|async:libPath=…;event=alloc"`, `-Pjmh.resultsFile=…` |
 | `./gradlew :jasperfx-ksp-it:jmh` | spike 3's dispatch benchmark (generated vs hand-written `when`) |
-| `./gradlew :critterstack-spring:test --tests '*ModulithAllocationProfile*' -Pasprof=/path/to/libasyncProfiler.dylib` | the Spring allocation profile, written to `profiles/spring-alloc.collapsed` and read with `tools/alloc_attribution_spring.py` |
+| `./gradlew :critterstack-spring-modulith:test --tests '*ModulithAllocationProfile*' -Pasprof=/path/to/libasyncProfiler.dylib` | the Spring allocation profile, written to `profiles/spring-alloc.collapsed` and read with `tools/alloc_attribution_spring.py` |
 
 - Always prefix a task with its project (`:marten:test`, `:critterstack-spring:test`). A bare `test` runs in every module, and a
   `--tests` filter then fails in the modules that do not have the class.
 - Measured evidence is regenerated into `build/spike-results/*.md`. The findings documents quote those files.
 - **Some tests are disruptive**, and are tagged `@Tag("disruptive")`: every test that adds a Toxiproxy toxic or disables
-  the proxy (`FaultMatrixTests`, the latency and connection-cut tests in `ExecutionTests`, `RetryTests`,
+  the proxy (`FaultMatrixTests`, `ModulithFaultMatrixTests`, the latency and connection-cut tests in `ExecutionTests`, `RetryTests`,
   `CompositeCachingExperiment` and `CostPerCommandTests`), `ErrorMatrixTests`, which restarts the PostgreSQL
   container, and the zombie-backend test, which disconnects the Toxiproxy container. The proxy is one per machine, so
   these collide with other test JVMs and other sessions. `-PskipDisruptive` leaves them out (every module);
@@ -205,13 +207,14 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | `jasperfx-kotlin` | `net.jasperfx.events`, `net.jasperfx.projections` | Kotlin-only additions to jasperfx (`asEvent()`, reified `eventTypeName<T>()` / `identity<ID>()` / `mapEventType<T>()`, `SuspendEvolver`) |
 | `jasperfx-ksp` | `net.jasperfx.projections.ksp` | the KSP processor for conventional projections |
 | `weasel` | `net.jasperfx.weasel`, `.tables`, `.functions`, `.schema` | Weasel, the Weasel-like library: low-level JDBC (`CommandBuilder`, pooled arrays, `StorageOperation`, `UnitOfWork` / `BatchExecutor` / `BatchedQuery`, transaction phases, classifiers, retry loop, exceptions), the SQL-safety types (`Identifier`, `DbObjectName`, `SqlText`, #1) and the PostgreSQL schema model with its DDL (#5, `docs/weasel/README.md`: tables, columns, keys, indexes, sequences, functions, partitioning). Introspection and migrations are #6. Its `testFixtures` (`net.jasperfx.weasel.testing`: `Db`, `Toxi`, `WireCounter`, `Results`, `RawStatement`, `spike-schema.sql`) are the database test plumbing for every module. Transactions go through `TransactionStrategy` (Java SPI: owned mode A, `CallerOwnedTransaction`; Spring B/C in `critterstack-spring`), with `AmbientTransactionDetector` and an allocation-free `StoreObserver` (#10). HikariCP is an OPTIONAL feature variant (`registerFeature("hikari")`, `HikariDataSources`); weasel itself needs only `javax.sql.DataSource` |
-| `marten` | `net.jasperfx.marten` | Marten, the event store and document database (the Marten role, and nothing else), on top of weasel: the Marten-shaped operations (document upsert, quick append, stream version checks), query handlers and the aggregate handler pipeline. Its `testFixtures` (`net.jasperfx.marten.testing`: `Fixtures`, `Matrix`, `Accounts`) are shared with `critterstack-spring` and `spikes`. Java builders: `CommandPipeline.builder(ds)`, `PipelineOptions.builder()` (#10); future settings are new builder members, never new optional parameters |
-| `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring / Spring Modulith integration (spike 2). Named `critterstack-*` like every framework integration; #11 splits it into `critterstack-spring` and `critterstack-spring-modulith` |
+| `marten` | `net.jasperfx.marten` | Marten, the event store and document database (the Marten role, and nothing else), on top of weasel: the Marten-shaped operations (document upsert, quick append, stream version checks), query handlers and the aggregate handler pipeline. Its `testFixtures` (`net.jasperfx.marten.testing`: `Fixtures`, `Matrix`, `Accounts`) are shared with the `critterstack-spring*` modules and `spikes`. Java builders: `CommandPipeline.builder(ds)`, `PipelineOptions.builder()` (#10); future settings are new builder members, never new optional parameters |
+| `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring Framework integration (spike 2, #11), Spring Framework only: no Spring Boot and no Modulith, in main or in its tests. Modes B (`SpringStartedTransactions`) and C (`JoinedTransactions`) on `TransactionStrategy`. Its `testFixtures` (`net.jasperfx.critterstack.spring.testing`: `FaultMatrix`, spike 2's fault-matrix harness, and `JoinedService`, the mode-C `@Transactional` entry points) are shared with `critterstack-spring-modulith`. Mode C's transaction-bound `DocumentSession` proxy lands here once a document session exists. Named `critterstack-*` like every framework integration |
+| `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | the Spring Modulith integration (spike 2 Q4, #11), on `critterstack-spring` and Spring Modulith: `SpringEventSink` (modes B and C), `FoldingEventPublicationRepository` and `InsertPublication` (the publication insert folded into the store's composite). Its tests run on Spring Boot |
 | `jasperfx-ksp-it`, `jasperfx-javac-it` | `subjects`, `plainjava` | spike 3's build-shape tests: aggregates compiled by the processor in Gradle, and the javac-only Java path |
 | `marten-javac-it` | `plainjava` | #10's plain-Java check: javac only, no Kotlin plugin and no HikariCP; configures the pipeline through the builders with a Java `TransactionStrategy` and `StoreObserver`. Its build fails if Hikari reaches its classpath |
 | `spikes` | `net.jasperfx.spikes` | spike-only code: the pgJDBC internal-API experiment, composite caching, the error matrix, spike 1's benchmarks |
 
-Planned modules (#10 to #16, named in #17): `critterstack-spring-modulith`, `critterstack-spring-boot-autoconfigure`,
+Planned modules (#10 to #16, named in #17): `critterstack-spring-boot-autoconfigure`,
 `critterstack-spring-boot-starter`, `critterstack-spring-boot-starter-modulith`, `critterstack-micrometer`,
 `wolverine-critterwatch` (the CritterWatch agent, the first piece of the `wolverine` transport layer) and `wolverine`
 (the minimal Wolverine). Every artifact is `net.jasperfx:<module>`; the group is set for every project in the root

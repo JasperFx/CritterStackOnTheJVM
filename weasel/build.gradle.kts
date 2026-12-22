@@ -28,7 +28,7 @@ dependencies {
     testImplementation(testFixtures(project(":weasel")))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
-    // Database test plumbing (Db, Toxi, WireCounter, Results, spike-schema.sql), shared with marten, critterstack-spring and spikes.
+    // Database test plumbing (Db, Toxi, WireCounter, Results, spike-schema.sql), shared with marten, the critterstack-spring modules and spikes.
     testFixturesApi("org.postgresql:postgresql:42.7.15")
     testFixturesApi("com.zaxxer:HikariCP:7.1.0")
     testFixturesApi("eu.rekawek.toxiproxy:toxiproxy-java:2.1.11")

@@ -1,4 +1,4 @@
-package net.jasperfx.critterstack.spring
+package net.jasperfx.critterstack.spring.modulith
 
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.Identifier
@@ -21,6 +21,11 @@ data class StreamEvent(val stream: UUID, val type: String, val json: String, val
  * Publishes appended events as Spring application events INSIDE the transaction (modes B and C), so Modulith's
  * registry writes its publication rows in the same commit. With [foldIn], the publication inserts are handed to the
  * command's own composite through [FoldingEventPublicationRepository] instead of being executed one by one.
+ *
+ * Only for modes B (`SpringStartedTransactions`) and C (`JoinedTransactions`). In mode A (owned) there is no Spring
+ * transaction: Modulith writes the publication row on another, autocommitted connection before the append, and the
+ * transactional listener never runs, so a re-run leaves phantom publications (spike 2 Q4). The sink does not check
+ * this itself; the Spring Boot starter refuses mode A with a Modulith sink (#12).
  */
 class SpringEventSink(private val publisher: ApplicationEventPublisher, private val foldIn: Boolean = false) : CommandPipeline.EventSink {
     override fun publish(stream: UUID, events: List<NewEvent>, firstVersion: Long, uow: UnitOfWork) {

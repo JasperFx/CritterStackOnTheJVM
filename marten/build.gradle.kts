@@ -18,7 +18,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
-    // Marten-shaped test fixtures (Fixtures, Matrix, Accounts) on top of weasel's database plumbing; used by :critterstack-spring and :spikes.
+    // Marten-shaped test fixtures (Fixtures, Matrix, Accounts) on top of weasel's database plumbing; used by :critterstack-spring, :critterstack-spring-modulith and :spikes.
     testFixturesApi(testFixtures(project(":weasel")))
 }
 

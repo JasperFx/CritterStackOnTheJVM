@@ -2,6 +2,7 @@ package net.jasperfx.critterstack.spring
 
 import net.jasperfx.weasel.*
 
+import net.jasperfx.critterstack.spring.testing.JoinedService
 import net.jasperfx.marten.*
 import net.jasperfx.marten.testing.*
 import net.jasperfx.weasel.testing.*
@@ -10,12 +11,13 @@ import org.junit.jupiter.api.Assertions.*
 import org.postgresql.PGConnection
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.transaction.PlatformTransactionManager
-import java.util.Collections
 import java.util.UUID
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicLong
 import javax.sql.DataSource
 
+/**
+ * Spike 2 Q6: the footgun guard (owned mode inside an active Spring transaction on the same DataSource) and mode B's
+ * refusal to start inside one. Q1 in mode B with Modulith is critterstack-spring-modulith's ModulithConcurrencyTests.
+ */
 class FootgunAndConcurrencyTests {
     companion object {
         lateinit var ctx: ConfigurableApplicationContext
@@ -89,34 +91,5 @@ class FootgunAndConcurrencyTests {
         val bytes = (mx.currentThreadAllocatedBytes - b0).toDouble() / n
         Results.line("s2-q6", "Guard cost, no transaction active: ${"%.1f".format(ns)} ns and ${"%.2f".format(bytes)} B per check (ThreadMXBean, $n checks). Spring is found reflectively, so the core keeps no Spring dependency.")
         assertEquals(0, hits)
-    }
-
-    // ---------------- Q1 in mode B, with Modulith, on virtual threads ----------------
-
-    @Test
-    fun q1_mode_b_with_modulith_under_contention_loses_nothing_and_publishes_exactly_once() {
-        val stream = newStream()
-        val p = CommandPipeline(ds).also {
-            it.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds)
-            it.eventSink = SpringEventSink(ctx)
-        }
-        val ok = Collections.synchronizedList(ArrayList<Long>())
-        val failed = Collections.synchronizedList(ArrayList<Throwable>())
-        val attempts = Collections.synchronizedList(ArrayList<Int>())
-        val next = AtomicLong(1)
-        Executors.newVirtualThreadPerTaskExecutor().use { ex ->
-            repeat(8) { ex.submit { repeat(25) {
-                val a = next.getAndIncrement()
-                try { attempts.add(p.handle(Accounts, Accounts.Deposit(stream, a)).attempts); ok.add(a) } catch (e: Throwable) { failed.add(e) }
-            } } }
-        }
-        val db = Accounts.persisted(stream)
-        val pubs = Db.scalarLong("select count(*) from event_publication where serialized_event like ?", "%$stream%")
-        val rec = ctx.getBean(Recorder::class.java)
-        val deadline = System.currentTimeMillis() + 5000
-        while (rec.received.count { it.stream == stream } < ok.size && System.currentTimeMillis() < deadline) Thread.sleep(25)
-        val received = rec.received.count { it.stream == stream }
-        Results.line("s2-q1-modeB", "Mode B + Modulith, 8 virtual threads x 25 deposits on one stream: committed ${ok.size}, failed ${failed.size}, attempts mean ${"%.2f".format(attempts.average())} / max ${attempts.maxOrNull()}; events ${db.events - 1}, snapshot ${db.snapshotBalance} = ${ok.sum()}, publication rows $pubs, listener received $received.")
-        assertEquals(ok.size.toLong(), db.events - 1); assertEquals(ok.sum(), db.snapshotBalance); assertEquals(ok.size.toLong(), pubs); assertEquals(ok.size, received)
     }
 }
