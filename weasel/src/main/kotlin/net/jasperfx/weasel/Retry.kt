@@ -18,6 +18,13 @@ class AttemptContext {
     @JvmField var afterCommitActions: ArrayList<Runnable>? = null
     /** Replays already spent on a timeout before commit (capped by WriteRetryRules.maxTimeoutReplays). */
     @JvmField var timeoutReplays: Int = 0
+    /**
+     * Told about every phase and failed attempt (#10). Set by whoever owns the context (an executor, a pipeline) before
+     * the first attempt; [reset] leaves it alone. [StoreObserver.NONE] by default, which costs nothing.
+     */
+    @JvmField var observer: StoreObserver = StoreObserver.NONE
+    /** What the attempts are for, for the observer's callbacks. */
+    @JvmField var kind: CommandKind = CommandKind.UnitOfWork
 
     fun reset(ownsTransaction: Boolean) { phase = Phase.Acquire; this.ownsTransaction = ownsTransaction; attempts = 0; lastOutcome = null; sqlMayCommit = false; timeoutReplays = 0 }
 }
@@ -44,6 +51,7 @@ class RetryPolicy @JvmOverloads constructor(
         WriteRetryClassifier.walk(e, acc, 0)
         val o = WriteRetryClassifier.decide(acc, ctx.phase, rules, ctx.ownsTransaction && !ctx.sqlMayCommit)
         ctx.lastOutcome = o
+        ctx.observer.attemptFailed(ctx.kind, attempt, o, e)
         // A caller-owned transaction cannot be replaced, so it is never retried (fixes the Marten edge in baseline §4.7).
         if (!ctx.ownsTransaction) return false
         if (o == Outcome.DiedUncommitted && acc.sawTimeout) {

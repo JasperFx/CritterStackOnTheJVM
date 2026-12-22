@@ -22,7 +22,7 @@ class ModulithAllocationProfile {
         Db.resetSchema()
         SpringCtx.start(proxied = false, maxPool = 4).use { ctx ->
             val ds = ctx.getBean(DataSource::class.java)
-            val p = CommandPipeline(ds, PipelineOptions(stateFromSnapshot = true))
+            val p = CommandPipeline(ds, PipelineOptions.builder().stateFromSnapshot(true).build())
             p.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds)
             p.eventSink = SpringEventSink(ctx)
             val stream = UUID.randomUUID().also { CommandPipeline(ds).handle(Accounts, Accounts.Open(it)) }

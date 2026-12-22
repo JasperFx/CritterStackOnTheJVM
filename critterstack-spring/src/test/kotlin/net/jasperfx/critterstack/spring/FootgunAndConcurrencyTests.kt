@@ -42,9 +42,9 @@ class FootgunAndConcurrencyTests {
     fun q6_owned_mode_inside_an_active_transaction_on_the_same_data_source() {
         val stream = newStream()
         // 1. What it would do with the guard off: a second connection, a second transaction, committed independently.
-        val unguarded = CommandPipeline(ds, PipelineOptions(allowAmbientTransaction = true))
+        val unguarded = CommandPipeline(ds, PipelineOptions.builder().allowAmbientTransaction(true).build())
         var storePid = -1
-        unguarded.beforeAppend = { _, c -> storePid = c.unwrap(PGConnection::class.java).backendPID }
+        unguarded.beforeAppend = CommandPipeline.AttemptHook { _, c -> storePid = c.unwrap(PGConnection::class.java).backendPID }
         var outerPid = -1
         runCatching {
             svc.inTransaction {
@@ -59,9 +59,14 @@ class FootgunAndConcurrencyTests {
 
         // 2. The guard (default): fail fast, naming the opt-ins.
         val guarded = CommandPipeline(ds)
+        val guardedAttempts = java.util.concurrent.atomic.AtomicInteger()
+        guarded.observer = PhaseHooks.attemptsFailed { _, _, _ -> guardedAttempts.incrementAndGet() }
         val e = assertThrows(AmbientTransactionException::class.java) { svc.inTransaction { guarded.handle(Accounts, Accounts.Deposit(stream, 2)) } }
         assertTrue(e.message!!.contains("mode C") && e.message!!.contains("mode B"))
         assertEquals(1, deposits(stream))
+        // #10: the refusal is Deterministic and attempted once. Before, it was classified NotStarted (Phase.Acquire)
+        // and re-run until the pipeline's 12 attempts ran out.
+        assertEquals(1, guardedAttempts.get())
         Results.line("s2-q6", "Guard ON (the default): `AmbientTransactionException` before anything is acquired or sent; the message names both opt-ins and `allowAmbientTransaction`.")
 
         // 3. A transaction on a DIFFERENT DataSource is not this store's business.

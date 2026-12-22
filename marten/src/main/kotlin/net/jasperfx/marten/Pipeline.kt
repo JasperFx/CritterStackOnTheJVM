@@ -41,36 +41,83 @@ enum class RerunMode {
     BatchReplay,
 }
 
-/** Per-pipeline settings. */
-data class PipelineOptions(
-    val isolation: Int = Connection.TRANSACTION_READ_COMMITTED,
+/**
+ * Per-pipeline settings. Immutable; built with [builder] (Java and Kotlin alike) or copied and changed with [toBuilder].
+ *
+ * Binary compatibility (#10): a new setting is a new [Builder] member and a new property here, never a new constructor
+ * or method parameter, so a caller compiled against an older version keeps working without a rebuild.
+ */
+class PipelineOptions private constructor(b: Builder) {
+    /** A `java.sql.Connection.TRANSACTION_*` level. READ COMMITTED (PostgreSQL's default) sends nothing. */
+    val isolation: Int = b.isolation
     /** `select version ... for update` at load (FetchForExclusiveWriting) instead of the optimistic check alone. */
-    val exclusive: Boolean = false,
+    val exclusive: Boolean = b.exclusive
     /** Append with the loaded version as the expected version (MT003 on a mismatch). Off only for controls. */
-    val optimistic: Boolean = true,
+    val optimistic: Boolean = b.optimistic
     /**
      * Decide from the inline snapshot document instead of folding events (document-style state, as Marten's
      * document sessions do). Used by the #5528 controls, where a stale replayed document write is then read by
      * every later command.
      */
-    val stateFromSnapshot: Boolean = false,
-    val rerun: RerunMode = RerunMode.Handler,
+    val stateFromSnapshot: Boolean = b.stateFromSnapshot
+    val rerun: RerunMode = b.rerun
     /**
      * Q6 guard: an owned-mode command inside an active Spring transaction bound to the SAME DataSource would silently
      * run in a second transaction on a second connection. By default that fails fast; set this to allow it on purpose.
      */
-    val allowAmbientTransaction: Boolean = false,
+    val allowAmbientTransaction: Boolean = b.allowAmbientTransaction
     /** Handler re-runs: conflicts under contention need more than the write policy's 4 attempts. */
-    val maxAttempts: Int = 12,
+    val maxAttempts: Int = b.maxAttempts
     /** Back-off for conflicts: uniform random in [0, conflictBaseDelayMs * 2^(attempt-1)], capped at 50 ms. */
-    val conflictBaseDelayMs: Long = 2,
-)
+    val conflictBaseDelayMs: Long = b.conflictBaseDelayMs
+
+    /** A builder holding this object's settings. */
+    fun toBuilder(): Builder = Builder()
+        .isolation(isolation).exclusive(exclusive).optimistic(optimistic).stateFromSnapshot(stateFromSnapshot)
+        .rerun(rerun).allowAmbientTransaction(allowAmbientTransaction).maxAttempts(maxAttempts)
+        .conflictBaseDelayMs(conflictBaseDelayMs)
+
+    override fun toString(): String =
+        "PipelineOptions(isolation=$isolation, exclusive=$exclusive, optimistic=$optimistic, stateFromSnapshot=$stateFromSnapshot, " +
+            "rerun=$rerun, allowAmbientTransaction=$allowAmbientTransaction, maxAttempts=$maxAttempts, conflictBaseDelayMs=$conflictBaseDelayMs)"
+
+    /** Every setting starts at its default; [build] may be called more than once. */
+    class Builder {
+        internal var isolation: Int = Connection.TRANSACTION_READ_COMMITTED
+        internal var exclusive: Boolean = false
+        internal var optimistic: Boolean = true
+        internal var stateFromSnapshot: Boolean = false
+        internal var rerun: RerunMode = RerunMode.Handler
+        internal var allowAmbientTransaction: Boolean = false
+        internal var maxAttempts: Int = 12
+        internal var conflictBaseDelayMs: Long = 2
+
+        fun isolation(value: Int): Builder { isolation = value; return this }
+        fun exclusive(value: Boolean): Builder { exclusive = value; return this }
+        fun optimistic(value: Boolean): Builder { optimistic = value; return this }
+        fun stateFromSnapshot(value: Boolean): Builder { stateFromSnapshot = value; return this }
+        fun rerun(value: RerunMode): Builder { rerun = value; return this }
+        fun allowAmbientTransaction(value: Boolean): Builder { allowAmbientTransaction = value; return this }
+        fun maxAttempts(value: Int): Builder { require(value >= 1) { "maxAttempts must be at least 1" }; maxAttempts = value; return this }
+        fun conflictBaseDelayMs(value: Long): Builder { require(value >= 0) { "conflictBaseDelayMs must not be negative" }; conflictBaseDelayMs = value; return this }
+        fun build(): PipelineOptions = PipelineOptions(this)
+    }
+
+    companion object {
+        /** Every setting at its default. */
+        @JvmField val DEFAULTS: PipelineOptions = Builder().build()
+
+        @JvmStatic fun builder(): Builder = Builder()
+    }
+}
 
 /** What happened to one command. */
 class CommandResult(@JvmField val version: Long, @JvmField val attempts: Int, @JvmField val events: Int)
 
 /**
- * The aggregate handler workflow, owned mode (mode A): the pipeline opens, commits and retries its own transaction.
+ * The aggregate handler workflow. By default the pipeline owns its transaction (mode A, [OwnedTransactions]): it
+ * opens, commits and retries its own. A [TransactionStrategy] changes where the transaction comes from (#10): the
+ * Spring module's spring-started (B) and joined (C) strategies, a [CallerOwnedTransaction], or any custom one.
  *
  * One attempt = acquire a connection, begin, LOAD in one round trip (stream version [for update] + the stream's events,
  * as one composite), fold, decide, APPEND in one round trip (quick append with the expected version + inline snapshot
@@ -78,19 +125,31 @@ class CommandResult(@JvmField val version: Long, @JvmField val attempts: Int, @J
  *
  * Retry at the HANDLER level re-runs the whole attempt from a fresh read, so the decision is always made from current
  * state. That makes 40001 at Serializable and the optimistic version conflict safe to retry, which a batch replay
- * (Marten) must refuse. Unknown outcomes (a lost commit response) and deterministic errors are never re-run.
+ * (Marten) must refuse. Unknown outcomes (a lost commit response) and deterministic errors are never re-run, and
+ * nothing is re-run under a strategy that does not own its transaction.
+ *
+ * Built with [builder] (Java and Kotlin alike), or the two constructors for the common cases. A singleton: one per
+ * store, shared by every thread.
  */
-class CommandPipeline(
-    private val dataSource: DataSource,
-    @JvmField val options: PipelineOptions = PipelineOptions(),
-    @JvmField val rules: WriteRetryRules = WriteRetryRules.Default,
-    private val cache: CompositeCache? = CompositeCache(),
-) {
-    /** Test hook at each phase boundary. */
-    @JvmField var phaseHook: ((Phase, Int, Connection?) -> Unit)? = null
+class CommandPipeline private constructor(b: Builder) {
+    /** Owned transactions on [dataSource] with every default. */
+    constructor(dataSource: DataSource) : this(Builder(dataSource))
 
-    /** Test hook: after load and decide, right before the append composite is sent. */
-    @JvmField var beforeAppend: ((Int, Connection) -> Unit)? = null
+    /** Owned transactions on [dataSource] with [options]. */
+    constructor(dataSource: DataSource, options: PipelineOptions) : this(Builder(dataSource).options(options))
+
+    private val dataSource: DataSource = b.dataSource
+    @JvmField val options: PipelineOptions = b.options
+    @JvmField val rules: WriteRetryRules = b.rules
+    private val cache: CompositeCache? = if (b.cacheSet) b.cache else CompositeCache()
+
+    /** Where the transaction comes from. Mutable for tests; configure it through [Builder.transactionStrategy]. */
+    @JvmField var transactions: TransactionStrategy = b.strategy
+        ?: OwnedTransactions(dataSource, options.isolation,
+            if (options.allowAmbientTransaction) AmbientTransactionDetector.NONE else b.ambient ?: AmbientTransactionDetector.defaultDetector())
+
+    /** Told about every command (#10). [StoreObserver.NONE] by default. Mutable for tests. */
+    @JvmField var observer: StoreObserver = b.observer
 
     /**
      * Receives the appended events INSIDE the transaction, before the append composite is executed, with the unit of
@@ -98,67 +157,68 @@ class CommandPipeline(
      * that gets that far; only the committed attempt's effects survive.
      */
     fun interface EventSink { fun publish(stream: UUID, events: List<NewEvent>, firstVersion: Long, uow: UnitOfWork) }
-    @JvmField var eventSink: EventSink? = null
+    @JvmField var eventSink: EventSink? = b.eventSink
 
-    /** Test hook: every failed attempt, with its classification. */
-    @JvmField var onAttemptFailed: ((Int, Throwable, Outcome) -> Unit)? = null
-
-    /** Runs once per command, only after the attempt that committed (via [Transactions.afterCommit]). */
-    @JvmField var afterCommitHook: ((UUID, List<NewEvent>) -> Unit)? = null
-
-    /** Where the transaction comes from. Mode A is [OwnedTransactions]; the Spring module supplies modes B and C. */
-    interface Transactions {
-        /** False when someone else owns the transaction (mode C): then nothing is ever re-run. */
-        val ownsTransaction: Boolean get() = true
-        /** Run [body] in a transaction; set [AttemptContext.phase] as it goes (Acquire, Execute, Commit, AfterCommit). */
-        fun <R> inTransaction(ctx: AttemptContext, attempt: Int, body: (Connection) -> R): R
-        /** Run [action] once after the REAL commit of the current transaction, never after a rollback. */
-        fun afterCommit(ctx: AttemptContext, action: Runnable)
+    /** Test hook: runs after load and decide, right before the append composite is sent, with the attempt's connection. */
+    fun interface AttemptHook {
+        @Throws(Exception::class)
+        fun run(attempt: Int, connection: Connection)
     }
-
-    /** Mode A: our own pool checkout, autocommit off, commit and rollback by us. */
-    inner class OwnedTransactions : Transactions {
-        override fun <R> inTransaction(ctx: AttemptContext, attempt: Int, body: (Connection) -> R): R {
-            if (!options.allowAmbientTransaction && AmbientSpring.transactionBoundTo(dataSource))
-                throw AmbientTransactionException()
-            ctx.afterCommitActions?.clear()
-            ctx.phase = Phase.Acquire
-            phaseHook?.invoke(Phase.Acquire, attempt, null)
-            val conn = dataSource.connection
-            try {
-                ctx.phase = Phase.Begin
-                conn.autoCommit = false
-                if (options.isolation != Connection.TRANSACTION_READ_COMMITTED) conn.transactionIsolation = options.isolation
-                ctx.phase = Phase.Execute
-                val r = body(conn)
-                phaseHook?.invoke(Phase.Commit, attempt, conn)
-                ctx.phase = Phase.Commit
-                conn.commit()
-                ctx.phase = Phase.AfterCommit
-                ctx.afterCommitActions?.let { actions -> for (a in actions) runCatching { a.run() }; actions.clear() }
-                return r
-            } catch (e: Throwable) {
-                if (ctx.phase != Phase.AfterCommit) try { if (!conn.isClosed) conn.rollback() } catch (r: Throwable) { e.addSuppressed(r) }
-                throw e
-            } finally {
-                try { conn.close() } catch (_: Exception) { }
-            }
-        }
-
-        override fun afterCommit(ctx: AttemptContext, action: Runnable) {
-            (ctx.afterCommitActions ?: ArrayList<Runnable>(2).also { ctx.afterCommitActions = it }).add(action)
-        }
-    }
-
-    @JvmField var transactions: Transactions = OwnedTransactions()
+    @JvmField var beforeAppend: AttemptHook? = null
 
     private val executor = BatchExecutor(dataSource)
 
+    /**
+     * Configures a [CommandPipeline]. Every setting has a default; future settings are new members here, never new
+     * constructor parameters (#10, binary compatibility).
+     */
+    class Builder(internal val dataSource: DataSource) {
+        internal var options: PipelineOptions = PipelineOptions.DEFAULTS
+        internal var rules: WriteRetryRules = WriteRetryRules.Default
+        internal var cache: CompositeCache? = null
+        internal var cacheSet = false
+        internal var strategy: TransactionStrategy? = null
+        internal var ambient: AmbientTransactionDetector? = null
+        internal var observer: StoreObserver = StoreObserver.NONE
+        internal var eventSink: EventSink? = null
+
+        fun options(value: PipelineOptions): Builder { options = value; return this }
+        fun rules(value: WriteRetryRules): Builder { rules = value; return this }
+        /** The composite cache, or null for none. A new cache by default. */
+        fun cache(value: CompositeCache?): Builder { cache = value; cacheSet = true; return this }
+        /** Where transactions come from. [OwnedTransactions] (mode A) on the data source by default. */
+        fun transactionStrategy(value: TransactionStrategy): Builder { strategy = value; return this }
+        /**
+         * The default owned strategy's guard against an ambient framework transaction ([AmbientSpring] by default).
+         * Ignored with an explicit [transactionStrategy], and when [PipelineOptions.allowAmbientTransaction] is on.
+         */
+        fun ambientTransactionDetector(value: AmbientTransactionDetector): Builder { ambient = value; return this }
+        fun observer(value: StoreObserver): Builder { observer = value; return this }
+        fun eventSink(value: EventSink?): Builder { eventSink = value; return this }
+        fun build(): CommandPipeline = CommandPipeline(this)
+    }
+
+    companion object {
+        @JvmStatic fun builder(dataSource: DataSource): Builder = Builder(dataSource)
+    }
+
     /** Handle one command. Thread-safe: every call has its own unit of work and context. */
-    fun <C, S> handle(decider: Decider<C, S>, command: C): CommandResult {
+    fun <C, S> handle(decider: Decider<C, S>, command: C): CommandResult = handle(decider, command, transactions)
+
+    /**
+     * Handle one command in [strategy]'s transaction instead of the configured one: a [CallerOwnedTransaction] on the
+     * caller's own JDBC connection, say. A strategy that does not own its transaction gets exactly one attempt.
+     */
+    fun <C, S> handle(decider: Decider<C, S>, command: C, strategy: TransactionStrategy): CommandResult {
         val ctx = AttemptContext()
-        val tx = transactions
-        ctx.reset(ownsTransaction = tx.ownsTransaction)
+        val tx = strategy
+        val obs = observer
+        val owns = tx.ownsTransaction()
+        ctx.reset(ownsTransaction = owns)
+        ctx.observer = obs
+        ctx.kind = CommandKind.Command
+        val started = if (obs === StoreObserver.NONE) 0L else System.nanoTime()
+        obs.commandStarted(CommandKind.Command)
         val stream = decider.streamId(command)
         var built: UnitOfWork? = null // BatchReplay only: the batch built on attempt 1
         var appended = 0
@@ -167,8 +227,8 @@ class CommandPipeline(
             ctx.attempts = attempt
             ctx.sentWrites = false
             try {
-                val version = tx.inTransaction(ctx, attempt) { conn ->
-                    phaseHook?.invoke(Phase.Execute, attempt, conn)
+                val current = attempt
+                val version = tx.inTransaction(ctx, attempt, ConnectionWork { conn ->
                     val uow: UnitOfWork
                     if (options.rerun == RerunMode.BatchReplay && built != null) {
                         uow = built!!
@@ -176,14 +236,13 @@ class CommandPipeline(
                         val loaded = load(conn, decider, stream)
                         val events = decider.decide(command, loaded.state)
                         appended = events.size
-                        if (events.isEmpty()) return@inTransaction loaded.version
+                        if (events.isEmpty()) return@ConnectionWork loaded.version
                         uow = buildAppend(decider, stream, loaded, events)
                         eventSink?.publish(stream, events, loaded.version + 1, uow)
                         uow.build()
                         if (options.rerun == RerunMode.BatchReplay) built = uow
-                        afterCommitHook?.let { hook -> tx.afterCommit(ctx) { hook(stream, events) } }
                     }
-                    beforeAppend?.invoke(attempt, conn)
+                    beforeAppend?.run(current, conn)
                     ctx.sentWrites = true
                     for (i in 0 until uow.pageCount) {
                         val page = uow.page(i)
@@ -191,18 +250,28 @@ class CommandPipeline(
                         executor.executePage(conn, page, uow.failures)
                     }
                     if (uow.failures.isNotEmpty()) throw if (uow.failures.size == 1) uow.failures[0] else AggregateFailureException(ArrayList(uow.failures))
+                    ctx.observer.flushed(CommandKind.Command, uow.pageCount, uow.operations.size)
                     val append = uow.operations.firstNotNullOfOrNull { it as? QuickAppendEvents }
                     val finalVersion = append?.let { it.versions[it.ids.count - 1] } ?: -1L
                     if (options.rerun == RerunMode.Handler) uow.reset() // after reading results: reset releases the rentals
                     finalVersion
-                }
+                })
                 built?.reset()
+                if (obs !== StoreObserver.NONE) {
+                    // Owned: returning means committed. Otherwise the caller commits later, or rolls back.
+                    if (owns) obs.committed(CommandKind.Command, current, System.nanoTime() - started)
+                    else tx.afterCommit(ctx) { obs.committed(CommandKind.Command, current, System.nanoTime() - started) }
+                }
                 return CommandResult(version, attempt, appended)
             } catch (e: Exception) {
                 val o = classify(e, ctx)
                 ctx.lastOutcome = o
-                onAttemptFailed?.invoke(attempt, e, o)
-                if (!shouldRerun(o, e, ctx, attempt)) { built?.reset(); throw e }
+                obs.attemptFailed(CommandKind.Command, attempt, o, e)
+                if (!shouldRerun(o, e, ctx, attempt)) {
+                    built?.reset()
+                    obs.commandFailed(CommandKind.Command, attempt, o, e)
+                    throw e
+                }
                 pause(o, attempt)
                 attempt++
             }
@@ -282,43 +351,5 @@ class CommandPipeline(
         for (ev in events) state = decider.evolve(state, ev.type, ev.json)
         decider.snapshot(state)?.let { uow.add(UpsertDocument(decider.snapshotTable, stream, it, UUID.randomUUID())) }
         return uow
-    }
-}
-
-/** Q6: an owned-mode command was called inside an active Spring transaction on the same DataSource. */
-class AmbientTransactionException : IllegalStateException(
-    "An owned-mode command ran inside an active Spring transaction on the same DataSource. It would commit on a " +
-        "second connection, independently of the caller's transaction. Opt in to one of: join the caller's transaction " +
-        "(mode C, JoinedTransactions), or let the pipeline start the Spring transaction (mode B), or set " +
-        "PipelineOptions.allowAmbientTransaction = true to run independently on purpose.")
-
-/**
- * Detects a Spring transaction bound to a DataSource WITHOUT a compile-time dependency on Spring: two MethodHandles
- * resolved once, null when Spring is not on the classpath. Spring binds the transaction's ConnectionHolder keyed by
- * the DataSource (unwrapping proxies), so `getResource(ds)` is exactly "is a transaction using this DataSource".
- */
-object AmbientSpring {
-    private val getResource: java.lang.invoke.MethodHandle?
-    private val actualTransactionActive: java.lang.invoke.MethodHandle?
-
-    init {
-        var gr: java.lang.invoke.MethodHandle? = null
-        var ata: java.lang.invoke.MethodHandle? = null
-        try {
-            val c = Class.forName("org.springframework.transaction.support.TransactionSynchronizationManager")
-            val l = java.lang.invoke.MethodHandles.publicLookup()
-            gr = l.findStatic(c, "getResource", java.lang.invoke.MethodType.methodType(Any::class.java, Any::class.java))
-            ata = l.findStatic(c, "isActualTransactionActive", java.lang.invoke.MethodType.methodType(Boolean::class.javaPrimitiveType))
-        } catch (_: Throwable) {
-        }
-        getResource = gr; actualTransactionActive = ata
-    }
-
-    val springPresent: Boolean get() = getResource != null
-
-    fun transactionBoundTo(ds: DataSource): Boolean {
-        val gr = getResource ?: return false
-        if (!(actualTransactionActive!!.invoke() as Boolean)) return false
-        return gr.invoke(ds as Any) != null
     }
 }

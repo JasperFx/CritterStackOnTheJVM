@@ -49,4 +49,54 @@ open class RetryBenchmark {
     private val decorated: Supplier<Long> by lazy { Retry.decorateSupplier(r4j) { value } }
 
     @Benchmark fun springRetryTemplate(): Long? = spring.execute(org.springframework.core.retry.Retryable { value })
+
+    // ---- #10: the executors' per-command shape, through a TransactionStrategy and a StoreObserver, no database ----
+
+    /** A strategy that does what OwnedTransactions does to the context (phases, observer calls), minus JDBC. */
+    private val strategy = object : TransactionStrategy {
+        override fun <R> inTransaction(ctx: AttemptContext, attempt: Int, work: ConnectionWork<R>): R {
+            val o = ctx.observer
+            ctx.phase = Phase.Acquire; o.phaseStarted(Phase.Acquire, attempt)
+            ctx.phase = Phase.Begin; o.phaseStarted(Phase.Begin, attempt)
+            ctx.phase = Phase.Execute; o.phaseStarted(Phase.Execute, attempt)
+            val r = work.run(null)
+            o.phaseStarted(Phase.Commit, attempt); ctx.phase = Phase.Commit
+            ctx.phase = Phase.AfterCommit; o.phaseStarted(Phase.AfterCommit, attempt)
+            return r
+        }
+        override fun <R> read(attempt: Int, work: ConnectionWork<R>): R = work.run(null)
+        override fun afterCommit(ctx: AttemptContext, action: Runnable) = throw UnsupportedOperationException()
+        override fun ownsTransaction() = true
+    }
+
+    /** The attempt's work, allocated once, as BatchExecutor's is. */
+    private val work = ConnectionWork { _ -> ctx2.observer.flushed(CommandKind.UnitOfWork, 1, 1); value }
+    private val ctx2 = AttemptContext()
+
+    /** An observer that does something with every argument (counters), so its calls cannot be removed. */
+    class Counting : StoreObserver {
+        @JvmField var commands = 0L; @JvmField var phases = 0L; @JvmField var flushes = 0L; @JvmField var commits = 0L; @JvmField var nanos = 0L
+        override fun commandStarted(kind: CommandKind) { commands++ }
+        override fun phaseStarted(phase: Phase, attempt: Int) { phases += phase.ordinal + attempt }
+        override fun flushed(kind: CommandKind, pages: Int, operations: Int) { flushes += pages + operations }
+        override fun committed(kind: CommandKind, attempts: Int, elapsedNanos: Long) { commits += attempts; nanos += elapsedNanos }
+    }
+    private val counting = Counting()
+
+    /** BatchExecutor.run's sequence, line for line: reset, commandStarted, runWrite over the strategy, committed. */
+    private fun strategyLoop(obs: StoreObserver): Long {
+        val c = ctx2
+        c.reset(ownsTransaction = true)
+        c.observer = obs
+        c.kind = CommandKind.UnitOfWork
+        val started = if (obs === StoreObserver.NONE) 0L else System.nanoTime()
+        obs.commandStarted(CommandKind.UnitOfWork)
+        val r = policy.runWrite(c) { attempt -> strategy.inTransaction(c, attempt, work) }
+        if (obs !== StoreObserver.NONE) obs.committed(CommandKind.UnitOfWork, c.attempts, System.nanoTime() - started)
+        return r
+    }
+
+    @Benchmark fun strategyWriteLoopDefaultObserver(): Long = strategyLoop(StoreObserver.NONE)
+
+    @Benchmark fun strategyWriteLoopCountingObserver(bh: Blackhole): Long { val r = strategyLoop(counting); bh.consume(counting.phases); return r }
 }

@@ -17,5 +17,6 @@ include("critterstack-spring") // the Spring / Spring Modulith integration (spik
 // Tests that need their own build shape, and spike-only code:
 include("jasperfx-ksp-it")     // aggregates compiled through the KSP processor in a real Gradle build
 include("jasperfx-javac-it")   // the javac-only Java path: no Kotlin, no KSP
+include("marten-javac-it")     // #10: the pipeline from plain Java: builders, a Java TransactionStrategy, no HikariCP
 include("spikes")              // experiments, benchmarks and the disruptive error matrix, kept out of the packages
 include("sql-gate")            // issue #1's build gate: no runtime value reaches SQL except as a parameter or an Identifier

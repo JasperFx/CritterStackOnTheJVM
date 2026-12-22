@@ -145,67 +145,110 @@ interface TransactionParticipant {
 }
 
 /**
- * Executes units of work. Owned lifetime (Marten's `AutoClosingLifetime`): each attempt takes a NEW connection from the
- * pool and a NEW transaction, re-sends the SAME built pages with a NEW failure list, and returns the connection.
+ * Executes units of work through a [TransactionStrategy] (#10). With the default [OwnedTransactions] (Marten's
+ * `AutoClosingLifetime`) each attempt takes a NEW connection from the pool and a NEW transaction, re-sends the SAME
+ * built pages with a NEW failure list, and returns the connection. Under a strategy that does not own its transaction
+ * (joined, [CallerOwnedTransaction]) there is exactly one attempt and the library never commits or rolls back.
+ *
+ * Not thread-safe: one executor per thread or session (it reuses its result holder, attempt context and work object,
+ * so an execution allocates nothing of its own).
  */
 class BatchExecutor(
-    private val dataSource: DataSource,
-    @JvmField var policy: RetryPolicy = RetryPolicy(),
-    private val isolation: Int = Connection.TRANSACTION_READ_COMMITTED,
+    private val strategy: TransactionStrategy,
+    @JvmField var policy: RetryPolicy,
 ) {
+    /** Owned transactions on [dataSource] at READ COMMITTED, with the default retry policy. */
+    constructor(dataSource: DataSource) : this(OwnedTransactions(dataSource), RetryPolicy())
+    constructor(dataSource: DataSource, policy: RetryPolicy) : this(OwnedTransactions(dataSource), policy)
+    constructor(dataSource: DataSource, policy: RetryPolicy, isolation: Int) : this(OwnedTransactions(dataSource, isolation), policy)
+    constructor(strategy: TransactionStrategy) : this(strategy, RetryPolicy())
+
     private val result = StatementResult()
     private val ctx = AttemptContext()
+
+    /** Where this executor's transactions come from. */
+    val transactionStrategy: TransactionStrategy get() = strategy
+
+    /** Told about every execution (#10). [StoreObserver.NONE] by default. */
+    @JvmField var observer: StoreObserver = StoreObserver.NONE
 
     /** For tests: how many attempts the last [execute] made, and how it classified the last failure. */
     val lastAttempts: Int get() = ctx.attempts
     val lastOutcome: Outcome? get() = ctx.lastOutcome
 
-    /** Benchmark hook: roll back instead of committing, so a benchmark can replay identical units of work. */
-    @JvmField var rollbackInsteadOfCommit = false
+    /** Benchmark hook: roll back instead of committing. Only for the default [OwnedTransactions]. */
+    var rollbackInsteadOfCommit: Boolean
+        get() = (strategy as? OwnedTransactions)?.rollbackInsteadOfCommit ?: false
+        set(value) {
+            val owned = strategy as? OwnedTransactions ?: throw UnsupportedOperationException("only OwnedTransactions can roll back instead of committing")
+            owned.rollbackInsteadOfCommit = value
+        }
 
-    /** Test hook, called at each phase boundary of each attempt. */
-    @JvmField var phaseHook: ((Phase, Int, Connection?) -> Unit)? = null
+    // The attempt's work, allocated once: it reads the unit of work from these fields, so an attempt allocates nothing.
+    private var currentUow: UnitOfWork? = null
+    private var currentParticipants: List<TransactionParticipant> = emptyList()
+    private val attemptWork = ConnectionWork<Any?> { conn -> runPages(conn); null }
 
-    fun execute(uow: UnitOfWork, participants: List<TransactionParticipant> = emptyList()) {
+    fun execute(uow: UnitOfWork) = run(uow, emptyList(), strategy)
+
+    fun execute(uow: UnitOfWork, participants: List<TransactionParticipant>) = run(uow, participants, strategy)
+
+    /**
+     * Caller-owned transaction (Marten's `ExternalTransaction` / a caller-supplied connection): ONE attempt, never
+     * rolled back by the library (statement 20). The first failure is recorded so a later 25P02 reports it (#5583).
+     */
+    fun executeOn(tx: CallerOwnedTransaction, uow: UnitOfWork) = run(uow, emptyList(), tx)
+
+    private fun run(uow: UnitOfWork, participants: List<TransactionParticipant>, tx: TransactionStrategy) {
         uow.build()
         if (uow.pageCount == 0) return
         // #5528: RepeatableRead and above are attempted once.
-        val p = if (isolation >= Connection.TRANSACTION_REPEATABLE_READ) RetryPolicy.Once else policy
-        ctx.reset(ownsTransaction = true)
-        p.runWrite(ctx) { attempt -> executeAttempt(uow, participants, attempt) }
-        for (i in participants.indices) participants[i].afterCommit()
-    }
-
-    private fun executeAttempt(uow: UnitOfWork, participants: List<TransactionParticipant>, attempt: Int) {
-        ctx.phase = Phase.Acquire
-        phaseHook?.invoke(Phase.Acquire, attempt, null)
-        val conn = dataSource.connection
+        val p = if (tx is OwnedTransactions && tx.isolation >= Connection.TRANSACTION_REPEATABLE_READ) RetryPolicy.Once else policy
+        val owns = tx.ownsTransaction()
+        val obs = observer
+        ctx.reset(ownsTransaction = owns)
+        ctx.observer = obs
+        ctx.kind = CommandKind.UnitOfWork
+        val started = if (obs === StoreObserver.NONE) 0L else System.nanoTime()
+        obs.commandStarted(CommandKind.UnitOfWork)
+        currentUow = uow
+        currentParticipants = participants
         try {
-            ctx.phase = Phase.Begin
-            conn.autoCommit = false
-            if (isolation != Connection.TRANSACTION_READ_COMMITTED) conn.transactionIsolation = isolation
-            phaseHook?.invoke(Phase.Begin, attempt, conn)
-            ctx.phase = Phase.Execute
-            val failures = uow.failures
-            failures.clear()
-            for (i in 0 until uow.pageCount) {
-                val page = uow.page(i)
-                if (page.containsTransactionControl) ctx.sqlMayCommit = true
-                phaseHook?.invoke(Phase.Execute, attempt, conn)
-                executePage(conn, page, failures)
-            }
-            if (failures.isNotEmpty()) throw if (failures.size == 1) failures[0] else AggregateFailureException(ArrayList(failures))
-            for (i in participants.indices) participants[i].beforeCommit(conn)
-            phaseHook?.invoke(Phase.Commit, attempt, conn)
-            ctx.phase = Phase.Commit
-            if (rollbackInsteadOfCommit) conn.rollback() else conn.commit()
-            ctx.phase = Phase.AfterCommit
+            p.runWrite(ctx) { attempt -> tx.inTransaction(ctx, attempt, attemptWork) }
         } catch (e: Throwable) {
-            if (ctx.phase != Phase.AfterCommit) rollbackQuietly(conn, e)
+            obs.commandFailed(CommandKind.UnitOfWork, ctx.attempts, ctx.lastOutcome ?: Outcome.Unknown, e)
             throw e
         } finally {
-            try { conn.close() } catch (_: SQLException) { }
+            currentUow = null
+            currentParticipants = emptyList()
         }
+        if (owns) {
+            // Returning from an owning strategy means committed.
+            for (i in participants.indices) participants[i].afterCommit()
+            if (obs !== StoreObserver.NONE) obs.committed(CommandKind.UnitOfWork, ctx.attempts, System.nanoTime() - started)
+        } else {
+            for (i in participants.indices) { val pt = participants[i]; tx.afterCommit(ctx) { pt.afterCommit() } }
+            if (obs !== StoreObserver.NONE) {
+                val attempts = ctx.attempts
+                tx.afterCommit(ctx) { obs.committed(CommandKind.UnitOfWork, attempts, System.nanoTime() - started) }
+            }
+        }
+    }
+
+    /** One attempt's writes, on the strategy's connection; then the participants' before-commit. */
+    private fun runPages(conn: Connection) {
+        val uow = currentUow!!
+        val failures = uow.failures
+        failures.clear()
+        for (i in 0 until uow.pageCount) {
+            val page = uow.page(i)
+            if (page.containsTransactionControl) ctx.sqlMayCommit = true
+            executePage(conn, page, failures)
+        }
+        if (failures.isNotEmpty()) throw if (failures.size == 1) failures[0] else AggregateFailureException(ArrayList(failures))
+        ctx.observer.flushed(CommandKind.UnitOfWork, uow.pageCount, uow.operations.size)
+        val participants = currentParticipants
+        for (i in participants.indices) participants[i].beforeCommit(conn)
     }
 
     /** Executes one page on [conn] (no retry, no transaction handling); marten's handler pipeline drives this. */
@@ -252,55 +295,6 @@ class BatchExecutor(
             throw CommandException("more results than the ${page.statementCount} statements written", null, page.sql)
     }
 
-    /**
-     * Caller-owned transaction (Marten's `ExternalTransaction` / a caller-supplied connection): ONE attempt, never
-     * rolled back by the library (statement 20). The first failure is recorded so a later 25P02 reports it (#5583).
-     */
-    fun executeOn(tx: CallerOwnedTransaction, uow: UnitOfWork) {
-        uow.build()
-        ctx.reset(ownsTransaction = false)
-        tx.assertUsable()
-        try {
-            policy.runWrite(ctx) { _ ->
-                ctx.phase = Phase.Execute
-                val failures = uow.failures
-                failures.clear()
-                for (i in 0 until uow.pageCount) executePage(tx.connection, uow.page(i), failures)
-                if (failures.isNotEmpty()) throw if (failures.size == 1) failures[0] else AggregateFailureException(ArrayList(failures))
-            }
-        } catch (e: Throwable) {
-            throw tx.noteFailure(e)
-        }
-    }
-
-    private fun rollbackQuietly(conn: Connection, cause: Throwable) {
-        // #5688/#6074: a failed rollback (e.g. on a broken connection) must never replace the cause.
-        try {
-            if (!conn.isClosed) conn.rollback()
-        } catch (r: Throwable) {
-            cause.addSuppressed(r)
-        }
-    }
-}
-
-/** A transaction the caller owns. The library never rolls it back and never substitutes its connection. */
-class CallerOwnedTransaction(val connection: Connection) {
-    var firstFailure: Throwable? = null; private set
-
-    init { connection.autoCommit = false }
-
-    internal fun assertUsable() {
-        // #5577: pgJDBC marks a connection that broke as closed and never reopens it onto a new backend, so a closed
-        // connection with a failure behind it is reported, not replaced.
-        if (connection.isClosed) throw SessionTransactionUnusableException(firstFailure ?: IllegalStateException("connection is closed"))
-    }
-
-    internal fun noteFailure(e: Throwable): Throwable {
-        val first = firstFailure
-        if (first == null) { firstFailure = e; return e }
-        // A later 25P02 (or a closed connection) reports the FIRST failure as its cause (#5578/#5583).
-        return SessionTransactionUnusableException(first).also { it.addSuppressed(e) }
-    }
 }
 
 internal object TransactionControl {

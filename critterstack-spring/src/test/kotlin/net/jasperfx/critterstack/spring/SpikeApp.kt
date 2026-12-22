@@ -109,4 +109,4 @@ object SpringCtx {
     }
 }
 
-fun pipelineFor(ds: DataSource, options: PipelineOptions = PipelineOptions()) = CommandPipeline(ds, options)
+fun pipelineFor(ds: DataSource, options: PipelineOptions = PipelineOptions.DEFAULTS) = CommandPipeline(ds, options)

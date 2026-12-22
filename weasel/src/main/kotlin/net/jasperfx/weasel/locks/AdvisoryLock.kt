@@ -1,6 +1,5 @@
 package net.jasperfx.weasel.locks
 
-import com.zaxxer.hikari.HikariDataSource
 import java.sql.SQLException
 import java.time.Duration
 import java.time.OffsetDateTime
@@ -88,7 +87,7 @@ class AdvisoryLock @JvmOverloads constructor(
     }
 
     private fun isDataSourceClosed(): Boolean =
-        runCatching { dataSource.unwrap(HikariDataSource::class.java) }.getOrNull()?.isClosed ?: false
+        net.jasperfx.weasel.connections.HikariDataSources.isClosedPool(dataSource)
 
     private fun tryAttainTransactionalLock(lockId: Int): Boolean {
         val connection = AdvisoryLockConnection.open(dataSource, true)

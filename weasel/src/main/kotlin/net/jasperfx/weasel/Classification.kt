@@ -114,7 +114,12 @@ object WriteRetryClassifier {
         // fail (Hikari then carries the connect failure's 08001 and chains it; measured). Nothing was sent. A
         // deterministic server answer to the connect itself (28P01 bad password, 3D000 no such database) stays
         // Deterministic: safe to replay, but pointless.
-        if (phase == Phase.Acquire && rules.retryNotStarted) {
+        //
+        // Only a JDBC failure counts as "getConnection() failed": a strategy's own refusal before it asks for a
+        // connection (the ambient-transaction guard, a misconfiguration) carries none, and is Deterministic (#10; it
+        // was classified NotStarted and re-run until the attempts ran out).
+        if (phase == Phase.Acquire && rules.retryNotStarted &&
+            (acc.sawPoolRefusal || acc.sawWire || acc.sawServerError || acc.sawConnectionDeath)) {
             return if (acc.sawServerError && !acc.everyServerErrorRetryable) Outcome.Deterministic else Outcome.NotStarted
         }
         if (acc.sawPoolRefusal) acc.sawWire = true // a pool refusal anywhere else is not provably "nothing sent"

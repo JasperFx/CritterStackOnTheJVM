@@ -105,13 +105,19 @@ class FaultMatrixTests {
         val ds = ctx.getBean(DataSource::class.java)
         val stream = UUID.randomUUID()
         CommandPipeline(direct).handle(Accounts, Accounts.Open(stream))
-        val p = CommandPipeline(ds, PipelineOptions(isolation = fault.iso))
+        val p = CommandPipeline(ds, PipelineOptions.builder().isolation(fault.iso).build())
         var firstFailure = "–"; var firstOutcome = "–"
-        p.onAttemptFailed = { attempt, e, o -> if (attempt == 1) { firstFailure = chain(e); firstOutcome = o.name } }
-        val hook: (Phase, Int, Connection?) -> Unit = { phase, attempt, _ ->
-            when (phase) { Phase.Acquire -> fault.onAcquire(attempt); Phase.Commit -> fault.onCommit(attempt); else -> {} }
+        // The fault hooks and the failure record, through the StoreObserver (#10). Mode C reports no Acquire or Commit
+        // phase (the caller owns both), as before; its commit fault is a Spring synchronization below.
+        p.observer = object : StoreObserver {
+            override fun phaseStarted(phase: Phase, attempt: Int) {
+                when (phase) { Phase.Acquire -> fault.onAcquire(attempt); Phase.Commit -> fault.onCommit(attempt); else -> {} }
+            }
+            override fun attemptFailed(kind: CommandKind, attempt: Int, outcome: Outcome, failure: Throwable) {
+                if (attempt == 1) { firstFailure = chain(failure); firstOutcome = outcome.name }
+            }
         }
-        p.beforeAppend = { attempt, conn ->
+        p.beforeAppend = CommandPipeline.AttemptHook { attempt, conn ->
             if (mode == "C" && attempt == 1) TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
                 override fun beforeCommit(readOnly: Boolean) = fault.onCommit(1)
             })
@@ -119,8 +125,8 @@ class FaultMatrixTests {
         }
         if (modulith) p.eventSink = SpringEventSink(ctx)
         when (mode) {
-            "A" -> p.phaseHook = hook
-            "B" -> p.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds, fault.iso, hook)
+            "A" -> {}
+            "B" -> p.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds, fault.iso)
             "C" -> p.transactions = JoinedTransactions(ds)
         }
         val command: Accounts.Command = if (fault.refuse) Accounts.Withdraw(stream, 1_000_000) else Accounts.Deposit(stream, fault.amount)

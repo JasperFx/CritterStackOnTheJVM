@@ -119,8 +119,8 @@ open class EndToEndBenchmark {
         }
         readConn = DriverManager.getConnection(url, props())
         h1 = JsonInto("mt_doc_target", docA); h2 = JsonInto("mt_doc_user", docB); h3 = VersionInto(readStream)
-        readQuery = BatchedQuery(SingleConnectionDataSource(readConn), cache = CompositeCache())
-        readQueryHikari = BatchedQuery(ds, cache = CompositeCache())
+        readQuery = BatchedQuery(SingleConnectionDataSource(readConn), RetryPolicy(), CompositeCache())
+        readQueryHikari = BatchedQuery(ds, RetryPolicy(), CompositeCache())
     }
 
     @TearDown

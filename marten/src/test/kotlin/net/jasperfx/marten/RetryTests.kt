@@ -85,11 +85,11 @@ class RetryTests {
         val append = Fixtures.quickAppend(uow, stream, 4, null)
         uow.add(append)
         val backends = HashSet<Int>()
-        val exec = BatchExecutor(Db.dataSource(extra = lockTimeout), RetryPolicy(baseDelayMs = 10))
-        exec.phaseHook = { phase, attempt, c ->
+        val tap = PhaseTap(Db.dataSource(extra = lockTimeout)) { phase, attempt, c ->
             if (phase == Phase.Begin) c!!.createStatement().use { s -> s.executeQuery("select pg_backend_pid()").use { it.next(); backends.add(it.getInt(1)) } }
             if (phase == Phase.Acquire && attempt == 2) holder.release()
         }
+        val exec = BatchExecutor(tap, RetryPolicy(baseDelayMs = 10)).also { it.observer = tap }
         exec.execute(uow)
         assertEquals(2, exec.lastAttempts)
         assertEquals(Outcome.RolledBack, exec.lastOutcome)
@@ -112,7 +112,7 @@ class RetryTests {
         uow.add(RawStatement("update mt_doc_target set data = '{}' where id = ?", locked))
         uow.add(Fixtures.quickAppend(uow, stream, 3, null))
         val exec = BatchExecutor(Db.dataSource(extra = lockTimeout), RetryPolicy(baseDelayMs = 10))
-        exec.phaseHook = { phase, attempt, _ -> if (phase == Phase.Acquire && attempt == 2) { holder.release(); uow.rentals.releaseAll() } }
+        exec.observer = PhaseHooks.phases { phase, attempt -> if (phase == Phase.Acquire && attempt == 2) { holder.release(); uow.rentals.releaseAll() } }
         exec.execute(uow)
         assertEquals(0, count("select count(*) from mt_events where stream_id = ?", stream)) // silently lost
     }
@@ -143,13 +143,13 @@ class RetryTests {
         // The matrix's 57P01 + nextException 08006 shape, before commit(): provably uncommitted. Kill the backend on
         // attempts 1 and 2; attempt 3 commits.
         val id = UUID.randomUUID()
-        val exec = BatchExecutor(Db.dataSource(), RetryPolicy(baseDelayMs = 10))
-        exec.phaseHook = { phase, attempt, c ->
+        val tap = PhaseTap(Db.dataSource()) { phase, attempt, c ->
             if (phase == Phase.Execute && attempt <= 2) {
                 val pid = c!!.unwrap(org.postgresql.PGConnection::class.java).backendPID
                 Db.exec("select pg_terminate_backend(?)", pid); Thread.sleep(100)
             }
         }
+        val exec = BatchExecutor(tap, RetryPolicy(baseDelayMs = 10)).also { it.observer = tap }
         exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID())))
         assertEquals(3, exec.lastAttempts)
         assertEquals(1, count("select count(*) from mt_doc_target where id = ?", id))
@@ -163,7 +163,7 @@ class RetryTests {
                 Toxi.proxy.disable()
                 val id = UUID.randomUUID()
                 val exec = BatchExecutor(ds, RetryPolicy(baseDelayMs = 50, rules = rules))
-                exec.phaseHook = { phase, attempt, _ -> if (phase == Phase.Acquire && attempt == 2) Toxi.proxy.enable() }
+                exec.observer = PhaseHooks.phases { phase, attempt -> if (phase == Phase.Acquire && attempt == 2) Toxi.proxy.enable() }
                 val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))) }
                 Toxi.proxy.enable()
                 val rows = count("select count(*) from mt_doc_target where id = ?", id)
@@ -194,7 +194,7 @@ class RetryTests {
         }
         // Fail at commit time on attempt 1 with a retryable failure that happens after beforeCommit.
         val exec = BatchExecutor(Db.dataSource(), RetryPolicy(baseDelayMs = 1))
-        exec.phaseHook = { phase, attempt, _ -> if (phase == Phase.Commit && attempt == 1) throw CommandException("hook: fail before COMMIT is sent", null) }
+        exec.observer = PhaseHooks.phases { phase, attempt -> if (phase == Phase.Commit && attempt == 1) throw CommandException("hook: fail before COMMIT is sent", null) }
         exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID())), listOf(p))
         assertEquals(2, before); assertEquals(1, after); assertEquals(1, committedWhenAfterRan)
     }
@@ -298,7 +298,7 @@ class RetryTests {
             val ids = List(60) { UUID.randomUUID() }
             ids.forEach { uow.add(UpsertDocument("mt_doc_target", it, """{"p":"$payload"}""", UUID.randomUUID())) }
             val exec = BatchExecutor(Db.dataSource(proxied = true), RetryPolicy(baseDelayMs = 10, rules = rules))
-            exec.phaseHook = { phase, attempt, _ ->
+            exec.observer = PhaseHooks.phases { phase, attempt ->
                 if (phase == Phase.Execute && attempt == 1) Toxi.resetPeerUpstream(afterBytes = 30_000)
                 if (phase == Phase.Acquire && attempt == 2) Toxi.clear()
             }
@@ -316,7 +316,7 @@ class RetryTests {
         // The step-3 measurement: COMMIT ran, the response was lost. Replaying would write twice.
         val id = UUID.randomUUID()
         val exec = BatchExecutor(Db.dataSource(proxied = true, extra = mapOf("socketTimeout" to "1")), RetryPolicy(baseDelayMs = 10, rules = WriteRetryRules.BeyondMarten))
-        exec.phaseHook = { phase, attempt, _ -> if (phase == Phase.Commit && attempt == 1) Toxi.timeout(ToxicDirection.DOWNSTREAM) }
+        exec.observer = PhaseHooks.phases { phase, attempt -> if (phase == Phase.Commit && attempt == 1) Toxi.timeout(ToxicDirection.DOWNSTREAM) }
         val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))) }
         Toxi.clear()
         assertTrue(r.isFailure)
@@ -365,14 +365,14 @@ class RetryTests {
             val direct = Db.dataSource(extra = lockTimeout)
             var zombiePid = -1
             val scheduler = Executors.newSingleThreadScheduledExecutor()
-            val exec = BatchExecutor(SplitDataSource(proxied, direct), RetryPolicy(maxAttempts = 4, baseDelayMs = 400, rules = WriteRetryRules.BeyondMarten))
-            exec.phaseHook = { phase, attempt, c ->
+            val tap = PhaseTap(SplitDataSource(proxied, direct)) { phase, attempt, c ->
                 if (phase == Phase.Begin && attempt == 1) {
                     zombiePid = c!!.createStatement().use { s -> s.executeQuery("select pg_backend_pid()").use { it.next(); it.getInt(1) } }
                     c.commit()
                 }
                 if (phase == Phase.Execute && attempt == 1) scheduler.schedule({ Db.docker("network", "disconnect", net, "spike-toxiproxy") }, 100, TimeUnit.MILLISECONDS)
             }
+            val exec = BatchExecutor(tap, RetryPolicy(maxAttempts = 4, baseDelayMs = 400, rules = WriteRetryRules.BeyondMarten)).also { it.observer = tap }
             val marker = UUID.randomUUID()
             val uow = UnitOfWork()
                 .add(RawStatement("update mt_doc_target set data = ?::jsonb where id = ?", "{\"m\":\"$marker\"}", target))

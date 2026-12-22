@@ -19,12 +19,23 @@ interface QueryHandler<T> {
  * and `execute()` only (statement 14). pgJDBC reads every result into memory inside `execute()`, so on the JVM
  * "opening the cursor" and "receiving all rows" are the same step; reading the in-memory results is outside the
  * boundary and never retried. On any failure every unread item completes exceptionally (#6034).
+ *
+ * The connection comes from a [TransactionStrategy]'s [TransactionStrategy.read] (#10): with the default
+ * [OwnedTransactions] a pooled connection in autocommit (no BEGIN, no COMMIT: one round trip), and under a joined
+ * strategy the caller's transaction's connection, so the read sees that transaction's own writes. Reads are re-run
+ * only while the strategy owns the transaction.
  */
 class BatchedQuery(
-    private val dataSource: DataSource,
-    private val policy: RetryPolicy = RetryPolicy(),
-    private val cache: CompositeCache? = null,
+    private val strategy: TransactionStrategy,
+    private val policy: RetryPolicy,
+    private val cache: CompositeCache?,
 ) {
+    /** Owned connections from [dataSource], the default read retry, no composite cache. */
+    constructor(dataSource: DataSource) : this(OwnedTransactions(dataSource), RetryPolicy(), null)
+    constructor(dataSource: DataSource, policy: RetryPolicy) : this(OwnedTransactions(dataSource), policy, null)
+    constructor(dataSource: DataSource, policy: RetryPolicy, cache: CompositeCache?) : this(OwnedTransactions(dataSource), policy, cache)
+    constructor(strategy: TransactionStrategy) : this(strategy, RetryPolicy(), null)
+
     // Reused across execute() calls through reset(): no per-batch builder, list or array.
     private val builder = CommandBuilder()
     private val handlers = ArrayList<QueryHandler<*>>()
@@ -32,6 +43,21 @@ class BatchedQuery(
     private var statement: java.sql.PreparedStatement? = null
     private var firstIsResultSet = false
     var lastAttempts = 0; private set
+
+    // The read's work, allocated once (see BatchExecutor): an execution allocates nothing of its own.
+    private var sql: String = ""
+    private var reading = false
+    private val readWork = ConnectionWork<Any?> { c ->
+        try {
+            open(c, sql)
+            reading = true // from here on a failure is ours or the handlers', and never re-run
+            readAll()
+        } finally {
+            statement?.let { runCatching { it.close() } }
+            statement = null
+        }
+        null
+    }
 
     /** Enlist a handler and get a future for its value (allocates the future: it is the caller's handle). */
     fun <T> add(handler: QueryHandler<T>): CompletableFuture<T?> {
@@ -54,28 +80,28 @@ class BatchedQuery(
         return builder.compose(cache)
     }
 
-    /** Through the data source, with the read retry around acquiring the connection and `execute()`. */
+    /** Through the strategy, with the read retry around acquiring the connection and `execute()`. */
     fun execute() {
-        val sql = build()
-        var conn: Connection? = null
+        sql = build()
+        val owns = strategy.ownsTransaction()
         try {
-            policy.runRead { attempt ->
+            var attempt = 1
+            while (true) {
                 lastAttempts = attempt
-                conn?.let { runCatching { it.close() } }
-                conn = null
-                val c = dataSource.connection
-                conn = c
-                c.autoCommit = true
-                open(c, sql)
+                reading = false
+                try {
+                    strategy.read(attempt, readWork)
+                    break
+                } catch (e: Exception) {
+                    if (reading || !owns || !policy.shouldRetryRead(e, attempt)) throw e
+                }
+                policy.pause(attempt++)
             }
-            readAll()
         } catch (e: Throwable) {
             failFrom(0, e) // futures already completed are unaffected
             throw e
         } finally {
-            statement?.let { runCatching { it.close() } }
-            statement = null
-            conn?.let { runCatching { it.close() } }
+            sql = ""
         }
     }
 

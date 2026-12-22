@@ -1,6 +1,5 @@
 package net.jasperfx.weasel.migrations
 
-import com.zaxxer.hikari.HikariDataSource
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.connections.JdbcUrls
 import net.jasperfx.weasel.schema.AutoCreate
@@ -60,10 +59,8 @@ abstract class PostgresqlDatabase @JvmOverloads constructor(
 
     /** Evict the data source's idle connections: Weasel clears its `NpgsqlDataSource`. */
     override fun releaseConnectionPool() {
-        val hikari = runCatching { dataSource.unwrap(HikariDataSource::class.java) }.getOrNull()
-        if (hikari != null) {
-            if (!hikari.isClosed) hikari.hikariPoolMXBean?.softEvictConnections()
-        } else if (migrator is PostgresqlMigrator) {
+        if (net.jasperfx.weasel.connections.HikariDataSources.softEvict(dataSource)) return
+        if (migrator is PostgresqlMigrator) {
             migrator.releaseConnectionPool(dataSource)
         }
     }

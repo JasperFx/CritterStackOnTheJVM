@@ -1,0 +1,44 @@
+package net.jasperfx.weasel;
+
+/**
+ * Observes the write paths (#10): what metrics, tracing and logging need, with no Micrometer or OpenTelemetry
+ * dependency in the core. Every argument is a primitive, an enum, or an object that already exists (the failure), so
+ * a callback allocates nothing, and with the default {@link #NONE} every call is a no-op the JIT removes.
+ *
+ * <p>Mirrors Weasel's {@code IOperationBatchListener} (before, success and failure of each command, every member a
+ * no-op default) and Marten's {@code IMartenSessionLogger} ({@code OnBeforeExecute}, {@code LogFailure},
+ * {@code RecordSavedChanges}), reduced to values: no command text and no parameters.
+ *
+ * <p>Order for one command: {@link #commandStarted}; per attempt {@link #phaseStarted} for each phase, then
+ * {@link #flushed} once its writes were all sent, or {@link #attemptFailed}; finally exactly one of
+ * {@link #committed} or {@link #commandFailed}. Under a strategy that does not own the transaction, {@link #committed}
+ * runs after the caller's commit, and not at all after its rollback.
+ *
+ * <p>Implement only what you need: every method has a no-op default. An observer runs on the command's thread, inside
+ * the attempt: keep it short, and never throw, except to inject a fault in a test (a throw fails the attempt in the
+ * phase BEFORE the one being reported, which is how the fault matrices fail an attempt right before its commit).
+ *
+ * <p>Binary compatibility: later callbacks are new default methods, never new parameters on these.
+ */
+public interface StoreObserver {
+    /** Observes nothing. The default everywhere. */
+    StoreObserver NONE = new StoreObserver() { };
+
+    /** A command or unit of work is about to make its first attempt. */
+    default void commandStarted(CommandKind kind) { }
+
+    /** An attempt entered {@code phase} (1-based {@code attempt}); reported by the {@link TransactionStrategy}. */
+    default void phaseStarted(Phase phase, int attempt) { }
+
+    /** Every write of the attempt was sent and accepted: {@code pages} round trips carrying {@code operations}. */
+    default void flushed(CommandKind kind, int pages, int operations) { }
+
+    /** An attempt failed, classified as {@code outcome}; the command may still be re-run. */
+    default void attemptFailed(CommandKind kind, int attempt, Outcome outcome, Throwable failure) { }
+
+    /** The command committed after {@code attempts} attempts, {@code elapsedNanos} after {@link #commandStarted}. */
+    default void committed(CommandKind kind, int attempts, long elapsedNanos) { }
+
+    /** The command failed for good after {@code attempts} attempts; {@code failure} is what the caller receives. */
+    default void commandFailed(CommandKind kind, int attempts, Outcome outcome, Throwable failure) { }
+}

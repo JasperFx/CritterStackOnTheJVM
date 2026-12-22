@@ -47,7 +47,7 @@ class JoinedModeTests {
         val p = joinedPipeline()
         val stream = newStream()
         var storePid = -1
-        p.beforeAppend = { _, c -> storePid = pid(c) }
+        p.beforeAppend = CommandPipeline.AttemptHook { _, c -> storePid = pid(c) }
         val templatePid = svc.inTransaction {
             val t = svc.jdbc.queryForObject("select pg_backend_pid()", Int::class.java)!!
             p.handle(Accounts, Accounts.Deposit(stream, 1))
@@ -79,7 +79,7 @@ class JoinedModeTests {
         val p = joinedPipeline()
         val stream = newStream()
         val appId = UUID.randomUUID()
-        p.beforeAppend = { attempt, _ -> if (attempt == 1) CommandPipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
+        p.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) CommandPipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
         var surfaced: Throwable? = null
         val e = assertThrows(UnexpectedRollbackException::class.java) {
             svc.inTransaction {
@@ -112,7 +112,11 @@ class JoinedModeTests {
         val stream = newStream()
         val calls = AtomicInteger()
         var visibleWhenHookRan = -1L
-        p.afterCommitHook = { s, _ -> calls.incrementAndGet(); visibleWhenHookRan = deposits(s) }
+        // The StoreObserver's committed callback (#10, was afterCommitHook): under a joined strategy it runs through
+        // TransactionSynchronization.afterCommit, after the caller's real commit.
+        p.observer = object : StoreObserver {
+            override fun committed(kind: CommandKind, attempts: Int, elapsedNanos: Long) { calls.incrementAndGet(); visibleWhenHookRan = deposits(stream) }
+        }
         svc.inTransaction { p.handle(Accounts, Accounts.Deposit(stream, 1)) }
         assertEquals(1, calls.get()); assertEquals(1, visibleWhenHookRan)
         runCatching { svc.inTransaction { p.handle(Accounts, Accounts.Deposit(stream, 2)); throw IllegalStateException("roll back") } }
@@ -125,7 +129,7 @@ class JoinedModeTests {
         val p = joinedPipeline()
         val stream = newStream()
         var iso = ""
-        p.beforeAppend = { _, c -> iso = c.createStatement().use { s -> s.executeQuery("show transaction_isolation").use { it.next(); it.getString(1) } } }
+        p.beforeAppend = CommandPipeline.AttemptHook { _, c -> iso = c.createStatement().use { s -> s.executeQuery("show transaction_isolation").use { it.next(); it.getString(1) } } }
         svc.depositSerializable(stream, 1)
         assertEquals("serializable", iso)
         p.beforeAppend = null
@@ -142,7 +146,7 @@ class JoinedModeTests {
         val stream = newStream()
         val appId = UUID.randomUUID()
         var outerPid = -1; var innerPid = -1
-        p.beforeAppend = { _, c -> innerPid = pid(c) }
+        p.beforeAppend = CommandPipeline.AttemptHook { _, c -> innerPid = pid(c) }
         runCatching {
             svc.inTransaction {
                 outerPid = svc.jdbc.queryForObject("select pg_backend_pid()", Int::class.java)!!
@@ -161,7 +165,7 @@ class JoinedModeTests {
         val p = joinedPipeline()
         val stream = newStream()
         val appId = UUID.randomUUID()
-        p.beforeAppend = { attempt, _ -> if (attempt == 1) CommandPipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
+        p.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) CommandPipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
         svc.inTransaction {
             svc.jdbc.update("insert into app_rows values (?, 'outer')", appId)
             // The store fails with a SQL error (MT003) inside a NESTED scope: rollback to the savepoint, outer goes on.
@@ -177,7 +181,7 @@ class JoinedModeTests {
         val p = joinedPipeline()
         val stream = newStream()
         val attempts = AtomicInteger()
-        p.onAttemptFailed = { _, _, o -> attempts.incrementAndGet(); assertEquals(Outcome.RolledBack, o) }
+        val counting = PhaseHooks.attemptsFailed { _, _, o -> attempts.incrementAndGet(); assertEquals(Outcome.RolledBack, o) }
         Db.connect().use { lock ->
             lock.autoCommit = false
             Db.execOn(lock, "select * from mt_doc_target where id = ? for update", stream)
@@ -185,7 +189,7 @@ class JoinedModeTests {
             ctx2.use {
                 val svc2 = it.getBean(JoinedService::class.java)
                 val ds2 = it.getBean(DataSource::class.java)
-                svc2.pipeline = CommandPipeline(ds2).also { pp -> pp.transactions = JoinedTransactions(ds2); pp.onAttemptFailed = p.onAttemptFailed }
+                svc2.pipeline = CommandPipeline(ds2).also { pp -> pp.transactions = JoinedTransactions(ds2); pp.observer = counting }
                 val e = assertThrows(CommandException::class.java) { svc2.deposit(stream, 1) }
                 assertEquals("55P03", (e.cause as PSQLException).sqlState)
             }

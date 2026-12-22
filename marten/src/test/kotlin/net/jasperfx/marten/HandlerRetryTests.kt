@@ -127,7 +127,7 @@ class HandlerRetryTests {
     fun q1_handler_rerun_loses_no_update_at_any_isolation_level() {
         for (iso in listOf(Connection.TRANSACTION_READ_COMMITTED, Connection.TRANSACTION_REPEATABLE_READ, Connection.TRANSACTION_SERIALIZABLE)) {
             for (exclusive in listOf(false, true)) {
-                val (lost, out) = scenario("handler re-run", PipelineOptions(isolation = iso, exclusive = exclusive))
+                val (lost, out) = scenario("handler re-run", PipelineOptions.builder().isolation(iso).exclusive(exclusive).build())
                 assertFalse(lost, "lost update at ${isoNames[iso]} exclusive=$exclusive")
                 // Every failure is a surfaced conflict after the attempt budget, never an unknown outcome.
                 assertTrue(out.failures.all { isConflict(it) }, out.failures.take(3).toString())
@@ -140,17 +140,17 @@ class HandlerRetryTests {
     fun q1_negative_control_replaying_the_built_batch_on_40001_loses_updates() {
         // #5528: state decided from the DOCUMENT (the inline snapshot), written without a version check, the append
         // without an expected version, Serializable, and the BUILT batch replayed on 40001 in a new transaction.
-        val doc = PipelineOptions(isolation = Connection.TRANSACTION_SERIALIZABLE, optimistic = false, stateFromSnapshot = true)
-        val (lost, _) = scenario("**document state, batch replay of 40001** (#5528)", doc.copy(rerun = RerunMode.BatchReplay), unsafeReplay = true)
+        val doc = PipelineOptions.builder().isolation(Connection.TRANSACTION_SERIALIZABLE).optimistic(false).stateFromSnapshot(true).build()
+        val (lost, _) = scenario("**document state, batch replay of 40001** (#5528)", doc.toBuilder().rerun(RerunMode.BatchReplay).build(), unsafeReplay = true)
         assertTrue(lost, "the negative control should lose updates")
         // Marten's actual behaviour: 40001 is not replayed. No lost update, but the conflicts surface to the caller.
-        val (lost2, out2) = scenario("document state, batch replay, 40001 refused (Marten)", doc.copy(rerun = RerunMode.BatchReplay))
+        val (lost2, out2) = scenario("document state, batch replay, 40001 refused (Marten)", doc.toBuilder().rerun(RerunMode.BatchReplay).build())
         assertFalse(lost2); assertTrue(out2.failures.isNotEmpty())
         // The same unversioned writes with handler re-run: Serializable detects, the re-run reads fresh state.
         val (lost3, _) = scenario("document state, handler re-run", doc)
         assertFalse(lost3)
         // ...but at ReadCommitted nothing detects it: the expected version is what makes ReadCommitted safe.
-        val (lost4, _) = scenario("document state, handler re-run", doc.copy(isolation = Connection.TRANSACTION_READ_COMMITTED))
+        val (lost4, _) = scenario("document state, handler re-run", doc.toBuilder().isolation(Connection.TRANSACTION_READ_COMMITTED).build())
         assertTrue(lost4, "ReadCommitted without an expected version should lose updates (the control for the control)")
     }
 }

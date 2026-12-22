@@ -1,6 +1,5 @@
 package net.jasperfx.weasel.connections
 
-import com.zaxxer.hikari.HikariDataSource
 import javax.sql.DataSource
 
 /** A PostgreSQL JDBC URL taken apart: `jdbc:postgresql://host[:port][,host[:port]]/database[?properties]`. */
@@ -49,7 +48,7 @@ object JdbcUrls {
     /** The JDBC URL a data source connects with, when it says: Hikari's, or pgJDBC's own data sources'. */
     @JvmStatic
     fun of(dataSource: DataSource): String? {
-        runCatching { dataSource.unwrap(HikariDataSource::class.java) }.getOrNull()?.let { return it.jdbcUrl }
+        HikariDataSources.jdbcUrlOf(dataSource)?.let { return it }
         runCatching { dataSource.unwrap(org.postgresql.ds.common.BaseDataSource::class.java) }.getOrNull()?.let { return it.getUrl() }
         return null
     }

@@ -11,9 +11,17 @@ repositories { mavenCentral() }
 
 kotlin { jvmToolchain(25) }
 
+// HikariCP is OPTIONAL (#10): weasel needs only javax.sql.DataSource, and a framework (Spring Boot, Quarkus/Agroal)
+// brings its own pool. The `hikari` feature puts Hikari on main's compile classpath only (compileOnly-equivalent) and
+// publishes it as an optional capability (net.jasperfx:weasel-hikari; Maven <optional>), so nobody inherits it.
+// `HikariDataSources` is the one place that uses it, guarded by a classpath check.
+java {
+    registerFeature("hikari") { usingSourceSet(sourceSets["main"]) }
+}
+
 dependencies {
     api("org.postgresql:postgresql:42.7.15")
-    api("com.zaxxer:HikariCP:7.1.0")
+    "hikariApi"("com.zaxxer:HikariCP:7.1.0")
 
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")

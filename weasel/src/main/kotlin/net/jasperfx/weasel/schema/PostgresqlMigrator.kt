@@ -1,6 +1,5 @@
 package net.jasperfx.weasel.schema
 
-import com.zaxxer.hikari.HikariDataSource
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.SqlText
@@ -181,8 +180,7 @@ open class PostgresqlMigrator @JvmOverloads constructor(
 
     /** Release the idle connections of [dataSource] if it is a pool: Hikari's soft eviction. */
     fun releaseConnectionPool(dataSource: javax.sql.DataSource) {
-        val hikari = runCatching { dataSource.unwrap(HikariDataSource::class.java) }.getOrNull() ?: return
-        if (!hikari.isClosed) hikari.hikariPoolMXBean?.softEvictConnections()
+        net.jasperfx.weasel.connections.HikariDataSources.softEvict(dataSource)
     }
 
     override fun executeDelta(migration: SchemaMigration, conn: Connection, autoCreate: AutoCreate, logger: MigrationLogger) =

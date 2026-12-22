@@ -1,8 +1,9 @@
 package net.jasperfx.critterstack.spring
 
 import net.jasperfx.weasel.AttemptContext
-import net.jasperfx.marten.CommandPipeline
+import net.jasperfx.weasel.ConnectionWork
 import net.jasperfx.weasel.Phase
+import net.jasperfx.weasel.TransactionStrategy
 import org.springframework.core.Ordered
 import org.springframework.jdbc.datasource.ConnectionHolder
 import org.springframework.jdbc.datasource.DataSourceUtils
@@ -33,28 +34,32 @@ import javax.sql.DataSource
 class SpringStartedTransactions(
     private val txManager: PlatformTransactionManager,
     private val dataSource: DataSource,
-    isolation: Int = Connection.TRANSACTION_READ_COMMITTED,
-    /** Test hook, same contract as CommandPipeline.phaseHook. */
-    private val phaseHook: ((Phase, Int, Connection?) -> Unit)? = null,
-) : CommandPipeline.Transactions {
+    isolation: Int,
+) : TransactionStrategy {
+    /** READ COMMITTED, PostgreSQL's default. */
+    constructor(txManager: PlatformTransactionManager, dataSource: DataSource) : this(txManager, dataSource, Connection.TRANSACTION_READ_COMMITTED)
+
     private val definition = DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_REQUIRED).apply {
         // READ COMMITTED is PostgreSQL's default: leave it alone, or Spring sends SET ... ISOLATION LEVEL per transaction.
         isolationLevel = if (isolation == Connection.TRANSACTION_READ_COMMITTED) TransactionDefinition.ISOLATION_DEFAULT else isolation
     }
 
-    override fun <R> inTransaction(ctx: AttemptContext, attempt: Int, body: (Connection) -> R): R {
+    override fun ownsTransaction(): Boolean = true
+
+    override fun <R> inTransaction(ctx: AttemptContext, attempt: Int, work: ConnectionWork<R>): R {
         check(!TransactionSynchronizationManager.isActualTransactionActive()) {
             "Mode B starts its own transaction; a transaction is already active here. Use JoinedTransactions (mode C)."
         }
         ctx.phase = Phase.Acquire
-        phaseHook?.invoke(Phase.Acquire, attempt, null)
+        ctx.observer.phaseStarted(Phase.Acquire, attempt)
         val status = txManager.getTransaction(definition)
         try {
             ctx.phase = Phase.Execute
+            ctx.observer.phaseStarted(Phase.Execute, attempt)
             val conn = DataSourceUtils.getConnection(dataSource)
-            val r = try { body(conn) } finally { DataSourceUtils.releaseConnection(conn, dataSource) }
+            val r = try { work.run(conn) } finally { DataSourceUtils.releaseConnection(conn, dataSource) }
             TransactionSynchronizationManager.registerSynchronization(CommitStarted(ctx, attempt))
-            TransactionSynchronizationManager.registerSynchronization(CommitDone(ctx))
+            TransactionSynchronizationManager.registerSynchronization(CommitDone(ctx, attempt))
             txManager.commit(status)
             ctx.phase = Phase.AfterCommit
             return r
@@ -64,19 +69,26 @@ class SpringStartedTransactions(
         }
     }
 
+    /** A read outside any transaction: Spring's connection for the DataSource (a pooled one, in autocommit). */
+    override fun <R> read(attempt: Int, work: ConnectionWork<R>): R = readThroughSpring(dataSource, work)
+
     override fun afterCommit(ctx: AttemptContext, action: Runnable) = registerAfterCommit(action)
 
-    private inner class CommitStarted(val ctx: AttemptContext, val attempt: Int) : TransactionSynchronization, Ordered {
+    private class CommitStarted(val ctx: AttemptContext, val attempt: Int) : TransactionSynchronization, Ordered {
         override fun getOrder() = Ordered.LOWEST_PRECEDENCE
         override fun beforeCommit(readOnly: Boolean) {
-            phaseHook?.invoke(Phase.Commit, attempt, null)
+            // Reported BEFORE the phase moves, as OwnedTransactions does: an observer that throws fails before COMMIT.
+            ctx.observer.phaseStarted(Phase.Commit, attempt)
             ctx.phase = Phase.Commit
         }
     }
 
-    private class CommitDone(val ctx: AttemptContext) : TransactionSynchronization, Ordered {
+    private class CommitDone(val ctx: AttemptContext, val attempt: Int) : TransactionSynchronization, Ordered {
         override fun getOrder() = Ordered.HIGHEST_PRECEDENCE
-        override fun afterCommit() { ctx.phase = Phase.AfterCommit }
+        override fun afterCommit() {
+            ctx.phase = Phase.AfterCommit
+            ctx.observer.phaseStarted(Phase.AfterCommit, attempt)
+        }
     }
 }
 
@@ -85,17 +97,18 @@ class SpringStartedTransactions(
  * commits, rolls back or closes it, never re-runs (ownsTransaction = false), and marks the transaction rollback-only
  * when its own work fails, so a caller that catches the exception cannot commit half a unit of work.
  */
-class JoinedTransactions(private val dataSource: DataSource) : CommandPipeline.Transactions {
-    override val ownsTransaction get() = false
+class JoinedTransactions(private val dataSource: DataSource) : TransactionStrategy {
+    override fun ownsTransaction(): Boolean = false
 
-    override fun <R> inTransaction(ctx: AttemptContext, attempt: Int, body: (Connection) -> R): R {
+    override fun <R> inTransaction(ctx: AttemptContext, attempt: Int, work: ConnectionWork<R>): R {
         check(TransactionSynchronizationManager.isActualTransactionActive()) {
             "JoinedTransactions needs an active Spring transaction (e.g. @Transactional) to join."
         }
         ctx.phase = Phase.Execute
+        ctx.observer.phaseStarted(Phase.Execute, attempt)
         val conn = DataSourceUtils.getConnection(dataSource)
         try {
-            return body(conn)
+            return work.run(conn)
         } catch (e: Throwable) {
             // Only when our writes reached the transaction: a refused command (decide threw) left nothing to undo.
             if (ctx.sentWrites) markRollbackOnly()
@@ -104,6 +117,12 @@ class JoinedTransactions(private val dataSource: DataSource) : CommandPipeline.T
             DataSourceUtils.releaseConnection(conn, dataSource)
         }
     }
+
+    /**
+     * Inside a Spring transaction: its connection, so the read sees the transaction's own uncommitted writes. Outside
+     * one: a pooled connection in autocommit. Never a transaction of the strategy's own.
+     */
+    override fun <R> read(attempt: Int, work: ConnectionWork<R>): R = readThroughSpring(dataSource, work)
 
     override fun afterCommit(ctx: AttemptContext, action: Runnable) = registerAfterCommit(action)
 
@@ -117,6 +136,16 @@ class JoinedTransactions(private val dataSource: DataSource) : CommandPipeline.T
         val status = try { TransactionAspectSupport.currentTransactionStatus() } catch (_: NoTransactionException) { null }
         if (status != null && status.hasSavepoint()) status.setRollbackOnly()
         else (TransactionSynchronizationManager.getResource(dataSource) as? ConnectionHolder)?.setRollbackOnly()
+    }
+}
+
+/** Spring's connection for [dataSource]: the bound transaction's when one is active, else a pooled one. */
+internal fun <R> readThroughSpring(dataSource: DataSource, work: ConnectionWork<R>): R {
+    val conn = DataSourceUtils.getConnection(dataSource)
+    try {
+        return work.run(conn)
+    } finally {
+        DataSourceUtils.releaseConnection(conn, dataSource)
     }
 }
 

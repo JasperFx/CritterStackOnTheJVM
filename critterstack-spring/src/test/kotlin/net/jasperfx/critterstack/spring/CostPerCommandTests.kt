@@ -42,7 +42,7 @@ class CostPerCommandTests {
 
     class Variant(val name: String, val ctx: ConfigurableApplicationContext, val mode: Char, val modulith: Boolean)
 
-    private val opts = PipelineOptions(stateFromSnapshot = true) // constant-size load: the snapshot, not a growing stream
+    private val opts = PipelineOptions.builder().stateFromSnapshot(true).build() // constant-size load: the snapshot, not a growing stream
 
     private fun invoker(v: Variant): (UUID, Long) -> Unit {
         val ds = v.ctx.getBean(DataSource::class.java)
