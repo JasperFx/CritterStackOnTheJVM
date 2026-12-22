@@ -30,7 +30,8 @@ class UpsertDocument(val table: Identifier, val id: UUID, val json: String, val 
     override fun couldHaveRaised(sem: ServerErrorMessage) = sem.table == table.value
     override fun identifies(sem: ServerErrorMessage) = sem.detail?.contains(id.toString()) == true
 
-    companion object { private val SQL_CACHE = java.util.concurrent.ConcurrentHashMap<Identifier, String>() }
+    // Read by every upsert, written once per table (#27)
+    companion object { private val SQL_CACHE = net.jasperfx.internal.KeyLookup<Identifier, String>() }
 }
 
 /** A plain insert, so a duplicate id is a 23505 the operation translates itself. */

@@ -20,6 +20,9 @@ java {
 }
 
 dependencies {
+    // The internal read-mostly lookups (net.jasperfx.internal, #27). jasperfx is pure Java with no dependencies, and
+    // Weasel.Core references JasperFx on .NET too.
+    implementation(project(":jasperfx"))
     api("org.postgresql:postgresql:42.7.15")
     "hikariApi"("com.zaxxer:HikariCP:7.1.0")
 

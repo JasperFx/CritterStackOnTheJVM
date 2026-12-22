@@ -5,7 +5,14 @@ plugins {
     id("me.champeau.jmh")
 }
 
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+    // Capsule, a comparator in LookupBenchmark only (#27), is published to its authors' repository, not Maven Central.
+    exclusiveContent {
+        forRepository { maven("https://releases.usethesource.io/maven/") }
+        filter { includeGroup("io.usethesource") }
+    }
+}
 
 kotlin { jvmToolchain(25) }
 
@@ -21,6 +28,9 @@ dependencies {
     // Comparators for the retry-overhead benchmark only (never on the library's own path).
     jmh("io.github.resilience4j:resilience4j-retry:2.4.0")
     jmh("org.springframework:spring-core:7.1.1")
+    // Comparators for the lookup benchmark only (#27): the two persistent hash tries.
+    jmh("org.jetbrains.kotlinx:kotlinx-collections-immutable:0.5.2")
+    jmh("io.usethesource:capsule:0.7.2")
 }
 
 tasks.test {

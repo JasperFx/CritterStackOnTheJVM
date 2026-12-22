@@ -3,7 +3,6 @@ package net.jasperfx.projections;
 import net.jasperfx.events.EventEnvelope;
 
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Finds the evolver for a projection or aggregate type, once, at registration. A type with conventional methods has a
@@ -13,11 +12,18 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Evolvers {
     private Evolvers() {}
 
-    private static final ConcurrentHashMap<Class<?>, Evolver<?>> CACHE = new ConcurrentHashMap<>();
+    // Process-wide and derived from the class alone, so a ClassValue (#27): the value lives and dies with its class,
+    // where a static map would pin every aggregate's class loader. A type with no evolver throws and caches nothing.
+    private static final ClassValue<Evolver<?>> CACHE = new ClassValue<>() {
+        @Override
+        protected Evolver<?> computeValue(Class<?> type) {
+            return generated(type, null);
+        }
+    };
 
     @SuppressWarnings("unchecked")
     public static <S> Evolver<S> forAggregate(Class<S> aggregateType) {
-        return (Evolver<S>) CACHE.computeIfAbsent(aggregateType, t -> generated(t, null));
+        return (Evolver<S>) CACHE.get(aggregateType);
     }
 
     /** For a projection instance: generated (conventional methods) or adapted (hand-written evolve). */

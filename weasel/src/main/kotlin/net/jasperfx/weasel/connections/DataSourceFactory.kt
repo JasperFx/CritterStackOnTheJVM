@@ -22,6 +22,8 @@ interface DataSourceFactory {
  * the factory closes every data source it built.
  */
 open class DefaultDataSourceFactory(private val builder: java.util.function.Function<String, DataSource>) : DataSourceFactory, AutoCloseable {
+    // A ConcurrentHashMap on purpose (#27): computeIfAbsent builds each pool exactly once, which a swapped immutable
+    // map cannot promise, and nothing reads this per operation.
     private val dataSources = ConcurrentHashMap<String, DataSource>()
 
     override fun create(jdbcUrl: String): DataSource = dataSources.computeIfAbsent(jdbcUrl) { builder.apply(it) }

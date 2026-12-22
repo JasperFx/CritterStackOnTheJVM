@@ -1,5 +1,8 @@
 package net.jasperfx.events;
 
+import net.jasperfx.internal.ClassLookup;
+import net.jasperfx.internal.KeyLookup;
+
 import java.time.Clock;
 import java.util.ArrayDeque;
 import java.util.Objects;
@@ -21,13 +24,16 @@ import java.util.function.Supplier;
  * </ul>
  */
 public class EventRegistry {
-    private final ConcurrentHashMap<Class<?>, EventMapping<?>> eventTypes = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, EventMapping<?>> eventTypesByAlias = new ConcurrentHashMap<>();
+    // Read on every append and every load, written when a type is first seen: JasperFx's ImHashMap fields (#27).
+    private final ClassLookup<EventMapping<?>> eventTypes = new ClassLookup<>();
+    private final KeyLookup<String, EventMapping<?>> eventTypesByAlias = new KeyLookup<>();
 
-    private final ConcurrentHashMap<Class<?>, String> aliasByAggregateType = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Class<?>> aggregateTypeByAlias = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Class<?>> eventTypeByJavaName = new ConcurrentHashMap<>();
+    private final ClassLookup<String> aliasByAggregateType = new ClassLookup<>();
+    private final KeyLookup<String, Class<?>> aggregateTypeByAlias = new KeyLookup<>();
+    private final KeyLookup<String, Class<?>> eventTypeByJavaName = new KeyLookup<>();
     // Each unresolvable name, stamped with the generation it was probed under; a later registration expires it.
+    // A ConcurrentHashMap on purpose: its keys are stored values (any number of them), it is written on every miss,
+    // and it is read only after eventTypeByJavaName missed.
     private final ConcurrentHashMap<String, Long> missedJavaNames = new ConcurrentHashMap<>();
     private final AtomicLong eventTypeGeneration = new AtomicLong();
 
@@ -116,8 +122,8 @@ public class EventRegistry {
         var mapping = eventMappingFor(eventType);
         var previous = mapping.alias();
         mapping.eventTypeName(alias);
-        eventTypesByAlias.remove(previous, mapping);
-        eventTypesByAlias.put(alias, mapping);
+        // One swap: no reader finds the mapping under both aliases, or under neither
+        eventTypesByAlias.rekey(previous, alias, mapping);
         return mapping;
     }
 
@@ -186,7 +192,10 @@ public class EventRegistry {
 
     /** The persisted alias of an aggregate type, through {@link #aliasFor}, cached. The first type to claim an alias keeps it. */
     public String aggregateAliasFor(Class<?> aggregateType) {
-        var alias = aliasByAggregateType.computeIfAbsent(aggregateType, this::aliasFor);
+        var alias = aliasByAggregateType.get(aggregateType);
+        if (alias != null) return alias;
+
+        alias = aliasByAggregateType.computeIfAbsent(aggregateType, this::aliasFor);
         aggregateTypeByAlias.putIfAbsent(alias, aggregateType);
         return alias;
     }

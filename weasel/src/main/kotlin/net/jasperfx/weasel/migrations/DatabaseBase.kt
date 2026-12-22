@@ -13,7 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Connection
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
+import net.jasperfx.internal.ClassLookup
 
 /** Where a database's connections come from. A plain interface, so Java can pass `dataSource::getConnection`. */
 fun interface ConnectionSource {
@@ -31,7 +31,8 @@ abstract class DatabaseBase(
     identifier: String,
     private val connectionSource: ConnectionSource,
 ) : Database {
-    private val checks = ConcurrentHashMap<Class<*>, Boolean>()
+    // Asked on every operation, written once per feature, emptied as a whole (#27)
+    private val checks = ClassLookup<Boolean>()
     private val migrateLocker = TimedLock()
     private val initializers = ArrayList<DatabaseInitializer>()
 
@@ -304,14 +305,14 @@ abstract class DatabaseBase(
     open fun findFeature(featureType: Class<*>): FeatureSchema? = null
 
     fun markAllFeaturesAsChecked() {
-        for (feature in buildFeatureSchemas()) checks[feature.storageType] = true
+        for (feature in buildFeatureSchemas()) checks.put(feature.storageType, true)
     }
 
     private fun ensureStorageExists(types: MutableList<Class<*>>, featureType: Class<*>) {
         if (checks.containsKey(featureType)) return
         val feature = findFeature(featureType) ?: throw IllegalArgumentException("Unknown feature type ${featureType.name}")
         if (checks.containsKey(feature.storageType)) {
-            checks[featureType] = true
+            checks.put(featureType, true)
             return
         }
         if (featureType in types) return
@@ -368,8 +369,8 @@ abstract class DatabaseBase(
     }
 
     private fun registerCheck(featureType: Class<*>, feature: FeatureSchema) {
-        checks[featureType] = true
-        if (feature.storageType != featureType) checks[feature.storageType] = true
+        checks.put(featureType, true)
+        if (feature.storageType != featureType) checks.put(feature.storageType, true)
     }
 
     private companion object {

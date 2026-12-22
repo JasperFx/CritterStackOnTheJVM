@@ -1,5 +1,6 @@
 package net.jasperfx.weasel.migrations
 
+import net.jasperfx.internal.KeyLookup
 import net.jasperfx.weasel.connections.DataSourceFactory
 import net.jasperfx.weasel.schema.Migrator
 import net.jasperfx.weasel.schema.PostgresqlMigrator
@@ -7,7 +8,6 @@ import org.postgresql.util.PSQLException
 import java.sql.Connection
 import java.sql.Statement
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 
 /**
@@ -19,7 +19,9 @@ abstract class SingleServerDatabaseCollection<T : PostgresqlDatabase>(
     private val masterUrl: String,
 ) {
     private val lock = TimedLock()
-    private val databases = ConcurrentHashMap<String, T>()
+    // Read on every tenant resolution, written under the lock when a database is first asked for: Weasel's
+    // ImHashMap<string, T> (#27)
+    private val databases = KeyLookup<String, T>()
     private val specification = DatabaseSpecification()
 
     /** Drop each database and create it again the first time it is asked for. */
@@ -28,7 +30,7 @@ abstract class SingleServerDatabaseCollection<T : PostgresqlDatabase>(
     /** The timeout of `CREATE DATABASE` / `DROP DATABASE` (weasel#875). */
     var provisioningCommandTimeout: Duration = Migrator.DEFAULT_PROVISIONING_COMMAND_TIMEOUT
 
-    fun allDatabases(): List<T> = databases.values.toList()
+    fun allDatabases(): List<T> = databases.values()
 
     protected abstract fun buildDatabase(databaseName: String, dataSource: DataSource): T
 
@@ -40,10 +42,10 @@ abstract class SingleServerDatabaseCollection<T : PostgresqlDatabase>(
      * is ignored; the database is there either way.
      */
     open fun findOrCreateDatabase(databaseName: String): T {
-        databases[databaseName]?.let { return it }
+        databases.get(databaseName)?.let { return it }
 
         lock.lock(LOCK_TIMEOUT, "creating the database '$databaseName'").use { // sql-gate: a lock description, not SQL
-            databases[databaseName]?.let { return it }
+            databases.get(databaseName)?.let { return it }
 
             dataSourceFactory.create(masterUrl).connection.use { conn ->
                 if (dropAndRecreate) {
@@ -60,6 +62,7 @@ abstract class SingleServerDatabaseCollection<T : PostgresqlDatabase>(
                 }
             }
 
+            // Under the lock, so the database is built once
             return databases.computeIfAbsent(databaseName) { buildDatabase(it, dataSourceFactory.create(masterUrl, it)) }
         }
     }

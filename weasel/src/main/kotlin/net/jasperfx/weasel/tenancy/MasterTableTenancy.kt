@@ -66,6 +66,8 @@ abstract class MasterTableTenancyBase<D : Any> @JvmOverloads constructor(
 ) : MasterTableMultiTenancy, AutoCloseable {
     private class TenantEntry<D>(val connectionString: String, val database: D)
 
+    // A ConcurrentHashMap on purpose (#27), as Weasel's ConcurrentDictionary: compute() builds, replaces and evicts a
+    // tenant's database atomically per key, so each is built once and closed once.
     private val databases = ConcurrentHashMap<String, TenantEntry<D>>()
     private val ownsDataSource: Boolean
     private val dataSourceFactory: () -> DataSource
