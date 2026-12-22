@@ -6,8 +6,8 @@ not this file. Theory cases count once.
 
 | Project | Ported | Adapted | Deferred | n/a | Unaccounted | Total |
 |---|---|---|---|---|---|---|
-| Weasel.Postgresql.Tests | 759 | 7 | 73 | 51 | 0 | 890 |
-| Weasel.Core.Tests | 213 | 5 | 344 | 115 | 0 | 677 |
+| Weasel.Postgresql.Tests | 760 | 7 | 72 | 51 | 0 | 890 |
+| Weasel.Core.Tests | 216 | 5 | 341 | 115 | 0 | 677 |
 
 ## Weasel.Core.Tests / CharacterColumnLengthTests.cs
 
@@ -128,13 +128,13 @@ not this file. Theory cases count once.
 | `a_self_reference_is_not_an_edge` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `an_empty_or_single_set_is_returned_as_is` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `honours_a_declared_non_foreign_key_dependency` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
-| `honours_declared_dependent_types` | deferred | feature schemas (IFeatureSchema.DependentTypes) are not ported |
+| `honours_declared_dependent_types` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `ignores_a_reference_to_something_this_script_does_not_create` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `is_stable_for_objects_with_no_relationship` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `leaves_an_order_that_is_already_valid_alone` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
-| `leaves_mutually_dependent_features_in_encounter_order` | deferred | feature schemas (IFeatureSchema) are not ported |
+| `leaves_mutually_dependent_features_in_encounter_order` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `matches_a_name_whose_qualified_spelling_differs_only_in_case` | adapted | schema/schema_object_dependency_order.a_name_that_differs_only_in_case_is_another_table: the SQL Server row; on PostgreSQL the names are different tables |
-| `orders_features_by_where_their_objects_point` | deferred | feature schemas (IFeatureSchema) are not ported |
+| `orders_features_by_where_their_objects_point` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `puts_a_referenced_table_before_the_table_referencing_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `resolves_a_chain` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 
@@ -1936,7 +1936,7 @@ not this file. Theory cases count once.
 | `a_chain_yielded_backwards_still_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
 | `a_child_yielded_before_its_parent_still_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
 | `a_mutual_reference_is_still_beyond_a_script_but_not_beyond_a_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
-| `a_reference_across_features_still_runs` | deferred | feature schemas (IFeatureSchema, DatabaseBase) are not ported; the per-object order is SchemaObjectOrdering |
+| `a_reference_across_features_still_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
 | `the_script_re_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
 | `the_script_re_runs_repeatedly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
 

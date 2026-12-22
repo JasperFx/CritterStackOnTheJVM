@@ -15,7 +15,8 @@ interface SchemaObjectWithDependencies : SchemaObject {
 
 /**
  * Orders schema objects so that a creation script written top to bottom creates referenced objects before the
- * objects referencing them: Weasel's `SchemaObjectOrdering` (weasel#677).
+ * objects referencing them: Weasel's `SchemaObjectOrdering` (weasel#677). Its overload for feature schemas is
+ * `FeatureSchemaOrdering` in the migrations package, where the feature schemas live.
  *
  * A table's foreign keys need no opt-in; anything else declares itself through [SchemaObjectWithDependencies]. The
  * sort is stable (unrelated objects keep their relative order) and a cycle is left in encounter order rather than
@@ -67,7 +68,11 @@ object SchemaObjectOrdering {
     fun toCreationScript(objects: List<SchemaObject>, migrator: Migrator = PostgresqlMigrator()): String =
         SqlText().also { writeCreationScript(objects, migrator, it) }.toString()
 
-    private fun dependenciesOf(schemaObject: SchemaObject): List<DbObjectName> {
+    /**
+     * What [schemaObject] has to be created after: a table's foreign keys (no opt-in), and whatever it declares through
+     * [SchemaObjectWithDependencies]. Shared with the ordering of feature schemas (`FeatureSchemaOrdering`).
+     */
+    internal fun dependenciesOf(schemaObject: SchemaObject): List<DbObjectName> {
         val result = ArrayList<DbObjectName>()
         if (schemaObject is Table) {
             for (fk in schemaObject.foreignKeys) {

@@ -51,6 +51,9 @@ from PostgreSQL, computes its delta, and the migrator writes and applies the pat
   - Written scripts (`isTransactional`) are one `DO` block.
 - **The database layer:** advisory and global locks, creating and dropping databases, feature schemas and schema
   fingerprints, templates and migration files, provisioning timeouts, privilege detection, master-table tenancy.
+- **Creation scripts run top to bottom:** objects and feature schemas are written in dependency order
+  (`SchemaObjectOrdering`, `FeatureSchemaOrdering`), so the order a feature yields its tables in, and the order the
+  features are registered in, do not matter. A mutual reference has no creation order and is left as it was.
 
 The four area notes list every deviation and every test not ported:
 [port-notes-6-tables.md](port-notes-6-tables.md), [port-notes-6-indexes-partitioning.md](port-notes-6-indexes-partitioning.md),

@@ -1,6 +1,14 @@
 package net.jasperfx.weasel.tables
 
 import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.migrations.FeatureSchema
+import net.jasperfx.weasel.migrations.FeatureSchemaBase
+import net.jasperfx.weasel.migrations.M6
+import net.jasperfx.weasel.migrations.PostgresqlDatabase
+import net.jasperfx.weasel.schema.AutoCreate
+import net.jasperfx.weasel.schema.MigrationLogger
+import net.jasperfx.weasel.schema.PostgresqlMigrator
+import net.jasperfx.weasel.schema.SchemaObject
 import net.jasperfx.weasel.schema.SchemaObjectOrdering
 import net.jasperfx.weasel.tables.Deltas.assertMigrationIsComplete
 import net.jasperfx.weasel.tables.Deltas.createInDatabase
@@ -9,13 +17,17 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import java.sql.SQLException
+import javax.sql.DataSource
 
 /**
  * Port of Weasel.Postgresql.Tests `Tables/generated_script_runs_in_dependency_order` (weasel#677, #681), in the schema
- * `t6_scriptorder`. Weasel's `DatabaseWithTables.ToDatabaseScript()` is [SchemaObjectOrdering.toCreationScript] here;
- * the script is executed, because only executing it proves it runs. `a_reference_across_features_still_runs` needs
- * feature schemas, which the port does not have (ledger).
+ * `t6_scriptorder`. Weasel's `DatabaseWithTables.ToDatabaseScript()` is [SchemaObjectOrdering.toCreationScript] in the
+ * rows over one set of tables; the rows across feature schemas (#26) go through a [PostgresqlDatabase]. The script is
+ * executed, because only executing it proves it runs.
  */
 class generated_script_runs_in_dependency_order {
     companion object {
@@ -64,6 +76,81 @@ class generated_script_runs_in_dependency_order {
         assertMigrationIsComplete(*tables)
     }
 
+    /**
+     * The case a per-feature sort cannot reach, and the reason the features themselves are ordered too: the referenced
+     * table belongs to a different feature, and `writeScriptsByType` would put it in a different file.
+     */
+    @Test
+    fun a_reference_across_features_still_runs() {
+        val children = ScriptOrderFeature("children").apply { tables += table("so_x_child", "so_x_parent") }
+        val parents = ScriptOrderFeature("parents").apply { tables += table("so_x_parent") }
+
+        // Deliberately the wrong way round
+        MultiFeatureDatabase(M6.dataSource(), children, parents).use { db ->
+            Db.exec(db.toDatabaseScript())
+
+            assertEquals(1L, constraintCount())
+        }
+    }
+
+    /**
+     * Not in Weasel's class: the same model through `writeScriptsByType`, one file per feature. `all.sql` runs the
+     * files in the order they were written, so the files are executed in that order here.
+     */
+    @Test
+    fun a_reference_across_features_still_runs_from_the_per_feature_scripts(@TempDir directory: Path) {
+        val children = ScriptOrderFeature("children").apply { tables += table("so_f_child", "so_f_parent") }
+        val parents = ScriptOrderFeature("parents").apply { tables += table("so_f_parent") }
+
+        MultiFeatureDatabase(M6.dataSource(), children, parents).use { db ->
+            db.writeScriptsByType(directory)
+
+            val scripts = Files.readAllLines(directory.resolve("all.sql")).filter { it.isNotBlank() }.map { it.removePrefix("\\i ") }
+            assertEquals(listOf("schemas.sql", "parents.sql", "children.sql"), scripts)
+            for (script in scripts) Db.exec(Files.readString(directory.resolve(script)))
+
+            assertEquals(1L, constraintCount())
+            db.assertDatabaseMatchesConfiguration()
+        }
+    }
+
+    /**
+     * Not in Weasel's class: applying needs no ordering of the features. One migration over every feature's objects
+     * holds back a foreign key to a table created later in it, whichever feature that table belongs to.
+     */
+    @Test
+    fun a_reference_across_features_is_applied_whatever_the_order_of_the_features() {
+        val children = ScriptOrderFeature("children").apply { tables += table("so_a_child", "so_a_parent") }
+        val parents = ScriptOrderFeature("parents").apply { tables += table("so_a_parent") }
+
+        MultiFeatureDatabase(M6.dataSource(), children, parents).use { db ->
+            db.applyAllConfiguredChangesToDatabase()
+
+            assertEquals(1L, constraintCount())
+            db.assertDatabaseMatchesConfiguration()
+        }
+    }
+
+    /**
+     * Not in Weasel's class: a feature's storage is ensured one feature at a time, each in its own migration, so a
+     * foreign key cannot be held back across them. The declared dependent types are what create the referenced
+     * feature first.
+     */
+    @Test
+    fun ensuring_a_features_storage_creates_the_features_it_depends_on_first() {
+        val children = ScriptOrderFeature("children", ChildStorage::class.java, listOf(ParentStorage::class.java))
+            .apply { tables += table("so_e_child", "so_e_parent") }
+        val parents = ScriptOrderFeature("parents", ParentStorage::class.java).apply { tables += table("so_e_parent") }
+
+        MultiFeatureDatabase(M6.dataSource(), children, parents).use { db ->
+            db.ensureStorageExists(ChildStorage::class.java)
+
+            assertTrue(TestSchemas.tableExists(SCHEMA, "so_e_parent"))
+            assertTrue(TestSchemas.tableExists(SCHEMA, "so_e_child"))
+            assertEquals(1L, constraintCount())
+        }
+    }
+
     /** weasel#681: the script re-runs; the trailing foreign keys are guarded. */
     @Test
     fun the_script_re_runs() {
@@ -95,4 +182,31 @@ class generated_script_runs_in_dependency_order {
         createInDatabase(*tables)
         assertEquals(2L, constraintCount())
     }
+}
+
+private class ParentStorage
+
+private class ChildStorage
+
+/** Weasel's `ScriptOrderFeature`, with the storage type and dependent types settable for the rows that ensure storage. */
+internal class ScriptOrderFeature(
+    identifier: String,
+    private val type: Class<*>? = null,
+    private val dependsOn: List<Class<*>> = emptyList(),
+) : FeatureSchemaBase(identifier, PostgresqlMigrator()) {
+    val tables = ArrayList<Table>()
+
+    override val storageType: Class<*> get() = type ?: javaClass
+
+    override fun dependentTypes(): List<Class<*>> = dependsOn
+
+    override fun schemaObjects(): Iterable<SchemaObject> = tables
+}
+
+/** Weasel's `MultiFeatureDatabase`: the features in a fixed order. Owns its data source. */
+internal class MultiFeatureDatabase(dataSource: DataSource, private vararg val features: FeatureSchema) :
+    PostgresqlDatabase(MigrationLogger.DEFAULT, AutoCreate.ALL, PostgresqlMigrator(), "multifeature", dataSource) {
+    override fun buildFeatureSchemas(): List<FeatureSchema> = features.toList()
+
+    override fun findFeature(featureType: Class<*>): FeatureSchema? = features.firstOrNull { it.storageType == featureType }
 }

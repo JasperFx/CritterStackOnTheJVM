@@ -108,6 +108,15 @@ Additive, for the coordinator's merge:
   or update; a rebuildable INVALID delta passes everything but CREATE_ONLY).
 - `SchemaObjectOrdering.writeCreationScript` / `toCreationScript` write a creation script in dependency order (Weasel's
   `ToDatabaseScript` / `WriteFeatureCreation`). The migration path needs no ordering: it defers keys, as Weasel does.
+- Feature schemas are ordered too (#26): `FeatureSchemaOrdering.inDependencyOrder` is Weasel's
+  `SchemaObjectOrdering.InDependencyOrder(IReadOnlyList<IFeatureSchema>)`. It sits in `net.jasperfx.weasel.migrations`
+  with the feature schemas, so the `schema` package keeps no reference to that one.
+  - Edges: where a feature's objects point (foreign keys, `SchemaObjectWithDependencies.dependsOn`) and its declared
+    `dependentTypes()`. Stable; a cycle stays in encounter order; names match exactly.
+  - Used by `DatabaseBase.toDatabaseScript` and `writeScriptsByType` (one file per feature, `all.sql` in that order).
+    `FeatureSchema.writeFeatureCreation` writes a feature's own objects in dependency order.
+  - Applying is as in Weasel, with no sort. One migration over every feature holds back a foreign key to a table
+    created later in it. `ensureStorageExists`, one migration per feature, creates the `dependentTypes()` first.
 
 ## Tests
 
@@ -121,13 +130,13 @@ Additive, for the coordinator's merge:
 | `Tables/changing_a_generated_column_with_dependants` | same name | All 3 disabled pending the index seam. |
 | `Tables/a_primary_key_change_with_a_foreign_key_change` | same name | `a_foreign_key_that_does_not_change_is_put_back` (index seam) and `a_partitioning_rebuild_that_keeps_the_primary_key_puts_back_the_keys_that_reference_it` (partition seam: the rebuild and the key put back already pass; the second check reads the table as unpartitioned) disabled. |
 | `Tables/pk_migration_with_referencing_fks` | same name | `can_change_pk_columns_when_fk_references_all_pk_columns` disabled pending the index seam. |
-| `Tables/generated_script_runs_in_dependency_order` | same name | `a_reference_across_features_still_runs`: no feature schemas (ledger). |
+| `Tables/generated_script_runs_in_dependency_order` | same name | All six. `a_reference_across_features_still_runs` runs over a `PostgresqlDatabase` of two features (#26), with three rows of the port's own: the per-feature script files, the apply path, and `ensureStorageExists` with dependent types. |
 | `Tables/concurrent_creation_of_the_same_table` | same name | All five; the two race rows exercise `PostgresqlMigrator`'s lost-create-race retry. |
 | `Tables/table_storage_parameters` | same name | The delta rows run in `t6_storage`; the two partitioned round trips are disabled pending the partition seam. |
 | `Tables/TableTests` | same name | The two migration rows added. |
 | `Bug550_SchemaDiffWithPrecision`, `warned_before_a_destructive_rebuild`, `delimited_schema_name_round_trip` | same names | All ported. |
 | Weasel.Core `destructive_change_warnings`, `rebuildable_invalid_deltas_pass_the_gate`, `rebuildable_invalid_deltas_roll_back_in_place`, `CharacterColumnLengthTests` | `schema/` | All ported; messages adapted to JVM names. |
-| Weasel.Core `schema_object_dependency_order` | `schema/` | Object rows ported; feature rows deferred; the SQL Server case-insensitive row adapted to PostgreSQL's exact names. |
+| Weasel.Core `schema_object_dependency_order` | `schema/` | Object rows and feature rows (#26) ported; the SQL Server case-insensitive row adapted to PostgreSQL's exact names. |
 | Weasel.Core `referencing_tables_first` | `schema/` | `the_linked_table_matches_regardless_of_case` adapted (exact names); the SQL Server row n/a. |
 
 Since the #6 merges every row above that says "disabled" runs: the index and partition seams and the migrator's
@@ -136,6 +145,4 @@ PostgreSQL latest and 15.
 
 ## Not ported
 
-- Ordering feature schemas by where their objects point (`SchemaObjectOrdering` over `IFeatureSchema`): the feature
-  schemas are the migrator area's, the ordering of them is not ported (ledger, deferred).
 - `IndexDefinition.IsValidInDatabase` (kept on the table instead, see above).

@@ -86,7 +86,9 @@ abstract class DatabaseBase(
         val writer = SqlText()
         migrator.writeScript(writer) { m, w ->
             m.writeSchemaCreationSql(schemaNames, w)
-            for (group in buildFeatureSchemas()) group.writeFeatureCreation(m, w)
+            // In dependency order, not buildFeatureSchemas order: a table's referenced table may belong to another
+            // feature, and sorting inside a feature cannot reach that (weasel#677)
+            for (group in FeatureSchemaOrdering.inDependencyOrder(buildFeatureSchemas())) group.writeFeatureCreation(m, w)
         }
         return writer.toString()
     }
@@ -109,7 +111,8 @@ abstract class DatabaseBase(
 
     /**
      * One script per feature, a `schemas.sql` for the non-default schemas, and an `all.sql` that runs them in order:
-     * Weasel's `WriteScriptsByTypeAsync`. The directory is cleaned first, and created when it is not there.
+     * Weasel's `WriteScriptsByTypeAsync`. The features are written in dependency order ([FeatureSchemaOrdering]). The
+     * directory is cleaned first, and created when it is not there.
      */
     override fun writeScriptsByType(directory: Path) {
         applyPostProcessingIfAny()
@@ -126,7 +129,9 @@ abstract class DatabaseBase(
             migrator.writeTemplatedFile(directory.resolve("schemas.sql")) { m, w -> m.writeSchemaCreationSql(schemaNames, w) }
         }
 
-        for (feature in buildFeatureSchemas()) {
+        // all.sql runs these in the order they are written here, and each feature is its own file: only this orders
+        // across them
+        for (feature in FeatureSchemaOrdering.inDependencyOrder(buildFeatureSchemas())) {
             val scriptName = feature.identifier + ".sql"
             scriptNames += scriptName
             migrator.writeTemplatedFile(directory.resolve(scriptName)) { m, w -> feature.writeFeatureCreation(m, w) }
