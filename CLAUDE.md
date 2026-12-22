@@ -167,6 +167,8 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
 ## Build & test
 
 **Prerequisites:** Docker, and a JDK 25 (the Gradle wrapper's toolchain asks for 25; any JDK can launch Gradle).
+The interop harness also needs a .NET SDK 10 or later on the `PATH`; without one it is skipped with a message and
+nothing fails.
 
 ```bash
 docker compose up -d     # PostgreSQL latest on 15432, PostgreSQL 15 on 15433, Toxiproxy API on 18474
@@ -182,7 +184,8 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | Command | What it runs |
 |---|---|
 | `./gradlew databaseLayerTest -PskipDisruptive` | **the database layer's own test run**, run before every push: the low-level database code (command building, batched execution, retries, migrations). Today that is `:weasel:test`; this name stays when the code moves (the list is `databaseLayerProjects` in the root `build.gradle.kts`) |
-| `./gradlew modulesTest -PskipDisruptive` | every other module's tests, KSP and javac integration modules included; run before every push |
+| `./gradlew modulesTest -PskipDisruptive` | every other module's tests, KSP and javac integration modules and the interop harness included; run before every push |
+| `./gradlew interopTest` | the interop harness against released .NET Marten 10 (#24, `interop/README.md`), today `:interop:test`: schema parity through weasel's diff, .NET writes and the JVM reads, the JVM writes and .NET reads. About 20 seconds, so it is also part of `modulesTest`. Add `-Dspike.pg=15` for PostgreSQL 15. Needs a .NET SDK 10 or later; skipped with a message without one |
 | `./gradlew :weasel:test` | weasel: spike 1's command builder and the retry classifiers |
 | `./gradlew :marten:test` | marten: spike 1's execution and retries over Marten-shaped operations, and spike 2 Q1 (handler pipeline) |
 | `./gradlew :spikes:test` | spike-only experiments: the pgJDBC internal-API attribution, composite caching, and the error matrix |
@@ -224,6 +227,7 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | the Spring Modulith integration (spike 2 Q4, #11), on `critterstack-spring` and Spring Modulith: `SpringEventSink` (modes B and C), `FoldingEventPublicationRepository` and `InsertPublication` (the publication insert folded into the store's composite). Its tests run on Spring Boot |
 | `jasperfx-ksp-it`, `jasperfx-javac-it` | `subjects`, `plainjava` | spike 3's build-shape tests: aggregates compiled by the processor in Gradle, and the javac-only Java path |
 | `marten-javac-it` | `plainjava` | #10's plain-Java check: javac only, no Kotlin plugin and no HikariCP; configures the pipeline through the builders with a Java `TransactionStrategy` and `StoreObserver`. Its build fails if Hikari reaches its classpath |
+| `interop` | `net.jasperfx.interop` (tests only), `dotnet/MartenInterop` | the interop harness (#24, `interop/README.md`): a .NET console on released Marten 10, pinned and restored from nuget.org only, and the JVM tests that drive it against the Compose databases in `interop_*` schemas. It checks schema parity both ways through weasel's diff and both directions of reads and writes. The two parity checks on the JVM store's own schema objects are skipped until `JvmStoreSchema.objectsFor` returns them; that and the other extension points are marked `EXTENSION POINT (issue #24)`. Its measured findings (Rich append beside the JVM store, which default-on event features change the schema) are in its README |
 | `spikes` | `net.jasperfx.spikes` | spike-only code: the pgJDBC internal-API experiment, composite caching, the error matrix, spike 1's benchmarks |
 
 Planned modules (#10 to #16, named in #17): `critterstack-spring-boot-autoconfigure`,
