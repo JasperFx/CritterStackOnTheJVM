@@ -1,0 +1,114 @@
+# Porting the compliance suites
+
+JasperFx.Events.ComplianceTests is the JVM store's specification (118 suites and 1,638 facts at JasperFx 3.35.0).
+[COMPLIANCE_LEDGER.md](COMPLIANCE_LEDGER.md) lists every fact with its state and the build-plan node that ports it.
+This page is how a suite is ported, so that the ledger can find the port and a reader can find the original. The
+rules were settled with issue #23; change them here first, then in `tools/compliance_ledger.py`.
+
+## Where a ported suite lives
+
+- **Module and package:** the `marten` module's tests, `marten/src/test/kotlin/net/jasperfx/marten/compliance/`,
+  package `net.jasperfx.marten.compliance`. There is no store-neutral compliance module on the JVM: the suites run
+  against PostgreSQL only, so the C# suites' generic fixture parameters are dropped.
+- **One Kotlin file per C# suite file, with the same name:** `Suites/EventAppendCompliance.cs` becomes
+  `EventAppendCompliance.kt`. A C# partial class spread over two files (`SoftDeleteCompliance.OrPredicates.cs`) is
+  one Kotlin class, in the file of the class's name.
+- **Classes keep their C# names.** `EventAppendCompliance<TFixture, TOperations, TQuerySession>` becomes
+  `class EventAppendCompliance`. Where a C# file has a base class and leaves, both keep their names: the facts stay
+  in the abstract base (`FetchForWritingComplianceBase`) and each leaf (`InlineFetchForWritingCompliance`,
+  `StringKeyedAsyncFetchForWritingCompliance`) is a concrete subclass. A leaf is added when its node arrives; the
+  ledger says "not yet under `Leaf`" until then.
+- **Test types keep their C# names.** Events, aggregates and documents a suite file declares go in the suite's Kotlin
+  file. Types several suites share go in `net.jasperfx.marten.compliance.model`.
+- **Tests are Kotlin.** The Java path is proved by `marten-javac-it`, not by a second copy of each suite.
+- **The fixture and its helpers** are in the same test source set, package `net.jasperfx.marten.compliance.fixture`.
+
+## How a C# fact name becomes a JUnit name
+
+- **The method name is the C# method name, character for character:** same case, same underscores, no backticks, no
+  rewording and no `@DisplayName` in its place. `an_append_matching_the_query_still_conflicts` in
+  `DcbAppendConditionCompliance.cs` is `fun an_append_matching_the_query_still_conflicts()` in
+  `DcbAppendConditionCompliance.kt`. Searching either repository for the name finds the other side.
+- **One JUnit method per C# fact.** Do not split a fact, and do not merge two.
+- **A `[Theory]` is a `@ParameterizedTest` with the same name,** with one argument set per `[InlineData]` row, in the
+  C# order (`@MethodSource` for `[MemberData]`). Enum arguments keep their C# member names.
+- **The class's KDoc names its source:** the C# file and the JasperFx version it was ported from. Port the C# doc
+  comment that states the rule a fact pins; it is part of the specification.
+- **A compliance class holds only ported facts.** A JVM-only test goes in a class of its own, named for what it tests.
+- **If a name cannot be kept,** the fact needs an `adapted` line in `ledger/facts.tsv` naming the JVM test. Expect
+  none.
+
+The ledger calls a fact **ported** when a method of its name exists in a test class named after the C# class that
+declares it. That is all it checks, so:
+
+- A fact is ported when it runs and asserts what the C# fact asserts. Never add an empty, `@Disabled` or always-skipped
+  method to move a row.
+- **A fact that is ported in part** carries a marker in the comments directly above its method and its
+  annotations, and the ledger shows it:
+
+  ```kotlin
+  // compliance-ledger: waits daemon-core: the Async row
+  @ParameterizedTest
+  @EnumSource(ProjectionLifecycle::class, names = ["Live", "Inline"])
+  fun create_handles_the_first_event_and_apply_only_the_rest(lifecycle: ProjectionLifecycle) { … }
+  ```
+
+  The node is a name from `ledger/nodes.tsv`. Use it for a theory row or an assertion that needs a later node.
+- **A deliberate difference from .NET** is a line in `ledger/facts.tsv` (`out-of-scope` or `adapted`, with the
+  reason), never a silently changed assertion.
+
+## Capability gates
+
+The C# facts skip on the fixture's `Supports…` flags (`Assert.SkipUnless(theFixture.SupportsTombstoneStream, …)`,
+`[RequiresCapability]`). The ledger lists each fact's gates.
+
+- A capability the JVM store always has: drop the gate.
+- A capability that depends on the configuration under test (the append mode, the tag storage, tenant partitions):
+  keep it as `Assumptions.assumeTrue(fixture.supportsX, "…")`, with the C# flag's name in camel case.
+- A capability the JVM does not have yet: the fact is not ported yet. It stays deferred on its node.
+
+## The shared fixture
+
+In C# every fact calls `theFixture.ConfigureAsync(Configuration)`, which builds one store per configuration and
+keeps it, then `CleanEventDataAsync()`, which empties it. The suites name about 170 schemas between them. The JVM keeps the
+behaviour and cuts the number of schemas:
+
+- **Four default stores, built once per test JVM and on first use:** one per stream identity (`AsGuid`, `AsString`)
+  and enum storage (`AsInteger`, `AsString`). Their schemas are `compliance_guid`, `compliance_string`,
+  `compliance_guid_enum_string` and `compliance_string_enum_string`.
+- **A suite whose configuration only names a schema, picks a stream identity and registers event types uses the
+  default store for its identity.** It gets no schema of its own; its event types are registered on that store.
+  Compliance facts run on the integer-enum stores, Marten's default. The two string-enum stores are for the JVM's
+  enum-storage tests and for Marten tests ported by name.
+- **A suite whose configuration changes the schema or the store's behaviour** (conjoined tenancy, tag types,
+  projections, partitioning, an append mode, metadata columns) declares that configuration once, as a value on the
+  class's companion object, and asks the fixture for its store. The fixture keeps one store per configuration, in the
+  schema the C# configuration names (`compliance_dcb`), so a .NET store and the JVM store can be pointed at the same
+  schema by the interop harness.
+- **Register only what the ported facts use.** Where a suite's C# configuration registers something a later node
+  provides (the ledger says so under the suite's heading), leave it out until that node.
+- **Every fact starts on an empty store:** the fixture deletes the store's event data and documents before each fact,
+  as `CleanEventDataAsync()` does. Facts still use fresh stream ids and keys, as in C#.
+- **One database, one class at a time.** The stores use the `Db` test fixture's DataSource (`weasel` testFixtures),
+  so `SPIKE_DATABASE`, `-Dspike.pg=15` and the Bobcat lanes work unchanged. Nothing here is `@Tag("disruptive")`.
+- **Axes.** The .NET fixtures run suites a second time under another configuration (append mode, tag storage, tenant
+  partitions). The ledger's "Fixture axes" table says which the JVM runs. An axis run is a subclass of the suite
+  class whose fixture sets the axis, in a schema with the axis's suffix (`_quick`, `_part`), as in C#.
+
+The fixture does not exist yet: the first node that ports a suite builds it to these rules, on the store that
+`store-options-and-schema` and `sessions-unit-of-work` provide.
+
+## Keeping the ledger current
+
+```bash
+python3 tools/compliance_ledger.py <path to a JasperFx/jasperfx checkout> --check
+```
+
+- Run it after porting facts and commit the regenerated `COMPLIANCE_LEDGER.md` with them. `--check` fails when a
+  fact has no state or a ledger line matches nothing.
+- **Ownership is worked out from the C# source.** A suite belongs to a node (`ledger/suites.tsv`); a fact moves to a
+  later node when its body uses something that node provides. `--audit` prints the source line behind every move.
+  Read it after moving to a new JasperFx version, and correct a wrong move with a line in `ledger/facts.tsv`.
+- The files under `ledger/` are described in [ledger/README.md](ledger/README.md).
+- The build plan assigned suites to nodes by suite name. Where the facts disagree, the ledger records it (the
+  "Suites whose facts are not all on the plan's node" table); the plan's node briefs hold the detail of each node.

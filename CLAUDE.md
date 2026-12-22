@@ -29,7 +29,19 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 - **Database naming and schema design are exactly Marten's**, for easier convergence later: same table, column, function and index names and layouts.
 - **Outbox: not in the initial phase.** When it comes, design it completely on Wolverine's outbox, with a **single commit just like Wolverine**: outbox rows ride the same composite as the events and documents. *Also* support integration with namastack-outbox and Spring Modulith as options. Background: `docs/research/outbox-mechanics/`.
 - **Port the tests and the implementation.** At every point, adapt Marten, Weasel, JasperFx and Wolverine tests, and whatever implementation makes sense, instead of designing from scratch. The C# tests are the specification; name ported tests so the original can be found (class and test name).
-- **The shared compliance suites are the JVM's specification:** "we'll assume that everything in the jasperfx compliance tests are a candidate for the JVM work, except that we will NOT support the automatic dirty checking for documents in the JVM." That is JasperFx.Events.ComplianceTests (90 suites, 1,096 facts); the document session-tracking/dirty-tracking facts are out.
+- **The shared compliance suites are the JVM's specification:** "we'll assume that everything in the jasperfx compliance tests are a candidate for the JVM work, except that we will NOT support the automatic dirty checking for documents in the JVM." That is JasperFx.Events.ComplianceTests: 118 suites and 1,638 facts at JasperFx 3.35.0. `docs/marten/COMPLIANCE_LEDGER.md` lists every fact with its state on the JVM and the build-plan node that ports it; `docs/marten/COMPLIANCE_PORTING.md` holds the porting conventions (where a suite lives, fact names, the shared fixture). No shared fact tests dirty tracking, so none is out of scope for it.
+
+## Scope decisions (Jeremy, 2026-12-22)
+
+The owner's decisions for the Marten port's build plan. The detail of each lives in the plan's node briefs
+(critterstack plan `jvm-marten`); ask before working against one.
+
+- **No rich append.** Quick append only; the application-timestamp mode is the default.
+- **No dirty checking**, as above.
+- **No compiled queries.** Query plans stay, as the reusable-query form.
+- **Binary serialization** is in, in a later phase.
+- **DCB on tag tables first;** `hstore` tag storage later.
+- **Identity-map sessions** are in the first wave; lightweight sessions are the default.
 
 ## Packages (Jeremy, 2026-12-21; "for now")
 
@@ -220,7 +232,9 @@ Planned modules (#10 to #16, named in #17): `critterstack-spring-boot-autoconfig
 (the minimal Wolverine). Every artifact is `net.jasperfx:<module>`; the group is set for every project in the root
 `build.gradle.kts`.
 
-`tools/` holds the allocation-attribution scripts and the Weasel test ledger (`weasel_test_ledger.py`).
+`tools/` holds the allocation-attribution scripts, the Weasel test ledger (`weasel_test_ledger.py`) and the compliance
+ledger (`python3 tools/compliance_ledger.py <jasperfx checkout> --check`; run it after porting compliance facts and
+commit the regenerated ledger).
 
 ## CI (disabled on purpose)
 

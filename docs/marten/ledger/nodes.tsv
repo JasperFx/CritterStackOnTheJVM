@@ -1,0 +1,43 @@
+# The build plan's nodes that own compliance facts, and the nodes between them, in the order the plan works them.
+# node	issue (- until filed)	depends on (comma-separated, - for none)	title
+storage-event-append	8	-	The first storage slice: quick append and stream reads (plan jvm-phase-1)
+store-options-and-schema	-	-	StoreOptions, DocumentStore and the event store's schema objects
+json-serialization	-	-	JSON: one fixed Jackson configuration that reads and writes what Marten writes
+sessions-unit-of-work	-	store-options-and-schema,json-serialization	Sessions: QuerySession, DocumentSession and a unit of work that is one round trip
+snapshot-documents	-	sessions-unit-of-work	Snapshot documents: the thin slice of document storage the event store needs
+event-append-complete	-	storage-event-append	Event append: the whole append contract on both stream identities
+event-reads	-	storage-event-append	Event reads: fetch a stream, stream state and event data queries
+aggregation-live-inline	-	storage-event-append,snapshot-documents	Aggregation: live aggregation and inline single-stream snapshots
+fetch-for-writing	-	aggregation-live-inline	FetchForWriting, FetchForExclusiveWriting and FetchLatest
+event-conjoined-tenancy	-	event-append-complete,event-reads	Conjoined tenancy for events
+events-green	-	event-append-complete,event-reads,aggregation-live-inline,fetch-for-writing,event-conjoined-tenancy	Event store milestone green locally
+dcb-tags-append	-	events-green	DCB: tag types, tag tables and append conditions
+dcb-boundary	-	dcb-tags-append	DCB: boundary fetches with the consistency check, tag queries and tag listings
+documents-core	-	snapshot-documents,dcb-boundary	Documents: mapping, storage functions, identity, store, load and delete
+documents-versioning-metadata	-	documents-core	Documents: revisions, optimistic concurrency, soft delete, metadata, hierarchies, tenancy
+query-dsl-spike	28	-	Spike: the query DSL, from Kotlin and from Java
+query-where-order	-	query-dsl-spike,documents-core	Queries: the member and filter model, where, ordering and paging
+query-collections-select	-	query-where-order	Queries: child collections, select projections and aggregates
+query-groupby-join-include	-	query-collections-select	Queries: group by, joins, Include and batched queries
+event-linq-queries	-	query-where-order,event-reads	Event queries through the query model
+document-indexes-search	-	query-where-order	Documents: indexes, duplicated fields, foreign keys and full-text search
+patching	-	documents-versioning-metadata	Patching
+document-numeric-ids	-	documents-versioning-metadata	Documents: int and long ids through HiLo
+documents-green	-	documents-versioning-metadata,query-collections-select,query-groupby-join-include,event-linq-queries,document-indexes-search,patching,document-numeric-ids	Document database milestone green locally
+projection-model-port	29	-	jasperfx: the projection and daemon model, database-free
+inline-projections	-	projection-model-port,aggregation-live-inline	Inline projections beyond single-stream: multi-stream, event and flat-table
+daemon-spike	-	projection-model-port,storage-event-append	Spike: the async daemon on virtual threads
+daemon-core	-	daemon-spike,inline-projections	Async daemon: high water, shards, progression and coordination
+daemon-errors	-	daemon-core	Async daemon: dead letters, skipping, parked identities and lag health
+rebuilds	-	daemon-core	Rebuilds, catch-up and backfill
+subscriptions-side-effects	-	daemon-core	Subscriptions, projection side effects and composite projections
+daemon-green	-	daemon-errors,rebuilds,subscriptions-side-effects	Projections and daemon milestone green locally
+dcb-queries-projections	-	dcb-boundary,event-linq-queries,daemon-core	DCB: the has-tag query operator, assignTagWhere and tag-identified projections
+natural-keys	-	fetch-for-writing,inline-projections	Natural keys
+stream-lifecycle	-	events-green	Stream lifecycle: archiving, compaction, tombstones, rewriting, masking and upcasting
+partitioning-tenancy	-	stream-lifecycle,daemon-core	Partitioning and multi-database tenancy
+advanced-green	-	dcb-queries-projections,natural-keys,stream-lifecycle,partitioning-tenancy	Advanced event store milestone green locally
+diagnostics-explorer	-	documents-green,daemon-core	Diagnostics: the event store explorer, document store diagnostics and stream statistics
+binary-serialization	-	documents-green,daemon-green	Binary serialization for events and documents
+vector-search	-	documents-green	Vector search on pgvector, as an optional module
+later	-	-	Decided for later: no plan node yet
