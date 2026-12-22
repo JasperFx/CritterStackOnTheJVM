@@ -1,9 +1,8 @@
 # Capability flags whose gated facts carry a standing note. See README.md.
 # capability	note
-SupportsBackfills	Marten on .NET excuses this suite: it does not run projection backfills yet (marten#5632). Port it when the JVM does, or leave the flag false.
-SupportsKeepingUnchangedCompositeMembers	Marten on .NET excuses this suite: it does not keep unchanged composite members across a rebuild yet (marten#5247).
-SupportsTenantScopedWrites	No .NET store declares this yet: the fact runs only on the in-memory reference store.
-SupportsIdentityLessTagDocuments	No .NET store declares this, on purpose: every Marten document needs an identity member.
-SupportsUpcasting	Marten's own compliance fixture declared this false at JasperFx 3.34.1, so Marten did not run these facts there.
+SupportsBackfills	Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on.
+SupportsKeepingUnchangedCompositeMembers	Marten on .NET excuses this suite until it keeps unchanged composite members across a rebuild (marten#5247). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on.
+SupportsTenantScopedWrites	No .NET store declares this yet. Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on.
+SupportsUpcasting	The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1.
 SupportsSeveralValuesOfOneTagType	True with tag tables. Skips under the HStore axis, where an event keeps one value per tag type.
 SupportsEventTimestampOverrides	True in the default append mode, where the application supplies timestamps. Skips in the database-timestamp mode (`Quick`).

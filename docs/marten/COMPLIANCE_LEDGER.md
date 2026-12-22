@@ -36,15 +36,16 @@ row then says what), so a node's count below is what it really has to port.
 | `daemon-errors` | 58 | 0 | 0 | 55 | 0 | 55 |
 | `rebuilds` | 54 | 0 | 0 | 63 | 0 | 63 |
 | `subscriptions-side-effects` | 28 | 0 | 0 | 31 | 0 | 31 |
-| `dcb-queries-projections` | 32 | 0 | 0 | 34 | 0 | 34 |
+| `dcb-queries-projections` | 32 | 0 | 0 | 33 | 1 | 34 |
 | `natural-keys` | 47 | 0 | 0 | 43 | 0 | 43 |
 | `stream-lifecycle` | 119 | 0 | 0 | 142 | 0 | 142 |
 | `partitioning-tenancy` | 35 | 0 | 0 | 42 | 0 | 42 |
-| `diagnostics-explorer` | 136 | 0 | 0 | 122 | 0 | 122 |
+| `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) | 4 | 0 | 0 | 4 | 0 | 4 |
+| `diagnostics-explorer` | 132 | 0 | 0 | 118 | 0 | 118 |
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
-| `later` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 0 | 0 | 1638 | 0 | 1638 |
+| `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
+| **Total** | 1638 | 0 | 0 | 1637 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -69,7 +70,7 @@ row then says what), so a node's count below is what it really has to port.
 | `FetchForWritingCompliance` | `fetch-for-writing` | 28 | `fetch-for-writing` 24, `daemon-core` 4 |
 | `FetchLatestCompliance` | `fetch-for-writing` | 17 | `fetch-for-writing` 12, `daemon-core` 5 |
 | `FlatTableProjectionCompliance` | `inline-projections` | 10 | `inline-projections` 8, `daemon-core` 1, `stream-lifecycle` 1 |
-| `MultiDatabaseExplorerCompliance` | `diagnostics-explorer` | 13 | `partitioning-tenancy` 7, `later` 6 |
+| `MultiDatabaseExplorerCompliance` | `diagnostics-explorer` | 13 | `partitioning-tenancy` 7, `sharded-tenancy` 6 |
 | `MultiStreamParkedIdentityCompliance` | `daemon-errors` | 18 | `daemon-errors` 17, `rebuilds` 1 |
 | `MultiStreamProjectionCompliance` | `inline-projections` | 14 | `inline-projections` 10, `rebuilds` 3, `daemon-core` 1 |
 | `NaturalKeyCompliance` | `natural-keys` | 27 | `natural-keys` 23, `stream-lifecycle` 4 |
@@ -77,6 +78,7 @@ row then says what), so a node's count below is what it really has to port.
 | `PendingEventAgeCompliance` | `daemon-core` | 12 | `daemon-core` 10, `stream-lifecycle` 2 |
 | `PendingStreamActionsCompliance` | `event-append-complete` | 9 | `event-append-complete` 8, `documents-core` 1 |
 | `ProjectionValidationCompliance` | `inline-projections` | 7 | `daemon-core` 5, `inline-projections` 2 |
+| `SingleTagProjectionCompliance` | `dcb-queries-projections` | 14 | `dcb-queries-projections` 13, out of scope 1 |
 | `SnapshotLifecycleCompliance` | `aggregation-live-inline` | 15 | `aggregation-live-inline` 10, `daemon-core` 4, `fetch-for-writing` 1 |
 | `SoftDeleteCompliance` | `documents-versioning-metadata` | 12 | `query-where-order` 11, `documents-versioning-metadata` 1 |
 | `SoftDeleteCompliance.OrPredicates` | `documents-versioning-metadata` | 2 | `query-where-order` 2 |
@@ -98,7 +100,7 @@ has no row below. The owner's scope decisions that are axes, or that no shared f
 | `AppendModeAxis` | `Quick` (database timestamps) | deferred | `event-append-complete` | A second run of event suites once the mode exists; Marten on .NET re-ran 19 of its tests this way. |
 | `AppendModeAxis` | `Rich` | out of scope | Rich append is not ported (Jeremy, 2026-12-22) | No shared fact needs rich append, so no row below is out of scope for it. |
 | `TagStorageAxis` | `TagTables` | runs | The JVM's tag storage | Every DCB suite runs on tag tables. |
-| `TagStorageAxis` | `HStore` | deferred | `later` | Tag tables first, `hstore` storage later (Jeremy, 2026-12-22); `dcb-core` says in its findings whether it is worth porting. It would be a second run of the DCB suites, with the facts gated by `SupportsSeveralValuesOfOneTagType` skipped. |
+| `TagStorageAxis` | `HStore` | deferred | `dcb-hstore-tags` | Tag tables first, `hstore` storage later (Jeremy, 2026-12-22). It is a second run of the DCB suites, with the facts gated by `SupportsSeveralValuesOfOneTagType` skipped. |
 | `TenantPartitionedAxis` | true | deferred | `partitioning-tenancy` | A second run of the event suites with a partition per tenant, beside `TenantPartitionedEventsCompliance`. |
 |  | Automatic dirty checking | out of scope | No dirty checking on the JVM (Jeremy, 2026-12-21) | No shared suite has a dirty-tracking fact: JasperFx keeps session tracking in each store's own tests. If a suite gains one, it is out of scope here. |
 |  | Compiled queries | out of scope | Not in this plan (Jeremy, 2026-12-22) | No shared fact uses a compiled query. Query plans stay: `StreamQueryPlanCompliance` is on `event-reads`. |
@@ -106,14 +108,14 @@ has no row below. The owner's scope decisions that are axes, or that no shared f
 
 ## ActivityCorrelationCompliance
 
-Node: `diagnostics-explorer`.
+Node: `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)). Reads .NET's ambient `System.Diagnostics.Activity`. On the JVM the core has a small source interface for a session's starting correlation and causation ids; the Micrometer module supplies the trace-context implementation and ports these four facts (owner, 2026-12-22).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `session_seeds_correlation_and_causation_from_activity` | deferred | `diagnostics-explorer` | Reads .NET's ambient `System.Diagnostics.Activity`. What the JVM reads in its place (an OpenTelemetry or Micrometer trace context) is not decided: ask before porting |
-| `events_appended_in_activity_scope_carry_root_and_parent_ids` | deferred | `diagnostics-explorer` | Reads .NET's ambient `System.Diagnostics.Activity`. What the JVM reads in its place (an OpenTelemetry or Micrometer trace context) is not decided: ask before porting |
-| `explicit_caller_value_wins_over_activity` | deferred | `diagnostics-explorer` | Reads .NET's ambient `System.Diagnostics.Activity`. What the JVM reads in its place (an OpenTelemetry or Micrometer trace context) is not decided: ask before porting |
-| `no_activity_leaves_correlation_null` | deferred | `diagnostics-explorer` | Reads .NET's ambient `System.Diagnostics.Activity`. What the JVM reads in its place (an OpenTelemetry or Micrometer trace context) is not decided: ask before porting |
+| `session_seeds_correlation_and_causation_from_activity` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
+| `events_appended_in_activity_scope_carry_root_and_parent_ids` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
+| `explicit_caller_value_wins_over_activity` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
+| `no_activity_leaves_correlation_null` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
 
 ## AggregateStreamStatsCompliance
 
@@ -257,14 +259,14 @@ Node: `rebuilds`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `the_live_version_and_the_backfill_split_history_at_exactly_one_sequence` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite: it does not run projection backfills yet (marten#5632). Port it when the JVM does, or leave the flag false |
-| `whichever_side_captures_the_mark_first_the_other_uses_it` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite: it does not run projection backfills yet (marten#5632). Port it when the JVM does, or leave the flag false |
-| `a_stopped_backfill_resumes_after_its_cursor_without_applying_an_event_twice` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite: it does not run projection backfills yet (marten#5632). Port it when the JVM does, or leave the flag false |
-| `events_after_the_ceiling_are_left_to_the_live_version` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite: it does not run projection backfills yet (marten#5632). Port it when the JVM does, or leave the flag false |
-| `a_completed_backfill_does_nothing_when_run_again` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite: it does not run projection backfills yet (marten#5632). Port it when the JVM does, or leave the flag false |
-| `the_marks_survive_a_rebuild_of_the_projection` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite: it does not run projection backfills yet (marten#5632). Port it when the JVM does, or leave the flag false |
-| `each_tenant_runs_to_its_own_ceiling` | deferred | `rebuilds` | gated by `SupportsBackfills`, `SupportsConjoinedEventTenancy`; Marten on .NET excuses this suite: it does not run projection backfills yet (marten#5632). Port it when the JVM does, or leave the flag false |
-| `a_backfill_without_a_job_host_is_refused_at_startup` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite: it does not run projection backfills yet (marten#5632). Port it when the JVM does, or leave the flag false |
+| `the_live_version_and_the_backfill_split_history_at_exactly_one_sequence` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `whichever_side_captures_the_mark_first_the_other_uses_it` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `a_stopped_backfill_resumes_after_its_cursor_without_applying_an_event_twice` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `events_after_the_ceiling_are_left_to_the_live_version` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `a_completed_backfill_does_nothing_when_run_again` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `the_marks_survive_a_rebuild_of_the_projection` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `each_tenant_runs_to_its_own_ceiling` | deferred | `rebuilds` | gated by `SupportsBackfills`, `SupportsConjoinedEventTenancy`; Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `a_backfill_without_a_job_host_is_refused_at_startup` | deferred | `rebuilds` | gated by `SupportsBackfills`; Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
 
 ## BinaryDocumentCompliance
 
@@ -300,8 +302,8 @@ Node: `subscriptions-side-effects`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `after_a_composite_bump_a_rebuild_leaves_the_unchanged_members_standing` | deferred | `subscriptions-side-effects` | gated by `SupportsAsyncDaemon`, `SupportsKeepingUnchangedCompositeMembers`; Marten on .NET excuses this suite: it does not keep unchanged composite members across a rebuild yet (marten#5247) |
-| `a_rebuild_with_no_bump_rebuilds_every_member` | deferred | `subscriptions-side-effects` | gated by `SupportsAsyncDaemon`, `SupportsKeepingUnchangedCompositeMembers`; Marten on .NET excuses this suite: it does not keep unchanged composite members across a rebuild yet (marten#5247) |
+| `after_a_composite_bump_a_rebuild_leaves_the_unchanged_members_standing` | deferred | `subscriptions-side-effects` | gated by `SupportsAsyncDaemon`, `SupportsKeepingUnchangedCompositeMembers`; Marten on .NET excuses this suite until it keeps unchanged composite members across a rebuild (marten#5247). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `a_rebuild_with_no_bump_rebuilds_every_member` | deferred | `subscriptions-side-effects` | gated by `SupportsAsyncDaemon`, `SupportsKeepingUnchangedCompositeMembers`; Marten on .NET excuses this suite until it keeps unchanged composite members across a rebuild (marten#5247). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
 
 ## CompositeProjectionCompliance
 
@@ -637,9 +639,9 @@ Node: `documents-versioning-metadata`.
 | `load_of_another_tenants_id_returns_null` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments` |
 | `the_same_document_id_lives_independently_in_two_tenants` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
 | `updating_in_one_tenant_leaves_the_other_tenants_document_alone` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
-| `writes_through_a_tenant_scope_land_in_that_tenant_and_commit_with_the_session` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; No .NET store declares this yet: the fact runs only on the in-memory reference store |
-| `update_and_store_objects_through_a_tenant_scope_target_that_tenant` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; No .NET store declares this yet: the fact runs only on the in-memory reference store |
-| `a_tenant_scope_writes_nothing_unless_the_session_saves` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; No .NET store declares this yet: the fact runs only on the in-memory reference store |
+| `writes_through_a_tenant_scope_land_in_that_tenant_and_commit_with_the_session` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; No .NET store declares this yet. Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `update_and_store_objects_through_a_tenant_scope_target_that_tenant` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; No .NET store declares this yet. Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `a_tenant_scope_writes_nothing_unless_the_session_saves` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; No .NET store declares this yet. Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
 | `deletes_are_scoped_to_the_session_tenant_for_a_shared_id` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
 | `optimistic_concurrency_is_scoped_to_the_tenant_for_a_shared_id` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsOptimisticConcurrency` |
 | `numeric_revisions_are_counted_per_tenant_for_a_shared_id` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsNumericRevisions` |
@@ -1718,12 +1720,12 @@ Node: `diagnostics-explorer`. The explorer over tenant databases. The plan has n
 | `a_store_global_listing_is_not_a_silent_partial_answer` (in `DatabasePerTenantExplorerCompliance`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
 | `a_store_global_stream_read_is_not_a_silent_partial_answer` (in `DatabasePerTenantExplorerCompliance`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
 | `a_tenant_scoped_listing_answers_from_that_tenants_database` (in `DatabasePerTenantExplorerCompliance`) | deferred | `partitioning-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. Needs tenant databases as well as the explorer. The plan has no edge from `diagnostics-explorer` to this node, on purpose: the CritterWatch agent, which follows `diagnostics-explorer`, does not wait for the advanced event store |
-| `a_database_scoped_listing_with_no_tenant_sees_every_co_located_tenant` (in `ShardedTenancyExplorerCompliance`) | deferred | `later` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; `ShardedTenancyExplorerCompliance`: sharded databases are later than this plan (the tenancy group Jeremy accepted on 2026-12-22) |
-| `a_tenant_scoped_listing_does_not_leak_a_co_located_tenants_streams` (in `ShardedTenancyExplorerCompliance`) | deferred | `later` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; `ShardedTenancyExplorerCompliance`: sharded databases are later than this plan (the tenancy group Jeremy accepted on 2026-12-22) |
-| `a_tenant_scoped_stream_read_does_not_leak_a_co_located_tenants_events` (in `ShardedTenancyExplorerCompliance`) | deferred | `later` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; `ShardedTenancyExplorerCompliance`: sharded databases are later than this plan (the tenancy group Jeremy accepted on 2026-12-22) |
-| `tenant_scoped_stream_metadata_does_not_leak_a_co_located_tenants_stream` (in `ShardedTenancyExplorerCompliance`) | deferred | `later` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; `ShardedTenancyExplorerCompliance`: sharded databases are later than this plan (the tenancy group Jeremy accepted on 2026-12-22) |
-| `a_database_and_tenant_scoped_read_applies_both` (in `ShardedTenancyExplorerCompliance`) | deferred | `later` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; `ShardedTenancyExplorerCompliance`: sharded databases are later than this plan (the tenancy group Jeremy accepted on 2026-12-22) |
-| `a_tenant_in_another_shard_is_not_visible_from_this_one` (in `ShardedTenancyExplorerCompliance`) | deferred | `later` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; `ShardedTenancyExplorerCompliance`: sharded databases are later than this plan (the tenancy group Jeremy accepted on 2026-12-22) |
+| `a_database_scoped_listing_with_no_tenant_sees_every_co_located_tenant` (in `ShardedTenancyExplorerCompliance`) | deferred | `sharded-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. `ShardedTenancyExplorerCompliance`: sharded databases have their own node, after this plan's first waves (owner, 2026-12-22) |
+| `a_tenant_scoped_listing_does_not_leak_a_co_located_tenants_streams` (in `ShardedTenancyExplorerCompliance`) | deferred | `sharded-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. `ShardedTenancyExplorerCompliance`: sharded databases have their own node, after this plan's first waves (owner, 2026-12-22) |
+| `a_tenant_scoped_stream_read_does_not_leak_a_co_located_tenants_events` (in `ShardedTenancyExplorerCompliance`) | deferred | `sharded-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. `ShardedTenancyExplorerCompliance`: sharded databases have their own node, after this plan's first waves (owner, 2026-12-22) |
+| `tenant_scoped_stream_metadata_does_not_leak_a_co_located_tenants_stream` (in `ShardedTenancyExplorerCompliance`) | deferred | `sharded-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. `ShardedTenancyExplorerCompliance`: sharded databases have their own node, after this plan's first waves (owner, 2026-12-22) |
+| `a_database_and_tenant_scoped_read_applies_both` (in `ShardedTenancyExplorerCompliance`) | deferred | `sharded-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. `ShardedTenancyExplorerCompliance`: sharded databases have their own node, after this plan's first waves (owner, 2026-12-22) |
+| `a_tenant_in_another_shard_is_not_visible_from_this_one` (in `ShardedTenancyExplorerCompliance`) | deferred | `sharded-tenancy` | gated by `SupportsExplorerSurface`, `SupportsMultipleDatabases`; Set by hand. `ShardedTenancyExplorerCompliance`: sharded databases have their own node, after this plan's first waves (owner, 2026-12-22) |
 
 ## MultiStreamParkedIdentityCompliance
 
@@ -2195,7 +2197,7 @@ Node: `dcb-queries-projections`.
 | `an_untagged_event_reaches_no_document` | deferred | `dcb-queries-projections` | gated by `SupportsSeveralValuesOfOneTagType`, `SupportsSingleTagProjections`; True with tag tables. Skips under the HStore axis, where an event keeps one value per tag type |
 | `should_delete_removes_only_that_tag_values_document` | deferred | `dcb-queries-projections` | gated by `SupportsSeveralValuesOfOneTagType`, `SupportsSingleTagProjections`; True with tag tables. Skips under the HStore axis, where an event keeps one value per tag type |
 | `an_aggregate_by_tag_document_is_keyed_by_its_identity_member` | deferred | `dcb-queries-projections` | gated by `SupportsSeveralValuesOfOneTagType`, `SupportsSingleTagProjections`; True with tag tables. Skips under the HStore axis, where an event keeps one value per tag type |
-| `an_aggregate_by_tag_document_with_no_identity_member_is_keyed_by_the_tag` | deferred | `dcb-queries-projections` | gated by `SupportsIdentityLessTagDocuments`, `SupportsSeveralValuesOfOneTagType`, `SupportsSingleTagProjections`; No .NET store declares this, on purpose: every Marten document needs an identity member; True with tag tables. Skips under the HStore axis, where an event keeps one value per tag type |
+| `an_aggregate_by_tag_document_with_no_identity_member_is_keyed_by_the_tag` | out of scope | Follows Marten's deliberate divergence: every document needs an identity member, so `SupportsIdentityLessTagDocuments` stays false (owner, 2026-12-22). | gated by `SupportsIdentityLessTagDocuments`, `SupportsSeveralValuesOfOneTagType`, `SupportsSingleTagProjections`; True with tag tables. Skips under the HStore axis, where an event keeps one value per tag type |
 | `the_store_says_whether_it_rebuilds_one_tag_value` | deferred | `dcb-queries-projections` | gated by `SupportsSingleTagProjections`, `SupportsSingleTagRebuild` |
 | `rebuilding_one_tag_value_folds_only_its_document_again` | deferred | `dcb-queries-projections` | gated by `SupportsSeveralValuesOfOneTagType`, `SupportsSingleTagProjections`, `SupportsSingleTagRebuild`; True with tag tables. Skips under the HStore axis, where an event keeps one value per tag type |
 | `the_tag_value_can_be_given_as_the_value_it_wraps` | deferred | `dcb-queries-projections` | gated by `SupportsSeveralValuesOfOneTagType`, `SupportsSingleTagProjections`, `SupportsSingleTagRebuild`; True with tag tables. Skips under the HStore axis, where an event keeps one value per tag type |
@@ -2560,10 +2562,10 @@ Node: `stream-lifecycle`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `an_event_stored_under_the_old_name_deserializes_as_the_new_type` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; Marten's own compliance fixture declared this false at JasperFx 3.34.1, so Marten did not run these facts there |
-| `a_raw_json_transformation_upcasts_without_the_old_clr_type` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; Marten's own compliance fixture declared this false at JasperFx 3.34.1, so Marten did not run these facts there |
-| `an_async_only_upcast_applies_on_the_async_read_path` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; Marten's own compliance fixture declared this false at JasperFx 3.34.1, so Marten did not run these facts there |
-| `upcasting_applies_in_live_aggregation` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; Marten's own compliance fixture declared this false at JasperFx 3.34.1, so Marten did not run these facts there |
-| `upcasting_applies_in_fetch_for_writing` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; Marten's own compliance fixture declared this false at JasperFx 3.34.1, so Marten did not run these facts there |
-| `upcasting_applies_in_async_daemon_projections` | deferred | `stream-lifecycle` | gated by `SupportsAsyncDaemon`, `SupportsUpcasting`; Marten's own compliance fixture declared this false at JasperFx 3.34.1, so Marten did not run these facts there |
-| `a_typed_append_of_the_old_event_type_does_not_shadow_the_upcaster` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; Marten's own compliance fixture declared this false at JasperFx 3.34.1, so Marten did not run these facts there |
+| `an_event_stored_under_the_old_name_deserializes_as_the_new_type` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |
+| `a_raw_json_transformation_upcasts_without_the_old_clr_type` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |
+| `an_async_only_upcast_applies_on_the_async_read_path` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |
+| `upcasting_applies_in_live_aggregation` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |
+| `upcasting_applies_in_fetch_for_writing` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |
+| `upcasting_applies_in_async_daemon_projections` | deferred | `stream-lifecycle` | gated by `SupportsAsyncDaemon`, `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |
+| `a_typed_append_of_the_old_event_type_does_not_shadow_the_upcaster` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |

@@ -4,7 +4,7 @@ AppendModeAxis	`QuickWithServerTimestamps`	runs	The JVM's default append mode	Ev
 AppendModeAxis	`Quick` (database timestamps)	deferred	event-append-complete	A second run of event suites once the mode exists; Marten on .NET re-ran 19 of its tests this way.
 AppendModeAxis	`Rich`	out-of-scope	Rich append is not ported (Jeremy, 2026-12-22)	No shared fact needs rich append, so no row below is out of scope for it.
 TagStorageAxis	`TagTables`	runs	The JVM's tag storage	Every DCB suite runs on tag tables.
-TagStorageAxis	`HStore`	deferred	later	Tag tables first, `hstore` storage later (Jeremy, 2026-12-22); `dcb-core` says in its findings whether it is worth porting. It would be a second run of the DCB suites, with the facts gated by `SupportsSeveralValuesOfOneTagType` skipped.
+TagStorageAxis	`HStore`	deferred	dcb-hstore-tags	Tag tables first, `hstore` storage later (Jeremy, 2026-12-22). It is a second run of the DCB suites, with the facts gated by `SupportsSeveralValuesOfOneTagType` skipped.
 TenantPartitionedAxis	true	deferred	partitioning-tenancy	A second run of the event suites with a partition per tenant, beside `TenantPartitionedEventsCompliance`.
 -	Automatic dirty checking	out-of-scope	No dirty checking on the JVM (Jeremy, 2026-12-21)	No shared suite has a dirty-tracking fact: JasperFx keeps session tracking in each store's own tests. If a suite gains one, it is out of scope here.
 -	Compiled queries	out-of-scope	Not in this plan (Jeremy, 2026-12-22)	No shared fact uses a compiled query. Query plans stay: `StreamQueryPlanCompliance` is on `event-reads`.

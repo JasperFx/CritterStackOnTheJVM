@@ -2,10 +2,10 @@
 # node	issue (- until filed)	depends on (comma-separated, - for none)	title
 storage-event-append	8	-	The first storage slice: quick append and stream reads (plan jvm-phase-1)
 store-options-and-schema	-	-	StoreOptions, DocumentStore and the event store's schema objects
-json-serialization	-	-	JSON: one fixed Jackson configuration that reads and writes what Marten writes
+json-serialization	31	-	JSON: one fixed Jackson configuration that reads and writes what Marten writes
 sessions-unit-of-work	-	store-options-and-schema,json-serialization	Sessions: QuerySession, DocumentSession and a unit of work that is one round trip
 snapshot-documents	-	sessions-unit-of-work	Snapshot documents: the thin slice of document storage the event store needs
-event-append-complete	-	storage-event-append	Event append: the whole append contract on both stream identities
+event-append-complete	-	storage-event-append,sessions-unit-of-work	Event append: the whole append contract on both stream identities
 event-reads	-	storage-event-append	Event reads: fetch a stream, stream state and event data queries
 aggregation-live-inline	-	storage-event-append,snapshot-documents	Aggregation: live aggregation and inline single-stream snapshots
 fetch-for-writing	-	aggregation-live-inline	FetchForWriting, FetchForExclusiveWriting and FetchLatest
@@ -25,18 +25,20 @@ document-numeric-ids	-	documents-versioning-metadata	Documents: int and long ids
 documents-green	-	documents-versioning-metadata,query-collections-select,query-groupby-join-include,event-linq-queries,document-indexes-search,patching,documents-core,document-numeric-ids	Document database milestone green locally
 projection-model-port	29	-	jasperfx: the projection and daemon model, database-free
 inline-projections	-	projection-model-port,aggregation-live-inline,documents-core	Inline projections beyond single-stream: multi-stream, event and flat-table
-daemon-spike	-	projection-model-port,storage-event-append	Spike: the async daemon on virtual threads
+daemon-spike	-	projection-model-port,storage-event-append,events-green	Spike: the async daemon on virtual threads
 daemon-core	-	daemon-spike,inline-projections,fetch-for-writing,event-conjoined-tenancy	Async daemon: high water, shards, progression and coordination
 daemon-errors	-	daemon-core	Async daemon: dead letters, skipping, parked identities and lag health
 rebuilds	-	daemon-core	Rebuilds, catch-up and backfill
 subscriptions-side-effects	-	daemon-core,rebuilds	Subscriptions, projection side effects and composite projections
-daemon-green	-	daemon-errors,rebuilds,subscriptions-side-effects	Projections and daemon milestone green locally
+daemon-green	-	daemon-errors,rebuilds,subscriptions-side-effects,daemon-core,sessions-unit-of-work	Projections and daemon milestone green locally
 dcb-queries-projections	-	dcb-core,event-linq-queries,daemon-core,rebuilds	DCB: the has-tag query operator, assignTagWhere and tag-identified projections
 natural-keys	-	fetch-for-writing,inline-projections,rebuilds	Natural keys
 stream-lifecycle	-	events-green,dcb-queries-projections,subscriptions-side-effects	Stream lifecycle: archiving, compaction, tombstones, rewriting, masking and upcasting
 partitioning-tenancy	-	stream-lifecycle,daemon-core	Partitioning and multi-database tenancy
 advanced-green	-	dcb-queries-projections,natural-keys,stream-lifecycle,partitioning-tenancy	Advanced event store milestone green locally
+micrometer	15	sessions-unit-of-work	critterstack-micrometer: StoreObserver to Micrometer observations with Marten's metric names
 diagnostics-explorer	-	documents-green,daemon-core	Diagnostics: the event store explorer, document store diagnostics and stream statistics
 binary-serialization	-	documents-green,daemon-green	Binary serialization for events and documents
 vector-search	-	documents-green	Vector search on pgvector, as an optional module
-later	-	-	Decided for later: no plan node yet
+sharded-tenancy	-	partitioning-tenancy,diagnostics-explorer	Sharded databases: several tenants in each of several databases
+dcb-hstore-tags	-	dcb-core	DCB tags stored in hstore, as a second tag storage

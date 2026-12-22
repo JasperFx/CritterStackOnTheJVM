@@ -12,9 +12,9 @@ with `#` is a comment. `--check` fails on a line that matches nothing or names a
 | `capabilities.tsv` | capability flag whose gated facts carry a standing note | capability, note |
 | `axes.tsv` | fixture axis value, or scope decision that no shared fact tests | axis member (`-` when not an axis), value, state (`runs`, `deferred`, `out-of-scope`), node or reason, note |
 
-The order of `nodes.tsv` matters: a fact that uses what several nodes provide goes to the last of them. The node
-`later` is for work decided for later that has no plan node yet. When a node's issue is filed, put its number in the
-second field.
+The order of `nodes.tsv` matters: a fact that uses what several nodes provide goes to the last of them. When a
+node's issue is filed, put its number in the second field. Work that has no plan node yet may sit on a placeholder row
+(a name the plan does not have); none is needed today.
 
 `facts.tsv` statuses:
 
