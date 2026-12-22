@@ -8,18 +8,18 @@ diff and apply), the migrator/database area. **Module:** `weasel`. **Source:** W
 
 Every test method of this area's Weasel test files is accounted for: 264 ported under their own names, 33 in
 [`ledger/migrator-database.tsv`](ledger/migrator-database.tsv) (4 adapted, 29 n/a). Run them with
-`./gradlew :weasel:test --tests 'critterstack.weasel.migrations.*' --tests 'critterstack.weasel.locks.*' --tests
-'critterstack.weasel.tenancy.*'`, on PostgreSQL latest and 15 (`-Dspike.pg=15`).
+`./gradlew :weasel:test --tests 'net.jasperfx.weasel.migrations.*' --tests 'net.jasperfx.weasel.locks.*' --tests
+'net.jasperfx.weasel.tenancy.*'`, on PostgreSQL latest and 15 (`-Dspike.pg=15`).
 
 ## Where the code is
 
 | Package | What | Weasel |
 |---|---|---|
-| `critterstack.weasel.schema` | `Migrator` (apply, scripts, templates, migration files, privileges, retries classification, fingerprint table name, provisioning timeout), `PostgresqlMigrator` (now its own file), `SchemaMigration` (batched determine, re-read, rollback, `toDropFileName`), `InsufficientDatabasePrivilegeException`, `SchemaExistenceCheck`, `SchemaObjects` (`SchemaObjectsExtensions`), `SchemaUtils.dropSchema`, `ExceptionChain` | `Migrator`, `PostgresqlMigrator`, `SchemaMigration`, … |
-| `critterstack.weasel.migrations` | `Database` / `DatabaseBase` / `PostgresqlDatabase` / `DatabaseWithTables`, `FeatureSchema` / `FeatureSchemaBase`, `GlobalLock` / `AttainLockResult` / `ReconnectionOptions`, `SchemaFingerprint`, `TimedLock`, `DatabaseValidationException`, `DatabaseDescriptor` / `DatabaseId`, `Databases.applyAllConfiguredChangesWithRetries`, `DatabaseSpecification`, `PostgresqlDatabases` (exists / drop / kill / names), `SingleServerDatabaseCollection` | `Migrations/*`, `IDatabase`, `DatabaseExtensions`, `CommandExtensions` |
-| `critterstack.weasel.connections` | `DataSourceFactory`, `DefaultDataSourceFactory`, `SingleDataSourceFactory`, `JdbcUrls` | `Connections/*`, `NpgsqlConnectionStringBuilder` |
-| `critterstack.weasel.locks` | `AdvisoryLocks` (global session / transaction locks on a connection), `AdvisoryLock` (+ `AdvisoryLockOptions`, `AdvisoryLockHolder`, `AdvisoryLockConnection`) | `AdvisoryLockExtensions`, `AdvisoryLock`, `AdvisoryLockConnection` |
-| `critterstack.weasel.tenancy` | `MasterTableTenancyBase`, `MasterTableTenancyOptions`, `MasterTenantTableDialect`, `PostgresqlMasterTenantTableDialect`, `MasterTenantStatus` / `Lookup` / `Resolution` | `MultiTenancy/*` |
+| `net.jasperfx.weasel.schema` | `Migrator` (apply, scripts, templates, migration files, privileges, retries classification, fingerprint table name, provisioning timeout), `PostgresqlMigrator` (now its own file), `SchemaMigration` (batched determine, re-read, rollback, `toDropFileName`), `InsufficientDatabasePrivilegeException`, `SchemaExistenceCheck`, `SchemaObjects` (`SchemaObjectsExtensions`), `SchemaUtils.dropSchema`, `ExceptionChain` | `Migrator`, `PostgresqlMigrator`, `SchemaMigration`, … |
+| `net.jasperfx.weasel.migrations` | `Database` / `DatabaseBase` / `PostgresqlDatabase` / `DatabaseWithTables`, `FeatureSchema` / `FeatureSchemaBase`, `GlobalLock` / `AttainLockResult` / `ReconnectionOptions`, `SchemaFingerprint`, `TimedLock`, `DatabaseValidationException`, `DatabaseDescriptor` / `DatabaseId`, `Databases.applyAllConfiguredChangesWithRetries`, `DatabaseSpecification`, `PostgresqlDatabases` (exists / drop / kill / names), `SingleServerDatabaseCollection` | `Migrations/*`, `IDatabase`, `DatabaseExtensions`, `CommandExtensions` |
+| `net.jasperfx.weasel.connections` | `DataSourceFactory`, `DefaultDataSourceFactory`, `SingleDataSourceFactory`, `JdbcUrls` | `Connections/*`, `NpgsqlConnectionStringBuilder` |
+| `net.jasperfx.weasel.locks` | `AdvisoryLocks` (global session / transaction locks on a connection), `AdvisoryLock` (+ `AdvisoryLockOptions`, `AdvisoryLockHolder`, `AdvisoryLockConnection`) | `AdvisoryLockExtensions`, `AdvisoryLock`, `AdvisoryLockConnection` |
+| `net.jasperfx.weasel.tenancy` | `MasterTableTenancyBase`, `MasterTableTenancyOptions`, `MasterTenantTableDialect`, `PostgresqlMasterTenantTableDialect`, `MasterTenantStatus` / `Lookup` / `Resolution` | `MultiTenancy/*` |
 
 Marten convergence: the fingerprint table `weasel_schema_fingerprints (fingerprint, applied_at)` and its legacy
 `weasel_schema_fingerprint`, the 25-stamp cap, the SHA-256 (upper-case hex) over the objects' create DDL sorted by
@@ -100,7 +100,7 @@ block). `buildMigrationCommands` writes the deferred foreign keys last, then flu
   autocommit connection (a failure inside a transaction would abort it).
 - **Master-table tenancy**: the JasperFx `ITenantedSource` / `IDynamicTenantSource` members are plain methods (`find`,
   `refresh`, `allActive`, `allActiveByTenant`, `addTenant`, `removeTenant`); `UnknownTenantIdException`,
-  `DisabledTenantException` and `DatabaseCardinality` live in `critterstack.weasel.tenancy` until core has the tenancy
+  `DisabledTenantException` and `DatabaseCardinality` live in `net.jasperfx.weasel.tenancy` until core has the tenancy
   contracts. The application name is added to a JDBC URL as `ApplicationName`; anything else is left as it is. Weasel's
   Core test runs on SQLite; here it runs on PostgreSQL (`m6_tenancy.tenants`, the SQLite dialect's layout).
 - **Not ported**: `IDatabaseSource`, the `IHost` extensions

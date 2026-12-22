@@ -5,6 +5,9 @@ plugins {
     id("com.google.devtools.ksp") version "2.3.14" apply false
 }
 
+// Issue #17: the Maven group id. Every artifact is net.jasperfx:<module>.
+allprojects { group = "net.jasperfx" }
+
 // CI's two test runs (issue #3), and their stable local entry points. Owner direction: the low-level database code
 // keeps a test run of its own, whatever its module ends up being called or wherever its code moves. Today that code is
 // the `weasel` module; when it moves, change the list here and nothing else.
@@ -23,7 +26,7 @@ tasks.register("modulesTest") {
 }
 
 // Issue #1's build gate (SQL injection by construction). CI runs it as its own job; `check` runs it too.
-val sqlGateDirs = listOf("core", "core-kotlin", "core-ksp", "core-ksp-it", "core-javac-it", "weasel", "storage", "spring", "spikes")
+val sqlGateDirs = listOf("jasperfx", "jasperfx-kotlin", "jasperfx-ksp", "jasperfx-ksp-it", "jasperfx-javac-it", "weasel", "marten", "critterstack-spring", "spikes")
     .flatMap { m -> listOf("main", "test", "testFixtures", "jmh").map { "$m/src/$it" } }
 tasks.register<JavaExec>("sqlInjectionGate") {
     group = "verification"
@@ -31,7 +34,7 @@ tasks.register<JavaExec>("sqlInjectionGate") {
     val gate = project(":sql-gate")
     dependsOn(":sql-gate:classes")
     classpath = files(gate.layout.buildDirectory.dir("classes/kotlin/main"), gate.configurations.getByName("runtimeClasspath"))
-    mainClass.set("critterstack.sqlgate.SqlInjectionGateKt")
+    mainClass.set("net.jasperfx.sqlgate.SqlInjectionGateKt")
     args(listOf(rootDir.absolutePath, file("config/sql-gate-allowlist.txt").absolutePath) + sqlGateDirs.map { file(it).absolutePath })
     inputs.files(sqlGateDirs.map { fileTree(it) })
 }

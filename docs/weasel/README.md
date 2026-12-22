@@ -1,8 +1,8 @@
 # The Weasel port: schema model, DDL, introspection and migrations (issues #5 and #6)
 
 **Date:** 2026-12-21. **Issue:** [#5](https://github.com/JasperFx/CritterStackOnTheJVM/issues/5).
-**Module:** `weasel`, packages `critterstack.weasel.tables` (and `.indexes`, `.partitioning`), `critterstack.weasel.functions`
-and `critterstack.weasel.schema`. **Source:** Weasel at `5e58f00`. The local checkout was 26 commits behind its own
+**Module:** `weasel`, packages `net.jasperfx.weasel.tables` (and `.indexes`, `.partitioning`), `net.jasperfx.weasel.functions`
+and `net.jasperfx.weasel.schema`. **Source:** Weasel at `5e58f00`. The local checkout was 26 commits behind its own
 `origin/master`; the only unfetched change to this area is a TEXT→DATE column-conversion delta, which is #6.
 
 Tables, columns, primary and foreign keys, check constraints, storage parameters, indexes (full-text included),

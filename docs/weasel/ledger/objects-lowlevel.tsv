@@ -14,52 +14,52 @@ Weasel.Postgresql.Tests	PgVersionTests	*	n/a	xUnit attribute plumbing (PgVersion
 Weasel.Postgresql.Tests	PgVersionTargetedTheoryTests	*	n/a	xUnit attribute plumbing (PgVersionTargetedTheory); JUnit uses Assumptions, and this smoke test only connects.
 Weasel.Postgresql.Tests	PostgresqlProviderTests	*	deferred	weasel CommandBuilder: parameter types: .NET type to NpgsqlDbType / PostgreSQL type mapping (ToDbType, GetDatabaseType, custom mappings, HasTypeMapping, a mapping registered after a miss). add_application_name_to_connection_string: connection configuration (pgJDBC's ApplicationName property) with the store's connection setup.
 Weasel.Postgresql.Tests	UnmappedTarget	*	deferred	weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests.
-Weasel.Postgresql.Tests	CommandParameterTests	*	deferred	LINQ / SQL generation (storage module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder.
-Weasel.Postgresql.Tests	EnumIsOneOfWhereFragmentTests	*	deferred	LINQ / SQL generation (storage module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer.
+Weasel.Postgresql.Tests	CommandParameterTests	*	deferred	LINQ / SQL generation (marten module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder.
+Weasel.Postgresql.Tests	EnumIsOneOfWhereFragmentTests	*	deferred	LINQ / SQL generation (marten module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer.
 Weasel.Postgresql.Tests	NeutralSqlGenerationTests	*	n/a	Type-hierarchy assertions that the PostgreSQL command builders and fragments derive from Weasel.Core's dialect-neutral ones; one dialect here, no neutral layer.
-Weasel.Postgresql.Tests	event_paging_dialect_renders_any_list_size_against_postgresql	*	deferred	storage: event loading (the event paging dialect binding a 2,500-name event type allow list as one array parameter).
-Weasel.Postgresql.Tests	operation_batch_executor_against_postgresql	*	deferred	storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1).
-Weasel.Postgresql.Tests	pooled_event_bdata_survives_a_retry	*	deferred	storage: event appending (pooled binary payload buffers across a retried batch). Compare weasel PooledArrays and Retry (spike 1).
-Weasel.Postgresql.Tests	union_sql_dialect_against_postgresql	*	deferred	storage: union document types (jsonb type test and case access SQL against PostgreSQL).
-Weasel.Core.Tests	flat_table_column_map_rendering	*	deferred	storage: flat-table projections (column maps per upsert dialect).
-Weasel.Core.Tests	flat_table_member_mapping	*	deferred	storage: flat-table projections (mapping lambdas to columns and event values).
-Weasel.Core.Tests	flat_table_statement_composition	*	deferred	storage: flat-table projections (upsert statement and its parameter numbering).
-Weasel.Core.Tests	HiloSequenceBaseTests	*	deferred	storage module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor).
-Weasel.Core.Tests	hilo_ids_only_increase_across_an_overlap	*	deferred	storage module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984).
-Weasel.Core.Tests	hilo_sequence_issues_ids_asynchronously	*	deferred	storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a.
-Weasel.Core.Tests	hilo_set_floor_never_steps_back	*	deferred	storage module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849).
-Weasel.Core.Tests	hilo_synchronous_callers_never_wait_on_async_work	*	deferred	storage module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833).
+Weasel.Postgresql.Tests	event_paging_dialect_renders_any_list_size_against_postgresql	*	deferred	marten: event loading (the event paging dialect binding a 2,500-name event type allow list as one array parameter).
+Weasel.Postgresql.Tests	operation_batch_executor_against_postgresql	*	deferred	marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1).
+Weasel.Postgresql.Tests	pooled_event_bdata_survives_a_retry	*	deferred	marten: event appending (pooled binary payload buffers across a retried batch). Compare weasel PooledArrays and Retry (spike 1).
+Weasel.Postgresql.Tests	union_sql_dialect_against_postgresql	*	deferred	marten: union document types (jsonb type test and case access SQL against PostgreSQL).
+Weasel.Core.Tests	flat_table_column_map_rendering	*	deferred	marten: flat-table projections (column maps per upsert dialect).
+Weasel.Core.Tests	flat_table_member_mapping	*	deferred	marten: flat-table projections (mapping lambdas to columns and event values).
+Weasel.Core.Tests	flat_table_statement_composition	*	deferred	marten: flat-table projections (upsert statement and its parameter numbering).
+Weasel.Core.Tests	HiloSequenceBaseTests	*	deferred	marten module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor).
+Weasel.Core.Tests	hilo_ids_only_increase_across_an_overlap	*	deferred	marten module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984).
+Weasel.Core.Tests	hilo_sequence_issues_ids_asynchronously	*	deferred	marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a.
+Weasel.Core.Tests	hilo_set_floor_never_steps_back	*	deferred	marten module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849).
+Weasel.Core.Tests	hilo_synchronous_callers_never_wait_on_async_work	*	deferred	marten module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833).
 Weasel.Core.Tests	connection_closing_data_reader	*	n/a	A DbDataReader wrapper that closes its connection when disposed, and unwrapping nested readers: ADO.NET; JDBC callers close ResultSet and Connection with use {}.
 Weasel.Core.Tests	Doc	only_changed_documents_are_enqueued	n/a	dirty_tracking_sweep: automatic dirty checking is out (project direction, 2026-12-21).
 Weasel.Core.Tests	Doc	a_tracker_added_while_detecting_is_swept_too	n/a	dirty_tracking_sweep: automatic dirty checking is out (project direction, 2026-12-21).
 Weasel.Core.Tests	Doc	reset_rebaselines_every_tracker	n/a	dirty_tracking_sweep: automatic dirty checking is out (project direction, 2026-12-21).
 Weasel.Core.Tests	Doc	reset_starts_tracking_a_stored_document_once	n/a	dirty_tracking_sweep: automatic dirty checking is out (project direction, 2026-12-21).
-Weasel.Core.Tests	Doc	documents_are_partitioned_by_role	deferred	storage_change_set: storage module, the unit of work's change set (documents by role, deletions by id and by predicate).
-Weasel.Core.Tests	Doc	a_by_id_deletion_reports_its_id_even_when_its_role_is_not_deletion	deferred	storage_change_set: storage module, the unit of work's change set.
-Weasel.Core.Tests	Doc	a_predicate_deletion_is_reported_with_no_id	deferred	storage_change_set: storage module, the unit of work's change set.
-Weasel.Core.Tests	Doc	the_hooks_surface_what_a_store_s_own_operations_carry	deferred	storage_change_set: storage module, the unit of work's change set.
-Weasel.Core.Tests	Doc	an_operation_with_no_document_is_left_out	deferred	storage_change_set: storage module, the unit of work's change set.
-Weasel.Core.Tests	Doc	it_is_a_snapshot_of_the_list_it_was_built_from	deferred	storage_change_set: storage module, the unit of work's change set.
+Weasel.Core.Tests	Doc	documents_are_partitioned_by_role	deferred	storage_change_set: marten module, the unit of work's change set (documents by role, deletions by id and by predicate).
+Weasel.Core.Tests	Doc	a_by_id_deletion_reports_its_id_even_when_its_role_is_not_deletion	deferred	storage_change_set: marten module, the unit of work's change set.
+Weasel.Core.Tests	Doc	a_predicate_deletion_is_reported_with_no_id	deferred	storage_change_set: marten module, the unit of work's change set.
+Weasel.Core.Tests	Doc	the_hooks_surface_what_a_store_s_own_operations_carry	deferred	storage_change_set: marten module, the unit of work's change set.
+Weasel.Core.Tests	Doc	an_operation_with_no_document_is_left_out	deferred	storage_change_set: marten module, the unit of work's change set.
+Weasel.Core.Tests	Doc	it_is_a_snapshot_of_the_list_it_was_built_from	deferred	storage_change_set: marten module, the unit of work's change set.
 Weasel.Core.Tests	Doc	*	n/a	serializer_string_overloads: FromJson(string) as a default member of the pluggable serializer interface; JSON serialization is not pluggable (project direction).
-Weasel.Core.Tests	document_binder_plan	*	deferred	storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep).
-Weasel.Core.Tests	foreign_key_ordering	*	deferred	storage: document storage, ordering document types by their foreign keys for creation and deletion.
-Weasel.Core.Tests	operation_batch_executor	*	deferred	storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1).
-Weasel.Core.Tests	operation_batch_executor_drains_guards_and_reports	*	deferred	storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1).
-Weasel.Core.Tests	pooled_event_bdata	*	deferred	storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1).
-Weasel.Core.Tests	queued_sql_operation	*	deferred	storage: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests).
-Weasel.Core.Tests	Dog	*	deferred	storage_casting_selector: storage module, document hierarchies (a sub-class selector refuses a row of another sub-class).
-Weasel.Core.Tests	Other	*	deferred	storage_version_tracker: storage module, document storage's version and revision tracker.
-Weasel.Core.Tests	union_sql_dialect	*	deferred	storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a).
-Weasel.Core.Tests	where_storage_operation	*	deferred	storage: document storage, the delete-where operation (tenant, guard, predicate).
-Weasel.Core.Tests	append_event_exception_transform	*	deferred	storage: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1).
+Weasel.Core.Tests	document_binder_plan	*	deferred	marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep).
+Weasel.Core.Tests	foreign_key_ordering	*	deferred	marten: document storage, ordering document types by their foreign keys for creation and deletion.
+Weasel.Core.Tests	operation_batch_executor	*	deferred	marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1).
+Weasel.Core.Tests	operation_batch_executor_drains_guards_and_reports	*	deferred	marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1).
+Weasel.Core.Tests	pooled_event_bdata	*	deferred	marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1).
+Weasel.Core.Tests	queued_sql_operation	*	deferred	marten: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests).
+Weasel.Core.Tests	Dog	*	deferred	storage_casting_selector: marten module, document hierarchies (a sub-class selector refuses a row of another sub-class).
+Weasel.Core.Tests	Other	*	deferred	storage_version_tracker: marten module, document storage's version and revision tracker.
+Weasel.Core.Tests	union_sql_dialect	*	deferred	marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a).
+Weasel.Core.Tests	where_storage_operation	*	deferred	marten: document storage, the delete-where operation (tenant, guard, predicate).
+Weasel.Core.Tests	append_event_exception_transform	*	deferred	marten: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1).
 Weasel.Core.Tests	change_tracker	*	n/a	The JsonNode.DeepEquals document change tracker: automatic dirty checking is out (project direction, 2026-12-21).
-Weasel.Core.Tests	closed_shape_document_storage_family	*	deferred	storage module (Marten role): document storage, the closed-shape family and its identity map.
-Weasel.Core.Tests	closed_shape_public_bases	*	deferred	storage module (Marten role): document storage, the tracking-mode bases and rules seam.
-Weasel.Core.Tests	event_loader_base	*	deferred	storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic.
-Weasel.Core.Tests	OrderAggregate	*	deferred	event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders).
+Weasel.Core.Tests	closed_shape_document_storage_family	*	deferred	marten module (Marten role): document storage, the closed-shape family and its identity map.
+Weasel.Core.Tests	closed_shape_public_bases	*	deferred	marten module (Marten role): document storage, the tracking-mode bases and rules seam.
+Weasel.Core.Tests	event_loader_base	*	deferred	marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic.
+Weasel.Core.Tests	OrderAggregate	*	deferred	event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders).
 Weasel.Core.Tests	identification_has_a_non_generic_facade	*	n/a	.NET Native AOT: identity strategies reachable without closing a generic over value types at runtime (MakeGenericType); the JVM erases generics.
 Weasel.Core.Tests	neutral_type_mapping_failure_names_no_provider	*	n/a	The message of Weasel.Core's provider-neutral builder named SQL Server's package for every provider; one provider here.
-Weasel.Core.Tests	numeric_revision_concurrency_message	*	deferred	storage: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException.
+Weasel.Core.Tests	numeric_revision_concurrency_message	*	deferred	marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException.
 Weasel.Core.Tests	overrides_keep_their_trim_annotations	*	n/a	.NET trimming annotations (DynamicallyAccessedMembers on overrides).
 Weasel.Core.Tests	parameter_count_reports_the_current_command	counts_parameters_appended_one_at_a_time	adapted	CommandBuilderTests.statement_1_parameter_count_restarts_per_statement_and_pgjdbc_renumbers_on_the_wire: parameterCount counts the open statement's parameters.
 Weasel.Core.Tests	parameter_count_reports_the_current_command	resets_at_a_command_boundary_that_really_splits	adapted	CommandBuilderTests.statement_1_parameter_count_restarts_per_statement_and_pgjdbc_renumbers_on_the_wire: parameterCount restarts at startNewCommand, totalParameterCount does not.
@@ -69,11 +69,11 @@ Weasel.Core.Tests	parameter_count_reports_the_current_command	*	deferred	weasel 
 Weasel.Core.Tests	parameter_name_precomputation	*	n/a	Precomputed `pN` parameter names; the JVM builder writes positional `?` and names nothing.
 Weasel.Core.Tests	parameter_type_lookups_do_not_allocate	*	deferred	weasel CommandBuilder: parameter types: a memoised type lookup that does not allocate on a hit (weasel#804).
 Weasel.Core.Tests	UnmappedTarget	*	deferred	parameter_types_resolve_or_defer, weasel CommandBuilder: parameter types: resolve a known type, defer an unknown one to the driver (weasel#758), enums as integers, arrays; the SQL Server, SQLite, MySQL, Oracle and Firebird rows n/a.
-Weasel.Core.Tests	per_event_append_reads_back_its_sequence	*	deferred	storage: event appending, the Quick per-event append reading back its seq_id (marten#5454).
+Weasel.Core.Tests	per_event_append_reads_back_its_sequence	*	deferred	marten: event appending, the Quick per-event append reading back its seq_id (marten#5454).
 Weasel.Core.Tests	runtime_async_defaults	*	n/a	.NET runtime-async build switch for net11.0.
-Weasel.Core.Tests	sequential_guid_ids_follow_the_database_order	*	deferred	core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a.
+Weasel.Core.Tests	sequential_guid_ids_follow_the_database_order	*	deferred	jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a.
 Weasel.Core.Tests	TestDoc	*	n/a	storage_serializer_adapter_tests: the adapter over a pluggable serializer; JSON serialization is not pluggable (project direction).
 Weasel.Core.Tests	GuardedDoc	*	n/a	system_text_json_serializer_tests: System.Text.Json serializer options and its DbDataReader/DbParameter members; JSON serialization is not pluggable (project direction).
-Weasel.Core.Tests	transaction_participant_contract	*	deferred	storage: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a.
+Weasel.Core.Tests	transaction_participant_contract	*	deferred	marten: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a.
 Weasel.Core.Tests	SelfEnumerating	*	deferred	try_get_db_type_defers_a_collection_or_generic, weasel CommandBuilder: parameter types: a Try lookup answers unknown for a collection or generic instead of throwing (weasel#826).
 Weasel.Core.Tests	value_type_identification_needs_no_closed_generic	*	n/a	.NET AOT: building the strong-typed id strategy without closing a generic over value types; the JVM erases generics.

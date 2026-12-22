@@ -1,13 +1,26 @@
 # Critter Stack on the JVM
 
-Exploratory port of the Critter Stack's storage layer (Marten, with the parts of JasperFx.Events and Weasel it needs) to Kotlin on the JVM, on PostgreSQL. The project's name is not decided. Today the code is a set of spikes; see `docs/`.
+Exploratory port of the Critter Stack's storage layer (Marten, with the parts of JasperFx.Events and Weasel it needs) to Kotlin on the JVM, on PostgreSQL. The modules take the .NET names (`jasperfx`, `weasel`, `marten`, later `wolverine`; issue #17). Today the code is a set of spikes; see `docs/`.
 
 ## Project direction (Jeremy, 2026-12-21)
 
 These are the owner's initial thoughts. Treat them as the brief, and ask before working against one.
 
-- **Name:** no strong opinion yet. Candidates considered: "Stoat" (reuses existing graphics), "JMarten" (disliked).
-- **Naming, provisional:** "For right now, let's call the JVM libraries `CritterStack.*`". This is the working name; the final call stays open (the `choose-name` node in the critterstack plan `jvm-phase-1`). Since #2 the code uses it: packages are `critterstack.*`, modules `core`, `weasel`, `storage`, and the Gradle root project is `critterstack-jvm`. The Docker Compose project name still follows the checkout folder.
+- **Name:** no strong opinion yet. Candidates considered: "Stoat" (reuses existing graphics), "JMarten" (disliked). This is the project's name; the module and package names are settled (next bullet).
+- **Naming (decided, [#17](https://github.com/JasperFx/CritterStackOnTheJVM/issues/17), Jeremy 2026-12-21):** the
+  JVM libraries take the .NET names: "Go with net.jasperfx and net.jasperfx.marten packages", "Name core "jasperfx"
+  like .NET", and "Let's only use "marten" for the library that contains the event store and document db
+  functionality". This replaced the provisional `CritterStack.*` naming that #2 introduced.
+  - **Maven group id** `net.jasperfx`; every package sits under `net.jasperfx` (no `critterstack.*` packages remain).
+  - **Modules:** the Gradle root project is `jasperfx-jvm`; `jasperfx` (`net.jasperfx.events`,
+    `net.jasperfx.projections`) with `jasperfx-kotlin` and `jasperfx-ksp`; `weasel` (`net.jasperfx.weasel`); `marten`
+    (`net.jasperfx.marten`), the event store and document database only; the framework integrations are
+    `critterstack-*` (`critterstack-spring` today); the CritterWatch agent is `wolverine-critterwatch` and the
+    minimal Wolverine `wolverine`. The full table is under "Layout" below.
+  - **Kept:** Spring Boot properties stay `critterstack.*` ("Keep critterstack.*"), and metric names stay `marten.*`.
+  - **Before the first publish:** verify the `net.jasperfx` namespace on Maven Central (a DNS TXT record on
+    `jasperfx.net`).
+  - The repository is still CritterStackOnTheJVM, and the Docker Compose project name still follows the checkout folder.
 - **Language:** Kotlin. Concern: intended Wolverine-style capabilities could cut off usage from plain Java. Every public API needs a usable Java path. Kotlin-only mechanisms (`inline`/`reified`, `suspend`, compiler plugins, property-reference DSLs) must not be the only way in.
 - **Projections:** shrink to `Evolve()` / `EvolveAsync()` signatures only. How far to go depends on what Kotlin's source generation (KSP) can actually do. No convention-discovered `Apply`/`Create`/`ShouldDelete` methods.
 - **JSON serialization is not pluggable.**
@@ -20,27 +33,29 @@ These are the owner's initial thoughts. Treat them as the brief, and ask before 
 
 ## Packages (Jeremy, 2026-12-21; "for now")
 
-1. **Core**: abstractions, if any (the JasperFx / JasperFx.Events role).
-2. **The Weasel-like library**: low-level JDBC (command building, batched execution, retries) and database migrations. Jeremy on #2: "Any low level jdbc code should go in the Weasel like library".
-3. **Storage**: the Marten role.
-4. **TBD: minimal Wolverine**: command handlers, an outbox, local queueing.
+1. **`jasperfx`** (was "Core"): abstractions, if any (the JasperFx / JasperFx.Events role).
+2. **`weasel`**, the Weasel-like library: low-level JDBC (command building, batched execution, retries) and database migrations. Jeremy on #2: "Any low level jdbc code should go in the Weasel like library".
+3. **`marten`** (was "Storage"): the Marten role, the event store and document database.
+4. **TBD: minimal Wolverine** (`wolverine`): command handlers, an outbox, local queueing.
 5. **RabbitMQ**.
 6. **AWS SQS**.
 
-Modules 1–3 exist as Gradle modules (issue #2), under the provisional `CritterStack.*` names: `core`
-(`critterstack.events`, `critterstack.projections`), `weasel` (`critterstack.weasel`) and `storage` (`critterstack.storage`). Package 2's module
+Modules 1–3 exist as Gradle modules (issue #2, named in #17): `jasperfx` (`net.jasperfx.events`,
+`net.jasperfx.projections`), `weasel` (`net.jasperfx.weasel`) and `marten` (`net.jasperfx.marten`). Package 2's module
 is named `weasel`, not `migrations`, because it holds all low-level JDBC: the `CommandBuilder` and pooled binary array
 parameters, batched execution with per-statement result dispatch (`UnitOfWork`, `BatchExecutor`, `BatchedQuery`),
 connection and transaction phases, the SQLSTATE classifiers and the inline retry loop. Migrations will join it.
-`storage` builds on it with the Marten-shaped operations and the aggregate handler pipeline.
+`marten` builds on it with the Marten-shaped operations and the aggregate handler pipeline.
 
 **The `weasel` module's future** (Jeremy, 2026-12-21): "Let's plan on eliminating the `weasel` name inside of the JVM
 work at some point. Maybe we pull the weasel work into the Core. We can sort that out later though. No matter what,
 let's keep a separate test run for the migrations and low level database execution code".
 
-- **Planned, not decided:** the `weasel` name goes away eventually, and its code may move into `core`. The tension:
-  `core` is pure Java with no dependencies today, so Java users get it without Kotlin or a driver, while this code
-  needs pgJDBC and HikariCP. Nothing is renamed or moved until that is sorted out.
+- **Superseded by #17:** the plan to eliminate the `weasel` name. #17 keeps `weasel` as a module name, with the
+  packages `net.jasperfx.weasel`.
+- **Still open:** whether `weasel`'s code moves into `jasperfx`. The tension: `jasperfx` is pure Java with no
+  dependencies today, so Java users get it without Kotlin or a driver, while this code needs pgJDBC and HikariCP.
+  Nothing moves until that is sorted out.
 - **Fixed, wherever the code ends up:** the migrations and the low-level database execution code (command building,
   batched execution, retries) keep their own separate test run: their own test task or module, and their own CI job.
   Its stable entry point is `./gradlew databaseLayerTest` (today `:weasel:test`), CI's "Database layer" job.
@@ -52,8 +67,8 @@ let's keep a separate test run for the migrations and low level database executi
 - **Retries:** a hand-written Kotlin `inline` loop, 0 B/op. Go beyond Marten on .NET wherever the JVM can prove an attempt left nothing behind (`WriteRetryRules.BeyondMarten`, the default), and keep the "Better than Marten on .NET" list with evidence.
 - **Transactions:** the store owns its transaction by default (mode A), in plain Java and under the Spring Boot starter alike. Joining a Spring-managed transaction is opt-in (spike 2, `docs/spikes/02-transaction-ownership/FINDINGS.md`; the starter's settings are under "Framework integration" below). The outbox, when built, commits in the store's own transaction; namastack-outbox and Spring Modulith work in the Spring-joined modes (B, C).
 - **Concurrency model:** blocking core on JDK 25 virtual threads. No `ThreadLocal` pooling.
-- **Event model (#7, `docs/core/EVENT_MODEL.md`):** `core` stays pure Java. `EventEnvelope<T>` is `IEvent<T>` (read-only) and `Event<T>` the mutable implementation with `Event.of(...)`; one type serves projections and storage. The `type` column's alias is the cross-runtime key: classic snake-cased name, decoupled with `@EventTypeName` or `EventRegistry.mapEventType`. Enums keep .NET's ordinal order (stored as integers).
-- **Projections (spike 3, `docs/spikes/03-conventional-projections/FINDINGS.md`):** an explicit `evolve` / `evolveAsync` is the path everyone has and the only one Java needs (plain `javac`, no KSP, no Kotlin). Kotlin may also use conventional `create` / `apply` / `shouldDelete` through the KSP processor (`core-ksp`). An explicit `evolve`'s event set is declared (a sealed event type, or `@Handles`), never scanned from its body; no compiler plugin.
+- **Event model (#7, `docs/core/EVENT_MODEL.md`):** `jasperfx` stays pure Java. `EventEnvelope<T>` is `IEvent<T>` (read-only) and `Event<T>` the mutable implementation with `Event.of(...)`; one type serves projections and storage. The `type` column's alias is the cross-runtime key: classic snake-cased name, decoupled with `@EventTypeName` or `EventRegistry.mapEventType`. Enums keep .NET's ordinal order (stored as integers).
+- **Projections (spike 3, `docs/spikes/03-conventional-projections/FINDINGS.md`):** an explicit `evolve` / `evolveAsync` is the path everyone has and the only one Java needs (plain `javac`, no KSP, no Kotlin). Kotlin may also use conventional `create` / `apply` / `shouldDelete` through the KSP processor (`jasperfx-ksp`). An explicit `evolve`'s event set is declared (a sealed event type, or `@Handles`), never scanned from its body; no compiler plugin.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
 - **Store-owned outbox:** planned, but after the early waves, which focus on storage and persistence first. When built it copies Wolverine's design with a single commit; see "Framework integration" below for how outboxes join the unit of work.
@@ -69,7 +84,7 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
 - **Frameworks.** Spring Boot 4 is the only framework integration at first. A Quarkus extension is a low-priority
   item ("move on with only Spring Boot integration at first"). How it would be hosted, and a JTA guard in core,
   are deferred with it.
-- **Starter transaction mode.** The default is owned (mode A), as in plain Java ("Keep A as default"). Spring-started
+- **Starter transaction mode** (`critterstack-spring-boot-starter`, #12). The default is owned (mode A), as in plain Java ("Keep A as default"). Spring-started
   (B) and joined (C) are opt-in. *Recommendation:* they are the values `spring-started` and `joined` of
   `critterstack.transactions.mode`, with no automatic `participate` mode. The starter refuses mode A with a Modulith
   event sink, because mode A writes phantom publications (spike 2 Q4). The ambient guard's message names the
@@ -86,7 +101,7 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
 - **Outboxes.** A Wolverine-style outbox of the store's own is planned ("That's always going to give us the most
   performance"). The early waves focus on storage and persistence first. Marten's `IStorageOperation` concept is the
   seam any outbox, the store's own or a third party's, uses to join the unit of work in the same composite. Here that
-  is `StorageOperation` in `weasel/src/main/kotlin/critterstack/weasel/Operations.kt`, and the Modulith fold-in
+  is `StorageOperation` in `weasel/src/main/kotlin/net/jasperfx/weasel/Operations.kt`, and the Modulith fold-in
   already uses it.
   - **Spring Modulith:** the event sink (`critterstack-spring-modulith`) ships in the first release, for modes B and
     C. Its fold-in is on by default, guarded by a startup check of Modulith's schema settings (`use-legacy-structure`,
@@ -98,7 +113,7 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
   - **Debezium** is parked as a longer-term issue.
   - *Recommendation:* no first-class integration with any other outbox tool.
 - **CritterWatch.**
-  - **Module:** a framework-neutral `critterstack-critterwatch`.
+  - **Module:** a framework-neutral `wolverine-critterwatch` (#17; .NET's `Wolverine.CritterWatch`).
   - **Channel:** the PostgreSQL queue comes first ("PostgreSQL first"). That implies porting Wolverine's binary
     `EnvelopeSerializer`, because the queue's body column carries the binary envelope.
   - **Database:** the agent has its own DataSource for the fleet-wide queue database (`wolverine_queues` by default),
@@ -145,19 +160,19 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 | `./gradlew databaseLayerTest -PskipDisruptive` | **the database layer's own test run**, CI's first job: the low-level database code (command building, batched execution, retries, migrations). Today that is `:weasel:test`; this name stays when the code moves (the list is `databaseLayerProjects` in the root `build.gradle.kts`) |
 | `./gradlew modulesTest -PskipDisruptive` | every other module's tests, KSP and javac integration modules included: CI's second job |
 | `./gradlew :weasel:test` | weasel: spike 1's command builder and the retry classifiers |
-| `./gradlew :storage:test` | storage: spike 1's execution and retries over Marten-shaped operations, and spike 2 Q1 (handler pipeline) |
+| `./gradlew :marten:test` | marten: spike 1's execution and retries over Marten-shaped operations, and spike 2 Q1 (handler pipeline) |
 | `./gradlew :spikes:test` | spike-only experiments: the pgJDBC internal-API attribution, composite caching, and the error matrix |
-| `./gradlew :spring:test` | the `spring/` module: spike 2 modes B and C, Modulith, cost per command, the footgun guard |
-| `./gradlew :weasel:test :storage:test :spikes:test :spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
+| `./gradlew :critterstack-spring:test` | the `critterstack-spring/` module: spike 2 modes B and C, Modulith, cost per command, the footgun guard |
+| `./gradlew :weasel:test :marten:test :spikes:test :critterstack-spring:test -Dspike.pg=15` | the same against PostgreSQL 15 (ports 15433 / 16433) |
 | `./gradlew sqlInjectionGate` | issue #1's build gate over every module's sources (its own rules: `:sql-gate:test`) |
-| `./gradlew :core:test :core-kotlin:test` | the core event model: the ported JasperFx.Events unit tests. No database |
-| `./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test` | spike 3: the KSP processor's ported generator tests (kctfork, in-process), Gradle-built subjects, and the plain-`javac` Java path. No database |
-| `./gradlew :weasel:test :storage:test :spikes:test -PskipDisruptive` | leaves out the `@Tag("disruptive")` tests (below) |
+| `./gradlew :jasperfx:test :jasperfx-kotlin:test` | the jasperfx event model: the ported JasperFx.Events unit tests. No database |
+| `./gradlew :jasperfx-ksp:test :jasperfx-ksp-it:test :jasperfx-javac-it:test` | spike 3: the KSP processor's ported generator tests (kctfork, in-process), Gradle-built subjects, and the plain-`javac` Java path. No database |
+| `./gradlew :weasel:test :marten:test :spikes:test -PskipDisruptive` | leaves out the `@Tag("disruptive")` tests (below) |
 | `./gradlew :spikes:jmh` | spike 1's JMH benchmarks with `-prof gc`. Filter with `-Pjmh.includes=Builder`; `-Pjmh.fork`, `-Pjmh.wi`, `-Pjmh.i`, `-Pjmh.jvmArgsAppend="-XX:-DoEscapeAnalysis"`, `-Pjmh.profilers="gc\|async:libPath=…;event=alloc"`, `-Pjmh.resultsFile=…` |
-| `./gradlew :core-ksp-it:jmh` | spike 3's dispatch benchmark (generated vs hand-written `when`) |
-| `./gradlew :spring:test --tests '*ModulithAllocationProfile*' -Pasprof=/path/to/libasyncProfiler.dylib` | the Spring allocation profile, written to `profiles/spring-alloc.collapsed` and read with `tools/alloc_attribution_spring.py` |
+| `./gradlew :jasperfx-ksp-it:jmh` | spike 3's dispatch benchmark (generated vs hand-written `when`) |
+| `./gradlew :critterstack-spring:test --tests '*ModulithAllocationProfile*' -Pasprof=/path/to/libasyncProfiler.dylib` | the Spring allocation profile, written to `profiles/spring-alloc.collapsed` and read with `tools/alloc_attribution_spring.py` |
 
-- Always prefix a task with its project (`:storage:test`, `:spring:test`). A bare `test` runs in every module, and a
+- Always prefix a task with its project (`:marten:test`, `:critterstack-spring:test`). A bare `test` runs in every module, and a
   `--tests` filter then fails in the modules that do not have the class.
 - Measured evidence is regenerated into `build/spike-results/*.md`. The findings documents quote those files.
 - **Some tests are disruptive**, and are tagged `@Tag("disruptive")`: every test that adds a Toxiproxy toxic or disables
@@ -175,16 +190,22 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 
 | Module | Package | Role |
 |---|---|---|
-| `core` | `critterstack.events`, `critterstack.projections` | CritterStack.Core, the JasperFx / JasperFx.Events role. Pure Java with no dependencies: the event model (#7, `docs/core/EVENT_MODEL.md`: `Event` / `EventEnvelope`, `EventRegistry` and aliases, `StreamAction`, stream identity, tenancy, `SequentialGuid`) and the projection API from spike 3 |
-| `core-kotlin` | `critterstack.events`, `critterstack.projections` | Kotlin-only additions to core (`asEvent()`, reified `eventTypeName<T>()` / `identity<ID>()` / `mapEventType<T>()`, `SuspendEvolver`) |
-| `core-ksp` | `critterstack.projections.ksp` | the KSP processor for conventional projections |
-| `weasel` | `critterstack.weasel`, `.tables`, `.functions`, `.schema` | CritterStack.Weasel, the Weasel-like library: low-level JDBC (`CommandBuilder`, pooled arrays, `StorageOperation`, `UnitOfWork` / `BatchExecutor` / `BatchedQuery`, transaction phases, classifiers, retry loop, exceptions), the SQL-safety types (`Identifier`, `DbObjectName`, `SqlText`, #1) and the PostgreSQL schema model with its DDL (#5, `docs/weasel/README.md`: tables, columns, keys, indexes, sequences, functions, partitioning). Introspection and migrations are #6. Its `testFixtures` (`critterstack.weasel.testing`: `Db`, `Toxi`, `WireCounter`, `Results`, `RawStatement`, `spike-schema.sql`) are the database test plumbing for every module |
-| `storage` | `critterstack.storage` | CritterStack.Storage, the Marten role, on top of weasel: the Marten-shaped operations (document upsert, quick append, stream version checks), query handlers and the aggregate handler pipeline. Its `testFixtures` (`critterstack.storage.testing`: `Fixtures`, `Matrix`, `Accounts`) are shared with `spring` and `spikes` |
-| `spring` | `critterstack.spring` | the Spring / Spring Modulith integration (spike 2) |
-| `core-ksp-it`, `core-javac-it` | `subjects`, `plainjava` | spike 3's build-shape tests: aggregates compiled by the processor in Gradle, and the javac-only Java path |
-| `spikes` | `critterstack.spikes` | spike-only code: the pgJDBC internal-API experiment, composite caching, the error matrix, spike 1's benchmarks |
+| `jasperfx` | `net.jasperfx.events`, `net.jasperfx.projections` | JasperFx, the JasperFx / JasperFx.Events role. Pure Java with no dependencies: the event model (#7, `docs/core/EVENT_MODEL.md`: `Event` / `EventEnvelope`, `EventRegistry` and aliases, `StreamAction`, stream identity, tenancy, `SequentialGuid`) and the projection API from spike 3 |
+| `jasperfx-kotlin` | `net.jasperfx.events`, `net.jasperfx.projections` | Kotlin-only additions to jasperfx (`asEvent()`, reified `eventTypeName<T>()` / `identity<ID>()` / `mapEventType<T>()`, `SuspendEvolver`) |
+| `jasperfx-ksp` | `net.jasperfx.projections.ksp` | the KSP processor for conventional projections |
+| `weasel` | `net.jasperfx.weasel`, `.tables`, `.functions`, `.schema` | Weasel, the Weasel-like library: low-level JDBC (`CommandBuilder`, pooled arrays, `StorageOperation`, `UnitOfWork` / `BatchExecutor` / `BatchedQuery`, transaction phases, classifiers, retry loop, exceptions), the SQL-safety types (`Identifier`, `DbObjectName`, `SqlText`, #1) and the PostgreSQL schema model with its DDL (#5, `docs/weasel/README.md`: tables, columns, keys, indexes, sequences, functions, partitioning). Introspection and migrations are #6. Its `testFixtures` (`net.jasperfx.weasel.testing`: `Db`, `Toxi`, `WireCounter`, `Results`, `RawStatement`, `spike-schema.sql`) are the database test plumbing for every module |
+| `marten` | `net.jasperfx.marten` | Marten, the event store and document database (the Marten role, and nothing else), on top of weasel: the Marten-shaped operations (document upsert, quick append, stream version checks), query handlers and the aggregate handler pipeline. Its `testFixtures` (`net.jasperfx.marten.testing`: `Fixtures`, `Matrix`, `Accounts`) are shared with `critterstack-spring` and `spikes` |
+| `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring / Spring Modulith integration (spike 2). Named `critterstack-*` like every framework integration; #11 splits it into `critterstack-spring` and `critterstack-spring-modulith` |
+| `jasperfx-ksp-it`, `jasperfx-javac-it` | `subjects`, `plainjava` | spike 3's build-shape tests: aggregates compiled by the processor in Gradle, and the javac-only Java path |
+| `spikes` | `net.jasperfx.spikes` | spike-only code: the pgJDBC internal-API experiment, composite caching, the error matrix, spike 1's benchmarks |
 
-`tools/` holds the allocation-attribution scripts.
+Planned modules (#10 to #16, named in #17): `critterstack-spring-modulith`, `critterstack-spring-boot-autoconfigure`,
+`critterstack-spring-boot-starter`, `critterstack-spring-boot-starter-modulith`, `critterstack-micrometer`,
+`wolverine-critterwatch` (the CritterWatch agent, the first piece of the `wolverine` transport layer) and `wolverine`
+(the minimal Wolverine). Every artifact is `net.jasperfx:<module>`; the group is set for every project in the root
+`build.gradle.kts`.
+
+`tools/` holds the allocation-attribution scripts and the Weasel test ledger (`weasel_test_ledger.py`).
 
 ## CI
 

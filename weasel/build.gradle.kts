@@ -1,4 +1,4 @@
-// CritterStack.Weasel: the Weasel-like library. Jeremy on #2: "Any low level jdbc code should go in the Weasel like
+// weasel (net.jasperfx.weasel): the Weasel-like library. Jeremy on #2: "Any low level jdbc code should go in the Weasel like
 // library". So: command building (CommandBuilder, pooled binary array parameters), batched execution with
 // per-statement result dispatch (UnitOfWork, BatchExecutor, BatchedQuery), connection and transaction phases, the
 // SQLSTATE classifiers and the inline retry loop (spike 1), and, later, database migrations.
@@ -20,7 +20,7 @@ dependencies {
     testImplementation(testFixtures(project(":weasel")))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
-    // Database test plumbing (Db, Toxi, WireCounter, Results, spike-schema.sql), shared with storage, spring and spikes.
+    // Database test plumbing (Db, Toxi, WireCounter, Results, spike-schema.sql), shared with marten, critterstack-spring and spikes.
     testFixturesApi("org.postgresql:postgresql:42.7.15")
     testFixturesApi("com.zaxxer:HikariCP:7.1.0")
     testFixturesApi("eu.rekawek.toxiproxy:toxiproxy-java:2.1.11")

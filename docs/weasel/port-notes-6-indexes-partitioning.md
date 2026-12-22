@@ -17,7 +17,7 @@ database operations. The table delta itself (columns, keys, `TableDelta`, `Table
 | `IndexDefinition.isValidInDatabase` (**new member**) | `IsValidInDatabase` (internal there) | The table delta sets it from `pg_index.indisvalid` when it reads an index (weasel#503). |
 | `IndexDefinition.writeDropStatement(parent, writer)` | `WriteDropIndex` | `drop index [concurrently] if exists schema.name;` |
 | `IndexDefinition.buildCreateSql(parent, concurrently)` | `ToCreateSql(Table, bool)` | Unchanged from #5. The delta passes `migratorWantsConcurrency || index.isConcurrent`. |
-| `IndexDefinition.assertMatches`, `canonicizeDdl` (both forms), `canonicizeCast` | the same | `String.canonicizeSql()` (Weasel's `Canonicalization.CanonicizeSql`) is in `critterstack.weasel.tables.indexes`. |
+| `IndexDefinition.assertMatches`, `canonicizeDdl` (both forms), `canonicizeCast` | the same | `String.canonicizeSql()` (Weasel's `Canonicalization.CanonicizeSql`) is in `net.jasperfx.weasel.tables.indexes`. |
 | `PartitionIntrospection.configureQueryCommand(builder, table)` | the partition part of `Table.ConfigureQueryCommand` | Appends one statement, with schema and table as parameters. |
 | `PartitionIntrospection.read(results, table)` | `readPartitionsAsync` + the strategies' `ReadPartitionsAsync` | Reads one result set. Returns the actual `ListPartitioning` / `RangePartitioning` / `HashPartitioning` (`hasExistingDefault` set), or null. A `read(ResultSet, table)` overload is added. |
 | `PartitionIntrospection.compare(expected, actual)` | the partition half of `TableDelta` | Partitioned on one side only gives REBUILD. Both sides partitioned: `expected.partitioning.createDelta(expected, actualPartitioning)`. Neither: NONE. |
@@ -110,7 +110,7 @@ A future `Database` type should implement it. Logging goes to `java.lang.System.
 
 ## Tests
 
-`./gradlew :weasel:test --tests 'critterstack.weasel.tables.indexes.*' --tests 'critterstack.weasel.tables.partitioning.*'`:
+`./gradlew :weasel:test --tests 'net.jasperfx.weasel.tables.indexes.*' --tests 'net.jasperfx.weasel.tables.partitioning.*'`:
 354 executions, 10 of them `@Disabled`, green on PostgreSQL latest and 15. New schemas are prefixed `ip6_`.
 
 - **Through the seam, until the table delta is merged.** Weasel's index and partition delta tests go through

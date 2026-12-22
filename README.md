@@ -14,16 +14,33 @@ specific design questions with measurements.
 | 2. Transaction ownership | Owned transactions by default, with opt-in Spring joining: what is kept, what is lost, and how Spring Modulith fits | [plan](docs/spikes/02-transaction-ownership/spike_plan.md) | [findings](docs/spikes/02-transaction-ownership/FINDINGS.md) |
 | 3. Conventional projections | Can Kotlin use Marten's `create` / `apply` / `shouldDelete` conventions through KSP, while Java keeps a plain explicit `evolve`? | [plan](docs/spikes/03-conventional-projections/spike_plan.md) | [findings](docs/spikes/03-conventional-projections/FINDINGS.md) |
 
+## Modules
+
+Named in [issue #17](https://github.com/JasperFx/CritterStackOnTheJVM/issues/17), after the .NET packages. The Maven
+group id is `net.jasperfx`, and every package sits under `net.jasperfx`.
+
+| Module | Packages | Role |
+|---|---|---|
+| `jasperfx` | `net.jasperfx.events`, `net.jasperfx.projections` | JasperFx / JasperFx.Events: the event model and the projection API, pure Java |
+| `jasperfx-kotlin`, `jasperfx-ksp` | the same, and `net.jasperfx.projections.ksp` | Kotlin additions, and the KSP processor for conventional projections |
+| `weasel` | `net.jasperfx.weasel` | Weasel: low-level JDBC, the schema model and migrations |
+| `marten` | `net.jasperfx.marten` | Marten: the event store and document database |
+| `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring / Spring Modulith integration |
+
+Planned: `critterstack-spring-modulith`, `critterstack-spring-boot-*` and `critterstack-micrometer` (Spring Boot
+properties keep the `critterstack.*` prefix), `wolverine-critterwatch` (the CritterWatch agent) and `wolverine` (the
+minimal Wolverine).
+
 ## Running them
 
 ```bash
 docker compose up -d       # PostgreSQL latest and 15, plus Toxiproxy (ports 15432, 15433, 16432, 16433, 18474)
-./gradlew :weasel:test :storage:test :spikes:test               # spike 1 (weasel, storage) and spike 2 Q1, and the experiments
-./gradlew :spring:test                                          # the Spring module (spike 2)
-./gradlew :core:test :core-kotlin:test                          # the core event model (#7), no database
-./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test  # spike 3, no database
-./gradlew :spikes:jmh :core-ksp-it:jmh                          # the JMH benchmarks
-./gradlew databaseLayerTest modulesTest -PskipDisruptive         # what CI runs (add -Dspike.pg=15 for PostgreSQL 15)
+./gradlew :weasel:test :marten:test :spikes:test                           # spike 1 (weasel, marten) and spike 2 Q1, and the experiments
+./gradlew :critterstack-spring:test                                        # the Spring module (spike 2)
+./gradlew :jasperfx:test :jasperfx-kotlin:test                             # the jasperfx event model (#7), no database
+./gradlew :jasperfx-ksp:test :jasperfx-ksp-it:test :jasperfx-javac-it:test # spike 3, no database
+./gradlew :spikes:jmh :jasperfx-ksp-it:jmh                                 # the JMH benchmarks
+./gradlew databaseLayerTest modulesTest -PskipDisruptive                   # what CI runs (add -Dspike.pg=15 for PostgreSQL 15)
 ```
 
 JDK 25 is required (Gradle toolchain). See [`CLAUDE.md`](CLAUDE.md) for every option, and for the tests that restart

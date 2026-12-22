@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 The Weasel test ledger (issues #5 and #6): every test method in Weasel.Postgresql.Tests and Weasel.Core.Tests,
-accounted for. A C# test is PORTED when a Kotlin test method under weasel/, core/ or storage/ has the same name.
+accounted for. A C# test is PORTED when a Kotlin test method under weasel/, jasperfx/ or marten/ has the same name.
 Every other one needs a line in docs/weasel/ledger/*.tsv:
 
     <project>\t<class>\t<method>\t<status>\t<detail>
@@ -47,7 +47,7 @@ def csharp_tests(weasel_src):
 
 def kotlin_tests():
     names = defaultdict(list)
-    for module in ("weasel", "core", "storage"):
+    for module in ("weasel", "jasperfx", "marten"):
         for f in glob.glob(os.path.join(ROOT, module, "src", "test", "**", "*.*"), recursive=True):
             if not f.endswith((".kt", ".java")):
                 continue

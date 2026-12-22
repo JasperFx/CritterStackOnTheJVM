@@ -34,17 +34,17 @@ Add a row here and in the test when you add an object type.
 
 | Object type | Class |
 | --- | --- |
-| Table | `critterstack.weasel.tables.Table` |
-| Sequence | `critterstack.weasel.Sequence` |
-| View | `critterstack.weasel.views.View` |
-| MaterializedView | `critterstack.weasel.views.MaterializedView` |
-| Function | `critterstack.weasel.functions.Function` |
-| Extension | `critterstack.weasel.Extension` |
-| Trigger | `critterstack.weasel.triggers.Trigger` |
-| StoredProcedure | `critterstack.weasel.procedures.StoredProcedure` |
-| UserDefinedType | `critterstack.weasel.types.UserDefinedType` |
+| Table | `net.jasperfx.weasel.tables.Table` |
+| Sequence | `net.jasperfx.weasel.Sequence` |
+| View | `net.jasperfx.weasel.views.View` |
+| MaterializedView | `net.jasperfx.weasel.views.MaterializedView` |
+| Function | `net.jasperfx.weasel.functions.Function` |
+| Extension | `net.jasperfx.weasel.Extension` |
+| Trigger | `net.jasperfx.weasel.triggers.Trigger` |
+| StoredProcedure | `net.jasperfx.weasel.procedures.StoredProcedure` |
+| UserDefinedType | `net.jasperfx.weasel.types.UserDefinedType` |
 
-Infrastructure (exempt by name): `critterstack.weasel.functions.UpsertFunction`, `critterstack.weasel.schema.SchemaExistenceCheck` (the migrator's missing-schema bookkeeping, as in Weasel).
+Infrastructure (exempt by name): `net.jasperfx.weasel.functions.UpsertFunction`, `net.jasperfx.weasel.schema.SchemaExistenceCheck` (the migrator's missing-schema bookkeeping, as in Weasel).
 
 ## Tests: what was ported
 
@@ -130,5 +130,5 @@ The ledger (`objects-lowlevel.tsv`) says where each goes. In short:
   `Migrator.executeRollback`); the extension is gone.
 - `DropAndCreateDelta` is in `schema/SchemaObjectDelta.kt`, beside `SimpleSchemaObjectDelta`.
 - `Extension` is a `ProvisioningSchemaObject`: its install runs as a command of its own under the provisioning timeout.
-- Still to fold: `critterstack.weasel.SchemaObjects` (`applyChanges`, `migrate`, `create`, `drop`, the catalog helpers)
-  overlaps the migrator area's `critterstack.weasel.schema.SchemaObjects`; both are kept, under different packages.
+- Still to fold: `net.jasperfx.weasel.SchemaObjects` (`applyChanges`, `migrate`, `create`, `drop`, the catalog helpers)
+  overlaps the migrator area's `net.jasperfx.weasel.schema.SchemaObjects`; both are kept, under different packages.

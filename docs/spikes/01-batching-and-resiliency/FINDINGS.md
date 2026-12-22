@@ -1,5 +1,7 @@
 # Spike 1 findings: batched SQL and resilient execution on the JVM
 
+> **Renamed (issue #17, 2026-12-21).** Modules `core` → `jasperfx`, `core-kotlin` / `core-ksp` → `jasperfx-kotlin` / `jasperfx-ksp`, `core-ksp-it` / `core-javac-it` → `jasperfx-ksp-it` / `jasperfx-javac-it`, `storage` → `marten`, `spring` → `critterstack-spring`; packages `critterstack.*` → `net.jasperfx.*` (`critterstack.storage` → `net.jasperfx.marten`). The paths and commands below use the new names; the notes on earlier moves keep the names of their day.
+
 > **Code moved (issue #2, 2026-12-21).** The paths and commands below have been updated to the module layout: the low-level JDBC layer is `weasel/` (package `critterstack.weasel`), the Marten-shaped operations and handler pipeline `storage/` (package `critterstack.storage`), the experiments and benchmarks are `spikes/`. The numbers were measured before the move.
 
 > Spike 2 (transaction ownership, Spring, Modulith) is in [`../02-transaction-ownership/FINDINGS.md`](../02-transaction-ownership/FINDINGS.md).
@@ -15,8 +17,8 @@ into `build/spike-results/*.md` by the tests, and into `build/jmh-*.json` by the
 
 ```bash
 docker compose up -d                       # PG latest on 15432, PG 15 on 15433, Toxiproxy API 18474, proxies 16432/16433
-./gradlew :weasel:test :storage:test :spikes:test                            # steps 1-4, the step-6 experiment, and spike 2's Q1 (125 tests)
-./gradlew :weasel:test :storage:test :spikes:test -Dspike.pg=15               # the same against PostgreSQL 15
+./gradlew :weasel:test :marten:test :spikes:test                            # steps 1-4, the step-6 experiment, and spike 2's Q1 (125 tests)
+./gradlew :weasel:test :marten:test :spikes:test -Dspike.pg=15               # the same against PostgreSQL 15
 ./gradlew :spikes:jmh                              # every benchmark, -prof gc (~8 min); -Pjmh.includes=Retry to filter
 ```
 
@@ -431,7 +433,7 @@ The workload is 1,500 units of work with a seeded random mix. The pgJDBC default
   FetchForWriting, follow-up commands after the cursor closes): the batched-read machinery here is minimal (handlers,
   in-order reads, a missing result set, #6034), and the rest is the next spike's query layer.
 - Wall-clock times in the end-to-end table are local and noisy (Docker on macOS). The B/op figures are stable to ±35 B.
-**PostgreSQL 15.19** (`./gradlew :weasel:test :storage:test :spikes:test -Dspike.pg=15`): 116/116 green before the default flip. After the flip,
+**PostgreSQL 15.19** (`./gradlew :weasel:test :marten:test :spikes:test -Dspike.pg=15`): 116/116 green before the default flip. After the flip,
 `RetryTests`, `ClassificationTests` and `ExecutionTests` were re-run on PG15: 93/93 green. PostgreSQL 18.7: 121/121
 green. The error-matrix shapes, SQLSTATEs,
 classifications and zombie results are identical to PostgreSQL 18.7. The deadlock guard also fires at statement 256.
@@ -441,15 +443,15 @@ At 20 ms latency, a composite took 22.9 ms and four separate executes took 95.8 
 
 | path | what |
 |---|---|
-| `weasel/src/main/kotlin/critterstack/weasel/CommandBuilder.kt` | builder, typed and unboxed parameters, marks, incremental shape hash, `CompositeCache` |
-| `weasel/src/main/kotlin/critterstack/weasel/PooledArrays.kt` | `PooledLongArray`, `PooledStringArray`, `PooledUuidArray` (`PGBinaryObject`, exact count), `ArrayRentals` |
-| `storage/src/main/kotlin/critterstack/storage/Operations.kt` | storage operations (upsert, optimistic update, quick append, version check), `bigint[]` decoding |
-| `weasel/src/main/kotlin/critterstack/weasel/Execution.kt` | `UnitOfWork` paging, `BatchExecutor` (phases, per-statement dispatch, owned vs caller-owned), translation, attribution |
-| `weasel/src/main/kotlin/critterstack/weasel/Classification.kt` | `WriteRetryClassifier`, `ReadRetryClassifier`, `Outcome`, `Phase`, `WriteRetryRules` |
-| `weasel/src/main/kotlin/critterstack/weasel/Retry.kt` | inline `runWrite` / `runRead`, `RetryPolicy`, Java-facing `Retries` |
-| `weasel/src/main/kotlin/critterstack/weasel/BatchedQuery.kt` | batched reads |
-| `spikes/src/main/kotlin/critterstack/spikes/InternalApiAttribution.kt` | the Q2 internal-API experiment |
-| `storage/src/test/kotlin/critterstack/storage/*` and `spikes/src/test/kotlin/critterstack/spikes/*` | steps 1–4 tests and the step-6 experiment |
-| `weasel/src/testFixtures/kotlin/critterstack/weasel/testing/*` and `storage/src/testFixtures/kotlin/critterstack/storage/testing/*` | shared fixtures: `Db`, `Toxi`, `WireCounter`, `Results`, `Fixtures`, `Matrix`, `Accounts` (also used by `spring/`) |
-| `spikes/src/jmh/kotlin/critterstack/spikes/*` | builder, retry and end-to-end benchmarks |
+| `weasel/src/main/kotlin/net/jasperfx/weasel/CommandBuilder.kt` | builder, typed and unboxed parameters, marks, incremental shape hash, `CompositeCache` |
+| `weasel/src/main/kotlin/net/jasperfx/weasel/PooledArrays.kt` | `PooledLongArray`, `PooledStringArray`, `PooledUuidArray` (`PGBinaryObject`, exact count), `ArrayRentals` |
+| `marten/src/main/kotlin/net/jasperfx/marten/Operations.kt` | storage operations (upsert, optimistic update, quick append, version check), `bigint[]` decoding |
+| `weasel/src/main/kotlin/net/jasperfx/weasel/Execution.kt` | `UnitOfWork` paging, `BatchExecutor` (phases, per-statement dispatch, owned vs caller-owned), translation, attribution |
+| `weasel/src/main/kotlin/net/jasperfx/weasel/Classification.kt` | `WriteRetryClassifier`, `ReadRetryClassifier`, `Outcome`, `Phase`, `WriteRetryRules` |
+| `weasel/src/main/kotlin/net/jasperfx/weasel/Retry.kt` | inline `runWrite` / `runRead`, `RetryPolicy`, Java-facing `Retries` |
+| `weasel/src/main/kotlin/net/jasperfx/weasel/BatchedQuery.kt` | batched reads |
+| `spikes/src/main/kotlin/net/jasperfx/spikes/InternalApiAttribution.kt` | the Q2 internal-API experiment |
+| `marten/src/test/kotlin/net/jasperfx/marten/*` and `spikes/src/test/kotlin/net/jasperfx/spikes/*` | steps 1–4 tests and the step-6 experiment |
+| `weasel/src/testFixtures/kotlin/net/jasperfx/weasel/testing/*` and `marten/src/testFixtures/kotlin/net/jasperfx/marten/testing/*` | shared fixtures: `Db`, `Toxi`, `WireCounter`, `Results`, `Fixtures`, `Matrix`, `Accounts` (also used by `critterstack-spring/`) |
+| `spikes/src/jmh/kotlin/net/jasperfx/spikes/*` | builder, retry and end-to-end benchmarks |
 | `tools/alloc_attribution.py`, `profiles/` | async-profiler attribution (flame graphs are gitignored) |

@@ -1,16 +1,16 @@
 # The core event model (issue #7)
 
-**Date:** 2026-12-21. **Issue:** [#7](https://github.com/JasperFx/CritterStackOnTheJVM/issues/7). **Module:** `core`
-(pure Java, no dependencies), package `critterstack.events`, with Kotlin conveniences in `core-kotlin`.
+**Date:** 2026-12-21. **Issue:** [#7](https://github.com/JasperFx/CritterStackOnTheJVM/issues/7). **Module:** `jasperfx`
+(pure Java, no dependencies), package `net.jasperfx.events`, with Kotlin conveniences in `jasperfx-kotlin`.
 **Source ported:** `JasperFx.Events` and `JasperFx` core (3.34.0), the database-free parts that the first storage
 work needs.
 
 ## What is there
 
-| JasperFx | JVM (`critterstack.events`) | Notes |
+| JasperFx | JVM (`net.jasperfx.events`) | Notes |
 |---|---|---|
-| `IEvent<T>` / `IEvent` | `EventEnvelope<T>` / `EventEnvelope<?>` | Read-only. It is spike 3's projection parameter, moved here from `critterstack.projections`, so projections and storage share one type. |
-| `Event<T>` and the static `Event.For` / `AsEvent` / `AtTimestamp` / `WithHeader` / `WithTag(s)` | `Event<T>`, `Event.of(data)`, `Event.of(tenant, data)`, `atTimestamp`, `withHeader`, `withTag(s)`, `replaceTags` | Mutable, with fluent setters named like their getters (`Event.of(d).version(3).streamId(id)`). Equality is by id. Kotlin `asEvent()` is in `core-kotlin`. |
+| `IEvent<T>` / `IEvent` | `EventEnvelope<T>` / `EventEnvelope<?>` | Read-only. It is spike 3's projection parameter, moved here from `net.jasperfx.projections`, so projections and storage share one type. |
+| `Event<T>` and the static `Event.For` / `AsEvent` / `AtTimestamp` / `WithHeader` / `WithTag(s)` | `Event<T>`, `Event.of(data)`, `Event.of(tenant, data)`, `atTimestamp`, `withHeader`, `withTag(s)`, `replaceTags` | Mutable, with fluent setters named like their getters (`Event.of(d).version(3).streamId(id)`). Equality is by id. Kotlin `asEvent()` is in `jasperfx-kotlin`. |
 | `CloneEventWithNewData` / `WithData` | `Event.withData(newData)` | Copies id, sequence, version, stream, tenant, timestamp, headers, correlation and causation. |
 | `StreamIdentity`, `EventAppendMode`, `EventNamingStyle`, `TenancyStyle` | Enums of the same names, constants in Java case | The ordinal order matches .NET, which stores enums as integers. |
 | `StorageConstants.DefaultTenantId` | `StorageConstants.DEFAULT_TENANT_ID` = `*DEFAULT*` | The same tenant value Marten writes. |
@@ -57,24 +57,24 @@ work needs.
 
 ## Tests: the ported specification
 
-`./gradlew :core:test :core-kotlin:test` runs 124 tests (119 in `core`, 5 in `core-kotlin`), with no database. The
+`./gradlew :jasperfx:test :jasperfx-kotlin:test` runs 124 tests (119 in `jasperfx`, 5 in `jasperfx-kotlin`), with no database. The
 ported classes keep their original class and method names.
 
 | .NET test class | Ported | Not ported, and why |
 |---|---|---|
-| `EventBasicsTests` (EventTests.cs) | 5/5, plus 4 JVM tests (default tenant, equality, tags) | – (`as_event` uses `Event.of`; Kotlin's `asEvent()` is tested in core-kotlin) |
+| `EventBasicsTests` (EventTests.cs) | 5/5, plus 4 JVM tests (default tenant, equality, tags) | – (`as_event` uses `Event.of`; Kotlin's `asEvent()` is tested in jasperfx-kotlin) |
 | `determining_the_event_type_name_from_event_type` | 3 theories, 9/12 cases | The `Foo<string>` cases: the JVM erases generic event types |
 | `EventRegistryDotNetNameTests` | 18/18, plus 1 JVM test (nested types by binary and canonical name) | – |
 | `EventRegistryAggregateAliasTests` | 13/13 | – |
 | `EventRegistryAssemblyVersionTests` | 0/9 | Assembly versions and strong naming have no JVM counterpart |
-| `building_function_to_get_string_identity_from_ievent` | 9/9, plus 2 JVM tests | The two `readonly record struct` tests cover a class with `of` and a constructor-only class instead; Kotlin value classes are in core-kotlin |
+| `building_function_to_get_string_identity_from_ievent` | 9/9, plus 2 JVM tests | The two `readonly record struct` tests cover a class with `of` and a constructor-only class instead; Kotlin value classes are in jasperfx-kotlin |
 | `StreamActionTests` | 11/11, plus 5 JVM tests (expected-version guard, quick append, headers and user name) | – |
 | `overriding_event_metadata` | 6/6 | – |
 | `EventExtensionsTests` | 2/4 | `unwrap_event_type` and `get_event_type_from_method` read handler parameter types at runtime; on the JVM the KSP processor does that at build time (spike 3) |
 | `event_parameter_naming_convention` | 0/1 | The same: runtime handler discovery |
 | `SequentialGuidTests` (CoreTests) | 15/17, plus 1 JVM test (.NET tick parity) | The SQL Server order and the obsolete `CombGuidIdGeneration` |
 | `StringExtensionsTester` / `StringExtensionsCultureTester` (CoreTests) | 3, the alias cases, plus 8 JVM tests (acronyms, full name, suffixes, `@EventTypeName`, `mapEventType`, alias collisions, the registry's naming style, sealed families) | – |
-| `KotlinEventTests` (new, core-kotlin) | 5 | – |
+| `KotlinEventTests` (new, jasperfx-kotlin) | 5 | – |
 
 **Out of scope here, left for the issues that need them:**
 - **Daemon:** `TenantIdSurfaceSerializationTests` (shard state, high water) and `EventSliceTests` (projection slices).
@@ -86,6 +86,6 @@ ported classes keep their original class and method names.
 
 - `weasel`'s spike 1 exception types (`ConcurrencyException`, `EventStreamUnexpectedMaxEventIdException`,
   `DocumentAlreadyExistsException`) predate this model. When storage adopts the core model, the concurrency
-  exceptions belong in `core` (JasperFx defines them), and `weasel` should depend on `core` for them, as Weasel.Core
+  exceptions belong in `jasperfx` (JasperFx defines them), and `weasel` should depend on `jasperfx` for them, as Weasel.Core
   depends on JasperFx.
 - `EventRecord` and its metadata mapping, when storage reads events back.

@@ -1,0 +1,221 @@
+package net.jasperfx.events;
+
+import java.time.Clock;
+import java.util.ArrayDeque;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
+
+/**
+ * The store's knowledge of event types and aggregate aliases: JasperFx's {@code EventRegistry}, database-free.
+ *
+ * <ul>
+ *   <li>Event types: {@link #eventMappingFor} builds a mapping on first use (first one in wins, jasperfx#1415);
+ *       {@link #mapEventType} pins an alias; {@link #eventMappingForAlias} reads one back by the {@code type}
+ *       column.</li>
+ *   <li>Class names read back from {@code mt_dotnet_type}: {@link #resolveEventType} caches hits and misses, and a
+ *       later registration expires the misses (the generation stamp, #1043).</li>
+ *   <li>Aggregate aliases: {@link #aggregateAliasFor} through the {@link #aliasFor} seam, each store keeping its own
+ *       persisted naming.</li>
+ * </ul>
+ */
+public class EventRegistry {
+    private final ConcurrentHashMap<Class<?>, EventMapping<?>> eventTypes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, EventMapping<?>> eventTypesByAlias = new ConcurrentHashMap<>();
+
+    private final ConcurrentHashMap<Class<?>, String> aliasByAggregateType = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Class<?>> aggregateTypeByAlias = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Class<?>> eventTypeByJavaName = new ConcurrentHashMap<>();
+    // Each unresolvable name, stamped with the generation it was probed under; a later registration expires it.
+    private final ConcurrentHashMap<String, Long> missedJavaNames = new ConcurrentHashMap<>();
+    private final AtomicLong eventTypeGeneration = new AtomicLong();
+
+    private volatile StreamIdentity streamIdentity = StreamIdentity.AS_GUID;
+    private volatile EventAppendMode appendMode = EventAppendMode.RICH;
+    private volatile EventNamingStyle namingStyle = EventNamingStyle.CLASSIC_TYPE_NAME;
+    private volatile Clock clock = Clock.systemUTC();
+    private volatile Supplier<java.util.UUID> streamIdGenerator = SequentialGuid::nextPostgresOrder;
+
+    public StreamIdentity streamIdentity() { return streamIdentity; }
+    public void streamIdentity(StreamIdentity streamIdentity) { this.streamIdentity = Objects.requireNonNull(streamIdentity); }
+
+    public EventAppendMode appendMode() { return appendMode; }
+    public void appendMode(EventAppendMode appendMode) { this.appendMode = Objects.requireNonNull(appendMode); }
+
+    /** How aliases are derived for types with no {@link EventTypeName} or {@link #mapEventType}. Set it before registering. */
+    public EventNamingStyle namingStyle() { return namingStyle; }
+    public void namingStyle(EventNamingStyle namingStyle) { this.namingStyle = Objects.requireNonNull(namingStyle); }
+
+    /** The clock that stamps event timestamps (.NET: {@code TimeProvider}). */
+    public Clock clock() { return clock; }
+    public void clock(Clock clock) { this.clock = Objects.requireNonNull(clock); }
+
+    public Supplier<java.util.UUID> streamIdGenerator() { return streamIdGenerator; }
+    public void streamIdGenerator(Supplier<java.util.UUID> generator) { this.streamIdGenerator = Objects.requireNonNull(generator); }
+
+    // ------------------------------------------------------------------ event types
+
+    /** Wrap event data in an {@link Event} stamped with its type's alias and class name. */
+    public Event<?> buildEvent(Object eventData) {
+        Objects.requireNonNull(eventData, "eventData");
+        return eventMappingFor(eventData.getClass()).wrap(eventData);
+    }
+
+    /** The mapping for an event type, built on first use. When two threads race, the first mapping in wins. */
+    @SuppressWarnings("unchecked")
+    public <T> EventMapping<T> eventMappingFor(Class<T> eventType) {
+        var known = eventTypes.get(eventType);
+        if (known != null) return (EventMapping<T>) known;
+
+        var built = createMapping(eventType);
+        var winner = eventTypes.putIfAbsent(eventType, built);
+        if (winner != null) return (EventMapping<T>) winner;
+
+        eventTypesByAlias.putIfAbsent(built.alias(), built);
+        registerJavaTypeNames(built);
+        return built;
+    }
+
+    /** Build the mapping for a type seen for the first time. The {@link EventTypeName} annotation wins over the style. */
+    protected <T> EventMapping<T> createMapping(Class<T> eventType) {
+        var named = eventType.getAnnotation(EventTypeName.class);
+        var alias = named != null ? named.value() : EventTypeNames.forType(eventType, namingStyle);
+        return new EventMapping<>(eventType, alias);
+    }
+
+    /**
+     * Register an event type. A sealed interface or abstract sealed class registers its concrete permitted subclasses
+     * instead, as .NET registers a union's cases: only concrete types are ever stored.
+     */
+    public void addEventType(Class<?> eventType) {
+        var pending = new ArrayDeque<Class<?>>();
+        pending.add(eventType);
+        while (!pending.isEmpty()) {
+            var type = pending.poll();
+            var abstractType = type.isInterface() || java.lang.reflect.Modifier.isAbstract(type.getModifiers());
+            if (type.isSealed() && abstractType) {
+                for (var permitted : type.getPermittedSubclasses()) pending.add(permitted);
+            } else {
+                eventMappingFor(type);
+            }
+        }
+    }
+
+    /**
+     * Store {@code eventType} under {@code alias}, decoupled from its class name: Marten's {@code MapEventType}.
+     * Call it before the type is first used. An alias already held by another type is refused.
+     */
+    public <T> EventMapping<T> mapEventType(Class<T> eventType, String alias) {
+        Objects.requireNonNull(alias, "alias");
+        var holder = eventTypesByAlias.get(alias);
+        if (holder != null && holder.eventType() != eventType) {
+            throw new IllegalArgumentException("The event type alias '" + alias + "' is already used by "
+                    + holder.eventType().getName() + ", so it cannot be mapped to " + eventType.getName());
+        }
+        var mapping = eventMappingFor(eventType);
+        var previous = mapping.alias();
+        mapping.eventTypeName(alias);
+        eventTypesByAlias.remove(previous, mapping);
+        eventTypesByAlias.put(alias, mapping);
+        return mapping;
+    }
+
+    /** The registered mapping stored under an alias (the {@code type} column), or null. */
+    public EventMapping<?> eventMappingForAlias(String alias) {
+        return alias == null ? null : eventTypesByAlias.get(alias);
+    }
+
+    // ------------------------------------------------------------------ class names read back from storage
+
+    /**
+     * The class a stored class name refers to, or null when nothing can load it. Registered types are known by their
+     * binary and canonical names. A probe that finds nothing is cached until the next registration.
+     */
+    public Class<?> resolveEventType(String javaTypeName) {
+        if (javaTypeName == null || javaTypeName.isEmpty()) return null;
+
+        var known = eventTypeByJavaName.get(javaTypeName);
+        if (known != null) return known;
+
+        // Read before the probe: a registration landing during the probe moves the generation past this stamp,
+        // so the miss about to be recorded is already stale and the next read asks again.
+        var generation = eventTypeGeneration.get();
+        var missedUnder = missedJavaNames.get(javaTypeName);
+        if (missedUnder != null && missedUnder == generation) return null;
+
+        var type = loadEventType(javaTypeName);
+        if (type == null) {
+            missedJavaNames.put(javaTypeName, generation);
+            return null;
+        }
+
+        missedJavaNames.remove(javaTypeName);
+        var winner = eventTypeByJavaName.putIfAbsent(javaTypeName, type);
+        return winner != null ? winner : type;
+    }
+
+    /** As {@link #resolveEventType}, but refuses a name nothing can load. */
+    public Class<?> typeForJavaName(String javaTypeName) {
+        var type = resolveEventType(javaTypeName);
+        if (type == null) throw new UnknownEventTypeException(javaTypeName);
+        return type;
+    }
+
+    /** The seam a store overrides to recognize a moved or renamed class. The default loads by binary name. */
+    protected Class<?> loadEventType(String javaTypeName) {
+        var loader = Thread.currentThread().getContextClassLoader();
+        try {
+            return Class.forName(javaTypeName, false, loader != null ? loader : EventRegistry.class.getClassLoader());
+        } catch (ClassNotFoundException | LinkageError e) {
+            return null;
+        }
+    }
+
+    /** Record a mapping's names for {@link #resolveEventType}, and expire every cached miss. */
+    protected final void registerJavaTypeNames(EventMapping<?> mapping) {
+        var type = mapping.eventType();
+        eventTypeByJavaName.put(mapping.javaTypeName(), type);
+        eventTypeByJavaName.put(type.getName(), type);
+        if (type.getCanonicalName() != null) eventTypeByJavaName.put(type.getCanonicalName(), type);
+        // After the seeding, so that a reader that sees the new generation also sees the names
+        eventTypeGeneration.incrementAndGet();
+    }
+
+    // ------------------------------------------------------------------ aggregate aliases
+
+    /** The persisted alias of an aggregate type, through {@link #aliasFor}, cached. The first type to claim an alias keeps it. */
+    public String aggregateAliasFor(Class<?> aggregateType) {
+        var alias = aliasByAggregateType.computeIfAbsent(aggregateType, this::aliasFor);
+        aggregateTypeByAlias.putIfAbsent(alias, aggregateType);
+        return alias;
+    }
+
+    /** The store's naming of aggregate types. Each store overrides it: the alias is persisted, and stores differ on purpose. */
+    protected String aliasFor(Class<?> aggregateType) {
+        throw new UnsupportedOperationException("Override in a derived class to support aggregate alias resolution.");
+    }
+
+    /** The seam for an alias nothing in this process has written yet. */
+    protected Class<?> findAggregateType(String aggregateTypeName) {
+        return null;
+    }
+
+    /** The aggregate type for an alias, or null. A miss is never cached. */
+    public Class<?> tryResolveAggregateType(String aggregateTypeName) {
+        if (aggregateTypeName == null || aggregateTypeName.isEmpty()) return null;
+        var known = aggregateTypeByAlias.get(aggregateTypeName);
+        if (known != null) return known;
+        var found = findAggregateType(aggregateTypeName);
+        if (found == null) return null;
+        var winner = aggregateTypeByAlias.putIfAbsent(aggregateTypeName, found);
+        return winner != null ? winner : found;
+    }
+
+    /** As {@link #tryResolveAggregateType}, but refuses an unknown alias. */
+    public Class<?> aggregateTypeFor(String aggregateTypeName) {
+        var type = tryResolveAggregateType(aggregateTypeName);
+        if (type == null) throw new IllegalArgumentException("Unknown aggregate type name '" + aggregateTypeName + "'.");
+        return type;
+    }
+}

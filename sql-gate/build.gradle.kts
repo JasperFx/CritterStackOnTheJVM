@@ -6,7 +6,7 @@ plugins {
 }
 repositories { mavenCentral() }
 kotlin { jvmToolchain(25) }
-application { mainClass.set("critterstack.sqlgate.SqlInjectionGateKt") }
+application { mainClass.set("net.jasperfx.sqlgate.SqlInjectionGateKt") }
 dependencies {
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")

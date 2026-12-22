@@ -13,69 +13,69 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_length_on_only_one_side_is_not_a_difference` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/CharacterColumnLengthTests.kt |
-| `a_widened_character_column_differs` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/CharacterColumnLengthTests.kt |
-| `an_unbounded_column_differs_from_a_bounded_one` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/CharacterColumnLengthTests.kt |
-| `reads_nothing_from_a_type_whose_size_is_not_a_character_length` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/CharacterColumnLengthTests.kt |
-| `reads_the_declared_length` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/CharacterColumnLengthTests.kt |
-| `sizes_that_are_not_character_lengths_are_never_a_difference` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/CharacterColumnLengthTests.kt |
-| `the_same_length_does_not_differ` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/CharacterColumnLengthTests.kt |
+| `a_length_on_only_one_side_is_not_a_difference` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/CharacterColumnLengthTests.kt |
+| `a_widened_character_column_differs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/CharacterColumnLengthTests.kt |
+| `an_unbounded_column_differs_from_a_bounded_one` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/CharacterColumnLengthTests.kt |
+| `reads_nothing_from_a_type_whose_size_is_not_a_character_length` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/CharacterColumnLengthTests.kt |
+| `reads_the_declared_length` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/CharacterColumnLengthTests.kt |
+| `sizes_that_are_not_character_lengths_are_never_a_difference` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/CharacterColumnLengthTests.kt |
+| `the_same_length_does_not_differ` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/CharacterColumnLengthTests.kt |
 
 ## Weasel.Core.Tests / DbObjectNameTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `default_schema_name_is_public` | ported | weasel/src/test/kotlin/critterstack/weasel/DbObjectNameTests.kt |
-| `parse_qualified_name_with_schema` | ported | weasel/src/test/kotlin/critterstack/weasel/DbObjectNameTests.kt |
-| `parse_qualified_name_without_schema` | ported | weasel/src/test/kotlin/critterstack/weasel/DbObjectNameTests.kt |
-| `qualified_name` | ported | weasel/src/test/kotlin/critterstack/weasel/DbObjectNameTests.kt |
-| `to_string_is_qualified_name` | ported | weasel/src/test/kotlin/critterstack/weasel/DbObjectNameTests.kt |
-| `to_temp_copy_table_appends__temp` | ported | weasel/src/test/kotlin/critterstack/weasel/DbObjectNameTests.kt |
+| `default_schema_name_is_public` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/DbObjectNameTests.kt |
+| `parse_qualified_name_with_schema` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/DbObjectNameTests.kt |
+| `parse_qualified_name_without_schema` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/DbObjectNameTests.kt |
+| `qualified_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/DbObjectNameTests.kt |
+| `to_string_is_qualified_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/DbObjectNameTests.kt |
+| `to_temp_copy_table_appends__temp` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/DbObjectNameTests.kt |
 
 ## Weasel.Core.Tests / Flattened/flat_table_column_map_rendering.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_reserved_word_column_is_quoted_on_postgresql` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `a_set_int_value_is_a_literal` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `a_set_string_value_is_a_literal_and_is_escaped` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `an_identifier_that_would_close_its_own_quoting_is_escaped` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `decrement_by_one_needs_no_parameter` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `decrementing_by_a_member_inserts_the_negated_value` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `decrementing_by_a_member_reads_the_pre_update_row` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `increment_by_one_needs_no_parameter` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `incrementing_by_a_member_inserts_the_value_itself` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `incrementing_by_a_member_reads_the_pre_update_row` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `member_map_assigns_the_parameter` | deferred | storage: flat-table projections (column maps per upsert dialect). |
-| `the_member_valued_insert_branch_is_deliberately_asymmetric` | deferred | storage: flat-table projections (column maps per upsert dialect). |
+| `a_reserved_word_column_is_quoted_on_postgresql` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `a_set_int_value_is_a_literal` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `a_set_string_value_is_a_literal_and_is_escaped` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `an_identifier_that_would_close_its_own_quoting_is_escaped` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `decrement_by_one_needs_no_parameter` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `decrementing_by_a_member_inserts_the_negated_value` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `decrementing_by_a_member_reads_the_pre_update_row` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `increment_by_one_needs_no_parameter` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `incrementing_by_a_member_inserts_the_value_itself` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `incrementing_by_a_member_reads_the_pre_update_row` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `member_map_assigns_the_parameter` | deferred | marten: flat-table projections (column maps per upsert dialect). |
+| `the_member_valued_insert_branch_is_deliberately_asymmetric` | deferred | marten: flat-table projections (column maps per upsert dialect). |
 
 ## Weasel.Core.Tests / Flattened/flat_table_member_mapping.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_member_setter_reads_the_event_body` | deferred | storage: flat-table projections (mapping lambdas to columns and event values). |
-| `a_member_setter_walks_a_nested_path` | deferred | storage: flat-table projections (mapping lambdas to columns and event values). |
-| `a_stream_keyed_table_takes_its_key_from_the_stores_stream_identity` | deferred | storage: flat-table projections (mapping lambdas to columns and event values). |
-| `an_expression_that_is_not_a_member_access_is_refused_by_name` | deferred | storage: flat-table projections (mapping lambdas to columns and event values). |
-| `snake_case` | deferred | storage: flat-table projections (mapping lambdas to columns and event values). |
-| `the_default_column_name_of_a_nested_path_joins_the_whole_path` | deferred | storage: flat-table projections (mapping lambdas to columns and event values). |
-| `the_default_column_name_of_a_single_member` | deferred | storage: flat-table projections (mapping lambdas to columns and event values). |
-| `the_store_supplied_conversion_is_applied` | deferred | storage: flat-table projections (mapping lambdas to columns and event values). |
+| `a_member_setter_reads_the_event_body` | deferred | marten: flat-table projections (mapping lambdas to columns and event values). |
+| `a_member_setter_walks_a_nested_path` | deferred | marten: flat-table projections (mapping lambdas to columns and event values). |
+| `a_stream_keyed_table_takes_its_key_from_the_stores_stream_identity` | deferred | marten: flat-table projections (mapping lambdas to columns and event values). |
+| `an_expression_that_is_not_a_member_access_is_refused_by_name` | deferred | marten: flat-table projections (mapping lambdas to columns and event values). |
+| `snake_case` | deferred | marten: flat-table projections (mapping lambdas to columns and event values). |
+| `the_default_column_name_of_a_nested_path_joins_the_whole_path` | deferred | marten: flat-table projections (mapping lambdas to columns and event values). |
+| `the_default_column_name_of_a_single_member` | deferred | marten: flat-table projections (mapping lambdas to columns and event values). |
+| `the_store_supplied_conversion_is_applied` | deferred | marten: flat-table projections (mapping lambdas to columns and event values). |
 
 ## Weasel.Core.Tests / Flattened/flat_table_statement_composition.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_column_named_twice_in_different_casings_is_one_column` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
-| `a_table_with_no_primary_key_is_refused_by_name` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
-| `an_explicit_column_type_rule_wins_over_the_providers_own` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
-| `delete_is_keyed_on_parameter_zero` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
-| `mapping_no_columns_at_all_is_refused` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
-| `merge_is_composed_the_way_polecat_composes_it` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
-| `on_conflict_is_composed_the_way_fisher_composes_it` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
-| `only_the_maps_that_read_the_event_consume_a_parameter` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
-| `the_function_form_returns_the_function_alongside_the_call` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
-| `the_insert_branch_is_pinned_where_the_stores_disagreed` | deferred | storage: flat-table projections (upsert statement and its parameter numbering). |
+| `a_column_named_twice_in_different_casings_is_one_column` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
+| `a_table_with_no_primary_key_is_refused_by_name` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
+| `an_explicit_column_type_rule_wins_over_the_providers_own` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
+| `delete_is_keyed_on_parameter_zero` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
+| `mapping_no_columns_at_all_is_refused` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
+| `merge_is_composed_the_way_polecat_composes_it` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
+| `on_conflict_is_composed_the_way_fisher_composes_it` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
+| `only_the_maps_that_read_the_event_consume_a_parameter` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
+| `the_function_form_returns_the_function_alongside_the_call` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
+| `the_insert_branch_is_pinned_where_the_stores_disagreed` | deferred | marten: flat-table projections (upsert statement and its parameter numbering). |
 
 ## Weasel.Core.Tests / IdentifierValidationTests.cs
 
@@ -94,160 +94,160 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_failure_to_release_the_pool_does_not_defeat_the_retry` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/apply_with_retries.kt |
-| `does_not_retry_a_failure_that_is_not_a_transient_connection_failure` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/apply_with_retries.kt |
-| `gives_up_after_the_maximum_number_of_attempts` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/apply_with_retries.kt |
-| `no_retry_when_the_first_attempt_succeeds` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/apply_with_retries.kt |
-| `releases_the_pool_before_each_retry` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/apply_with_retries.kt |
-| `retries_a_transient_connection_failure_until_it_succeeds` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/apply_with_retries.kt |
-| `the_backoff_doubles_per_attempt` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/apply_with_retries.kt |
-| `the_backoff_is_clamped_rather_than_overflowing` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/apply_with_retries.kt |
+| `a_failure_to_release_the_pool_does_not_defeat_the_retry` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/apply_with_retries.kt |
+| `does_not_retry_a_failure_that_is_not_a_transient_connection_failure` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/apply_with_retries.kt |
+| `gives_up_after_the_maximum_number_of_attempts` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/apply_with_retries.kt |
+| `no_retry_when_the_first_attempt_succeeds` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/apply_with_retries.kt |
+| `releases_the_pool_before_each_retry` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/apply_with_retries.kt |
+| `retries_a_transient_connection_failure_until_it_succeeds` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/apply_with_retries.kt |
+| `the_backoff_doubles_per_attempt` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/apply_with_retries.kt |
+| `the_backoff_is_clamped_rather_than_overflowing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/apply_with_retries.kt |
 
 ## Weasel.Core.Tests / Migrations/rebuildable_invalid_deltas_pass_the_gate.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_mixed_migration_is_refused_and_names_only_the_stuck_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
-| `a_plain_invalid_delta_is_still_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
-| `a_rebuildable_invalid_is_permitted` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
-| `an_invalid_delta_that_cannot_rebuild_is_still_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
-| `create_only_still_refuses_a_rebuildable_invalid` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
+| `a_mixed_migration_is_refused_and_names_only_the_stuck_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
+| `a_plain_invalid_delta_is_still_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
+| `a_rebuildable_invalid_is_permitted` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
+| `an_invalid_delta_that_cannot_rebuild_is_still_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
+| `create_only_still_refuses_a_rebuildable_invalid` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/rebuildable_invalid_deltas_pass_the_gate.kt |
 
 ## Weasel.Core.Tests / Migrations/rebuildable_invalid_deltas_roll_back_in_place.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_rebuilt_object_is_rolled_back_by_its_own_reverse_rebuild` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/rebuildable_invalid_deltas_roll_back_in_place.kt |
-| `an_invalid_delta_that_cannot_rebuild_is_still_dropped_and_recreated` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/rebuildable_invalid_deltas_roll_back_in_place.kt |
+| `a_rebuilt_object_is_rolled_back_by_its_own_reverse_rebuild` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/rebuildable_invalid_deltas_roll_back_in_place.kt |
+| `an_invalid_delta_that_cannot_rebuild_is_still_dropped_and_recreated` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/rebuildable_invalid_deltas_roll_back_in_place.kt |
 
 ## Weasel.Core.Tests / Migrations/schema_object_dependency_order.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_mutual_reference_is_left_in_encounter_order` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/schema_object_dependency_order.kt |
-| `a_self_reference_is_not_an_edge` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/schema_object_dependency_order.kt |
-| `an_empty_or_single_set_is_returned_as_is` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/schema_object_dependency_order.kt |
-| `honours_a_declared_non_foreign_key_dependency` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/schema_object_dependency_order.kt |
+| `a_mutual_reference_is_left_in_encounter_order` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
+| `a_self_reference_is_not_an_edge` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
+| `an_empty_or_single_set_is_returned_as_is` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
+| `honours_a_declared_non_foreign_key_dependency` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `honours_declared_dependent_types` | deferred | feature schemas (IFeatureSchema.DependentTypes) are not ported |
-| `ignores_a_reference_to_something_this_script_does_not_create` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/schema_object_dependency_order.kt |
-| `is_stable_for_objects_with_no_relationship` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/schema_object_dependency_order.kt |
-| `leaves_an_order_that_is_already_valid_alone` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/schema_object_dependency_order.kt |
+| `ignores_a_reference_to_something_this_script_does_not_create` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
+| `is_stable_for_objects_with_no_relationship` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
+| `leaves_an_order_that_is_already_valid_alone` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 | `leaves_mutually_dependent_features_in_encounter_order` | deferred | feature schemas (IFeatureSchema) are not ported |
 | `matches_a_name_whose_qualified_spelling_differs_only_in_case` | adapted | schema/schema_object_dependency_order.a_name_that_differs_only_in_case_is_another_table: the SQL Server row; on PostgreSQL the names are different tables |
 | `orders_features_by_where_their_objects_point` | deferred | feature schemas (IFeatureSchema) are not ported |
-| `puts_a_referenced_table_before_the_table_referencing_it` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/schema_object_dependency_order.kt |
-| `resolves_a_chain` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/schema_object_dependency_order.kt |
+| `puts_a_referenced_table_before_the_table_referencing_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
+| `resolves_a_chain` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/schema_object_dependency_order.kt |
 
 ## Weasel.Core.Tests / Migrations/schema_script_hooks.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_database_script_is_written_through_the_writer_the_migrator_hands_the_step` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_script_hooks.kt |
-| `rollbacks_are_written_in_the_order_the_migrator_asks_for` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_script_hooks.kt |
-| `the_fingerprint_table_is_named_by_the_migrator` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_script_hooks.kt |
+| `a_database_script_is_written_through_the_writer_the_migrator_hands_the_step` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_script_hooks.kt |
+| `rollbacks_are_written_in_the_order_the_migrator_asks_for` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_script_hooks.kt |
+| `the_fingerprint_table_is_named_by_the_migrator` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_script_hooks.kt |
 
 ## Weasel.Core.Tests / Migrations/script_files_create_their_directory.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_creation_script_creates_a_relative_directory` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/script_files_create_their_directory.kt |
-| `a_creation_script_creates_its_directory` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/script_files_create_their_directory.kt |
-| `a_migration_file_creates_its_directory` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/script_files_create_their_directory.kt |
-| `a_templated_file_creates_a_relative_directory` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/script_files_create_their_directory.kt |
-| `scripts_by_type_create_a_relative_directory` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/script_files_create_their_directory.kt |
-| `scripts_by_type_create_their_directory` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/script_files_create_their_directory.kt |
+| `a_creation_script_creates_a_relative_directory` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/script_files_create_their_directory.kt |
+| `a_creation_script_creates_its_directory` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/script_files_create_their_directory.kt |
+| `a_migration_file_creates_its_directory` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/script_files_create_their_directory.kt |
+| `a_templated_file_creates_a_relative_directory` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/script_files_create_their_directory.kt |
+| `scripts_by_type_create_a_relative_directory` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/script_files_create_their_directory.kt |
+| `scripts_by_type_create_their_directory` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/script_files_create_their_directory.kt |
 
 ## Weasel.Core.Tests / Migrations/timed_lock_timeout_message.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `says_what_timed_out_and_what_to_do_about_it` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/timed_lock_timeout_message.kt |
-| `still_reads_when_the_caller_names_nothing` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/timed_lock_timeout_message.kt |
+| `says_what_timed_out_and_what_to_do_about_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/timed_lock_timeout_message.kt |
+| `still_reads_when_the_caller_names_nothing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/timed_lock_timeout_message.kt |
 
 ## Weasel.Core.Tests / Partitioning/RollingWindowPolicyTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_zero_retention_window_still_has_the_current_period` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `month_arithmetic_survives_short_months` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `negative_periods_ahead_is_rejected` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `negative_periods_behind_is_rejected` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `retention_floor_is_the_oldest_period_in_the_window` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `rolling_the_clock_forward_one_period_adds_one_and_ages_one` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `start_of_period` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `start_of_period_converts_to_utc_first` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `suffix_for` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `suffix_round_trips` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `suffixes_sort_lexically_in_chronological_order` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `week_honors_first_day_of_week` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `will_not_parse_a_foreign_suffix` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `will_not_parse_a_suffix_from_another_period_size` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `will_not_parse_a_week_suffix_that_is_not_on_the_first_day_of_week` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `window_covers_retained_current_and_provisioned_periods` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
-| `window_partitions_are_contiguous_and_half_open` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `a_zero_retention_window_still_has_the_current_period` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `month_arithmetic_survives_short_months` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `negative_periods_ahead_is_rejected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `negative_periods_behind_is_rejected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `retention_floor_is_the_oldest_period_in_the_window` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `rolling_the_clock_forward_one_period_adds_one_and_ages_one` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `start_of_period` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `start_of_period_converts_to_utc_first` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `suffix_for` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `suffix_round_trips` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `suffixes_sort_lexically_in_chronological_order` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `week_honors_first_day_of_week` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `will_not_parse_a_foreign_suffix` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `will_not_parse_a_suffix_from_another_period_size` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `will_not_parse_a_week_suffix_that_is_not_on_the_first_day_of_week` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `window_covers_retained_current_and_provisioned_periods` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
+| `window_partitions_are_contiguous_and_half_open` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/RollingWindowPolicyTests.kt |
 
 ## Weasel.Core.Tests / Sequences/HiloSequenceBaseTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `initial_state_requires_a_hi_advance` | deferred | storage module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
-| `next_int_is_a_narrowing_cast_of_next_long` | deferred | storage module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
-| `next_long_advances_hi_when_lo_range_is_exhausted` | deferred | storage module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
-| `next_long_issues_a_contiguous_run_within_a_single_hi` | deferred | storage module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
-| `set_floor_pushes_ids_past_the_floor` | deferred | storage module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
-| `try_set_current_hi_accepts_non_negative_and_resets_lo` | deferred | storage module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
-| `try_set_current_hi_rejects_negative_without_resetting_lo` | deferred | storage module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
+| `initial_state_requires_a_hi_advance` | deferred | marten module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
+| `next_int_is_a_narrowing_cast_of_next_long` | deferred | marten module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
+| `next_long_advances_hi_when_lo_range_is_exhausted` | deferred | marten module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
+| `next_long_issues_a_contiguous_run_within_a_single_hi` | deferred | marten module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
+| `set_floor_pushes_ids_past_the_floor` | deferred | marten module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
+| `try_set_current_hi_accepts_non_negative_and_resets_lo` | deferred | marten module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
+| `try_set_current_hi_rejects_negative_without_resetting_lo` | deferred | marten module (Marten role): HiLo id generation over weasel Sequence (hi/lo arithmetic, TrySetCurrentHi, SetFloor). |
 
 ## Weasel.Core.Tests / Sequences/hilo_ids_only_increase_across_an_overlap.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_lower_block_that_arrives_after_a_higher_one_is_dropped` | deferred | storage module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984). |
-| `concurrent_sync_and_async_callers_each_see_their_ids_increase` | deferred | storage module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984). |
-| `outside_an_advance_a_lower_value_is_installed_as_given` | deferred | storage module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984). |
-| `without_an_overlap_a_lower_block_is_still_installed` | deferred | storage module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984). |
+| `a_lower_block_that_arrives_after_a_higher_one_is_dropped` | deferred | marten module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984). |
+| `concurrent_sync_and_async_callers_each_see_their_ids_increase` | deferred | marten module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984). |
+| `outside_an_advance_a_lower_value_is_installed_as_given` | deferred | marten module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984). |
+| `without_an_overlap_a_lower_block_is_still_installed` | deferred | marten module (Marten role): HiLo id generation (overlapping advances never install a lower block, weasel#833/marten#5984). |
 
 ## Weasel.Core.Tests / Sequences/hilo_sequence_issues_ids_asynchronously.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_failed_advance_frees_the_gate_for_both_paths` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `a_stale_implementer_gets_ids_from_its_own_next_long` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `a_stale_implementer_honours_an_already_cancelled_token_without_issuing_an_id` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `a_stale_implementers_failure_arrives_as_a_faulted_task` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `a_synchronous_caller_on_a_single_threaded_context_does_not_deadlock_an_async_advance` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `advances_through_the_asynchronous_io_and_never_the_synchronous` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `an_already_cancelled_token_does_not_advance_the_hi` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `an_already_cancelled_token_issues_no_id` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `cancelling_a_caller_waiting_for_another_async_advance_consumes_nothing` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `completes_synchronously_while_the_allocation_has_room` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `concurrent_synchronous_and_asynchronous_callers_never_share_an_id` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `does_not_issue_an_id_until_the_hi_has_been_fetched` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `issues_the_same_contiguous_run_as_the_synchronous_path` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `next_int_async_is_a_narrowing_cast_of_next_long_async` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `synchronous_and_asynchronous_callers_draw_from_one_allocation` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `the_new_interface_members_carry_a_default_body` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
-| `the_token_reaches_the_advance_and_a_cancelled_advance_frees_the_gate` | deferred | storage module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `a_failed_advance_frees_the_gate_for_both_paths` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `a_stale_implementer_gets_ids_from_its_own_next_long` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `a_stale_implementer_honours_an_already_cancelled_token_without_issuing_an_id` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `a_stale_implementers_failure_arrives_as_a_faulted_task` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `a_synchronous_caller_on_a_single_threaded_context_does_not_deadlock_an_async_advance` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `advances_through_the_asynchronous_io_and_never_the_synchronous` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `an_already_cancelled_token_does_not_advance_the_hi` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `an_already_cancelled_token_issues_no_id` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `cancelling_a_caller_waiting_for_another_async_advance_consumes_nothing` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `completes_synchronously_while_the_allocation_has_room` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `concurrent_synchronous_and_asynchronous_callers_never_share_an_id` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `does_not_issue_an_id_until_the_hi_has_been_fetched` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `issues_the_same_contiguous_run_as_the_synchronous_path` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `next_int_async_is_a_narrowing_cast_of_next_long_async` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `synchronous_and_asynchronous_callers_draw_from_one_allocation` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `the_new_interface_members_carry_a_default_body` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
+| `the_token_reaches_the_advance_and_a_cancelled_advance_frees_the_gate` | deferred | marten module (Marten role): HiLo id generation (asynchronous advance sharing the synchronous gate, weasel#808); on the JVM a blocking advance, the async half n/a. |
 
 ## Weasel.Core.Tests / Sequences/hilo_set_floor_never_steps_back.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_negative_install_count_is_refused` | deferred | storage module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
-| `an_advance_that_installs_a_higher_block_first_is_not_replaced_by_the_floors` | deferred | storage module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
-| `the_install_count_counts_installs_and_not_dropped_blocks` | deferred | storage module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
-| `without_an_install_in_between_the_floors_block_is_installed_as_given` | deferred | storage module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
-| `without_the_install_count_the_block_is_still_installed_as_given` | deferred | storage module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
+| `a_negative_install_count_is_refused` | deferred | marten module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
+| `an_advance_that_installs_a_higher_block_first_is_not_replaced_by_the_floors` | deferred | marten module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
+| `the_install_count_counts_installs_and_not_dropped_blocks` | deferred | marten module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
+| `without_an_install_in_between_the_floors_block_is_installed_as_given` | deferred | marten module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
+| `without_the_install_count_the_block_is_still_installed_as_given` | deferred | marten module (Marten role): HiLo id generation (SetFloor never steps back, weasel#849). |
 
 ## Weasel.Core.Tests / Sequences/hilo_synchronous_callers_never_wait_on_async_work.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_failed_attempt_does_not_throw_away_the_block_in_use` | deferred | storage module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
-| `a_synchronous_caller_is_not_blocked_behind_an_asynchronous_advance` | deferred | storage module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
-| `an_advance_that_installs_nothing_throws_rather_than_retrying_forever` | deferred | storage module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
-| `concurrent_callers_with_a_slow_asynchronous_advance_never_share_an_id` | deferred | storage module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
-| `synchronous_callers_draw_thousands_of_ids_while_an_asynchronous_advance_is_parked` | deferred | storage module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
+| `a_failed_attempt_does_not_throw_away_the_block_in_use` | deferred | marten module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
+| `a_synchronous_caller_is_not_blocked_behind_an_asynchronous_advance` | deferred | marten module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
+| `an_advance_that_installs_nothing_throws_rather_than_retrying_forever` | deferred | marten module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
+| `concurrent_callers_with_a_slow_asynchronous_advance_never_share_an_id` | deferred | marten module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
+| `synchronous_callers_draw_thousands_of_ids_while_an_asynchronous_advance_is_parked` | deferred | marten module (Marten role): HiLo id generation (no sync-over-async on the gate, weasel#833). |
 
 ## Weasel.Core.Tests / Storage/connection_closing_data_reader.cs
 
@@ -272,202 +272,202 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_column_needs_a_name` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `a_disabled_column_adds_nothing` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `a_version_that_is_not_read_has_no_read_index_but_is_still_written` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `descriptor_built_from_a_plan_carries_the_plans_arrays` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `every_column_starts_disabled_and_unmapped` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `every_dsl_property_writes_into_its_own_column` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `fisher_order_session_columns_then_created_at_then_tenant_last` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `map_to_refuses_anything_but_a_direct_member` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `map_to_sets_the_member_and_enables_the_column` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `marten_order_hierarchy_version_tenant_then_the_rest` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `merge_enables_and_maps_but_never_disables_or_renames` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `plan_is_rebuilt_after_a_later_add` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `polecat_order_tenant_before_the_version` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `query_only_drops_an_unread_version_and_shifts_what_follows` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `query_only_is_the_same_array_when_nothing_is_dropped` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `refuses_a_doc_type_after_a_version_query_only_drops` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `refuses_a_second_document_type` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `refuses_a_version_and_a_revision` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `refuses_a_version_and_a_revision_together` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `refuses_the_same_binder_twice_on_one_side` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
-| `refuses_two_binders_for_one_read_column` | deferred | storage module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `a_column_needs_a_name` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `a_disabled_column_adds_nothing` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `a_version_that_is_not_read_has_no_read_index_but_is_still_written` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `descriptor_built_from_a_plan_carries_the_plans_arrays` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `every_column_starts_disabled_and_unmapped` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `every_dsl_property_writes_into_its_own_column` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `fisher_order_session_columns_then_created_at_then_tenant_last` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `map_to_refuses_anything_but_a_direct_member` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `map_to_sets_the_member_and_enables_the_column` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `marten_order_hierarchy_version_tenant_then_the_rest` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `merge_enables_and_maps_but_never_disables_or_renames` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `plan_is_rebuilt_after_a_later_add` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `polecat_order_tenant_before_the_version` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `query_only_drops_an_unread_version_and_shifts_what_follows` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `query_only_is_the_same_array_when_nothing_is_dropped` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `refuses_a_doc_type_after_a_version_query_only_drops` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `refuses_a_second_document_type` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `refuses_a_version_and_a_revision` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `refuses_a_version_and_a_revision_together` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `refuses_the_same_binder_twice_on_one_side` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
+| `refuses_two_binders_for_one_read_column` | deferred | marten module (Marten role): document storage, the binder plan that fixes SELECT ordinals (Marten's column order is the one to keep). |
 
 ## Weasel.Core.Tests / Storage/foreign_key_ordering.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_cycle_terminates_and_keeps_every_item` | deferred | storage: document storage, ordering document types by their foreign keys for creation and deletion. |
-| `a_diamond_puts_the_shared_target_on_the_right_side_of_both` | deferred | storage: document storage, ordering document types by their foreign keys for creation and deletion. |
-| `document_types_order_by_their_references` | deferred | storage: document storage, ordering document types by their foreign keys for creation and deletion. |
-| `identity_follows_the_comparer_and_duplicates_collapse` | deferred | storage: document storage, ordering document types by their foreign keys for creation and deletion. |
-| `referenced_first_is_creation_order` | deferred | storage: document storage, ordering document types by their foreign keys for creation and deletion. |
-| `referencing_first_is_deletion_order` | deferred | storage: document storage, ordering document types by their foreign keys for creation and deletion. |
-| `unrelated_items_keep_their_input_order` | deferred | storage: document storage, ordering document types by their foreign keys for creation and deletion. |
+| `a_cycle_terminates_and_keeps_every_item` | deferred | marten: document storage, ordering document types by their foreign keys for creation and deletion. |
+| `a_diamond_puts_the_shared_target_on_the_right_side_of_both` | deferred | marten: document storage, ordering document types by their foreign keys for creation and deletion. |
+| `document_types_order_by_their_references` | deferred | marten: document storage, ordering document types by their foreign keys for creation and deletion. |
+| `identity_follows_the_comparer_and_duplicates_collapse` | deferred | marten: document storage, ordering document types by their foreign keys for creation and deletion. |
+| `referenced_first_is_creation_order` | deferred | marten: document storage, ordering document types by their foreign keys for creation and deletion. |
+| `referencing_first_is_deletion_order` | deferred | marten: document storage, ordering document types by their foreign keys for creation and deletion. |
+| `unrelated_items_keep_their_input_order` | deferred | marten: document storage, ordering document types by their foreign keys for creation and deletion. |
 
 ## Weasel.Core.Tests / Storage/operation_batch_executor.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_provider_exception_is_offered_to_the_operations_transforms` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `advance_after_each_gives_every_operation_its_own_result_set` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `an_empty_batch_never_opens_a_reader` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `an_error_its_own_operation_does_not_translate_is_offered_to_no_other` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `an_error_raised_behind_the_last_result_set_is_not_translated_by_its_owner` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `an_error_raised_while_the_reader_opens_is_not_translated_by_an_operation_after_it` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `an_untransformed_provider_exception_propagates_as_itself` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `configure_gives_each_unterminated_operation_its_own_batch_command` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `execute_each_offers_a_failure_to_that_operation_s_transform_and_stops` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `execute_each_runs_every_operation_on_its_own_reader_in_order` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `one_collected_exception_is_thrown_as_itself_and_several_as_an_aggregate` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `skip_no_data_returned_does_not_advance_past_a_marked_operation` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `the_operation_whose_statement_failed_translates_not_the_first_that_recognises_the_error` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
-| `throw_if_any_keeps_the_original_stack_trace` | deferred | storage module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `a_provider_exception_is_offered_to_the_operations_transforms` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `advance_after_each_gives_every_operation_its_own_result_set` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `an_empty_batch_never_opens_a_reader` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `an_error_its_own_operation_does_not_translate_is_offered_to_no_other` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `an_error_raised_behind_the_last_result_set_is_not_translated_by_its_owner` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `an_error_raised_while_the_reader_opens_is_not_translated_by_an_operation_after_it` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `an_untransformed_provider_exception_propagates_as_itself` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `configure_gives_each_unterminated_operation_its_own_batch_command` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `execute_each_offers_a_failure_to_that_operation_s_transform_and_stops` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `execute_each_runs_every_operation_on_its_own_reader_in_order` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `one_collected_exception_is_thrown_as_itself_and_several_as_an_aggregate` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `skip_no_data_returned_does_not_advance_past_a_marked_operation` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `the_operation_whose_statement_failed_translates_not_the_first_that_recognises_the_error` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
+| `throw_if_any_keeps_the_original_stack_trace` | deferred | marten module: Weasel.Storage's OperationBatchExecutor (here against SQLite). Compare weasel BatchExecutor / Translation (spike 1). |
 
 ## Weasel.Core.Tests / Storage/operation_batch_executor_drains_guards_and_reports.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_batch_in_which_no_operation_reads_a_result_set_has_nothing_to_misread` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `a_collected_exception_is_thrown_after_the_command_is_reported_successful` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `a_sql_error_in_the_batch_is_reported_ahead_of_the_surplus` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `a_surplus_result_set_is_refused` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `a_wrapper_carries_the_marker_of_what_it_wraps_into_the_walk` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `a_wrapper_offers_an_exception_to_the_transform_of_what_it_wraps` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `an_exception_nobody_transforms_propagates_as_itself` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `execute_each_offers_the_failure_to_the_operation_and_then_the_listener` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `execute_each_reports_every_prepared_command_in_order_and_stops_at_the_failure` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `execute_each_with_options_drains_each_operation_s_reader` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `returns_result_set_looks_through_every_wrapper` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `skip_no_data_returned_drains_so_a_statement_behind_a_surplus_result_set_runs_and_fails` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `the_listener_logs_the_provider_exception_before_an_operation_transforms_it` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `the_listener_sees_the_command_before_it_runs_and_its_success_after_the_walk` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `the_listener_transforms_what_no_operation_claims` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `the_surplus_guard_can_be_turned_off` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
-| `the_walk_overload_still_drains_a_surplus_result_set_silently` | deferred | storage module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `a_batch_in_which_no_operation_reads_a_result_set_has_nothing_to_misread` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `a_collected_exception_is_thrown_after_the_command_is_reported_successful` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `a_sql_error_in_the_batch_is_reported_ahead_of_the_surplus` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `a_surplus_result_set_is_refused` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `a_wrapper_carries_the_marker_of_what_it_wraps_into_the_walk` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `a_wrapper_offers_an_exception_to_the_transform_of_what_it_wraps` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `an_exception_nobody_transforms_propagates_as_itself` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `execute_each_offers_the_failure_to_the_operation_and_then_the_listener` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `execute_each_reports_every_prepared_command_in_order_and_stops_at_the_failure` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `execute_each_with_options_drains_each_operation_s_reader` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `returns_result_set_looks_through_every_wrapper` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `skip_no_data_returned_drains_so_a_statement_behind_a_surplus_result_set_runs_and_fails` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `the_listener_logs_the_provider_exception_before_an_operation_transforms_it` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `the_listener_sees_the_command_before_it_runs_and_its_success_after_the_walk` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `the_listener_transforms_what_no_operation_claims` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `the_surplus_guard_can_be_turned_off` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
+| `the_walk_overload_still_drains_a_surplus_result_set_silently` | deferred | marten module: OperationBatchExecutor's drain, surplus guard, wrapper markers and listener (weasel#810). Compare weasel BatchExecutor (spike 1). |
 
 ## Weasel.Core.Tests / Storage/pooled_event_bdata.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_binary_append_no_longer_allocates_its_payload` | deferred | storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
-| `a_dialect_compiled_before_the_member_gets_a_copy` | deferred | storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
-| `a_json_event_binds_null_bdata_and_keeps_no_buffer` | deferred | storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
-| `a_write_that_throws_propagates_and_the_next_configure_writes_again` | deferred | storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
-| `disposing_twice_is_harmless_and_a_disposed_operation_writes_afresh` | deferred | storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
-| `every_per_event_path_binds_a_slice_of_the_pooled_buffer` | deferred | storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
-| `the_new_dialect_member_carries_a_default_body` | deferred | storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
-| `the_payload_is_written_once_however_often_the_operation_is_configured` | deferred | storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
-| `without_the_buffer_slot_the_array_slot_binds_as_before` | deferred | storage: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
+| `a_binary_append_no_longer_allocates_its_payload` | deferred | marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
+| `a_dialect_compiled_before_the_member_gets_a_copy` | deferred | marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
+| `a_json_event_binds_null_bdata_and_keeps_no_buffer` | deferred | marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
+| `a_write_that_throws_propagates_and_the_next_configure_writes_again` | deferred | marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
+| `disposing_twice_is_harmless_and_a_disposed_operation_writes_afresh` | deferred | marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
+| `every_per_event_path_binds_a_slice_of_the_pooled_buffer` | deferred | marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
+| `the_new_dialect_member_carries_a_default_body` | deferred | marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
+| `the_payload_is_written_once_however_often_the_operation_is_configured` | deferred | marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
+| `without_the_buffer_slot_the_array_slot_binds_as_before` | deferred | marten: event appending, binary payloads in a pooled buffer (weasel#831). Compare weasel PooledArrays (spike 1). |
 
 ## Weasel.Core.Tests / Storage/queued_sql_operation.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_count_mismatch_is_refused` | deferred | storage: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
-| `a_store_can_bind_values_its_own_way` | deferred | storage: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
-| `another_placeholder_leaves_a_literal_question_mark_alone` | deferred | storage: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
-| `each_placeholder_becomes_a_parameter_bound_in_order` | deferred | storage: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
-| `it_names_no_document_type_and_returns_no_data` | deferred | storage: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
+| `a_count_mismatch_is_refused` | deferred | marten: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
+| `a_store_can_bind_values_its_own_way` | deferred | marten: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
+| `another_placeholder_leaves_a_literal_question_mark_alone` | deferred | marten: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
+| `each_placeholder_becomes_a_parameter_bound_in_order` | deferred | marten: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
+| `it_names_no_document_type_and_returns_no_data` | deferred | marten: a queued SQL operation whose `?` placeholders are bound in order. Compare weasel CommandBuilder.appendTemplate (WeaselCommandBuilderTests). |
 
 ## Weasel.Core.Tests / Storage/storage_casting_selector.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_row_of_another_subclass_is_an_invalid_cast_not_a_silent_null` | deferred | storage_casting_selector: storage module, document hierarchies (a sub-class selector refuses a row of another sub-class). |
-| `narrows_what_the_root_selector_materializes` | deferred | storage_casting_selector: storage module, document hierarchies (a sub-class selector refuses a row of another sub-class). |
+| `a_row_of_another_subclass_is_an_invalid_cast_not_a_silent_null` | deferred | storage_casting_selector: marten module, document hierarchies (a sub-class selector refuses a row of another sub-class). |
+| `narrows_what_the_root_selector_materializes` | deferred | storage_casting_selector: marten module, document hierarchies (a sub-class selector refuses a row of another sub-class). |
 
 ## Weasel.Core.Tests / Storage/storage_change_set.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_by_id_deletion_reports_its_id_even_when_its_role_is_not_deletion` | deferred | storage_change_set: storage module, the unit of work's change set. |
-| `a_predicate_deletion_is_reported_with_no_id` | deferred | storage_change_set: storage module, the unit of work's change set. |
-| `an_operation_with_no_document_is_left_out` | deferred | storage_change_set: storage module, the unit of work's change set. |
-| `documents_are_partitioned_by_role` | deferred | storage_change_set: storage module, the unit of work's change set (documents by role, deletions by id and by predicate). |
-| `it_is_a_snapshot_of_the_list_it_was_built_from` | deferred | storage_change_set: storage module, the unit of work's change set. |
-| `the_hooks_surface_what_a_store_s_own_operations_carry` | deferred | storage_change_set: storage module, the unit of work's change set. |
+| `a_by_id_deletion_reports_its_id_even_when_its_role_is_not_deletion` | deferred | storage_change_set: marten module, the unit of work's change set. |
+| `a_predicate_deletion_is_reported_with_no_id` | deferred | storage_change_set: marten module, the unit of work's change set. |
+| `an_operation_with_no_document_is_left_out` | deferred | storage_change_set: marten module, the unit of work's change set. |
+| `documents_are_partitioned_by_role` | deferred | storage_change_set: marten module, the unit of work's change set (documents by role, deletions by id and by predicate). |
+| `it_is_a_snapshot_of_the_list_it_was_built_from` | deferred | storage_change_set: marten module, the unit of work's change set. |
+| `the_hooks_surface_what_a_store_s_own_operations_carry` | deferred | storage_change_set: marten module, the unit of work's change set. |
 
 ## Weasel.Core.Tests / Storage/storage_version_tracker.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `concurrent_writers_on_different_types_lose_nothing` | deferred | storage_version_tracker: storage module, document storage's version and revision tracker. |
-| `reading_an_untracked_type_registers_nothing` | deferred | storage_version_tracker: storage module, document storage's version and revision tracker. |
-| `revisions_round_trip_and_clear` | deferred | storage_version_tracker: storage module, document storage's version and revision tracker. |
-| `the_dictionary_handed_out_is_the_one_tracked` | deferred | storage_version_tracker: storage module, document storage's version and revision tracker. |
-| `versions_and_revisions_of_one_type_do_not_collide` | deferred | storage_version_tracker: storage module, document storage's version and revision tracker. |
-| `versions_round_trip_and_clear` | deferred | storage_version_tracker: storage module, document storage's version and revision tracker. |
+| `concurrent_writers_on_different_types_lose_nothing` | deferred | storage_version_tracker: marten module, document storage's version and revision tracker. |
+| `reading_an_untracked_type_registers_nothing` | deferred | storage_version_tracker: marten module, document storage's version and revision tracker. |
+| `revisions_round_trip_and_clear` | deferred | storage_version_tracker: marten module, document storage's version and revision tracker. |
+| `the_dictionary_handed_out_is_the_one_tracked` | deferred | storage_version_tracker: marten module, document storage's version and revision tracker. |
+| `versions_and_revisions_of_one_type_do_not_collide` | deferred | storage_version_tracker: marten module, document storage's version and revision tracker. |
+| `versions_round_trip_and_clear` | deferred | storage_version_tracker: marten module, document storage's version and revision tracker. |
 
 ## Weasel.Core.Tests / Storage/union_sql_dialect.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_member_path_is_required` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `a_primitive_case_cannot_be_tested_by_its_properties` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `postgresql_case_access` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `postgresql_renders_jsonb_typeof_and_presence_without_the_question_mark_operator` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `sqlite_case_access` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `sqlite_case_access_reads_the_case_member` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `sqlite_refuses_a_name_its_path_syntax_cannot_address` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `sqlite_renders_json_type_with_the_split_kinds` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `sqlite_type_test_selects_exactly_the_case` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `sqlserver_case_access` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `sqlserver_renders_openjson_type_and_keys` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
-| `the_fragment_appends_the_type_test` | deferred | storage: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `a_member_path_is_required` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `a_primitive_case_cannot_be_tested_by_its_properties` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `postgresql_case_access` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `postgresql_renders_jsonb_typeof_and_presence_without_the_question_mark_operator` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `sqlite_case_access` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `sqlite_case_access_reads_the_case_member` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `sqlite_refuses_a_name_its_path_syntax_cannot_address` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `sqlite_renders_json_type_with_the_split_kinds` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `sqlite_type_test_selects_exactly_the_case` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `sqlserver_case_access` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `sqlserver_renders_openjson_type_and_keys` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
+| `the_fragment_appends_the_type_test` | deferred | marten: union document types SQL dialect (PostgreSQL's rows; SQL Server and SQLite n/a). |
 
 ## Weasel.Core.Tests / Storage/where_storage_operation.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_single_tenant_hard_delete_is_just_the_predicate` | deferred | storage: document storage, the delete-where operation (tenant, guard, predicate). |
-| `tenant_then_guard_then_the_caller_s_predicate` | deferred | storage: document storage, the delete-where operation (tenant, guard, predicate). |
-| `the_tenant_column_and_its_binding_belong_to_the_store` | deferred | storage: document storage, the delete-where operation (tenant, guard, predicate). |
+| `a_single_tenant_hard_delete_is_just_the_predicate` | deferred | marten: document storage, the delete-where operation (tenant, guard, predicate). |
+| `tenant_then_guard_then_the_caller_s_predicate` | deferred | marten: document storage, the delete-where operation (tenant, guard, predicate). |
+| `the_tenant_column_and_its_binding_belong_to_the_store` | deferred | marten: document storage, the delete-where operation (tenant, guard, predicate). |
 
 ## Weasel.Core.Tests / ViewDefinitionTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_bracket_is_an_ordinary_character_where_it_does_not_delimit` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `a_column_alias_is_not_mistaken_for_the_views_own_as` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `a_view_header_carrying_options_still_splits_on_its_own_as` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `a_word_merely_beginning_with_as_is_not_the_separator` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `an_as_inside_a_declared_column_list_is_not_the_separator` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `an_as_inside_a_delimited_identifier_is_not_the_separator` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `an_as_inside_a_leading_comment_is_not_the_separator` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `an_as_inside_a_string_literal_is_not_the_separator` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `sqlite_skips_a_backtick_quoted_name` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `text_with_no_separator_at_all_comes_back_unchanged` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
-| `the_body_starts_after_the_views_own_as` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewDefinitionTests.kt |
+| `a_bracket_is_an_ordinary_character_where_it_does_not_delimit` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `a_column_alias_is_not_mistaken_for_the_views_own_as` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `a_view_header_carrying_options_still_splits_on_its_own_as` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `a_word_merely_beginning_with_as_is_not_the_separator` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `an_as_inside_a_declared_column_list_is_not_the_separator` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `an_as_inside_a_delimited_identifier_is_not_the_separator` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `an_as_inside_a_leading_comment_is_not_the_separator` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `an_as_inside_a_string_literal_is_not_the_separator` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `sqlite_skips_a_backtick_quoted_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `text_with_no_separator_at_all_comes_back_unchanged` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
+| `the_body_starts_after_the_views_own_as` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewDefinitionTests.kt |
 
 ## Weasel.Core.Tests / ViewSqlNormalizerTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_bracket_inside_a_literal_is_still_literal_text` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `a_comment_does_not_swallow_a_following_literal` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `a_delimited_identifier_does_not_hide_drift_in_a_later_literal` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `a_delimited_identifier_is_folded_like_any_text_outside_a_literal` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `a_quote_in_a_comment_does_not_open_a_literal` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `a_trailing_semicolon_inside_a_literal_is_kept` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `an_apostrophe_in_a_delimited_identifier_does_not_open_a_literal` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `an_escaped_quote_does_not_end_the_literal` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `an_unterminated_delimited_identifier_is_folded_to_the_end` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `an_unterminated_literal_is_copied_rather_than_folded` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `different_inside_string_literals` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `empty_sql_normalizes_to_empty` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `equal_outside_string_literals` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
-| `literal_contents_survive_verbatim` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewSqlNormalizerTests.kt |
+| `a_bracket_inside_a_literal_is_still_literal_text` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `a_comment_does_not_swallow_a_following_literal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `a_delimited_identifier_does_not_hide_drift_in_a_later_literal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `a_delimited_identifier_is_folded_like_any_text_outside_a_literal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `a_quote_in_a_comment_does_not_open_a_literal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `a_trailing_semicolon_inside_a_literal_is_kept` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `an_apostrophe_in_a_delimited_identifier_does_not_open_a_literal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `an_escaped_quote_does_not_end_the_literal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `an_unterminated_delimited_identifier_is_folded_to_the_end` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `an_unterminated_literal_is_copied_rather_than_folded` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `different_inside_string_literals` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `empty_sql_normalizes_to_empty` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `equal_outside_string_literals` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
+| `literal_contents_survive_verbatim` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewSqlNormalizerTests.kt |
 
 ## Weasel.Core.Tests / append_event_exception_transform.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `does_not_transform_when_no_closure_is_installed` | deferred | storage: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1). |
-| `does_not_transform_when_the_closure_declines` | deferred | storage: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1). |
-| `hands_the_stream_action_to_the_closure` | deferred | storage: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1). |
-| `the_base_is_an_exception_transform` | deferred | storage: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1). |
+| `does_not_transform_when_no_closure_is_installed` | deferred | marten: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1). |
+| `does_not_transform_when_the_closure_declines` | deferred | marten: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1). |
+| `hands_the_stream_action_to_the_closure` | deferred | marten: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1). |
+| `the_base_is_an_exception_transform` | deferred | marten: event appending, the per-event append's exception transform (weasel#596). Compare StorageOperation.transform (spike 1). |
 
 ## Weasel.Core.Tests / change_tracker.cs
 
@@ -489,8 +489,8 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_check_constraint_is_kept_or_refused_but_never_ignored` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/check_constraint_conformance.kt |
-| `a_provider_that_emits_them_still_writes_it_into_the_ddl` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/check_constraint_conformance.kt |
+| `a_check_constraint_is_kept_or_refused_but_never_ignored` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/check_constraint_conformance.kt |
+| `a_provider_that_emits_them_still_writes_it_into_the_ddl` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/check_constraint_conformance.kt |
 | `adding_to_the_collection_directly_is_refused_the_same_way` | n/a | the refusal rows are MySQL, Oracle, SQLite and Firebird; PostgreSQL emits check constraints |
 | `the_refusal_explains_itself` | n/a | the refusal rows are MySQL, Oracle, SQLite and Firebird; PostgreSQL emits check constraints |
 
@@ -498,152 +498,152 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_lightweight_store_keeps_no_map` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `a_nested_session_shares_the_parents_identity_map_and_versions` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `a_revision_is_recorded_and_zero_clears_it` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `a_shared_projection_session_gets_the_lightweight_selector_that_captures_no_versions` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `a_store_marks_the_document_for_storage` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `a_store_without_numeric_revisions_refuses_one` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `a_version_is_recorded_and_null_clears_it` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `an_equatable_document_is_taken_at_its_word` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `an_identity_map_keyed_by_another_id_type_is_refused_on_load` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `an_identity_map_keyed_by_another_id_type_is_refused_on_store` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `an_unversioned_nested_session_shares_no_versions_and_lightweight_shares_nothing` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `each_leaf_builds_its_own_selector` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `each_mode_reads_with_its_own_sql_and_the_rules_are_reachable` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `eject_and_eject_by_id_drop_the_document_from_the_map` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `factory_builds_the_leaf_for_the_mode_pair` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `insert_builds_the_operation_for_the_concurrency_mode` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `load_answers_from_the_map_without_a_round_trip` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `load_many_with_every_id_mapped_makes_no_round_trip` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `provider_fills_all_four_slots_with_their_own_mode` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `provider_graph_builds_once_and_honours_append` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `query_only_refuses_writes_and_projection_loads` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `remove_dirty_tracker_drops_only_that_documents_tracker` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `storing_a_different_instance_under_a_mapped_id_is_refused` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `storing_the_same_instance_twice_is_fine` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
-| `writes_run_over_the_descriptor_the_rules_choose` | deferred | storage module (Marten role): document storage, the closed-shape family and its identity map. |
+| `a_lightweight_store_keeps_no_map` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `a_nested_session_shares_the_parents_identity_map_and_versions` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `a_revision_is_recorded_and_zero_clears_it` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `a_shared_projection_session_gets_the_lightweight_selector_that_captures_no_versions` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `a_store_marks_the_document_for_storage` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `a_store_without_numeric_revisions_refuses_one` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `a_version_is_recorded_and_null_clears_it` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `an_equatable_document_is_taken_at_its_word` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `an_identity_map_keyed_by_another_id_type_is_refused_on_load` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `an_identity_map_keyed_by_another_id_type_is_refused_on_store` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `an_unversioned_nested_session_shares_no_versions_and_lightweight_shares_nothing` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `each_leaf_builds_its_own_selector` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `each_mode_reads_with_its_own_sql_and_the_rules_are_reachable` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `eject_and_eject_by_id_drop_the_document_from_the_map` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `factory_builds_the_leaf_for_the_mode_pair` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `insert_builds_the_operation_for_the_concurrency_mode` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `load_answers_from_the_map_without_a_round_trip` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `load_many_with_every_id_mapped_makes_no_round_trip` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `provider_fills_all_four_slots_with_their_own_mode` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `provider_graph_builds_once_and_honours_append` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `query_only_refuses_writes_and_projection_loads` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `remove_dirty_tracker_drops_only_that_documents_tracker` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `storing_a_different_instance_under_a_mapped_id_is_refused` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `storing_the_same_instance_twice_is_fine` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
+| `writes_run_over_the_descriptor_the_rules_choose` | deferred | marten module (Marten role): document storage, the closed-shape family and its identity map. |
 
 ## Weasel.Core.Tests / closed_shape_public_bases.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_derived_identity_map_storage_keeps_the_identity_map_semantics` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_derived_lightweight_storage_hands_a_shared_projection_session_the_versionless_selector` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_derived_query_only_storage_still_refuses_writes` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_derived_storage_builds_what_the_factory_leaf_builds` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_mapped_int_revision_narrows_on_the_way_in_and_widens_on_the_way_out` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_mapped_version_is_read_and_written_through_the_rules_object` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_member_added_to_a_public_interface_has_a_default_body` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_store_derives_all_four_modes_with_nothing_but_constructors_and_keeps_its_own_interface` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_store_derives_the_sub_class_storage_to_carry_its_own_interface` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_store_whose_query_layer_adds_the_type_filter_itself_passes_the_query_through` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_sub_class_forwards_the_mapped_version_members_to_its_root` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_sub_class_load_narrows_to_the_sub_class_in_memory` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_sub_class_query_carries_the_type_filter_beside_the_roots_filters` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_sub_class_storage_is_the_hierarchys_table_and_its_own_type` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_sub_class_truncate_is_the_roots_unless_the_rules_narrow_it` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `a_sub_class_writes_through_the_root_untouched` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `build_sub_class_refuses_a_root_keyed_by_another_id_type` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `build_sub_class_wraps_each_of_the_roots_modes_in_the_same_mode` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `every_overridable_member_of_a_derived_storage_is_reached_through_the_interface` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `the_default_rules_have_nothing_to_undelete_or_restore` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `the_default_rules_map_no_version_member` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `undelete_and_restore_come_from_the_rules_object` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
-| `with_no_root_default_filter_the_sub_class_default_is_the_type_filter_alone` | deferred | storage module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_derived_identity_map_storage_keeps_the_identity_map_semantics` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_derived_lightweight_storage_hands_a_shared_projection_session_the_versionless_selector` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_derived_query_only_storage_still_refuses_writes` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_derived_storage_builds_what_the_factory_leaf_builds` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_mapped_int_revision_narrows_on_the_way_in_and_widens_on_the_way_out` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_mapped_version_is_read_and_written_through_the_rules_object` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_member_added_to_a_public_interface_has_a_default_body` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_store_derives_all_four_modes_with_nothing_but_constructors_and_keeps_its_own_interface` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_store_derives_the_sub_class_storage_to_carry_its_own_interface` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_store_whose_query_layer_adds_the_type_filter_itself_passes_the_query_through` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_sub_class_forwards_the_mapped_version_members_to_its_root` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_sub_class_load_narrows_to_the_sub_class_in_memory` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_sub_class_query_carries_the_type_filter_beside_the_roots_filters` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_sub_class_storage_is_the_hierarchys_table_and_its_own_type` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_sub_class_truncate_is_the_roots_unless_the_rules_narrow_it` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `a_sub_class_writes_through_the_root_untouched` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `build_sub_class_refuses_a_root_keyed_by_another_id_type` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `build_sub_class_wraps_each_of_the_roots_modes_in_the_same_mode` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `every_overridable_member_of_a_derived_storage_is_reached_through_the_interface` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `the_default_rules_have_nothing_to_undelete_or_restore` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `the_default_rules_map_no_version_member` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `undelete_and_restore_come_from_the_rules_object` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
+| `with_no_root_default_filter_the_sub_class_default_is_the_type_filter_alone` | deferred | marten module (Marten role): document storage, the tracking-mode bases and rules seam. |
 
 ## Weasel.Core.Tests / column_name_conformance.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_foreign_key_over_a_spaced_column_references_the_column_that_exists` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_name_conformance.kt |
-| `a_primary_key_over_a_spaced_column_references_the_column_that_exists` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_name_conformance.kt |
-| `a_space_in_a_column_name_is_not_rewritten` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_name_conformance.kt |
-| `an_index_over_a_spaced_column_references_the_column_that_exists` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_name_conformance.kt |
-| `the_generated_ddl_names_the_same_column_everywhere` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_name_conformance.kt |
+| `a_foreign_key_over_a_spaced_column_references_the_column_that_exists` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_name_conformance.kt |
+| `a_primary_key_over_a_spaced_column_references_the_column_that_exists` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_name_conformance.kt |
+| `a_space_in_a_column_name_is_not_rewritten` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_name_conformance.kt |
+| `an_index_over_a_spaced_column_references_the_column_that_exists` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_name_conformance.kt |
+| `the_generated_ddl_names_the_same_column_everywhere` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_name_conformance.kt |
 
 ## Weasel.Core.Tests / destructive_change_warnings.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_delta_with_no_reason_still_gets_a_description` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/destructive_change_warnings.kt |
-| `a_rebuildable_delta_is_not_a_destructive_change` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/destructive_change_warnings.kt |
-| `nothing_is_warned_about_a_delta_that_rebuilds_in_place` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/destructive_change_warnings.kt |
-| `off_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/destructive_change_warnings.kt |
-| `refuse_destructive_changes_still_allows_a_rebuild_in_place` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/destructive_change_warnings.kt |
-| `refuse_destructive_changes_turns_the_drop_into_a_refusal` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/destructive_change_warnings.kt |
-| `the_refusal_message_carries_each_reason` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/destructive_change_warnings.kt |
-| `the_warning_is_logged_before_any_statement_runs` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/destructive_change_warnings.kt |
-| `the_warning_names_the_object_the_reason_and_the_way_out` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/destructive_change_warnings.kt |
+| `a_delta_with_no_reason_still_gets_a_description` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/destructive_change_warnings.kt |
+| `a_rebuildable_delta_is_not_a_destructive_change` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/destructive_change_warnings.kt |
+| `nothing_is_warned_about_a_delta_that_rebuilds_in_place` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/destructive_change_warnings.kt |
+| `off_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/destructive_change_warnings.kt |
+| `refuse_destructive_changes_still_allows_a_rebuild_in_place` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/destructive_change_warnings.kt |
+| `refuse_destructive_changes_turns_the_drop_into_a_refusal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/destructive_change_warnings.kt |
+| `the_refusal_message_carries_each_reason` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/destructive_change_warnings.kt |
+| `the_warning_is_logged_before_any_statement_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/destructive_change_warnings.kt |
+| `the_warning_names_the_object_the_reason_and_the_way_out` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/destructive_change_warnings.kt |
 
 ## Weasel.Core.Tests / event_loader_base.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_dotnet_type_dialect_reads_an_old_row_stored_under_a_shared_alias` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_full_page_claims_only_the_last_event_it_read` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_null_event_is_treated_as_an_unresolved_type` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_page_that_does_not_fill_the_batch_claims_the_high_water_mark` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_provider_error_under_cancellation_is_reported_as_cancellation` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_request_that_does_not_park_skips_and_records_an_unreadable_event_as_before` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_request_that_does_not_park_throws_an_unreadable_event_as_before` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_request_that_parks_reports_an_unreadable_event_on_the_page` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_serialization_failure_is_governed_by_its_own_option` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_shard_filtered_on_an_interface_reads_the_rows_of_its_implementers` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_skipped_event_is_reported_to_the_store` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_skipped_event_still_counts_toward_the_batch` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_store_can_layer_a_strategy_progression_over_the_primitives` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_tenant_scoped_loader_reads_only_that_tenant` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `a_type_column_dialect_renders_a_shared_upcast_alias_once` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `an_allow_list_of_2500_names_passes_through_the_base_to_the_dialect` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `an_empty_allow_list_means_every_event_type` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `an_error_with_no_cancellation_is_left_alone` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `an_exhausted_window_walk_claims_the_high_water_mark` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `an_unknown_event_type_throws_when_the_shard_does_not_skip_them` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `an_unreadable_event_counts_as_skipped_for_the_ceiling` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `an_unreadable_event_is_found_inside_a_store_wrapper_and_keeps_its_stream_key` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `an_upcast_source_row_survives_a_filtered_shard` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `archived_events_are_excluded_unless_asked_for` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `classification_walks_the_inner_exception_chain` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `parking_does_not_cover_an_unknown_event_type` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `reads_the_range_in_sequence_order` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `skip_ahead_jumps_the_floor_to_the_first_match` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `skip_ahead_over_a_range_with_no_match_returns_an_empty_page_at_the_high_water_mark` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `the_event_type_filter_is_applied_in_sql_not_after_hydration` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `the_floor_is_exclusive_and_the_ceiling_is_inclusive` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `the_probe_finds_the_first_matching_sequence_above_the_floor` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `window_step_reports_the_window_it_scanned_not_the_high_water_mark` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `window_step_returns_on_any_row_read_even_when_every_row_was_skipped` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
-| `window_step_walks_over_empty_windows_until_it_finds_rows` | deferred | storage: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_dotnet_type_dialect_reads_an_old_row_stored_under_a_shared_alias` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_full_page_claims_only_the_last_event_it_read` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_null_event_is_treated_as_an_unresolved_type` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_page_that_does_not_fill_the_batch_claims_the_high_water_mark` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_provider_error_under_cancellation_is_reported_as_cancellation` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_request_that_does_not_park_skips_and_records_an_unreadable_event_as_before` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_request_that_does_not_park_throws_an_unreadable_event_as_before` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_request_that_parks_reports_an_unreadable_event_on_the_page` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_serialization_failure_is_governed_by_its_own_option` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_shard_filtered_on_an_interface_reads_the_rows_of_its_implementers` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_skipped_event_is_reported_to_the_store` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_skipped_event_still_counts_toward_the_batch` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_store_can_layer_a_strategy_progression_over_the_primitives` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_tenant_scoped_loader_reads_only_that_tenant` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `a_type_column_dialect_renders_a_shared_upcast_alias_once` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `an_allow_list_of_2500_names_passes_through_the_base_to_the_dialect` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `an_empty_allow_list_means_every_event_type` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `an_error_with_no_cancellation_is_left_alone` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `an_exhausted_window_walk_claims_the_high_water_mark` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `an_unknown_event_type_throws_when_the_shard_does_not_skip_them` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `an_unreadable_event_counts_as_skipped_for_the_ceiling` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `an_unreadable_event_is_found_inside_a_store_wrapper_and_keeps_its_stream_key` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `an_upcast_source_row_survives_a_filtered_shard` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `archived_events_are_excluded_unless_asked_for` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `classification_walks_the_inner_exception_chain` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `parking_does_not_cover_an_unknown_event_type` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `reads_the_range_in_sequence_order` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `skip_ahead_jumps_the_floor_to_the_first_match` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `skip_ahead_over_a_range_with_no_match_returns_an_empty_page_at_the_high_water_mark` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `the_event_type_filter_is_applied_in_sql_not_after_hydration` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `the_floor_is_exclusive_and_the_ceiling_is_inclusive` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `the_probe_finds_the_first_matching_sequence_above_the_floor` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `window_step_reports_the_window_it_scanned_not_the_high_water_mark` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `window_step_returns_on_any_row_read_even_when_every_row_was_skipped` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
+| `window_step_walks_over_empty_windows_until_it_finds_rows` | deferred | marten: event loading, EventLoaderBase paging, type filter and ceiling arithmetic. |
 
 ## Weasel.Core.Tests / event_storage_eventloader_seams.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_multi_stream_projection_gets_no_markers` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `a_plain_filterable_gets_no_markers` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `a_projection_applying_an_abstract_type_reads_everything` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `a_shared_source_and_a_renamed_source_are_both_kept_and_listed_once_for_the_type_column` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `a_single_stream_aggregate_projection_also_reads_archived_and_compacted` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `a_subscription_including_an_interface_reads_everything` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `an_explicit_list_with_a_type_no_row_can_carry_reads_everything` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `an_unfiltered_single_stream_projection_stays_unfiltered` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `an_unreadable_body_is_classified_as_a_serialization_failure` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `an_unresolvable_type_reads_as_null_and_leaves_the_policy_to_the_caller` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `an_upcast_source_of_a_type_the_shard_does_not_read_is_not` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `an_upcast_source_of_an_allowed_type_is_on_the_list` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `an_upcast_source_that_is_also_a_declared_alias_stays_on_the_upcast_list` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `an_upcast_that_throws_is_a_serialization_failure_too` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `concrete_types_still_filter` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `no_upcasters_leaves_the_list_as_it_was` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `only_a_stream_insert_is_offered_to_the_collision_transform` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `the_binders_fill_their_columns_in_order_and_the_sequences_come_back` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `the_column_list_follows_the_binder_order` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `the_markers_are_not_added_twice_when_upstream_already_declared_them` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `the_row_reader_hydrates_and_stamps_the_row` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `the_row_reader_upcasts_before_it_trusts_the_stored_dotnet_type` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `the_update_mode_bumps_the_existing_stream_row` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
-| `upcast_sources_never_turn_an_unfiltered_shard_into_a_filtered_one` | deferred | event_storage_eventloader_seams: storage, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `a_multi_stream_projection_gets_no_markers` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `a_plain_filterable_gets_no_markers` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `a_projection_applying_an_abstract_type_reads_everything` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `a_shared_source_and_a_renamed_source_are_both_kept_and_listed_once_for_the_type_column` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `a_single_stream_aggregate_projection_also_reads_archived_and_compacted` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `a_subscription_including_an_interface_reads_everything` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `an_explicit_list_with_a_type_no_row_can_carry_reads_everything` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `an_unfiltered_single_stream_projection_stays_unfiltered` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `an_unreadable_body_is_classified_as_a_serialization_failure` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `an_unresolvable_type_reads_as_null_and_leaves_the_policy_to_the_caller` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `an_upcast_source_of_a_type_the_shard_does_not_read_is_not` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `an_upcast_source_of_an_allowed_type_is_on_the_list` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `an_upcast_source_that_is_also_a_declared_alias_stays_on_the_upcast_list` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `an_upcast_that_throws_is_a_serialization_failure_too` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `concrete_types_still_filter` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `no_upcasters_leaves_the_list_as_it_was` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `only_a_stream_insert_is_offered_to_the_collision_transform` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `the_binders_fill_their_columns_in_order_and_the_sequences_come_back` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `the_column_list_follows_the_binder_order` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `the_markers_are_not_added_twice_when_upstream_already_declared_them` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `the_row_reader_hydrates_and_stamps_the_row` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `the_row_reader_upcasts_before_it_trusts_the_stored_dotnet_type` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `the_update_mode_bumps_the_existing_stream_row` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
+| `upcast_sources_never_turn_an_unfiltered_shard_into_a_filtered_one` | deferred | event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders). |
 
 ## Weasel.Core.Tests / identification_has_a_non_generic_facade.cs
 
@@ -662,37 +662,37 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_delimited_name_is_recognized_as_delimited` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
-| `a_name_carrying_ddl_cannot_escape_its_delimiters` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
-| `a_name_that_needs_no_delimiting_is_left_bare` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
-| `a_name_the_caller_already_delimited_is_left_alone` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
-| `a_reserved_word_is_delimited` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
-| `a_single_quote_is_doubled_for_a_string_literal` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
-| `an_embedded_close_delimiter_is_escaped_and_round_trips` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
-| `an_empty_name_is_returned_rather_than_throwing` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
-| `delimiting_round_trips_every_hostile_name` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
-| `quoting_never_changes_which_object_a_name_refers_to` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_rules_conformance.kt |
+| `a_delimited_name_is_recognized_as_delimited` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
+| `a_name_carrying_ddl_cannot_escape_its_delimiters` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
+| `a_name_that_needs_no_delimiting_is_left_bare` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
+| `a_name_the_caller_already_delimited_is_left_alone` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
+| `a_reserved_word_is_delimited` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
+| `a_single_quote_is_doubled_for_a_string_literal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
+| `an_embedded_close_delimiter_is_escaped_and_round_trips` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
+| `an_empty_name_is_returned_rather_than_throwing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
+| `delimiting_round_trips_every_hostile_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
+| `quoting_never_changes_which_object_a_name_refers_to` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_rules_conformance.kt |
 
 ## Weasel.Core.Tests / insufficient_privilege_translation.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_failure_the_provider_does_not_recognise_comes_back_unchanged` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/insufficient_privilege_translation.kt |
-| `a_permission_failure_is_named_and_keeps_the_original` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/insufficient_privilege_translation.kt |
-| `the_message_names_the_role_the_statement_and_both_remedies` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/insufficient_privilege_translation.kt |
-| `the_message_still_reads_when_there_is_no_role_to_name` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/insufficient_privilege_translation.kt |
+| `a_failure_the_provider_does_not_recognise_comes_back_unchanged` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/insufficient_privilege_translation.kt |
+| `a_permission_failure_is_named_and_keeps_the_original` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/insufficient_privilege_translation.kt |
+| `the_message_names_the_role_the_statement_and_both_remedies` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/insufficient_privilege_translation.kt |
+| `the_message_still_reads_when_there_is_no_role_to_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/insufficient_privilege_translation.kt |
 
 ## Weasel.Core.Tests / introspection_batching.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_dialect_that_does_not_answer_falls_back_to_the_default_budget` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_batching.kt |
-| `a_set_that_fits_is_left_as_one_batch` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_batching.kt |
-| `an_object_costing_more_than_the_whole_budget_gets_its_own_batch` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_batching.kt |
-| `an_object_that_binds_nothing_never_forces_a_split` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_batching.kt |
-| `every_object_lands_in_exactly_one_batch_in_order` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_batching.kt |
-| `no_batch_exceeds_the_budget` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_batching.kt |
-| `no_objects_is_no_batches` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_batching.kt |
+| `a_dialect_that_does_not_answer_falls_back_to_the_default_budget` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_batching.kt |
+| `a_set_that_fits_is_left_as_one_batch` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_batching.kt |
+| `an_object_costing_more_than_the_whole_budget_gets_its_own_batch` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_batching.kt |
+| `an_object_that_binds_nothing_never_forces_a_split` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_batching.kt |
+| `every_object_lands_in_exactly_one_batch_in_order` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_batching.kt |
+| `no_batch_exceeds_the_budget` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_batching.kt |
+| `no_objects_is_no_batches` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_batching.kt |
 
 ## Weasel.Core.Tests / introspection_queries_terminate_themselves.cs
 
@@ -707,93 +707,93 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_set_over_the_budget_still_batches_and_configures_at_most_twice` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_renders_once.kt |
-| `a_set_within_the_budget_configures_every_object_exactly_once` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_renders_once.kt |
-| `deltas_come_back_in_order_whichever_path_runs` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_renders_once.kt |
-| `recorded_costs_batch_identically_to_the_priced_func` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_renders_once.kt |
+| `a_set_over_the_budget_still_batches_and_configures_at_most_twice` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_renders_once.kt |
+| `a_set_within_the_budget_configures_every_object_exactly_once` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_renders_once.kt |
+| `deltas_come_back_in_order_whichever_path_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_renders_once.kt |
+| `recorded_costs_batch_identically_to_the_priced_func` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_renders_once.kt |
 
 ## Weasel.Core.Tests / introspection_rereads_a_catalog_that_changed_under_it.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_migrator_that_has_not_opted_in_reads_once_and_reports` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_rereads_a_catalog_that_changed_under_it.kt |
-| `a_read_that_keeps_racing_gives_up_and_reports_the_failure` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_rereads_a_catalog_that_changed_under_it.kt |
-| `a_read_that_raced_an_applier_is_read_again` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_rereads_a_catalog_that_changed_under_it.kt |
-| `only_firebird_and_sql_server_treat_an_introspection_failure_as_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/introspection_rereads_a_catalog_that_changed_under_it.kt |
+| `a_migrator_that_has_not_opted_in_reads_once_and_reports` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_rereads_a_catalog_that_changed_under_it.kt |
+| `a_read_that_keeps_racing_gives_up_and_reports_the_failure` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_rereads_a_catalog_that_changed_under_it.kt |
+| `a_read_that_raced_an_applier_is_read_again` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_rereads_a_catalog_that_changed_under_it.kt |
+| `only_firebird_and_sql_server_treat_an_introspection_failure_as_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/introspection_rereads_a_catalog_that_changed_under_it.kt |
 
 ## Weasel.Core.Tests / master_table_tenancy.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
 | `a_burst_of_cold_callers_runs_the_synchronous_seam_one_at_a_time` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
-| `a_cached_tenant_resolves_synchronously_with_no_read` | adapted | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt resolving_a_tenant_says_why_there_is_nothing_to_route_to (a cached tenant resolves from the cache) |
+| `a_cached_tenant_resolves_synchronously_with_no_read` | adapted | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt resolving_a_tenant_says_why_there_is_nothing_to_route_to (a cached tenant resolves from the cache) |
 | `a_data_source_that_refuses_synchronous_io_falls_back_and_is_remembered` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
 | `a_dialect_without_the_row_read_falls_back` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
-| `a_disabled_tenant_is_excluded_from_the_build` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `a_lookup_applies_the_tenant_id_correction` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `a_lookup_tells_unknown_disabled_and_enabled_apart` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
+| `a_disabled_tenant_is_excluded_from_the_build` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `a_lookup_applies_the_tenant_id_correction` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `a_lookup_tells_unknown_disabled_and_enabled_apart` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
 | `a_seam_that_refuses_synchronous_io_falls_back_and_is_not_asked_again` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
 | `a_store_that_declines_synchronous_provisioning_is_asked_again_on_every_cold_call` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
 | `a_store_that_provisions_synchronously_resolves_a_cold_tenant_with_no_asynchronous_call` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
 | `a_store_that_says_it_has_no_synchronous_io_is_never_read_synchronously` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
 | `a_store_without_synchronous_reads_is_never_asked_to_provision_synchronously` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
-| `a_supplied_data_source_is_not_disposed_by_the_tenancy` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `a_tenant_is_resolved_from_the_control_table_when_it_is_not_cached` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `a_tenant_re_added_while_the_table_is_being_read_is_not_evicted` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `a_tenant_resolves_synchronously_without_the_asynchronous_path` | adapted | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt resolving_a_tenant_says_why_there_is_nothing_to_route_to (one blocking path) |
-| `adding_a_tenant_records_it_and_caches_it_eagerly` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `adding_a_tenant_twice_is_an_upsert` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `all_disabled_reports_the_disabled_tenants` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `an_override_that_skips_the_base_eviction_keeps_the_tenant_cached` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `an_unknown_tenant_resolves_to_nothing` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
+| `a_supplied_data_source_is_not_disposed_by_the_tenancy` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `a_tenant_is_resolved_from_the_control_table_when_it_is_not_cached` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `a_tenant_re_added_while_the_table_is_being_read_is_not_evicted` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `a_tenant_resolves_synchronously_without_the_asynchronous_path` | adapted | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt resolving_a_tenant_says_why_there_is_nothing_to_route_to (one blocking path) |
+| `adding_a_tenant_records_it_and_caches_it_eagerly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `adding_a_tenant_twice_is_an_upsert` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `all_disabled_reports_the_disabled_tenants` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `an_override_that_skips_the_base_eviction_keeps_the_tenant_cached` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `an_unknown_tenant_resolves_to_nothing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
 | `any_other_failure_of_synchronous_provisioning_is_thrown_and_not_remembered` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
-| `any_other_failure_of_the_read_is_thrown` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `auto_assignment_is_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `auto_create_none_never_emits_ddl` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
+| `any_other_failure_of_the_read_is_thrown` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `auto_assignment_is_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `auto_create_none_never_emits_ddl` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
 | `before_the_control_table_is_provisioned_it_falls_back` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
-| `building_databases_evicts_a_tenant_disabled_by_another_node` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `building_databases_evicts_a_tenant_removed_by_another_node` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `building_databases_is_idempotent` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `building_databases_rebuilds_a_tenant_whose_connection_string_changed` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
+| `building_databases_evicts_a_tenant_disabled_by_another_node` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `building_databases_evicts_a_tenant_removed_by_another_node` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `building_databases_is_idempotent` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `building_databases_rebuilds_a_tenant_whose_connection_string_changed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
 | `by_default_a_cold_tenancy_does_not_provision_synchronously_and_falls_back` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
-| `clearing_removes_every_record_and_empties_the_cache` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `deleting_a_tenant_removes_its_record_and_evicts_it` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `disabling_a_tenant_stops_it_resolving_and_evicts_it` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `disposal_disposes_every_cached_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `enabling_a_tenant_does_not_conjure_one_that_was_never_added` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `enabling_a_tenant_makes_it_resolve_again` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `every_control_plane_call_goes_through_the_execute_seam` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `evicting_a_tenant_drops_the_cache_entry_and_leaves_the_record` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `neither_a_data_source_nor_a_connection_string_is_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
+| `clearing_removes_every_record_and_empties_the_cache` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `deleting_a_tenant_removes_its_record_and_evicts_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `disabling_a_tenant_stops_it_resolving_and_evicts_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `disposal_disposes_every_cached_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `enabling_a_tenant_does_not_conjure_one_that_was_never_added` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `enabling_a_tenant_makes_it_resolve_again` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `every_control_plane_call_goes_through_the_execute_seam` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `evicting_a_tenant_drops_the_cache_entry_and_leaves_the_record` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `neither_a_data_source_nor_a_connection_string_is_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
 | `once_the_asynchronous_path_has_provisioned_the_synchronous_seam_is_never_asked` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
-| `provisioning_is_idempotent_across_instances` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `provisioning_runs_once_per_instance` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `re_pointing_a_tenant_disposes_the_database_it_replaced` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `refreshing_drops_a_tenant_that_has_since_been_removed` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `refreshing_keeps_a_live_tenants_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `resolving_a_tenant_says_why_there_is_nothing_to_route_to` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `seed_databases_are_written_into_the_control_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `seeding_happens_once` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `tenant_ids_are_corrected_on_every_entry_point` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_application_name_reaches_the_tenant_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_control_table_is_created_on_first_use` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_default_refusal_is_still_unknown_for_a_disabled_tenant` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_dynamic_lifecycle_drives_the_same_runtime` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_dynamic_source_finds_a_tenants_connection_string` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_dynamic_source_refuses_an_unknown_or_disabled_tenant_the_same_way` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_dynamic_source_reports_tenant_ids_never_connection_strings` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_host_level_convenience_surface_is_wired_up` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_refusal_hook_lets_a_store_refuse_a_disabled_tenant_as_disabled` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_stale_tenant_hook_is_called_for_each_evicted_tenant_and_only_those` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
-| `the_synchronous_path_applies_the_tenant_id_correction` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
+| `provisioning_is_idempotent_across_instances` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `provisioning_runs_once_per_instance` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `re_pointing_a_tenant_disposes_the_database_it_replaced` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `refreshing_drops_a_tenant_that_has_since_been_removed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `refreshing_keeps_a_live_tenants_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `resolving_a_tenant_says_why_there_is_nothing_to_route_to` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `seed_databases_are_written_into_the_control_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `seeding_happens_once` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `tenant_ids_are_corrected_on_every_entry_point` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_application_name_reaches_the_tenant_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_control_table_is_created_on_first_use` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_default_refusal_is_still_unknown_for_a_disabled_tenant` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_dynamic_lifecycle_drives_the_same_runtime` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_dynamic_source_finds_a_tenants_connection_string` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_dynamic_source_refuses_an_unknown_or_disabled_tenant_the_same_way` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_dynamic_source_reports_tenant_ids_never_connection_strings` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_host_level_convenience_surface_is_wired_up` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_refusal_hook_lets_a_store_refuse_a_disabled_tenant_as_disabled` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_stale_tenant_hook_is_called_for_each_evicted_tenant_and_only_those` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
+| `the_synchronous_path_applies_the_tenant_id_correction` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
 | `the_synchronous_seam_can_create_the_control_table_itself` | n/a | the JVM has one blocking path (MasterTableTenancyBase.resolveTenant); Weasel's synchronous resolution and its provisioning seam exist to avoid sync-over-async (weasel#838/#850) |
-| `what_the_synchronous_path_caches_is_evicted_like_anything_else` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/master_table_tenancy.kt |
+| `what_the_synchronous_path_caches_is_evicted_like_anything_else` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/master_table_tenancy.kt |
 
 ## Weasel.Core.Tests / migrator_batch_seam.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `the_default_returns_the_whole_text_as_one_batch` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/migrator_batch_seam.kt |
+| `the_default_returns_the_whole_text_as_one_batch` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/migrator_batch_seam.kt |
 
 ## Weasel.Core.Tests / neutral_type_mapping_failure_names_no_provider.cs
 
@@ -805,29 +805,29 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `carries_the_same_hint_for_an_IRevisioned_document` | deferred | storage: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
-| `carries_the_update_revision_hint_for_a_document_with_no_revision_interface` | deferred | storage: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
-| `keeps_the_opening_that_ConcurrencyException_uses` | deferred | storage: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
-| `the_exception_still_carries_the_doc_type_and_id` | deferred | storage: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
+| `carries_the_same_hint_for_an_IRevisioned_document` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
+| `carries_the_update_revision_hint_for_a_document_with_no_revision_interface` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
+| `keeps_the_opening_that_ConcurrencyException_uses` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
+| `the_exception_still_carries_the_doc_type_and_id` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
 
 ## Weasel.Core.Tests / object_name_normalization_conformance.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_bare_name_is_untouched` | ported | weasel/src/test/kotlin/critterstack/weasel/object_name_normalization_conformance.kt |
-| `a_bare_name_takes_the_default_schema` | ported | weasel/src/test/kotlin/critterstack/weasel/object_name_normalization_conformance.kt |
-| `a_dot_inside_a_delimited_identifier_is_not_a_separator` | ported | weasel/src/test/kotlin/critterstack/weasel/object_name_normalization_conformance.kt |
-| `a_name_carrying_ddl_is_not_treated_as_delimited` | ported | weasel/src/test/kotlin/critterstack/weasel/object_name_normalization_conformance.kt |
-| `a_name_that_arrives_delimited_is_held_as_the_catalog_reports_it` | ported | weasel/src/test/kotlin/critterstack/weasel/object_name_normalization_conformance.kt |
-| `an_ordinary_qualified_name_still_splits_on_the_dot` | ported | weasel/src/test/kotlin/critterstack/weasel/object_name_normalization_conformance.kt |
-| `normalizing_does_not_change_which_object_the_ddl_names` | ported | weasel/src/test/kotlin/critterstack/weasel/object_name_normalization_conformance.kt |
+| `a_bare_name_is_untouched` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/object_name_normalization_conformance.kt |
+| `a_bare_name_takes_the_default_schema` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/object_name_normalization_conformance.kt |
+| `a_dot_inside_a_delimited_identifier_is_not_a_separator` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/object_name_normalization_conformance.kt |
+| `a_name_carrying_ddl_is_not_treated_as_delimited` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/object_name_normalization_conformance.kt |
+| `a_name_that_arrives_delimited_is_held_as_the_catalog_reports_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/object_name_normalization_conformance.kt |
+| `an_ordinary_qualified_name_still_splits_on_the_dot` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/object_name_normalization_conformance.kt |
+| `normalizing_does_not_change_which_object_the_ddl_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/object_name_normalization_conformance.kt |
 
 ## Weasel.Core.Tests / object_type_support_matrix.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_supported_object_type_really_is_a_schema_object` | ported | weasel/src/test/kotlin/critterstack/weasel/object_type_support_matrix.kt |
-| `no_object_type_is_missing_from_the_matrix` | ported | weasel/src/test/kotlin/critterstack/weasel/object_type_support_matrix.kt |
+| `a_supported_object_type_really_is_a_schema_object` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/object_type_support_matrix.kt |
+| `no_object_type_is_missing_from_the_matrix` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/object_type_support_matrix.kt |
 
 ## Weasel.Core.Tests / overrides_keep_their_trim_annotations.cs
 
@@ -898,34 +898,34 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `with_the_flag_the_operation_writes_the_returned_sequence_onto_the_event` | deferred | storage: event appending, the Quick per-event append reading back its seq_id (marten#5454). |
-| `without_the_flag_the_operation_still_returns_no_data` | deferred | storage: event appending, the Quick per-event append reading back its seq_id (marten#5454). |
+| `with_the_flag_the_operation_writes_the_returned_sequence_onto_the_event` | deferred | marten: event appending, the Quick per-event append reading back its seq_id (marten#5454). |
+| `without_the_flag_the_operation_still_returns_no_data` | deferred | marten: event appending, the Quick per-event append reading back its seq_id (marten#5454). |
 
 ## Weasel.Core.Tests / primary_key_order_is_honoured_by_every_provider.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_partial_pin_is_rejected` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
-| `a_pin_cannot_resurrect_a_column_that_is_no_longer_in_the_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
-| `a_pin_naming_a_column_outside_the_key_is_rejected` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
-| `a_pin_reorders_the_key_on_every_provider` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
-| `a_pin_that_repeats_a_column_is_rejected` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
-| `an_unpinned_table_reports_no_explicit_order` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
-| `clearing_the_pin_restores_the_flagged_order_on_every_provider` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
-| `the_unpinned_key_is_the_order_the_columns_were_flagged_in` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
+| `a_partial_pin_is_rejected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
+| `a_pin_cannot_resurrect_a_column_that_is_no_longer_in_the_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
+| `a_pin_naming_a_column_outside_the_key_is_rejected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
+| `a_pin_reorders_the_key_on_every_provider` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
+| `a_pin_that_repeats_a_column_is_rejected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
+| `an_unpinned_table_reports_no_explicit_order` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
+| `clearing_the_pin_restores_the_flagged_order_on_every_provider` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
+| `the_unpinned_key_is_the_order_the_columns_were_flagged_in` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/primary_key_order_is_honoured_by_every_provider.kt |
 
 ## Weasel.Core.Tests / referencing_tables_first.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_chain_of_references_is_removed_from_the_end` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/referencing_tables_first.kt |
-| `a_cycle_is_broken_rather_than_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/referencing_tables_first.kt |
-| `a_reference_to_a_table_outside_the_set_is_ignored` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/referencing_tables_first.kt |
-| `a_referencing_table_comes_before_the_table_it_references` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/referencing_tables_first.kt |
-| `a_self_reference_does_not_affect_the_order_and_does_not_throw` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/referencing_tables_first.kt |
-| `a_table_referencing_two_tables_comes_before_both` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/referencing_tables_first.kt |
-| `the_linked_table_matches_regardless_of_case` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/referencing_tables_first.kt |
-| `unrelated_tables_keep_their_order` | ported | weasel/src/test/kotlin/critterstack/weasel/schema/referencing_tables_first.kt |
+| `a_chain_of_references_is_removed_from_the_end` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/referencing_tables_first.kt |
+| `a_cycle_is_broken_rather_than_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/referencing_tables_first.kt |
+| `a_reference_to_a_table_outside_the_set_is_ignored` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/referencing_tables_first.kt |
+| `a_referencing_table_comes_before_the_table_it_references` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/referencing_tables_first.kt |
+| `a_self_reference_does_not_affect_the_order_and_does_not_throw` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/referencing_tables_first.kt |
+| `a_table_referencing_two_tables_comes_before_both` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/referencing_tables_first.kt |
+| `the_linked_table_matches_regardless_of_case` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/referencing_tables_first.kt |
+| `unrelated_tables_keep_their_order` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/schema/referencing_tables_first.kt |
 | `works_for_sql_server_tables` | n/a | SQL Server tables; the PostgreSQL rows are ported |
 
 ## Weasel.Core.Tests / runtime_async_defaults.cs
@@ -938,18 +938,18 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `new_ids_sort_after_version_7_ids_in_postgresql_order` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `sequential_guid_built_from_runtime_types_takes_a_generator` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `sequential_guid_built_from_runtime_types_uses_postgresql_order_by_default` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `sequential_guid_ids_come_from_the_generator_passed_in` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `sequential_guid_ids_from_many_threads_are_unique` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `sequential_guid_ids_increase_in_postgresql_order_by_default` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `sequential_guid_ids_increase_in_sql_server_order_when_asked` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `strong_typed_guid_ids_come_from_the_generator_passed_in` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `strong_typed_guid_ids_increase_in_postgresql_order_by_default` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `strong_typed_guid_ids_increase_in_sql_server_order_when_asked` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `strong_typed_ids_built_from_runtime_types_take_a_generator` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
-| `the_generator_does_not_change_how_int_ids_are_drawn` | deferred | core-events: SequentialGuid. Compare core's critterstack.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `new_ids_sort_after_version_7_ids_in_postgresql_order` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `sequential_guid_built_from_runtime_types_takes_a_generator` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `sequential_guid_built_from_runtime_types_uses_postgresql_order_by_default` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `sequential_guid_ids_come_from_the_generator_passed_in` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `sequential_guid_ids_from_many_threads_are_unique` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `sequential_guid_ids_increase_in_postgresql_order_by_default` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `sequential_guid_ids_increase_in_sql_server_order_when_asked` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `strong_typed_guid_ids_come_from_the_generator_passed_in` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `strong_typed_guid_ids_increase_in_postgresql_order_by_default` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `strong_typed_guid_ids_increase_in_sql_server_order_when_asked` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `strong_typed_ids_built_from_runtime_types_take_a_generator` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
+| `the_generator_does_not_change_how_int_ids_are_drawn` | deferred | jasperfx (events): SequentialGuid. Compare jasperfx's net.jasperfx.events.SequentialGuid (SequentialGuidTests) for PostgreSQL order; SQL Server order and strong-typed ids n/a. |
 
 ## Weasel.Core.Tests / serializer_string_overloads.cs
 
@@ -1004,20 +1004,20 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_table_without_a_primary_key_offers_no_primary_key_name` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_identifier_coverage_conformance.kt |
-| `all_names_carries_the_table_its_indexes_and_its_foreign_keys` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_identifier_coverage_conformance.kt |
-| `every_name_the_table_writes_is_reachable_by_validation` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_identifier_coverage_conformance.kt |
-| `local_identifiers_carry_the_names_that_are_not_objects` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_identifier_coverage_conformance.kt |
+| `a_table_without_a_primary_key_offers_no_primary_key_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_identifier_coverage_conformance.kt |
+| `all_names_carries_the_table_its_indexes_and_its_foreign_keys` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_identifier_coverage_conformance.kt |
+| `every_name_the_table_writes_is_reachable_by_validation` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_identifier_coverage_conformance.kt |
+| `local_identifiers_carry_the_names_that_are_not_objects` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_identifier_coverage_conformance.kt |
 
 ## Weasel.Core.Tests / transaction_participant_contract.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_participant_of_a_derived_store_interface_is_invoked_through_the_generic_member` | deferred | storage: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
-| `a_provider_neutral_participant_satisfies_a_closed_shape` | deferred | storage: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
-| `after_commit_defaults_to_a_completed_no_op` | deferred | storage: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
-| `an_overridden_after_commit_is_reached_through_the_contract` | deferred | storage: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
-| `the_type_parameters_are_constrained_to_the_ado_net_base_types` | deferred | storage: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
+| `a_participant_of_a_derived_store_interface_is_invoked_through_the_generic_member` | deferred | marten: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
+| `a_provider_neutral_participant_satisfies_a_closed_shape` | deferred | marten: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
+| `after_commit_defaults_to_a_completed_no_op` | deferred | marten: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
+| `an_overridden_after_commit_is_reached_through_the_contract` | deferred | marten: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
+| `the_type_parameters_are_constrained_to_the_ado_net_base_types` | deferred | marten: the transaction participant contract (default no-op AfterCommit). Compare weasel TransactionParticipant (Execution.kt); the ADO.NET generic constraints n/a. |
 
 ## Weasel.Core.Tests / try_get_db_type_defers_a_collection_or_generic.cs
 
@@ -1055,20 +1055,20 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `can_use_the_batcher` | ported | weasel/src/test/kotlin/critterstack/weasel/CommandBuilderTests.kt |
-| `parameterless_sql_is_not_discarded_by_the_next_command` | ported | weasel/src/test/kotlin/critterstack/weasel/CommandBuilderTests.kt |
+| `can_use_the_batcher` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/CommandBuilderTests.kt |
+| `parameterless_sql_is_not_discarded_by_the_next_command` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/CommandBuilderTests.kt |
 
 ## Weasel.Postgresql.Tests / Bug550_SchemaDiffWithPrecision.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `no_delta_for_explicitly_precision_qualified_column` | ported | weasel/src/test/kotlin/critterstack/weasel/Bug550_SchemaDiffWithPrecision.kt |
+| `no_delta_for_explicitly_precision_qualified_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/Bug550_SchemaDiffWithPrecision.kt |
 
 ## Weasel.Postgresql.Tests / Bug983_AutoCreateNoneStillValidatesSchema.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `assert_throws_when_table_is_missing_even_with_autocreate_none` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/total_absence_note_on_assert.kt |
+| `assert_throws_when_table_is_missing_even_with_autocreate_none` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/total_absence_note_on_assert.kt |
 
 ## Weasel.Postgresql.Tests / CommandBuilderIntegrationTests.cs
 
@@ -1088,9 +1088,9 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `append_parameters_with_multiples_at_end` | ported | weasel/src/test/kotlin/critterstack/weasel/WeaselCommandBuilderTests.kt |
-| `append_parameters_with_multiples_in_the_middle` | ported | weasel/src/test/kotlin/critterstack/weasel/WeaselCommandBuilderTests.kt |
-| `append_parameters_with_one_at_the_end` | ported | weasel/src/test/kotlin/critterstack/weasel/WeaselCommandBuilderTests.kt |
+| `append_parameters_with_multiples_at_end` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/WeaselCommandBuilderTests.kt |
+| `append_parameters_with_multiples_in_the_middle` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/WeaselCommandBuilderTests.kt |
+| `append_parameters_with_one_at_the_end` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/WeaselCommandBuilderTests.kt |
 | `append_with_db_parameters_honors_custom_placeholder` | n/a | Weasel's named-parameter surface: `:pN` names, DbParameter/NpgsqlParameter objects handed back (AppendWithDbParameters), LastParameterName, a builder over an existing NpgsqlCommand. Spike 1's CommandBuilder is positional `?` by design (pgJDBC numbers $1..$n per statement). The three AppendWithParameters rows are ported in WeaselCommandBuilderTests. |
 | `append_with_db_parameters_returns_neutral_db_parameters` | n/a | Weasel's named-parameter surface: `:pN` names, DbParameter/NpgsqlParameter objects handed back (AppendWithDbParameters), LastParameterName, a builder over an existing NpgsqlCommand. Spike 1's CommandBuilder is positional `?` by design (pgJDBC numbers $1..$n per statement). The three AppendWithParameters rows are ported in WeaselCommandBuilderTests. |
 | `batch_builder_append_with_db_parameters_returns_neutral_db_parameters` | n/a | Weasel's named-parameter surface: `:pN` names, DbParameter/NpgsqlParameter objects handed back (AppendWithDbParameters), LastParameterName, a builder over an existing NpgsqlCommand. Spike 1's CommandBuilder is positional `?` by design (pgJDBC numbers $1..$n per statement). The three AppendWithParameters rows are ported in WeaselCommandBuilderTests. |
@@ -1114,195 +1114,195 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `default_factory_owns_the_data_sources_it_builds` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/OwnsDataSourceTests.kt |
-| `dispose_disposes_data_source_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/OwnsDataSourceTests.kt |
-| `dispose_disposes_data_source_when_owned` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/OwnsDataSourceTests.kt |
-| `dispose_does_not_dispose_data_source_when_not_owned` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/OwnsDataSourceTests.kt |
-| `single_factory_does_not_own_the_wrapped_data_source` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/OwnsDataSourceTests.kt |
-| `single_factory_owns_child_data_sources_it_builds_itself` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/OwnsDataSourceTests.kt |
+| `default_factory_owns_the_data_sources_it_builds` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/OwnsDataSourceTests.kt |
+| `dispose_disposes_data_source_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/OwnsDataSourceTests.kt |
+| `dispose_disposes_data_source_when_owned` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/OwnsDataSourceTests.kt |
+| `dispose_does_not_dispose_data_source_when_not_owned` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/OwnsDataSourceTests.kt |
+| `single_factory_does_not_own_the_wrapped_data_source` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/OwnsDataSourceTests.kt |
+| `single_factory_owns_child_data_sources_it_builds_itself` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/OwnsDataSourceTests.kt |
 
 ## Weasel.Postgresql.Tests / DatabaseWithTablesTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `apply_migration_creates_tables` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/DatabaseWithTablesTests.kt |
-| `create_table_returns_configurable_table` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/DatabaseWithTablesTests.kt |
-| `detect_and_apply_schema_changes` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/DatabaseWithTablesTests.kt |
+| `apply_migration_creates_tables` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/DatabaseWithTablesTests.kt |
+| `create_table_returns_configurable_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/DatabaseWithTablesTests.kt |
+| `detect_and_apply_schema_changes` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/DatabaseWithTablesTests.kt |
 | `migrator_creates_database_from_connection` | n/a | a JDBC Connection does not carry its credentials, so a database is built from a DataSource (migrator_creates_database_from_data_source) |
-| `migrator_creates_database_from_data_source` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/DatabaseWithTablesTests.kt |
+| `migrator_creates_database_from_data_source` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/DatabaseWithTablesTests.kt |
 
 ## Weasel.Postgresql.Tests / DdlRulesTester.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `is_transactional_is_true_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/MigratorTester.kt |
-| `role_is_null_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/MigratorTester.kt |
-| `table_creation_is_create_if_not_exists_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/MigratorTester.kt |
-| `upsert_rights_are_by_invoker_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/MigratorTester.kt |
-| `write_transactional_script_with_a_role` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/MigratorTester.kt |
-| `write_transactional_script_with_no_role` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/MigratorTester.kt |
+| `is_transactional_is_true_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/MigratorTester.kt |
+| `role_is_null_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/MigratorTester.kt |
+| `table_creation_is_create_if_not_exists_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/MigratorTester.kt |
+| `upsert_rights_are_by_invoker_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/MigratorTester.kt |
+| `write_transactional_script_with_a_role` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/MigratorTester.kt |
+| `write_transactional_script_with_no_role` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/MigratorTester.kt |
 
 ## Weasel.Postgresql.Tests / ExtensionTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `can_create_extension` | ported | weasel/src/test/kotlin/critterstack/weasel/ExtensionTests.kt |
+| `can_create_extension` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/ExtensionTests.kt |
 
 ## Weasel.Postgresql.Tests / Functions/FunctionBodyTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `derive_the_function_signature_from_the_body` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionBodyTests.kt |
-| `do_substitutions` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionBodyTests.kt |
+| `derive_the_function_signature_from_the_body` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionBodyTests.kt |
+| `do_substitutions` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionBodyTests.kt |
 
 ## Weasel.Postgresql.Tests / Functions/FunctionTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `can_apply_a_changed_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_apply_a_changed_delta_with_different_signature` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_apply_the_creation_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_build_function_in_database` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_build_function_object_from_body` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_derive_the_drop_statement_from_the_body` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_detect_a_change_in_body` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_fetch_the_delta_when_the_existing_does_not_exist` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_fetch_the_delta_when_the_existing_matches` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_fetch_the_existing` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_read_the_function_identifier_from_a_function_body` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `can_rollback_a_function_change` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `existing_functions_extension_method` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `for_removal` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `for_removal_mechanics` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `rollback_a_function_creation` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
-| `rollback_existing` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/FunctionTests.kt |
+| `can_apply_a_changed_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_apply_a_changed_delta_with_different_signature` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_apply_the_creation_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_build_function_in_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_build_function_object_from_body` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_derive_the_drop_statement_from_the_body` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_detect_a_change_in_body` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_fetch_the_delta_when_the_existing_does_not_exist` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_fetch_the_delta_when_the_existing_matches` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_fetch_the_existing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_read_the_function_identifier_from_a_function_body` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `can_rollback_a_function_change` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `existing_functions_extension_method` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `for_removal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `for_removal_mechanics` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `rollback_a_function_creation` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
+| `rollback_existing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/FunctionTests.kt |
 
 ## Weasel.Postgresql.Tests / Functions/UpsertFunctionTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `can_create_the_function` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/UpsertFunctionTests.kt |
-| `can_execute_the_function` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/UpsertFunctionTests.kt |
+| `can_create_the_function` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/UpsertFunctionTests.kt |
+| `can_execute_the_function` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/UpsertFunctionTests.kt |
 
 ## Weasel.Postgresql.Tests / KeywordIdentifierTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `default_partition_ddl_quotes_keyword_table_names` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `function_identifier_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `function_time_identifier_is_quoted` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `hash_partition_ddl_quotes_keyword_table_names` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `index_ddl_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `list_partition_ddl_quotes_keyword_table_names` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `partition_rebuild_temp_table_uses_correct_quoting` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `range_partition_ddl_quotes_keyword_table_names` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `sequence_ddl_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `table_ddl_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
-| `view_ddl_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/critterstack/weasel/KeywordIdentifierTests.kt |
+| `default_partition_ddl_quotes_keyword_table_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `function_identifier_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `function_time_identifier_is_quoted` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `hash_partition_ddl_quotes_keyword_table_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `index_ddl_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `list_partition_ddl_quotes_keyword_table_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `partition_rebuild_temp_table_uses_correct_quoting` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `range_partition_ddl_quotes_keyword_table_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `sequence_ddl_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `table_ddl_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
+| `view_ddl_quotes_keyword_schema_and_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/KeywordIdentifierTests.kt |
 
 ## Weasel.Postgresql.Tests / Migrations/creating_and_dropping_databases.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `all_defaults` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/creating_and_dropping_databases.kt |
-| `can_build_databases_once` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/creating_and_dropping_databases.kt |
-| `drop_and_recreate_leaves_the_database_in_place` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/creating_and_dropping_databases.kt |
+| `all_defaults` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/creating_and_dropping_databases.kt |
+| `can_build_databases_once` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/creating_and_dropping_databases.kt |
+| `drop_and_recreate_leaves_the_database_in_place` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/creating_and_dropping_databases.kt |
 
 ## Weasel.Postgresql.Tests / Migrations/finding_or_creating_a_database_synchronously.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
 | `a_synchronous_caller_does_not_wait_for_the_asynchronous_lock` | n/a | one blocking findOrCreateDatabase on the JVM: there is no asynchronous lock to wait for |
-| `an_existing_database_is_used_rather_than_created_again` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
-| `concurrent_synchronous_and_asynchronous_callers_get_one_database` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
-| `creates_a_missing_database_and_caches_it_for_both_paths` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
-| `finds_what_the_asynchronous_path_created` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
-| `two_collections_creating_one_database_at_once_both_succeed` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
+| `an_existing_database_is_used_rather_than_created_again` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
+| `concurrent_synchronous_and_asynchronous_callers_get_one_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
+| `creates_a_missing_database_and_caches_it_for_both_paths` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
+| `finds_what_the_asynchronous_path_created` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
+| `two_collections_creating_one_database_at_once_both_succeed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/finding_or_creating_a_database_synchronously.kt |
 
 ## Weasel.Postgresql.Tests / Migrations/migration_files_leave_untouched_schemas_alone.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `the_drop_file_only_rolls_back_what_the_patch_changed` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/migration_files_leave_untouched_schemas_alone.kt |
+| `the_drop_file_only_rolls_back_what_the_patch_changed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/migration_files_leave_untouched_schemas_alone.kt |
 
 ## Weasel.Postgresql.Tests / Migrations/migration_scenario_tests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `assert_fails_with_InvalidOperationException_on_database_not_available_with_no_retries` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/SchemaMigrationTests.kt |
-| `assert_reconnection_succeeds_on_database_not_available_once_with_default_retries` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/SchemaMigrationTests.kt |
-| `assert_valid_change_with_an_update_deltas` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/SchemaMigrationTests.kt |
-| `assert_valid_change_with_only_creation_deltas` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/SchemaMigrationTests.kt |
-| `calling_apply_will_override_AutoCreate_none` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/SchemaMigrationTests.kt |
-| `continue_on_failures_returns_None_instead_of_throwing_when_lock_not_attained` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/SchemaMigrationTests.kt |
-| `reconnecting_disposes_the_connection_it_abandons` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/SchemaMigrationTests.kt |
+| `assert_fails_with_InvalidOperationException_on_database_not_available_with_no_retries` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/SchemaMigrationTests.kt |
+| `assert_reconnection_succeeds_on_database_not_available_once_with_default_retries` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/SchemaMigrationTests.kt |
+| `assert_valid_change_with_an_update_deltas` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/SchemaMigrationTests.kt |
+| `assert_valid_change_with_only_creation_deltas` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/SchemaMigrationTests.kt |
+| `calling_apply_will_override_AutoCreate_none` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/SchemaMigrationTests.kt |
+| `continue_on_failures_returns_None_instead_of_throwing_when_lock_not_attained` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/SchemaMigrationTests.kt |
+| `reconnecting_disposes_the_connection_it_abandons` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/SchemaMigrationTests.kt |
 
 ## Weasel.Postgresql.Tests / Migrations/provisioning_command_timeout.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `an_extension_install_is_its_own_provisioning_command_and_the_rest_are_not` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `an_extension_install_waits_longer_than_the_command_timeout` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `an_infinite_provisioning_timeout_means_no_limit` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `drop_and_recreate_synchronously_waits_out_a_drop_that_takes_longer_than_the_command_timeout` | adapted | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt drop_and_recreate_waits_out_a_drop_that_takes_longer_than_the_command_timeout (one blocking path) |
-| `drop_and_recreate_waits_out_a_drop_that_takes_longer_than_the_command_timeout` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `ensure_database_exists_creates_a_database_under_a_one_second_command_timeout` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `find_or_create_provisions_a_database_under_a_one_second_command_timeout` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `find_or_create_synchronously_provisions_a_database_under_a_one_second_command_timeout` | adapted | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt find_or_create_provisions_a_database_under_a_one_second_command_timeout (one blocking path) |
-| `provisioning_timeout_only_ever_lengthens_the_command_timeout` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `the_collection_gives_only_its_provisioning_statements_the_longer_timeout` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `the_default_is_two_minutes` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `the_same_extension_install_times_out_with_a_one_second_provisioning_timeout` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
-| `the_same_slow_drop_times_out_with_a_one_second_provisioning_timeout` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/provisioning_command_timeout.kt |
+| `an_extension_install_is_its_own_provisioning_command_and_the_rest_are_not` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `an_extension_install_waits_longer_than_the_command_timeout` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `an_infinite_provisioning_timeout_means_no_limit` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `drop_and_recreate_synchronously_waits_out_a_drop_that_takes_longer_than_the_command_timeout` | adapted | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt drop_and_recreate_waits_out_a_drop_that_takes_longer_than_the_command_timeout (one blocking path) |
+| `drop_and_recreate_waits_out_a_drop_that_takes_longer_than_the_command_timeout` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `ensure_database_exists_creates_a_database_under_a_one_second_command_timeout` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `find_or_create_provisions_a_database_under_a_one_second_command_timeout` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `find_or_create_synchronously_provisions_a_database_under_a_one_second_command_timeout` | adapted | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt find_or_create_provisions_a_database_under_a_one_second_command_timeout (one blocking path) |
+| `provisioning_timeout_only_ever_lengthens_the_command_timeout` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `the_collection_gives_only_its_provisioning_statements_the_longer_timeout` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `the_default_is_two_minutes` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `the_same_extension_install_times_out_with_a_one_second_provisioning_timeout` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
+| `the_same_slow_drop_times_out_with_a_one_second_provisioning_timeout` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/provisioning_command_timeout.kt |
 
 ## Weasel.Postgresql.Tests / Migrations/releasing_connection_pools.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_connection_string_database_releases_through_the_migrator` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/releasing_connection_pools.kt |
-| `releasing_the_pool_closes_the_idle_connections_on_the_server` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/releasing_connection_pools.kt |
-| `the_database_is_still_usable_after_releasing_its_pool` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/releasing_connection_pools.kt |
+| `a_connection_string_database_releases_through_the_migrator` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/releasing_connection_pools.kt |
+| `releasing_the_pool_closes_the_idle_connections_on_the_server` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/releasing_connection_pools.kt |
+| `the_database_is_still_usable_after_releasing_its_pool` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/releasing_connection_pools.kt |
 
 ## Weasel.Postgresql.Tests / Migrations/releasing_the_global_lock.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_release_that_fails_does_not_replace_the_migration_failure` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/releasing_the_global_lock.kt |
-| `another_node_can_attain_the_lock_after_a_failed_apply` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/releasing_the_global_lock.kt |
-| `the_lock_is_released_after_a_failed_apply` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/releasing_the_global_lock.kt |
-| `the_lock_is_released_after_a_successful_apply` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/scenarios/releasing_the_global_lock.kt |
+| `a_release_that_fails_does_not_replace_the_migration_failure` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/releasing_the_global_lock.kt |
+| `another_node_can_attain_the_lock_after_a_failed_apply` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/releasing_the_global_lock.kt |
+| `the_lock_is_released_after_a_failed_apply` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/releasing_the_global_lock.kt |
+| `the_lock_is_released_after_a_successful_apply` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/scenarios/releasing_the_global_lock.kt |
 
 ## Weasel.Postgresql.Tests / Migrations/schema_fingerprint_colocated_tests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_configuration_change_still_re_enables_the_apply` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_fingerprint_tests.kt |
-| `co_located_databases_each_keep_their_own_stamp` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_fingerprint_tests.kt |
-| `interleaved_applies_do_not_invalidate_each_other` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_fingerprint_tests.kt |
-| `stamps_are_capped_so_the_table_cannot_grow_without_bound` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_fingerprint_tests.kt |
-| `the_legacy_single_row_table_is_cleaned_up_on_the_first_stamp` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_fingerprint_tests.kt |
-| `the_second_apply_short_circuits_for_both_databases` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_fingerprint_tests.kt |
+| `a_configuration_change_still_re_enables_the_apply` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_fingerprint_tests.kt |
+| `co_located_databases_each_keep_their_own_stamp` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_fingerprint_tests.kt |
+| `interleaved_applies_do_not_invalidate_each_other` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_fingerprint_tests.kt |
+| `stamps_are_capped_so_the_table_cannot_grow_without_bound` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_fingerprint_tests.kt |
+| `the_legacy_single_row_table_is_cleaned_up_on_the_first_stamp` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_fingerprint_tests.kt |
+| `the_second_apply_short_circuits_for_both_databases` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_fingerprint_tests.kt |
 
 ## Weasel.Postgresql.Tests / Migrations/schema_fingerprint_tests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_configuration_change_invalidates_the_stamp_and_reapplies` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_fingerprint_tests.kt |
-| `disabled_by_default_behavior_is_unchanged_and_nothing_is_stamped` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_fingerprint_tests.kt |
-| `full_apply_stamps_and_a_matching_stamp_skips_the_apply_entirely` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/schema_fingerprint_tests.kt |
+| `a_configuration_change_invalidates_the_stamp_and_reapplies` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_fingerprint_tests.kt |
+| `disabled_by_default_behavior_is_unchanged_and_nothing_is_stamped` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_fingerprint_tests.kt |
+| `full_apply_stamps_and_a_matching_stamp_skips_the_apply_entirely` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/schema_fingerprint_tests.kt |
 
 ## Weasel.Postgresql.Tests / MultiTenancy/postgresql_master_tenant_table_dialect.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_refresh_evicts_a_tenant_another_node_disabled_or_removed` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
-| `a_table_marten_already_migrated_is_read_and_written_as_it_stands` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
-| `a_tenant_resolves_synchronously_against_the_server` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
-| `disabled_is_told_apart_from_unknown_in_one_read` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
-| `re_adding_a_disabled_tenant_updates_its_connection_but_leaves_it_disabled` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
-| `the_qualified_name_quotes_what_needs_quoting` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
-| `the_rendered_table_is_the_one_weasels_migration_pipeline_would_build` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
-| `the_whole_tenant_lifecycle_runs_against_a_provisioned_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
+| `a_refresh_evicts_a_tenant_another_node_disabled_or_removed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
+| `a_table_marten_already_migrated_is_read_and_written_as_it_stands` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
+| `a_tenant_resolves_synchronously_against_the_server` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
+| `disabled_is_told_apart_from_unknown_in_one_read` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
+| `re_adding_a_disabled_tenant_updates_its_connection_but_leaves_it_disabled` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
+| `the_qualified_name_quotes_what_needs_quoting` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
+| `the_rendered_table_is_the_one_weasels_migration_pipeline_would_build` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
+| `the_whole_tenant_lifecycle_runs_against_a_provisioned_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tenancy/postgresql_master_tenant_table_dialect.kt |
 
 ## Weasel.Postgresql.Tests / NeutralGroupedParameterBuilderTests.cs
 
@@ -1336,87 +1336,87 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `custom_max_length_is_respected` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
-| `different_long_names_produce_different_results` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
-| `empty_and_null_handled_gracefully` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
-| `exactly_at_limit_is_unchanged` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
-| `one_over_limit_is_shortened` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
-| `realistic_event_tag_fk_names` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
-| `short_name_is_unchanged` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
-| `shortened_name_ends_with_hash_suffix` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
-| `shortened_name_respects_max_length` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
-| `shortening_is_deterministic` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlIdentifierTests.kt |
+| `custom_max_length_is_respected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
+| `different_long_names_produce_different_results` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
+| `empty_and_null_handled_gracefully` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
+| `exactly_at_limit_is_unchanged` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
+| `one_over_limit_is_shortened` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
+| `realistic_event_tag_fk_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
+| `short_name_is_unchanged` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
+| `shortened_name_ends_with_hash_suffix` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
+| `shortened_name_respects_max_length` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
+| `shortening_is_deterministic` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlIdentifierTests.kt |
 
 ## Weasel.Postgresql.Tests / PostgresqlMigratorConcurrencyRetryTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_lost_create_race_is_recognised` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
-| `anything_else_is_not_a_lost_create_race` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
-| `deadlock_detected_is_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `a_lost_create_race_is_recognised` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `anything_else_is_not_a_lost_create_race` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `deadlock_detected_is_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
 | `ensure_connection_open_closes_then_reopens_a_broken_connection` | n/a | a JDBC Connection cannot be reopened: a retry after a broken connection fails with 08003 and surfaces (Npgsql reopens the same DbConnection) |
 | `ensure_connection_open_does_nothing_when_command_has_no_connection` | n/a | a JDBC Connection cannot be reopened: a retry after a broken connection fails with 08003 and surfaces (Npgsql reopens the same DbConnection) |
 | `ensure_connection_open_is_a_noop_when_already_open` | n/a | a JDBC Connection cannot be reopened: a retry after a broken connection fails with 08003 and surfaces (Npgsql reopens the same DbConnection) |
 | `ensure_connection_open_reopens_a_closed_connection` | n/a | a JDBC Connection cannot be reopened: a retry after a broken connection fails with 08003 and surfaces (Npgsql reopens the same DbConnection) |
-| `internal_error_can_appear_inside_a_larger_message` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
-| `internal_error_matches_message_case_insensitively` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
-| `internal_error_with_an_unrelated_message_is_not_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
-| `internal_error_with_null_message_is_not_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
-| `internal_error_with_tuple_concurrently_updated_is_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
-| `serialization_failure_is_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
-| `unrelated_sqlstates_are_not_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `internal_error_can_appear_inside_a_larger_message` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `internal_error_matches_message_case_insensitively` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `internal_error_with_an_unrelated_message_is_not_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `internal_error_with_null_message_is_not_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `internal_error_with_tuple_concurrently_updated_is_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `serialization_failure_is_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
+| `unrelated_sqlstates_are_not_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConcurrencyRetryTests.kt |
 
 ## Weasel.Postgresql.Tests / PostgresqlMigratorConnectionRetryTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_bare_too_many_connections_is_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `a_wrapped_non_transient_postgres_error_is_not_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `a_wrapped_too_many_connections_is_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `an_aggregated_too_many_connections_is_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `cannot_connect_now_is_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `configuration_limit_exceeded_is_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `disk_full_is_not_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `non_postgres_exceptions_are_not_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `out_of_memory_is_not_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `syntax_error_is_not_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `too_many_connections_is_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
-| `unknown_sqlstate_is_not_transient` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `a_bare_too_many_connections_is_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `a_wrapped_non_transient_postgres_error_is_not_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `a_wrapped_too_many_connections_is_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `an_aggregated_too_many_connections_is_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `cannot_connect_now_is_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `configuration_limit_exceeded_is_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `disk_full_is_not_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `non_postgres_exceptions_are_not_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `out_of_memory_is_not_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `syntax_error_is_not_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `too_many_connections_is_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
+| `unknown_sqlstate_is_not_transient` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorConnectionRetryTests.kt |
 
 ## Weasel.Postgresql.Tests / PostgresqlMigratorSystemColumnTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `allows_ordinary_user_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorSystemColumnTests.kt |
-| `recognizes_postgres_system_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorSystemColumnTests.kt |
+| `allows_ordinary_user_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorSystemColumnTests.kt |
+| `recognizes_postgres_system_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorSystemColumnTests.kt |
 
 ## Weasel.Postgresql.Tests / PostgresqlMigratorTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `an_ordinary_local_identifier_passes` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
-| `an_over_length_local_identifier_is_allowed_where_an_object_name_is_not` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
-| `assert_identifier_length_exceeding_maximum` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
-| `assert_identifier_length_happy_path` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
+| `an_ordinary_local_identifier_passes` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
+| `an_over_length_local_identifier_is_allowed_where_an_object_name_is_not` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
+| `assert_identifier_length_exceeding_maximum` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
+| `assert_identifier_length_happy_path` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
 | `assert_identifier_must_not_contain_space` | n/a | Identifier quotes every name like quote_ident and refuses only an empty name, a NUL and more than 63 bytes (Jeremy, 2026-12-21: accept whitespace names); the fuzz round trip in IdentifierTests covers quotes, semicolons and whitespace |
 | `assert_identifier_null_or_whitespace` | n/a | Identifier quotes every name like quote_ident and refuses only an empty name, a NUL and more than 63 bytes (Jeremy, 2026-12-21: accept whitespace names); the fuzz round trip in IdentifierTests covers quotes, semicolons and whitespace |
 | `assert_identifier_rejects_all_whitespace_not_just_the_space_character` | n/a | Identifier quotes every name like quote_ident and refuses only an empty name, a NUL and more than 63 bytes (Jeremy, 2026-12-21: accept whitespace names); the fuzz round trip in IdentifierTests covers quotes, semicolons and whitespace |
 | `assert_identifier_rejects_quote_and_semicolon` | n/a | Identifier quotes every name like quote_ident and refuses only an empty name, a NUL and more than 63 bytes (Jeremy, 2026-12-21: accept whitespace names); the fuzz round trip in IdentifierTests covers quotes, semicolons and whitespace |
-| `assert_identifier_still_accepts_ordinary_names` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
-| `can_ensure_database_that_does_not_exist` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
-| `create_table_returns_postgresql_table` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
-| `default_name_data_length_is_64` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
-| `ensure_database_is_idempotent` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
+| `assert_identifier_still_accepts_ordinary_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
+| `can_ensure_database_that_does_not_exist` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
+| `create_table_returns_postgresql_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
+| `default_name_data_length_is_64` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
+| `ensure_database_is_idempotent` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
 | `invalid_identifier_exception_says_which_rule_was_broken` | n/a | Identifier quotes every name like quote_ident and refuses only an empty name, a NUL and more than 63 bytes (Jeremy, 2026-12-21: accept whitespace names); the fuzz round trip in IdentifierTests covers quotes, semicolons and whitespace |
-| `matches_npgsql_connection` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/PostgresqlMigratorTests.kt |
+| `matches_npgsql_connection` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/PostgresqlMigratorTests.kt |
 | `the_safety_rules_still_apply_in_full_to_a_local_identifier` | n/a | Identifier quotes every name like quote_ident and refuses only an empty name, a NUL and more than 63 bytes (Jeremy, 2026-12-21: accept whitespace names); the fuzz round trip in IdentifierTests covers quotes, semicolons and whitespace |
 
 ## Weasel.Postgresql.Tests / PostgresqlObjectNameTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `ShouldBeCreatedFromDBObjectName_RespectingCaseSensitivityOptions` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlObjectNameTests.kt |
-| `ShouldEqualsDbObjectName_IfQualifiedNameMatches` | ported | weasel/src/test/kotlin/critterstack/weasel/PostgresqlObjectNameTests.kt |
+| `ShouldBeCreatedFromDBObjectName_RespectingCaseSensitivityOptions` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlObjectNameTests.kt |
+| `ShouldEqualsDbObjectName_IfQualifiedNameMatches` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/PostgresqlObjectNameTests.kt |
 
 ## Weasel.Postgresql.Tests / PostgresqlProviderTests.cs
 
@@ -1426,7 +1426,7 @@ not this file. Theory cases count once.
 | `add_application_name_to_connection_string` | deferred | weasel CommandBuilder: parameter types: .NET type to NpgsqlDbType / PostgreSQL type mapping (ToDbType, GetDatabaseType, custom mappings, HasTypeMapping, a mapping registered after a miss). add_application_name_to_connection_string: connection configuration (pgJDBC's ApplicationName property) with the store's connection setup. |
 | `add_named_parameter_leaves_an_unmapped_type_for_the_driver_to_infer` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
 | `add_named_parameter_types_a_utc_datetime_as_timestamptz` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
-| `canonicizesql_supports_tabs_as_whitespace` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/CanonicalizationTests.kt |
+| `canonicizesql_supports_tabs_as_whitespace` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/CanonicalizationTests.kt |
 | `column_types_stay_per_type_even_though_parameter_types_are_per_value` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
 | `convert_synonyms` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
 | `execute_get_pg_type_custom_mappings_resolve_or_default_to_jsonb` | deferred | weasel CommandBuilder: parameter types: .NET type to NpgsqlDbType / PostgreSQL type mapping (ToDbType, GetDatabaseType, custom mappings, HasTypeMapping, a mapping registered after a miss). add_application_name_to_connection_string: connection configuration (pgJDBC's ApplicationName property) with the store's connection setup. |
@@ -1450,7 +1450,7 @@ not this file. Theory cases count once.
 | `ipnetwork_is_claimed_by_exactly_one_mapping` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
 | `ipnetwork_resolves_to_cidr` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
 | `no_clr_type_is_claimed_by_more_than_one_mapping` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
-| `replaces_multiple_spaces_with_new_string` | ported | weasel/src/test/kotlin/critterstack/weasel/functions/CanonicalizationTests.kt |
+| `replaces_multiple_spaces_with_new_string` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/functions/CanonicalizationTests.kt |
 | `table_columns_should_match_for_integer_array` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
 | `table_columns_should_match_for_uuid_array` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
 | `table_columns_should_match_raw_types` | deferred | weasel CommandBuilder: parameter types: per-value parameter types (UTC DateTime as timestamptz), arrays, IPNetwork/cidr, open and closed generics, one mapping per type. convert_synonyms and table_columns_should_match_*: TableColumn type synonyms, with the table delta (tables, #6). canonicizesql_supports_tabs_as_whitespace and replaces_multiple_spaces_with_new_string are ported in functions/CanonicalizationTests. |
@@ -1466,78 +1466,78 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_changed_body_reports_update_and_applying_it_converges` | ported | weasel/src/test/kotlin/critterstack/weasel/procedures/StoredProcedureTests.kt |
-| `a_procedure_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/procedures/StoredProcedureTests.kt |
-| `a_tagged_dollar_quote_is_handled_too` | ported | weasel/src/test/kotlin/critterstack/weasel/procedures/StoredProcedureTests.kt |
-| `an_unchanged_procedure_does_not_report_permanent_drift` | ported | weasel/src/test/kotlin/critterstack/weasel/procedures/StoredProcedureTests.kt |
-| `dropping_the_schema_takes_its_procedures_with_it` | ported | weasel/src/test/kotlin/critterstack/weasel/procedures/StoredProcedureTests.kt |
-| `the_body_is_taken_from_between_the_dollar_quotes` | ported | weasel/src/test/kotlin/critterstack/weasel/procedures/StoredProcedureTests.kt |
-| `the_procedure_actually_runs` | ported | weasel/src/test/kotlin/critterstack/weasel/procedures/StoredProcedureTests.kt |
+| `a_changed_body_reports_update_and_applying_it_converges` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/procedures/StoredProcedureTests.kt |
+| `a_procedure_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/procedures/StoredProcedureTests.kt |
+| `a_tagged_dollar_quote_is_handled_too` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/procedures/StoredProcedureTests.kt |
+| `an_unchanged_procedure_does_not_report_permanent_drift` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/procedures/StoredProcedureTests.kt |
+| `dropping_the_schema_takes_its_procedures_with_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/procedures/StoredProcedureTests.kt |
+| `the_body_is_taken_from_between_the_dollar_quotes` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/procedures/StoredProcedureTests.kt |
+| `the_procedure_actually_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/procedures/StoredProcedureTests.kt |
 
 ## Weasel.Postgresql.Tests / SchemaMigrationTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `difference_is_none_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaMigrationTests.kt |
-| `invalid_asserts` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaMigrationTests.kt |
-| `none_if_no_changes_detected` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaMigrationTests.kt |
-| `translates_the_file_name` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaMigrationTests.kt |
-| `valid_asserts` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaMigrationTests.kt |
-| `writing_out_updates_when_schema_object_is_create` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaMigrationTests.kt |
-| `writing_out_updates_when_schema_object_is_invalid` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaMigrationTests.kt |
-| `writing_out_updates_when_schema_object_is_update` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaMigrationTests.kt |
+| `difference_is_none_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaMigrationTests.kt |
+| `invalid_asserts` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaMigrationTests.kt |
+| `none_if_no_changes_detected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaMigrationTests.kt |
+| `translates_the_file_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaMigrationTests.kt |
+| `valid_asserts` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaMigrationTests.kt |
+| `writing_out_updates_when_schema_object_is_create` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaMigrationTests.kt |
+| `writing_out_updates_when_schema_object_is_invalid` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaMigrationTests.kt |
+| `writing_out_updates_when_schema_object_is_update` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaMigrationTests.kt |
 
 ## Weasel.Postgresql.Tests / SchemaObjectExtensionsTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `ensure_schema_exists` | ported | weasel/src/test/kotlin/critterstack/weasel/SchemaObjectExtensionsTests.kt |
-| `existing_tables` | ported | weasel/src/test/kotlin/critterstack/weasel/SchemaObjectExtensionsTests.kt |
-| `existing_tables_with_schemas` | ported | weasel/src/test/kotlin/critterstack/weasel/SchemaObjectExtensionsTests.kt |
-| `existing_tables_with_schemas_and_name_pattern` | ported | weasel/src/test/kotlin/critterstack/weasel/SchemaObjectExtensionsTests.kt |
+| `ensure_schema_exists` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/SchemaObjectExtensionsTests.kt |
+| `existing_tables` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/SchemaObjectExtensionsTests.kt |
+| `existing_tables_with_schemas` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/SchemaObjectExtensionsTests.kt |
+| `existing_tables_with_schemas_and_name_pattern` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/SchemaObjectExtensionsTests.kt |
 
 ## Weasel.Postgresql.Tests / SchemaUtilsDropSchemaRetryTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `does_not_swallow_an_exception_thrown_by_an_attempt` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
-| `passes_the_connection_string_and_schema_name_to_each_attempt` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
-| `retries_until_an_attempt_succeeds` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
-| `succeeds_on_the_first_attempt_without_retrying` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
-| `throws_when_every_attempt_fails` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
+| `does_not_swallow_an_exception_thrown_by_an_attempt` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
+| `passes_the_connection_string_and_schema_name_to_each_attempt` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
+| `retries_until_an_attempt_succeeds` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
+| `succeeds_on_the_first_attempt_without_retrying` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
+| `throws_when_every_attempt_fails` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/SchemaUtilsDropSchemaRetryTests.kt |
 
 ## Weasel.Postgresql.Tests / SequenceTester.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `can_create_sequence_without_blowing_up` | ported | weasel/src/test/kotlin/critterstack/weasel/SequenceTester.kt |
-| `can_create_with_startup_sequence_without_blowing_up` | ported | weasel/src/test/kotlin/critterstack/weasel/SequenceTester.kt |
-| `create_and_drop` | ported | weasel/src/test/kotlin/critterstack/weasel/SequenceTester.kt |
-| `determine_that_it_is_already_there` | ported | weasel/src/test/kotlin/critterstack/weasel/SequenceTester.kt |
-| `determine_that_it_is_missing` | ported | weasel/src/test/kotlin/critterstack/weasel/SequenceTester.kt |
+| `can_create_sequence_without_blowing_up` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/SequenceTester.kt |
+| `can_create_with_startup_sequence_without_blowing_up` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/SequenceTester.kt |
+| `create_and_drop` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/SequenceTester.kt |
+| `determine_that_it_is_already_there` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/SequenceTester.kt |
+| `determine_that_it_is_missing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/SequenceTester.kt |
 
 ## Weasel.Postgresql.Tests / SqlGeneration/CommandParameterTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `append_parameter` | deferred | LINQ / SQL generation (storage module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
-| `apply` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/Deltas.kt |
-| `build_from_constant_expression` | deferred | LINQ / SQL generation (storage module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
-| `build_from_value` | deferred | LINQ / SQL generation (storage module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
-| `falls_back_to_npgsql_mapping_for_unknown_type` | deferred | LINQ / SQL generation (storage module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
-| `handles_IEnumerable_as_array` | deferred | LINQ / SQL generation (storage module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
+| `append_parameter` | deferred | LINQ / SQL generation (marten module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
+| `apply` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/Deltas.kt |
+| `build_from_constant_expression` | deferred | LINQ / SQL generation (marten module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
+| `build_from_value` | deferred | LINQ / SQL generation (marten module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
+| `falls_back_to_npgsql_mapping_for_unknown_type` | deferred | LINQ / SQL generation (marten module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
+| `handles_IEnumerable_as_array` | deferred | LINQ / SQL generation (marten module): CommandParameter built from a LINQ constant expression with NpgsqlDbType inference, applied to a builder. |
 
 ## Weasel.Postgresql.Tests / SqlGeneration/EnumIsOneOfWhereFragmentTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_null_entry_is_still_the_is_null_branch_and_never_reaches_the_renderer` | deferred | LINQ / SQL generation (storage module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
-| `as_integer_never_consults_the_renderer` | deferred | LINQ / SQL generation (storage module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
-| `as_string_asks_the_renderer_for_the_stored_name` | deferred | LINQ / SQL generation (storage module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
-| `as_string_without_a_renderer_keeps_the_declared_name` | deferred | LINQ / SQL generation (storage module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
-| `is_not_one_of_as_integer_never_consults_the_renderer` | deferred | LINQ / SQL generation (storage module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
-| `is_not_one_of_asks_the_renderer_for_the_stored_name` | deferred | LINQ / SQL generation (storage module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
-| `is_not_one_of_without_a_renderer_keeps_the_declared_name` | deferred | LINQ / SQL generation (storage module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
+| `a_null_entry_is_still_the_is_null_branch_and_never_reaches_the_renderer` | deferred | LINQ / SQL generation (marten module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
+| `as_integer_never_consults_the_renderer` | deferred | LINQ / SQL generation (marten module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
+| `as_string_asks_the_renderer_for_the_stored_name` | deferred | LINQ / SQL generation (marten module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
+| `as_string_without_a_renderer_keeps_the_declared_name` | deferred | LINQ / SQL generation (marten module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
+| `is_not_one_of_as_integer_never_consults_the_renderer` | deferred | LINQ / SQL generation (marten module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
+| `is_not_one_of_asks_the_renderer_for_the_stored_name` | deferred | LINQ / SQL generation (marten module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
+| `is_not_one_of_without_a_renderer_keeps_the_declared_name` | deferred | LINQ / SQL generation (marten module): the enum IsOneOf / IsNotOneOf where fragment and its stored-name renderer. |
 
 ## Weasel.Postgresql.Tests / SqlGeneration/NeutralSqlGenerationTests.cs
 
@@ -1554,931 +1554,931 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_list_bound_as_one_array_parameter_reads_the_right_rows_at_2500_names` | deferred | storage: event loading (the event paging dialect binding a 2,500-name event type allow list as one array parameter). |
+| `a_list_bound_as_one_array_parameter_reads_the_right_rows_at_2500_names` | deferred | marten: event loading (the event paging dialect binding a 2,500-name event type allow list as one array parameter). |
 
 ## Weasel.Postgresql.Tests / Storage/operation_batch_executor_against_postgresql.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_re_executed_batch_does_not_trust_completion_left_over_from_its_last_run` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `a_surplus_result_set_is_refused` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `a_wrapped_no_result_operation_takes_no_result_set_from_the_operation_after_it` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `an_empty_statement_does_not_count_as_the_one_that_never_completed` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `an_error_its_own_operation_does_not_translate_is_offered_to_no_other` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `skip_no_data_returned_surfaces_an_error_behind_a_surplus_result_set` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `statement_completion_reads_npgsql_s_statement_type` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `the_error_is_reported_ahead_of_the_surplus_it_hid_behind` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `the_listener_reports_success_once_the_batch_is_drained` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `the_listener_sees_the_batch_and_a_later_statement_s_error_is_translated_by_its_own_operation` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `when_the_earlier_statement_returns_no_rows_and_the_failing_one_does` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `when_the_earlier_statement_returns_no_rows_its_completion_rules_its_operation_out` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
-| `without_statement_completion_a_run_without_result_sets_is_asked_in_statement_order` | deferred | storage module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `a_re_executed_batch_does_not_trust_completion_left_over_from_its_last_run` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `a_surplus_result_set_is_refused` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `a_wrapped_no_result_operation_takes_no_result_set_from_the_operation_after_it` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `an_empty_statement_does_not_count_as_the_one_that_never_completed` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `an_error_its_own_operation_does_not_translate_is_offered_to_no_other` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `skip_no_data_returned_surfaces_an_error_behind_a_surplus_result_set` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `statement_completion_reads_npgsql_s_statement_type` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `the_error_is_reported_ahead_of_the_surplus_it_hid_behind` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `the_listener_reports_success_once_the_batch_is_drained` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `the_listener_sees_the_batch_and_a_later_statement_s_error_is_translated_by_its_own_operation` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `when_the_earlier_statement_returns_no_rows_and_the_failing_one_does` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `when_the_earlier_statement_returns_no_rows_its_completion_rules_its_operation_out` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
+| `without_statement_completion_a_run_without_result_sets_is_asked_in_statement_order` | deferred | marten module (Marten role): Weasel.Storage's OperationBatchExecutor against PostgreSQL (result-set walk, surplus guard, statement completion, listener, per-operation error translation). Compare weasel BatchExecutor / Translation / Attribution (spike 1). |
 
 ## Weasel.Postgresql.Tests / Storage/pooled_event_bdata_survives_a_retry.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_retried_batch_still_writes_every_binary_payload` | deferred | storage: event appending (pooled binary payload buffers across a retried batch). Compare weasel PooledArrays and Retry (spike 1). |
-| `returning_the_buffers_before_the_retry_writes_another_payload_s_bytes` | deferred | storage: event appending (pooled binary payload buffers across a retried batch). Compare weasel PooledArrays and Retry (spike 1). |
+| `a_retried_batch_still_writes_every_binary_payload` | deferred | marten: event appending (pooled binary payload buffers across a retried batch). Compare weasel PooledArrays and Retry (spike 1). |
+| `returning_the_buffers_before_the_retry_writes_another_payload_s_bytes` | deferred | marten: event appending (pooled binary payload buffers across a retried batch). Compare weasel PooledArrays and Retry (spike 1). |
 
 ## Weasel.Postgresql.Tests / Storage/union_sql_dialect_against_postgresql.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `case_access_reads_the_case_member` | deferred | storage: union document types (jsonb type test and case access SQL against PostgreSQL). |
-| `type_test_selects_exactly_the_case` | deferred | storage: union document types (jsonb type test and case access SQL against PostgreSQL). |
+| `case_access_reads_the_case_member` | deferred | marten: union document types (jsonb type test and case access SQL against PostgreSQL). |
+| `type_test_selects_exactly_the_case` | deferred | marten: union document types (jsonb type test and case access SQL against PostgreSQL). |
 
 ## Weasel.Postgresql.Tests / Tables/ForeignKeyTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `parse_multiple_column_fk_definition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
-| `parse_single_column_fk_definition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
-| `parse_single_column_fk_definition_with_schema_set_explicitly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
-| `read_on_delete_and_on_update` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
-| `write_fk_ddl` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
-| `write_fk_ddl_with_PostgresqlObjectName` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
-| `write_fk_ddl_with_multiple_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
-| `write_fk_ddl_with_on_delete` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
-| `write_fk_ddl_with_on_update` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
-| `write_fk_ddl_with_rawDBObjectName` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/ForeignKeyTests.kt |
+| `parse_multiple_column_fk_definition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
+| `parse_single_column_fk_definition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
+| `parse_single_column_fk_definition_with_schema_set_explicitly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
+| `read_on_delete_and_on_update` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
+| `write_fk_ddl` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
+| `write_fk_ddl_with_PostgresqlObjectName` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
+| `write_fk_ddl_with_multiple_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
+| `write_fk_ddl_with_on_delete` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
+| `write_fk_ddl_with_on_update` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
+| `write_fk_ddl_with_rawDBObjectName` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/ForeignKeyTests.kt |
 
 ## Weasel.Postgresql.Tests / Tables/IndexDefinitionTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `Bug191_should_be_able_to_parse_index_with_prediction_and_include_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `Bug191_write_index_with_prediction_and_include_columns_is_ordered_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `Bug30` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `Bug36_custom_storage_parameters_and_custom_method` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `Can_roundtrip_from_instance_to_ddl_and_back` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `IndexParsing` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `Marten_bug_3068` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `canonicalize_not_equals` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `canonicize_cast` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `default_method_is_btree` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `default_sort_order_is_asc` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_asc_sort_order_nulls_default_is_handled_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_asc_sort_order_nulls_is_handled_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_collation_is_handled_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_desc_sort_order_nulls_default_is_handled_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_desc_sort_order_nulls_is_handled_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_handling_of_index_def_with_column_name_using_pg_keyword` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_handling_of_index_def_without_using_clause` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_include_columns_are_handled_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_proper_delta_check_for_full_text_index_definition_between_db_and_instance` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_proper_delta_check_for_full_text_index_definition_with_multiple_columns_between_db_and_instance` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_proper_delta_check_for_parentheses_with_spaces` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_sort_order_nulls_first_without_asc_is_handled_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_sort_order_nulls_last_without_asc_is_handled_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `ensure_tablespace_is_handled_properly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `generate_ddl_for_descending_sort_order` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `gin_index_with_fastupdate_on` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `is_not_concurrent_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `is_not_unique_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `nulls_not_distinct_should_generate_correct_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `parse_an_index_on_only_a_partitioned_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `parse_an_index_on_only_a_partitioned_table_whose_name_contains_using` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `parse_an_index_with_no_using_clause_on_a_table_whose_name_contains_using` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `parse_index_with_column_type_character_varying_and_canonicize_as_varchar` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `should_be_able_to_parse_index_with_nulls_not_distinct` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `sort_order_only_applied_for_btree_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `test_multicolumn_index_with_fulltextsearch_vs_parsed_sql` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `test_multicolumn_index_with_fulltextsearch_vs_raw_sql` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `the_caller_can_also_ask_for_a_blocking_build_of_a_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `with_a_non_default_fill_factor` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `with_a_predicate` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `write_basic_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `write_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `write_concurrent_index_when_the_caller_asks_for_it` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `write_desc` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `write_gin` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `write_unique_and_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `write_unique_and_concurrent_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `write_unique_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
-| `write_with_namespace` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `Bug191_should_be_able_to_parse_index_with_prediction_and_include_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `Bug191_write_index_with_prediction_and_include_columns_is_ordered_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `Bug30` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `Bug36_custom_storage_parameters_and_custom_method` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `Can_roundtrip_from_instance_to_ddl_and_back` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `IndexParsing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `Marten_bug_3068` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `canonicalize_not_equals` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `canonicize_cast` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `default_method_is_btree` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `default_sort_order_is_asc` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_asc_sort_order_nulls_default_is_handled_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_asc_sort_order_nulls_is_handled_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_collation_is_handled_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_desc_sort_order_nulls_default_is_handled_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_desc_sort_order_nulls_is_handled_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_handling_of_index_def_with_column_name_using_pg_keyword` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_handling_of_index_def_without_using_clause` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_include_columns_are_handled_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_proper_delta_check_for_full_text_index_definition_between_db_and_instance` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_proper_delta_check_for_full_text_index_definition_with_multiple_columns_between_db_and_instance` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_proper_delta_check_for_parentheses_with_spaces` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_sort_order_nulls_first_without_asc_is_handled_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_sort_order_nulls_last_without_asc_is_handled_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `ensure_tablespace_is_handled_properly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `generate_ddl_for_descending_sort_order` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `gin_index_with_fastupdate_on` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `is_not_concurrent_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `is_not_unique_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `nulls_not_distinct_should_generate_correct_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `parse_an_index_on_only_a_partitioned_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `parse_an_index_on_only_a_partitioned_table_whose_name_contains_using` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `parse_an_index_with_no_using_clause_on_a_table_whose_name_contains_using` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `parse_index_with_column_type_character_varying_and_canonicize_as_varchar` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `should_be_able_to_parse_index_with_nulls_not_distinct` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `sort_order_only_applied_for_btree_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `test_multicolumn_index_with_fulltextsearch_vs_parsed_sql` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `test_multicolumn_index_with_fulltextsearch_vs_raw_sql` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `the_caller_can_also_ask_for_a_blocking_build_of_a_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `with_a_non_default_fill_factor` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `with_a_predicate` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `write_basic_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `write_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `write_concurrent_index_when_the_caller_asks_for_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `write_desc` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `write_gin` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `write_unique_and_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `write_unique_and_concurrent_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `write_unique_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
+| `write_with_namespace` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/IndexDefinitionTests.kt |
 
 ## Weasel.Postgresql.Tests / Tables/Indexes/FullTextIndexDefinitionDeltasTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `fts_index_comparison_must_take_into_account_automatic_cast` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
-| `modified_fts_index_by_regConfig_comparison_must_generate_index_update` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
-| `modified_fts_index_comparison_must_generate_index_update` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
-| `modified_fts_index_with_customIndex_by_regConfig_comparison_must_generate_index_update` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
-| `multifield_fts_index_comparison_must_take_into_account_automatic_cast` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
-| `wholedoc_fts_index_comparison_works` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
+| `fts_index_comparison_must_take_into_account_automatic_cast` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
+| `modified_fts_index_by_regConfig_comparison_must_generate_index_update` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
+| `modified_fts_index_comparison_must_generate_index_update` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
+| `modified_fts_index_with_customIndex_by_regConfig_comparison_must_generate_index_update` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
+| `multifield_fts_index_comparison_must_take_into_account_automatic_cast` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
+| `wholedoc_fts_index_comparison_works` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/FullTextIndexDeltasTests.kt |
 
 ## Weasel.Postgresql.Tests / Tables/Indexes/FullTextIndexDefinitionTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `creating_a_full_text_index_should_create_the_index_on_the_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/FullTextIndexTests.kt |
+| `creating_a_full_text_index_should_create_the_index_on_the_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/FullTextIndexTests.kt |
 
 ## Weasel.Postgresql.Tests / Tables/Indexes/adding_an_index_to_an_existing_table.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `creating_the_table_is_left_blocking` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/adding_an_index_to_an_existing_table.kt |
-| `is_built_blocking_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/adding_an_index_to_an_existing_table.kt |
-| `is_built_concurrently_when_the_migrator_asks_for_it` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/adding_an_index_to_an_existing_table.kt |
+| `creating_the_table_is_left_blocking` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/adding_an_index_to_an_existing_table.kt |
+| `is_built_blocking_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/adding_an_index_to_an_existing_table.kt |
+| `is_built_concurrently_when_the_migrator_asks_for_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/adding_an_index_to_an_existing_table.kt |
 
 ## Weasel.Postgresql.Tests / Tables/Indexes/full_text_index_over_a_prebuilt_tsvector.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `an_empty_tsvector_expression_is_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
-| `an_untouched_definition_emits_exactly_what_it_always_did` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
-| `clearing_the_expression_falls_back_to_the_document_config` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
-| `the_ddl_does_not_convert_the_vector_again` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
-| `the_expression_is_indexed_without_a_to_tsvector_wrapper` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
-| `the_index_name_still_derives_and_still_takes_a_prefix` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
-| `the_indexed_vector_is_exactly_what_lands_in_the_ddl` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
-| `the_indexed_vector_is_readable_back_off_the_definition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
+| `an_empty_tsvector_expression_is_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
+| `an_untouched_definition_emits_exactly_what_it_always_did` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
+| `clearing_the_expression_falls_back_to_the_document_config` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
+| `the_ddl_does_not_convert_the_vector_again` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
+| `the_expression_is_indexed_without_a_to_tsvector_wrapper` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
+| `the_index_name_still_derives_and_still_takes_a_prefix` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
+| `the_indexed_vector_is_exactly_what_lands_in_the_ddl` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
+| `the_indexed_vector_is_readable_back_off_the_definition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/full_text_index_over_a_prebuilt_tsvector.kt |
 
 ## Weasel.Postgresql.Tests / Tables/Indexes/prebuilt_tsvector_index_deltas.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_single_weighted_member_round_trips` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
-| `a_weighted_tsvector_index_is_accepted_and_round_trips` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
-| `an_already_parenthesized_expression_round_trips` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
-| `changing_a_weight_is_detected_as_an_update` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
-| `the_weighting_ranks_a_title_match_above_a_description_match` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
+| `a_single_weighted_member_round_trips` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
+| `a_weighted_tsvector_index_is_accepted_and_round_trips` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
+| `an_already_parenthesized_expression_round_trips` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
+| `changing_a_weight_is_detected_as_an_update` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
+| `the_weighting_ranks_a_title_match_above_a_description_match` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/prebuilt_tsvector_index_deltas.kt |
 
 ## Weasel.Postgresql.Tests / Tables/TableColumnTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `add_column_sql` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `add_column_sql_geometry` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `allow_null_then_not_null` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `automatically_allow_nulls_false_if_primary_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `can_add` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `column_name_normalization_is_culture_invariant` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `determine_the_directive_with_basic_options` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `not_null_then_allow_null` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `set_as_null` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `set_not_null` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
-| `to_function_update_should_quote_reserved_keywords` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableColumnTests.kt |
+| `add_column_sql` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `add_column_sql_geometry` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `allow_null_then_not_null` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `automatically_allow_nulls_false_if_primary_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `can_add` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `column_name_normalization_is_culture_invariant` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `determine_the_directive_with_basic_options` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `not_null_then_allow_null` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `set_as_null` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `set_not_null` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
+| `to_function_update_should_quote_reserved_keywords` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableColumnTests.kt |
 
 ## Weasel.Postgresql.Tests / Tables/TableDeltaTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_subclass_equality_override_decides_whether_a_column_matches` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableDeltaTests.kt |
-| `a_subclass_equality_override_that_rejects_still_reports_a_difference` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableDeltaTests.kt |
-| `invalid_if_any_new_columns_cannot_be_added` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableDeltaTests.kt |
-| `invalid_if_any_new_columns_cannot_be_modified` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableDeltaTests.kt |
+| `a_subclass_equality_override_decides_whether_a_column_matches` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableDeltaTests.kt |
+| `a_subclass_equality_override_that_rejects_still_reports_a_difference` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableDeltaTests.kt |
+| `invalid_if_any_new_columns_cannot_be_added` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableDeltaTests.kt |
+| `invalid_if_any_new_columns_cannot_be_modified` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableDeltaTests.kt |
 
 ## Weasel.Postgresql.Tests / Tables/TableTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `add_bigserial_as_default_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `add_column_by_name_and_type` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `add_column_directly_sets_the_parent` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `add_foreign_key_to__external_table_by_name_with_fluent_interface` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `add_foreign_key_to_table_with_fluent_interface` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `add_index_to_table_with_fluent_interface` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `add_index_to_table_with_fluent_interface_with_customization` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `add_serial_as_default_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `add_smallserial_as_default_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
+| `add_bigserial_as_default_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `add_column_by_name_and_type` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `add_column_directly_sets_the_parent` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `add_foreign_key_to__external_table_by_name_with_fluent_interface` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `add_foreign_key_to_table_with_fluent_interface` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `add_index_to_table_with_fluent_interface` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `add_index_to_table_with_fluent_interface_with_customization` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `add_serial_as_default_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `add_smallserial_as_default_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
 | `add_type_by_dotnet_type_and_name` | n/a | .NET type-to-column-type mapping (AddColumn<T>); the port names column types (#5, port-notes-tables.md) |
-| `adding_new_schema_does_not_drop_existing_tables_in_other_schemas` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `build_table_by_name_only_puts_it_in_public` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
+| `adding_new_schema_does_not_drop_existing_tables_in_other_schemas` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `build_table_by_name_only_puts_it_in_public` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
 | `cannot_specify_column_by_enum_automatically` | n/a | .NET type-to-column-type mapping (AddColumn<T>); the port names column types (#5, port-notes-tables.md) |
-| `default_primary_key_name` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `has_column` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `is_primary_key_mechanics` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `move_to_different_schema` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `move_to_different_schema_preserves_fk_to_different_schema` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `move_to_different_schema_updates_fk_linked_table_in_same_schema` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `multi_column_primary_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `override_primary_key_name` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `schema_migration_uses_create_if_not_exists_for_create_deltas` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `set_the_parent_on_add_column` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `smoke_test_writing_table_code_with_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `write_table_with_if_exists_semantics` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
+| `default_primary_key_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `has_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `is_primary_key_mechanics` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `move_to_different_schema` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `move_to_different_schema_preserves_fk_to_different_schema` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `move_to_different_schema_updates_fk_linked_table_in_same_schema` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `multi_column_primary_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `override_primary_key_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `schema_migration_uses_create_if_not_exists_for_create_deltas` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `set_the_parent_on_add_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `smoke_test_writing_table_code_with_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `write_table_with_if_exists_semantics` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
 
 ## Weasel.Postgresql.Tests / Tables/a_primary_key_change_with_a_foreign_key_change.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_foreign_key_that_does_not_change_is_put_back` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
-| `a_partitioning_rebuild_that_keeps_the_primary_key_puts_back_the_keys_that_reference_it` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
-| `the_foreign_key_is_removed` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
-| `the_foreign_key_is_replaced_by_one_with_another_name` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
-| `the_foreign_key_keeps_its_name_and_changes_its_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
-| `the_new_foreign_key_uses_a_column_its_table_adds` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
-| `the_rendered_script_runs` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
+| `a_foreign_key_that_does_not_change_is_put_back` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
+| `a_partitioning_rebuild_that_keeps_the_primary_key_puts_back_the_keys_that_reference_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
+| `the_foreign_key_is_removed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
+| `the_foreign_key_is_replaced_by_one_with_another_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
+| `the_foreign_key_keeps_its_name_and_changes_its_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
+| `the_new_foreign_key_uses_a_column_its_table_adds` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
+| `the_rendered_script_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/a_primary_key_change_with_a_foreign_key_change.kt |
 
 ## Weasel.Postgresql.Tests / Tables/add_only_migrations.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_changed_index_is_still_recreated` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/add_only_migrations.kt |
-| `a_migration_with_nothing_to_do_says_nothing` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/add_only_migrations.kt |
-| `additive_changes_still_apply` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/add_only_migrations.kt |
-| `an_undeclared_column_is_left_alone` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/add_only_migrations.kt |
-| `an_undeclared_index_is_left_alone` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/add_only_migrations.kt |
-| `the_apply_path_logs_the_withheld_drop` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/add_only_migrations.kt |
-| `the_column_survives_an_applied_migration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/add_only_migrations.kt |
-| `the_withheld_drop_is_named` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/add_only_migrations.kt |
-| `without_the_flag_the_drop_is_unchanged` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/add_only_migrations.kt |
+| `a_changed_index_is_still_recreated` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/add_only_migrations.kt |
+| `a_migration_with_nothing_to_do_says_nothing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/add_only_migrations.kt |
+| `additive_changes_still_apply` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/add_only_migrations.kt |
+| `an_undeclared_column_is_left_alone` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/add_only_migrations.kt |
+| `an_undeclared_index_is_left_alone` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/add_only_migrations.kt |
+| `the_apply_path_logs_the_withheld_drop` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/add_only_migrations.kt |
+| `the_column_survives_an_applied_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/add_only_migrations.kt |
+| `the_withheld_drop_is_named` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/add_only_migrations.kt |
+| `without_the_flag_the_drop_is_unchanged` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/add_only_migrations.kt |
 
 ## Weasel.Postgresql.Tests / Tables/an_invalid_index_is_drift.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_valid_index_is_still_no_drift` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/an_invalid_index_is_drift.kt |
-| `an_invalid_index_is_reported_as_drift` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/an_invalid_index_is_drift.kt |
-| `applying_the_drift_rebuilds_the_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/an_invalid_index_is_drift.kt |
+| `a_valid_index_is_still_no_drift` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/an_invalid_index_is_drift.kt |
+| `an_invalid_index_is_reported_as_drift` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/an_invalid_index_is_drift.kt |
+| `applying_the_drift_rebuilds_the_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/an_invalid_index_is_drift.kt |
 
 ## Weasel.Postgresql.Tests / Tables/changing_a_generated_column_with_dependants.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `an_unrelated_index_is_not_disturbed` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/changing_a_generated_column_with_dependants.kt |
-| `one_apply_converges` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/changing_a_generated_column_with_dependants.kt |
-| `the_index_survives_a_changed_generation_expression` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/changing_a_generated_column_with_dependants.kt |
+| `an_unrelated_index_is_not_disturbed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/changing_a_generated_column_with_dependants.kt |
+| `one_apply_converges` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/changing_a_generated_column_with_dependants.kt |
+| `the_index_survives_a_changed_generation_expression` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/changing_a_generated_column_with_dependants.kt |
 
 ## Weasel.Postgresql.Tests / Tables/column_drift_detection.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `detects_and_corrects_changed_default` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_drift_detection.kt |
-| `detects_and_corrects_dropped_default` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_drift_detection.kt |
-| `detects_and_corrects_nullability_drift` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_drift_detection.kt |
-| `no_drift_is_no_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_drift_detection.kt |
-| `off_by_default_ignores_drift` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/column_drift_detection.kt |
+| `detects_and_corrects_changed_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_drift_detection.kt |
+| `detects_and_corrects_dropped_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_drift_detection.kt |
+| `detects_and_corrects_nullability_drift` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_drift_detection.kt |
+| `no_drift_is_no_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_drift_detection.kt |
+| `off_by_default_ignores_drift` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/column_drift_detection.kt |
 
 ## Weasel.Postgresql.Tests / Tables/computed_columns.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `adding_a_computed_column_to_an_existing_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/computed_columns.kt |
-| `changed_expression_is_detected_and_migrated` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/computed_columns.kt |
-| `computed_column_round_trips_with_no_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/computed_columns.kt |
-| `fetch_existing_reads_generation_expression` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/computed_columns.kt |
-| `not_null_computed_column_can_still_be_added` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/computed_columns.kt |
-| `undeclared_generated_columns_are_left_alone` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/computed_columns.kt |
+| `adding_a_computed_column_to_an_existing_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/computed_columns.kt |
+| `changed_expression_is_detected_and_migrated` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/computed_columns.kt |
+| `computed_column_round_trips_with_no_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/computed_columns.kt |
+| `fetch_existing_reads_generation_expression` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/computed_columns.kt |
+| `not_null_computed_column_can_still_be_added` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/computed_columns.kt |
+| `undeclared_generated_columns_are_left_alone` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/computed_columns.kt |
 
 ## Weasel.Postgresql.Tests / Tables/concurrent_creation_of_the_same_table.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_migration_that_loses_the_create_race_still_succeeds` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/concurrent_creation_of_the_same_table.kt |
-| `a_name_that_is_genuinely_taken_still_fails_the_migration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/concurrent_creation_of_the_same_table.kt |
-| `a_type_that_genuinely_holds_the_name_still_fails_the_migration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/concurrent_creation_of_the_same_table.kt |
-| `a_unique_violation_in_the_data_still_fails_the_migration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/concurrent_creation_of_the_same_table.kt |
-| `many_sessions_creating_the_same_table_at_once_all_succeed` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/concurrent_creation_of_the_same_table.kt |
+| `a_migration_that_loses_the_create_race_still_succeeds` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/concurrent_creation_of_the_same_table.kt |
+| `a_name_that_is_genuinely_taken_still_fails_the_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/concurrent_creation_of_the_same_table.kt |
+| `a_type_that_genuinely_holds_the_name_still_fails_the_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/concurrent_creation_of_the_same_table.kt |
+| `a_unique_violation_in_the_data_still_fails_the_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/concurrent_creation_of_the_same_table.kt |
+| `many_sessions_creating_the_same_table_at_once_all_succeed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/concurrent_creation_of_the_same_table.kt |
 
 ## Weasel.Postgresql.Tests / Tables/correcting_a_foreign_key_for_its_linked_primary_key.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `post_processing_widens_the_key_to_the_linked_primary_key_once` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/correcting_a_foreign_key_for_its_linked_primary_key.kt |
-| `two_migrations_post_processing_the_same_table_at_once_widen_the_key_once` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/correcting_a_foreign_key_for_its_linked_primary_key.kt |
+| `post_processing_widens_the_key_to_the_linked_primary_key_once` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/correcting_a_foreign_key_for_its_linked_primary_key.kt |
+| `two_migrations_post_processing_the_same_table_at_once_widen_the_key_once` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/correcting_a_foreign_key_for_its_linked_primary_key.kt |
 
 ## Weasel.Postgresql.Tests / Tables/creating_tables_in_database.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `create_table_in_the_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/creating_tables_in_database.kt |
-| `create_table_with_name_and_column_using_reserved_keyword` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/creating_tables_in_database.kt |
-| `create_tables_with_foreign_keys_too_in_the_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/creating_tables_in_database.kt |
+| `create_table_in_the_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/creating_tables_in_database.kt |
+| `create_table_with_name_and_column_using_reserved_keyword` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/creating_tables_in_database.kt |
+| `create_tables_with_foreign_keys_too_in_the_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/creating_tables_in_database.kt |
 | `create_tables_with_indexes_concurrently_too_in_the_database` | adapted | tables/indexes/IndexDdlExecutionTests (#5 index port); PostgreSQL 13 and below only in Weasel |
 | `create_tables_with_indexes_concurrently_too_in_the_database_with_different_methods` | adapted | tables/indexes/IndexDdlExecutionTests (#5 index port) |
 | `create_tables_with_indexes_not_concurrently_and_distinct_nulls_too_in_the_database_with_different_methods` | adapted | tables/indexes/IndexDdlExecutionTests.unique_and_nulls_not_distinct_run (#5 index port) |
-| `create_tables_with_indexes_not_concurrently_too_in_the_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/creating_tables_in_database.kt |
+| `create_tables_with_indexes_not_concurrently_too_in_the_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/creating_tables_in_database.kt |
 | `create_tables_with_indexes_not_concurrently_too_in_the_database_with_different_methods` | adapted | tables/indexes/IndexDdlExecutionTests (#5 index port) |
-| `create_then_drop` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/creating_tables_in_database.kt |
-| `create_with_multi_column_pk` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/creating_tables_in_database.kt |
-| `migrate_async` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/creating_tables_in_database.kt |
-| `migrate_async_with_multiples` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/creating_tables_in_database.kt |
+| `create_then_drop` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/creating_tables_in_database.kt |
+| `create_with_multi_column_pk` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/creating_tables_in_database.kt |
+| `migrate_async` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/creating_tables_in_database.kt |
+| `migrate_async_with_multiples` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/creating_tables_in_database.kt |
 
 ## Weasel.Postgresql.Tests / Tables/detecting_table_deltas.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `adding_column_with_category_c_keyword_should_not_detect_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `adding_column_with_category_t_keyword_should_detect_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `adding_column_with_reserved_keyword_should_detect_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_all_new_foreign_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_all_new_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_different_index_with_concurrent_creation` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_different_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_different_index_without_distinct_nulls` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_extra_foreign_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_extra_index_with_concurrent_creation` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_extra_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_extra_index_without_distinct_nulls` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_matched_index_with_concurrent_creation` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_matched_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_matched_index_without_distinct_nulls` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_new_index_with_concurrent_creation` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_new_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_new_index_without_distinct_nulls` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_new_primary_key_change` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_new_primary_key_constraint_name_change` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_new_primary_key_constraint_name_change_when_also_used_as_foreign_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_primary_key_change` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `detect_primary_key_constraint_name_change_with_key_beyond_namedatalen_limit` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `different_foreign_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `equivalency_with_the_postgres_synonym_issue` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `extra_column` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `ignore_new_index_that_is_ignored` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `match_foreign_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `match_foreign_key_with_inherited_foreign_key_class` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `matching_index_ddl_concurrent` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `matching_index_ddl_not_concurrent` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `matching_index_ddl_unique_with_null_not_distinct` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `missing_column` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `no_change_with_jsonb_path_ops` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `no_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `no_delta_with_guid_array_column` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `no_delta_with_int_array_column` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `no_delta_with_multiple_array_columns_using_generic_addcolumn` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `patching_and_detecting_deltas_with_computed_indexes` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `patching_and_detecting_deltas_with_upper_case_chars_in_index_name` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `removing_the_primary_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `table_with_category_c_keyword_column_should_not_quote_for_general_usage` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `table_with_category_t_keyword_column_should_be_quoted` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `table_with_reserved_keyword_column_should_generate_properly_quoted_ddl` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `table_with_reserved_keyword_table_name_should_generate_properly_quoted_ddl` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `using_reserved_keywords_for_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `verify_all_postgres_reserved_keywords_work_as_column_names` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
-| `when_a_table_drops_column_that_was_part_of_the_primary_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/detecting_table_deltas.kt |
+| `adding_column_with_category_c_keyword_should_not_detect_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `adding_column_with_category_t_keyword_should_detect_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `adding_column_with_reserved_keyword_should_detect_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_all_new_foreign_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_all_new_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_different_index_with_concurrent_creation` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_different_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_different_index_without_distinct_nulls` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_extra_foreign_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_extra_index_with_concurrent_creation` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_extra_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_extra_index_without_distinct_nulls` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_matched_index_with_concurrent_creation` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_matched_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_matched_index_without_distinct_nulls` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_new_index_with_concurrent_creation` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_new_index_with_distinct_nulls` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_new_index_without_distinct_nulls` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_new_primary_key_change` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_new_primary_key_constraint_name_change` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_new_primary_key_constraint_name_change_when_also_used_as_foreign_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_primary_key_change` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `detect_primary_key_constraint_name_change_with_key_beyond_namedatalen_limit` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `different_foreign_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `equivalency_with_the_postgres_synonym_issue` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `extra_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `ignore_new_index_that_is_ignored` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `match_foreign_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `match_foreign_key_with_inherited_foreign_key_class` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `matching_index_ddl_concurrent` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `matching_index_ddl_not_concurrent` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `matching_index_ddl_unique_with_null_not_distinct` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `missing_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `no_change_with_jsonb_path_ops` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `no_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `no_delta_with_guid_array_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `no_delta_with_int_array_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `no_delta_with_multiple_array_columns_using_generic_addcolumn` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `patching_and_detecting_deltas_with_computed_indexes` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `patching_and_detecting_deltas_with_upper_case_chars_in_index_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `removing_the_primary_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `table_with_category_c_keyword_column_should_not_quote_for_general_usage` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `table_with_category_t_keyword_column_should_be_quoted` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `table_with_reserved_keyword_column_should_generate_properly_quoted_ddl` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `table_with_reserved_keyword_table_name_should_generate_properly_quoted_ddl` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `using_reserved_keywords_for_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `verify_all_postgres_reserved_keywords_work_as_column_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
+| `when_a_table_drops_column_that_was_part_of_the_primary_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/detecting_table_deltas.kt |
 
 ## Weasel.Postgresql.Tests / Tables/dropping_a_case_preserved_column.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_lowercase_table_reads_back_exactly_as_before` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/dropping_a_case_preserved_column.kt |
-| `a_table_carrying_both_spellings_is_refused_rather_than_migrated` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/dropping_a_case_preserved_column.kt |
-| `applies_the_drop_against_a_case_sensitive_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/dropping_a_case_preserved_column.kt |
-| `reads_the_catalog_spelling_back_onto_the_existing_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/dropping_a_case_preserved_column.kt |
-| `renders_the_drop_with_the_identifier_the_catalog_holds` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/dropping_a_case_preserved_column.kt |
+| `a_lowercase_table_reads_back_exactly_as_before` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/dropping_a_case_preserved_column.kt |
+| `a_table_carrying_both_spellings_is_refused_rather_than_migrated` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/dropping_a_case_preserved_column.kt |
+| `applies_the_drop_against_a_case_sensitive_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/dropping_a_case_preserved_column.kt |
+| `reads_the_catalog_spelling_back_onto_the_existing_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/dropping_a_case_preserved_column.kt |
+| `renders_the_drop_with_the_identifier_the_catalog_holds` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/dropping_a_case_preserved_column.kt |
 
 ## Weasel.Postgresql.Tests / Tables/foreign_key_cycles.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_partially_created_cycle_is_completed_by_the_next_apply` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/foreign_key_cycles.kt |
-| `an_acyclic_migration_generates_exactly_the_same_ddl_as_before` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/foreign_key_cycles.kt |
-| `mutually_referencing_tables_are_created_from_scratch` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/foreign_key_cycles.kt |
+| `a_partially_created_cycle_is_completed_by_the_next_apply` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/foreign_key_cycles.kt |
+| `an_acyclic_migration_generates_exactly_the_same_ddl_as_before` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/foreign_key_cycles.kt |
+| `mutually_referencing_tables_are_created_from_scratch` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/foreign_key_cycles.kt |
 
 ## Weasel.Postgresql.Tests / Tables/generated_script_runs_in_dependency_order.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_chain_yielded_backwards_still_runs` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/generated_script_runs_in_dependency_order.kt |
-| `a_child_yielded_before_its_parent_still_runs` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/generated_script_runs_in_dependency_order.kt |
-| `a_mutual_reference_is_still_beyond_a_script_but_not_beyond_a_migration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/generated_script_runs_in_dependency_order.kt |
+| `a_chain_yielded_backwards_still_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
+| `a_child_yielded_before_its_parent_still_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
+| `a_mutual_reference_is_still_beyond_a_script_but_not_beyond_a_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
 | `a_reference_across_features_still_runs` | deferred | feature schemas (IFeatureSchema, DatabaseBase) are not ported; the per-object order is SchemaObjectOrdering |
-| `the_script_re_runs` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/generated_script_runs_in_dependency_order.kt |
-| `the_script_re_runs_repeatedly` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/generated_script_runs_in_dependency_order.kt |
+| `the_script_re_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
+| `the_script_re_runs_repeatedly` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/generated_script_runs_in_dependency_order.kt |
 
 ## Weasel.Postgresql.Tests / Tables/indexes_in_a_mixed_case_schema.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_named_primary_key_constraint_converges` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_reserved_word_schema.kt |
-| `a_named_primary_key_constraint_is_read_back` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_reserved_word_schema.kt |
-| `applying_twice_does_not_throw` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
-| `the_index_is_read_back_from_the_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
-| `the_migration_converges` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
+| `a_named_primary_key_constraint_converges` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_reserved_word_schema.kt |
+| `a_named_primary_key_constraint_is_read_back` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_reserved_word_schema.kt |
+| `applying_twice_does_not_throw` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
+| `the_index_is_read_back_from_the_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
+| `the_migration_converges` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
 
 ## Weasel.Postgresql.Tests / Tables/indexes_in_a_pg_prefixed_schema.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `applying_twice_does_not_throw` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
-| `the_index_is_read_back_from_the_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
-| `the_migration_converges` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
+| `applying_twice_does_not_throw` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
+| `the_index_is_read_back_from_the_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
+| `the_migration_converges` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
 
 ## Weasel.Postgresql.Tests / Tables/indexes_in_a_reserved_word_schema.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_named_primary_key_constraint_converges` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_reserved_word_schema.kt |
-| `a_named_primary_key_constraint_is_read_back` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_reserved_word_schema.kt |
-| `applying_twice_does_not_throw` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
-| `the_index_is_read_back_from_the_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
-| `the_migration_converges` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
+| `a_named_primary_key_constraint_converges` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_reserved_word_schema.kt |
+| `a_named_primary_key_constraint_is_read_back` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_reserved_word_schema.kt |
+| `applying_twice_does_not_throw` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
+| `the_index_is_read_back_from_the_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/indexes_in_a_pg_prefixed_schema.kt |
+| `the_migration_converges` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
 
 ## Weasel.Postgresql.Tests / Tables/marking_primary_key_columns.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `ignores_pk_names_with_no_matching_column` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/marking_primary_key_columns.kt |
-| `marks_only_the_present_primary_key_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/marking_primary_key_columns.kt |
+| `ignores_pk_names_with_no_matching_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/marking_primary_key_columns.kt |
+| `marks_only_the_present_primary_key_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/marking_primary_key_columns.kt |
 
 ## Weasel.Postgresql.Tests / Tables/mixed_case_table_with_index.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `should_apply_migration_twice_without_error` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/mixed_case_table_with_index.kt |
-| `should_detect_no_delta_after_creating_table_with_unique_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/mixed_case_table_with_index.kt |
+| `should_apply_migration_twice_without_error` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/mixed_case_table_with_index.kt |
+| `should_detect_no_delta_after_creating_table_with_unique_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/mixed_case_table_with_index.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/a_partitioning_rebuild_locks_the_table.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_custom_delta_that_asks_stays_in_the_migrators_transaction` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `a_delta_that_already_wraps_the_rebuild_in_its_own_transaction_still_applies` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `a_failure_later_in_the_command_rolls_the_rebuild_back_too` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `a_migration_script_with_the_rebuild_runs` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `a_migration_without_a_rebuild_is_unchanged` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `a_row_another_connection_commits_during_the_rebuild_is_not_lost` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `every_command_of_a_migration_with_a_rebuild_is_its_own_explicit_transaction_but_a_concurrent_index_build` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `runs_in_one_transaction_inside_a_migration_script` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `runs_in_one_transaction_is_false_without_a_rebuild_in_the_migration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `runs_in_one_transaction_is_true_for_every_command_of_a_migration_with_a_rebuild` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `the_rebuild_applies_beside_other_deltas_in_one_migration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
-| `the_rebuild_written_on_its_own_opens_its_own_transaction_and_runs` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `a_custom_delta_that_asks_stays_in_the_migrators_transaction` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `a_delta_that_already_wraps_the_rebuild_in_its_own_transaction_still_applies` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `a_failure_later_in_the_command_rolls_the_rebuild_back_too` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `a_migration_script_with_the_rebuild_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `a_migration_without_a_rebuild_is_unchanged` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `a_row_another_connection_commits_during_the_rebuild_is_not_lost` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `every_command_of_a_migration_with_a_rebuild_is_its_own_explicit_transaction_but_a_concurrent_index_build` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `runs_in_one_transaction_inside_a_migration_script` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `runs_in_one_transaction_is_false_without_a_rebuild_in_the_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `runs_in_one_transaction_is_true_for_every_command_of_a_migration_with_a_rebuild` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `the_rebuild_applies_beside_other_deltas_in_one_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
+| `the_rebuild_written_on_its_own_opens_its_own_transaction_and_runs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/a_partitioning_rebuild_locks_the_table.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/concurrent_indexes_on_partitioned_tables.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_changed_concurrent_index_is_rebuilt` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
-| `a_concurrent_index_can_be_added_to_an_existing_partitioned_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
-| `a_concurrent_index_can_be_created_on_a_partitioned_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
-| `an_unpartitioned_table_still_gets_a_plain_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
-| `the_migration_converges` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
+| `a_changed_concurrent_index_is_rebuilt` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
+| `a_concurrent_index_can_be_added_to_an_existing_partitioned_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
+| `a_concurrent_index_can_be_created_on_a_partitioned_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
+| `an_unpartitioned_table_still_gets_a_plain_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
+| `the_migration_converges` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/concurrent_indexes_on_partitioned_tables.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/detecting_table_deltas_with_partitions.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `apply_migration_to_hash_partitioned` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `apply_migration_to_list_partitioned` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `apply_migration_to_list_partitioned_with_data` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `apply_migration_to_list_partitioned_with_data_with_no_default_partitioning` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `apply_migration_to_list_partitioned_with_foreign_key_to_other_partitioned_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `apply_migration_to_range_partitioned` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `apply_migration_to_range_partitioned_by_timestamptz_in_non_utc_session` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `apply_migration_to_range_partitioned_with_other_table_changes` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `no_partition_to_hash_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `no_partition_to_list_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
-| `no_partition_to_range_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `apply_migration_to_hash_partitioned` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `apply_migration_to_list_partitioned` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `apply_migration_to_list_partitioned_with_data` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `apply_migration_to_list_partitioned_with_data_with_no_default_partitioning` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `apply_migration_to_list_partitioned_with_foreign_key_to_other_partitioned_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `apply_migration_to_range_partitioned` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `apply_migration_to_range_partitioned_by_timestamptz_in_non_utc_session` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `apply_migration_to_range_partitioned_with_other_table_changes` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `no_partition_to_hash_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `no_partition_to_list_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
+| `no_partition_to_range_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/detecting_table_deltas_with_partitions.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/foreign_keys_to_partitioned_tables.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `adding_a_partition_to_the_referenced_table_does_not_become_drift` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/foreign_keys_to_partitioned_tables.kt |
-| `cloned_foreign_key_rows_are_not_read_back_as_configuration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/foreign_keys_to_partitioned_tables.kt |
+| `adding_a_partition_to_the_referenced_table_does_not_become_drift` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/foreign_keys_to_partitioned_tables.kt |
+| `cloned_foreign_key_rows_are_not_read_back_as_configuration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/foreign_keys_to_partitioned_tables.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/hash_partition_ordering.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `swapping_which_suffix_holds_which_remainder_is_still_a_rebuild` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/hash_partition_ordering.kt |
-| `the_same_partitions_in_any_order_are_not_a_rebuild` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/hash_partition_ordering.kt |
+| `swapping_which_suffix_holds_which_remainder_is_still_a_rebuild` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/hash_partition_ordering.kt |
+| `the_same_partitions_in_any_order_are_not_a_rebuild` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/hash_partition_ordering.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/hash_partitions.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `fetch_the_existing_tables` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/hash_partitions.kt |
-| `get_partition_table_names` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/hash_partitions.kt |
-| `parse_expression` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partitions.kt |
-| `reattaching_a_partition_is_not_drift` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/hash_partitions.kt |
-| `write_sql_for_partition_by_hash` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/hash_partitions.kt |
+| `fetch_the_existing_tables` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/hash_partitions.kt |
+| `get_partition_table_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/hash_partitions.kt |
+| `parse_expression` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partitions.kt |
+| `reattaching_a_partition_is_not_drift` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/hash_partitions.kt |
+| `write_sql_for_partition_by_hash` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/hash_partitions.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/integer_list_partition_round_trip.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `fetch_existing_matches_declared_integer_list_partitions` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/integer_list_partition_round_trip.kt |
-| `no_delta_on_reapply_for_integer_list_values` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/integer_list_partition_round_trip.kt |
+| `fetch_existing_matches_declared_integer_list_partitions` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/integer_list_partition_round_trip.kt |
+| `no_delta_on_reapply_for_integer_list_values` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/integer_list_partition_round_trip.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/list_partition_equality.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `date_value_matches_quoted_readback_across_time_zones` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partition_equality.kt |
-| `get_hashcode_hashes_element_values_not_the_array_reference` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partition_equality.kt |
-| `get_hashcode_is_consistent_with_equals_across_quoting` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partition_equality.kt |
-| `integer_value_matches_quoted_readback` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partition_equality.kt |
-| `not_equal_when_a_value_differs` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partition_equality.kt |
-| `not_equal_when_suffix_differs` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partition_equality.kt |
+| `date_value_matches_quoted_readback_across_time_zones` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partition_equality.kt |
+| `get_hashcode_hashes_element_values_not_the_array_reference` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partition_equality.kt |
+| `get_hashcode_is_consistent_with_equals_across_quoting` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partition_equality.kt |
+| `integer_value_matches_quoted_readback` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partition_equality.kt |
+| `not_equal_when_a_value_differs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partition_equality.kt |
+| `not_equal_when_suffix_differs` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partition_equality.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/list_partition_suffix_sanitization.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `create_statement_uses_a_valid_table_name_but_keeps_the_exact_partition_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partition_suffix_sanitization.kt |
-| `sanitization_is_idempotent_so_the_parse_round_trip_stays_symmetric` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partition_suffix_sanitization.kt |
-| `suffix_is_normalized_to_a_valid_identifier` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partition_suffix_sanitization.kt |
+| `create_statement_uses_a_valid_table_name_but_keeps_the_exact_partition_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partition_suffix_sanitization.kt |
+| `sanitization_is_idempotent_so_the_parse_round_trip_stays_symmetric` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partition_suffix_sanitization.kt |
+| `suffix_is_normalized_to_a_valid_identifier` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partition_suffix_sanitization.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/list_partitions.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `can_create_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partitions.kt |
-| `can_create_table_with_default_partition_off` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partitions.kt |
-| `fetch_the_existing_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partitions.kt |
-| `fetch_the_existing_table_when_default_partition_is_off` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partitions.kt |
-| `get_table_names_with_default_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partitions.kt |
-| `get_table_names_without_default_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partitions.kt |
-| `parse_list_partition_by_expression_with_multiple_values` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partitions.kt |
-| `parse_list_partition_by_expression_with_single_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/list_partitions.kt |
+| `can_create_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partitions.kt |
+| `can_create_table_with_default_partition_off` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partitions.kt |
+| `fetch_the_existing_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partitions.kt |
+| `fetch_the_existing_table_when_default_partition_is_off` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partitions.kt |
+| `get_table_names_with_default_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partitions.kt |
+| `get_table_names_without_default_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partitions.kt |
+| `parse_list_partition_by_expression_with_multiple_values` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partitions.kt |
+| `parse_list_partition_by_expression_with_single_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/list_partitions.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/long_child_index_names_on_partitioned_tables.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_build_left_behind_under_the_truncated_name_is_finished_by_the_next_run` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/long_child_index_names_on_partitioned_tables.kt |
-| `a_child_index_name_that_fits_is_unchanged` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/long_child_index_names_on_partitioned_tables.kt |
-| `a_long_concurrent_index_can_be_added_to_an_existing_partitioned_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/long_child_index_names_on_partitioned_tables.kt |
-| `every_child_index_name_fits_and_is_distinct` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/long_child_index_names_on_partitioned_tables.kt |
+| `a_build_left_behind_under_the_truncated_name_is_finished_by_the_next_run` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/long_child_index_names_on_partitioned_tables.kt |
+| `a_child_index_name_that_fits_is_unchanged` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/long_child_index_names_on_partitioned_tables.kt |
+| `a_long_concurrent_index_can_be_added_to_an_existing_partitioned_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/long_child_index_names_on_partitioned_tables.kt |
+| `every_child_index_name_fits_and_is_distinct` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/long_child_index_names_on_partitioned_tables.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/managed_list_partition_table_names.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_concurrent_index_can_be_added_to_an_existing_manager_owned_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partition_table_names.kt |
-| `a_concurrent_index_on_a_manager_owned_table_becomes_valid` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partition_table_names.kt |
-| `a_foreign_key_to_a_manager_owned_partition_is_stripped` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partition_table_names.kt |
-| `a_foreign_key_to_an_unpartitioned_table_is_kept` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partition_table_names.kt |
-| `a_manager_owned_partitioning_does_not_enumerate_nothing` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partition_table_names.kt |
-| `a_statically_declared_partitioning_is_unaffected` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partition_table_names.kt |
-| `the_manager_supplies_the_partition_table_names` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partition_table_names.kt |
+| `a_concurrent_index_can_be_added_to_an_existing_manager_owned_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partition_table_names.kt |
+| `a_concurrent_index_on_a_manager_owned_table_becomes_valid` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partition_table_names.kt |
+| `a_foreign_key_to_a_manager_owned_partition_is_stripped` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partition_table_names.kt |
+| `a_foreign_key_to_an_unpartitioned_table_is_kept` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partition_table_names.kt |
+| `a_manager_owned_partitioning_does_not_enumerate_nothing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partition_table_names.kt |
+| `a_statically_declared_partitioning_is_unaffected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partition_table_names.kt |
+| `the_manager_supplies_the_partition_table_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partition_table_names.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/managed_list_partitions.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `additive_partition_add_still_works_when_partitions_are_ignored_in_migration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `additive_partition_provisioning_restores_ignore_partitions_flag` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `adds_requested_partition_even_when_table_has_partitions_outside_the_managers_set` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `apply_additive_migration` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `apply_additive_migration_2` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `bucketed_values_registered_separately_share_one_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `bucketed_values_registered_together_share_one_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `can_load_values_smoke_test` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `drop_partition_when_parent_table_is_not_physically_present` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `dropping_a_bucket_by_suffix_takes_every_member_out_of_the_partition_map` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `dropping_by_suffix_takes_the_values_out_of_the_partition_map` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `dropping_one_bucket_member_preserves_the_other_members_data` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `dropping_the_last_value_of_a_partition_takes_it_out_of_the_partition_map` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `ignore_partitions_in_migration_no_destructive_rebuild_over_existing_partitions` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `initialize_smoke_test` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `managed_partition_with_default_suffix_is_idempotent` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `migrate_tables_smoke_test` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `migrate_tables_smoke_test_with_variable_value_and_tenant_id` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `remove_partition_with_hyphenated_suffix_is_symmetric_with_create` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `remove_partitions_at_runtime_smoke_test` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `remove_partitions_by_value_at_runtime_smoke_test` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `the_partition_is_released_only_with_the_last_bucket_member` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
-| `widening_a_bucket_preserves_the_rows_already_in_it` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions.kt |
+| `additive_partition_add_still_works_when_partitions_are_ignored_in_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `additive_partition_provisioning_restores_ignore_partitions_flag` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `adds_requested_partition_even_when_table_has_partitions_outside_the_managers_set` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `apply_additive_migration` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `apply_additive_migration_2` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `bucketed_values_registered_separately_share_one_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `bucketed_values_registered_together_share_one_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `can_load_values_smoke_test` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `drop_partition_when_parent_table_is_not_physically_present` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `dropping_a_bucket_by_suffix_takes_every_member_out_of_the_partition_map` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `dropping_by_suffix_takes_the_values_out_of_the_partition_map` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `dropping_one_bucket_member_preserves_the_other_members_data` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `dropping_the_last_value_of_a_partition_takes_it_out_of_the_partition_map` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `ignore_partitions_in_migration_no_destructive_rebuild_over_existing_partitions` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `initialize_smoke_test` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `managed_partition_with_default_suffix_is_idempotent` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `migrate_tables_smoke_test` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `migrate_tables_smoke_test_with_variable_value_and_tenant_id` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `remove_partition_with_hyphenated_suffix_is_symmetric_with_create` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `remove_partitions_at_runtime_smoke_test` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `remove_partitions_by_value_at_runtime_smoke_test` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `the_partition_is_released_only_with_the_last_bucket_member` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
+| `widening_a_bucket_preserves_the_rows_already_in_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/managed_list_partitions_are_snapshots.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `readers_never_see_the_registry_being_reloaded` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_are_snapshots.kt |
+| `readers_never_see_the_registry_being_reloaded` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_are_snapshots.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/managed_list_partitions_with_foreign_keys.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_value_never_in_a_bucket_still_gets_its_own_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `dropping_a_partition_drops_the_referencing_and_the_referenced_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `dropping_a_partition_of_a_self_referencing_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `dropping_a_partition_of_a_self_referencing_table_keeps_the_foreign_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `dropping_a_partition_of_a_table_with_no_foreign_keys_alongside` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `dropping_by_value_drops_the_referencing_and_the_referenced_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `re_adding_a_single_value_under_a_different_suffix_goes_back_into_the_bucket_that_still_covers_it` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `re_adding_a_value_under_a_different_suffix_goes_back_into_the_bucket_that_still_covers_it` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `re_adding_is_refused_when_a_referenced_table_would_have_to_widen_its_bucket` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `removing_one_value_from_a_shared_partition_of_a_referenced_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `removing_one_value_from_a_shared_partition_of_a_self_referencing_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
-| `resetting_values_keeps_a_covered_value_in_its_bucket` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `a_value_never_in_a_bucket_still_gets_its_own_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `dropping_a_partition_drops_the_referencing_and_the_referenced_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `dropping_a_partition_of_a_self_referencing_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `dropping_a_partition_of_a_self_referencing_table_keeps_the_foreign_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `dropping_a_partition_of_a_table_with_no_foreign_keys_alongside` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `dropping_by_value_drops_the_referencing_and_the_referenced_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `re_adding_a_single_value_under_a_different_suffix_goes_back_into_the_bucket_that_still_covers_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `re_adding_a_value_under_a_different_suffix_goes_back_into_the_bucket_that_still_covers_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `re_adding_is_refused_when_a_referenced_table_would_have_to_widen_its_bucket` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `removing_one_value_from_a_shared_partition_of_a_referenced_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `removing_one_value_from_a_shared_partition_of_a_self_referencing_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
+| `resetting_values_keeps_a_covered_value_in_its_bucket` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_list_partitions_with_foreign_keys.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/managed_range_partitions.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `aged_partitions_are_dropped_by_the_retention_pass` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `apply_provisions_the_window_out_of_band_and_is_idempotent` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `apply_rolls_the_leading_edge_forward_and_retires_the_trailing_edge_in_one_pass` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `declaring_static_ranges_alongside_a_manager_is_rejected` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `migrating_twice_without_moving_the_clock_is_a_no_op` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `partitions_that_have_aged_out_of_the_window_are_not_drift` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `retention_leaves_partitions_this_policy_does_not_own_alone` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `retention_skips_a_table_that_is_not_present_on_this_database` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `rolling_forward_through_migration_preserves_the_existing_data` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `rolling_the_window_forward_is_additive_never_rebuild` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `the_default_partition_catches_rows_outside_the_window` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `the_whole_window_is_provisioned_when_the_table_is_created` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `the_window_is_a_pure_function_of_policy_and_clock` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
-| `two_nodes_provisioning_the_same_window_at_once_is_safe` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/managed_range_partitions.kt |
+| `aged_partitions_are_dropped_by_the_retention_pass` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `apply_provisions_the_window_out_of_band_and_is_idempotent` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `apply_rolls_the_leading_edge_forward_and_retires_the_trailing_edge_in_one_pass` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `declaring_static_ranges_alongside_a_manager_is_rejected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `migrating_twice_without_moving_the_clock_is_a_no_op` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `partitions_that_have_aged_out_of_the_window_are_not_drift` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `retention_leaves_partitions_this_policy_does_not_own_alone` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `retention_skips_a_table_that_is_not_present_on_this_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `rolling_forward_through_migration_preserves_the_existing_data` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `rolling_the_window_forward_is_additive_never_rebuild` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `the_default_partition_catches_rows_outside_the_window` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `the_whole_window_is_provisioned_when_the_table_is_created` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `the_window_is_a_pure_function_of_policy_and_clock` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
+| `two_nodes_provisioning_the_same_window_at_once_is_safe` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/managed_range_partitions.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/partition_creation_is_idempotent.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `reapplying_default_partition_ddl_of_an_existing_partition_does_not_throw` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_creation_is_idempotent.kt |
-| `reapplying_hash_partition_ddl_of_an_existing_partition_does_not_throw` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_creation_is_idempotent.kt |
-| `reapplying_list_partition_ddl_of_an_existing_partition_does_not_throw` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_creation_is_idempotent.kt |
-| `reapplying_range_partition_ddl_of_an_existing_partition_does_not_throw` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_creation_is_idempotent.kt |
+| `reapplying_default_partition_ddl_of_an_existing_partition_does_not_throw` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_creation_is_idempotent.kt |
+| `reapplying_hash_partition_ddl_of_an_existing_partition_does_not_throw` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_creation_is_idempotent.kt |
+| `reapplying_list_partition_ddl_of_an_existing_partition_does_not_throw` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_creation_is_idempotent.kt |
+| `reapplying_range_partition_ddl_of_an_existing_partition_does_not_throw` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_creation_is_idempotent.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/partition_manager_guards.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_list_manager_still_clears_the_default_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_manager_guards.kt |
-| `a_manager_on_a_fresh_partitioning_is_fine` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_manager_guards.kt |
+| `a_list_manager_still_clears_the_default_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_manager_guards.kt |
+| `a_manager_on_a_fresh_partitioning_is_fine` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_manager_guards.kt |
 | `a_null_manager_is_still_an_argument_null_exception` | n/a | the manager parameter is non-null in Kotlin: the compiler refuses a null |
-| `list_manager_first_then_a_static_partition_is_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_manager_guards.kt |
-| `list_static_partition_first_then_a_manager_is_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_manager_guards.kt |
-| `range_manager_first_then_a_static_range_is_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_manager_guards.kt |
-| `range_static_range_first_then_a_manager_is_refused` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_manager_guards.kt |
-| `several_static_partitions_without_a_manager_are_fine` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_manager_guards.kt |
-| `the_internal_literal_overload_is_not_guarded` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_manager_guards.kt |
+| `list_manager_first_then_a_static_partition_is_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_manager_guards.kt |
+| `list_static_partition_first_then_a_manager_is_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_manager_guards.kt |
+| `range_manager_first_then_a_static_range_is_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_manager_guards.kt |
+| `range_static_range_first_then_a_manager_is_refused` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_manager_guards.kt |
+| `several_static_partitions_without_a_manager_are_fine` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_manager_guards.kt |
+| `the_internal_literal_overload_is_not_guarded` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_manager_guards.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/partition_value_literal_escaping.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `doubles_an_embedded_single_quote` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_value_literal_escaping.kt |
-| `escapes_a_value_that_merely_looks_like_a_literal` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_value_literal_escaping.kt |
-| `injected_value_stays_inside_the_bound_literal` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_value_literal_escaping.kt |
-| `quoted_value_can_be_dropped` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_value_literal_escaping.kt |
-| `quoted_value_provisions_and_does_not_execute_injected_sql` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_value_literal_escaping.kt |
-| `still_formats_ordinary_values_unchanged` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partition_value_literal_escaping.kt |
+| `doubles_an_embedded_single_quote` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_value_literal_escaping.kt |
+| `escapes_a_value_that_merely_looks_like_a_literal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_value_literal_escaping.kt |
+| `injected_value_stays_inside_the_bound_literal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_value_literal_escaping.kt |
+| `quoted_value_can_be_dropped` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_value_literal_escaping.kt |
+| `quoted_value_provisions_and_does_not_execute_injected_sql` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_value_literal_escaping.kt |
+| `still_formats_ordinary_values_unchanged` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partition_value_literal_escaping.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/partitioning_deltas.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `always_return_a_full_change_when_partioning_is_different` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `hash_is_automatic_rebuild_if_anything_is_different` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `hash_is_different_with_different_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `honor_table_saying_to_ignore_partitions` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `integer_list_does_not_drift_against_quoted_readback` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `integer_range_does_not_drift_against_quoted_readback` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `list_honors_ignore_partitions_on_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `list_is_additive_with_all_new_partitions` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `list_is_different_with_different_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `list_is_different_with_non_matching_partition_because_name_is_different` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `list_rebuild_if_partition_has_been_removed` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `range_is_additive_with_all_new_partitions` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `range_is_different_with_different_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `range_is_different_with_non_matching_partition_because_name_is_different` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `range_is_different_with_non_matching_partition_because_range_is_different` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `range_rebuild_if_partition_has_been_removed` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `return_none_if_equal` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
-| `timestamp_range_does_not_drift_against_readback_in_another_time_zone` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/partitioning_deltas.kt |
+| `always_return_a_full_change_when_partioning_is_different` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `hash_is_automatic_rebuild_if_anything_is_different` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `hash_is_different_with_different_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `honor_table_saying_to_ignore_partitions` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `integer_list_does_not_drift_against_quoted_readback` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `integer_range_does_not_drift_against_quoted_readback` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `list_honors_ignore_partitions_on_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `list_is_additive_with_all_new_partitions` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `list_is_different_with_different_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `list_is_different_with_non_matching_partition_because_name_is_different` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `list_rebuild_if_partition_has_been_removed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `range_is_additive_with_all_new_partitions` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `range_is_different_with_different_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `range_is_different_with_non_matching_partition_because_name_is_different` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `range_is_different_with_non_matching_partition_because_range_is_different` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `range_rebuild_if_partition_has_been_removed` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `return_none_if_equal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
+| `timestamp_range_does_not_drift_against_readback_in_another_time_zone` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/partitioning_deltas.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/range_partition_value_formatting.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `format_date_time_is_canonical` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
-| `format_date_time_offset_does_not_depend_on_current_culture` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
-| `format_date_time_offset_is_canonical_and_invariant` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
-| `format_integer_value_unquoted` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
-| `format_numeric_values_do_not_depend_on_current_culture` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
-| `format_string_value_quoted` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
-| `normalize_strips_quotes_for_integers` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
-| `normalize_strips_quotes_for_text` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
-| `normalize_text_with_leading_dash_is_not_treated_as_a_date` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
-| `normalize_timestamps_to_the_same_instant_regardless_of_rendered_offset` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `format_date_time_is_canonical` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `format_date_time_offset_does_not_depend_on_current_culture` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `format_date_time_offset_is_canonical_and_invariant` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `format_integer_value_unquoted` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `format_numeric_values_do_not_depend_on_current_culture` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `format_string_value_quoted` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `normalize_strips_quotes_for_integers` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `normalize_strips_quotes_for_text` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `normalize_text_with_leading_dash_is_not_treated_as_a_date` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
+| `normalize_timestamps_to_the_same_instant_regardless_of_rendered_offset` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partition_value_formatting.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/range_partitions.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `create_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partitions.kt |
-| `fetch_existing_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partitions.kt |
-| `parse_expression` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partitions.kt |
-| `partition_table_names` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partitions.kt |
-| `write_sql_for_partition_by_list` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/range_partitions.kt |
+| `create_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partitions.kt |
+| `fetch_existing_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partitions.kt |
+| `parse_expression` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partitions.kt |
+| `partition_table_names` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partitions.kt |
+| `write_sql_for_partition_by_list` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/range_partitions.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/rebuilding_a_table_to_change_its_partitioning.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `add_partitioning_when_the_primary_key_gains_the_partition_column` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/rebuilding_a_table_to_change_its_partitioning.kt |
-| `remove_partitioning_when_the_primary_key_loses_the_partition_column` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/rebuilding_a_table_to_change_its_partitioning.kt |
-| `the_rebuild_makes_no_primary_key_or_index_changes_against_the_old_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/rebuilding_a_table_to_change_its_partitioning.kt |
+| `add_partitioning_when_the_primary_key_gains_the_partition_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/rebuilding_a_table_to_change_its_partitioning.kt |
+| `remove_partitioning_when_the_primary_key_loses_the_partition_column` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/rebuilding_a_table_to_change_its_partitioning.kt |
+| `the_rebuild_makes_no_primary_key_or_index_changes_against_the_old_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/rebuilding_a_table_to_change_its_partitioning.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/resuming_a_half_built_partitioned_index.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_build_that_failed_on_one_partition_is_finished_by_the_next_run` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/resuming_a_half_built_partitioned_index.kt |
-| `a_build_that_stopped_before_an_attach_is_finished_by_the_next_run` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/indexes/resuming_a_half_built_partitioned_index.kt |
+| `a_build_that_failed_on_one_partition_is_finished_by_the_next_run` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/resuming_a_half_built_partitioned_index.kt |
+| `a_build_that_stopped_before_an_attach_is_finished_by_the_next_run` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/resuming_a_half_built_partitioned_index.kt |
 
 ## Weasel.Postgresql.Tests / Tables/partitioning/table_partitioning.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `build_create_statement_with_partitions_by_column_expression` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/table_partitioning.kt |
-| `build_create_statement_with_partitions_by_range_expression` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/table_partitioning.kt |
-| `detect_happy_path_difference_with_partitions` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/table_partitioning.kt |
-| `fetch_existing_table_with_range_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/table_partitioning.kt |
-| `force_columns_in_range_partitions_to_be_primary_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/table_partitioning.kt |
-| `partition_strategy_is_none_by_default` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/table_partitioning.kt |
+| `build_create_statement_with_partitions_by_column_expression` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/table_partitioning.kt |
+| `build_create_statement_with_partitions_by_range_expression` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/table_partitioning.kt |
+| `detect_happy_path_difference_with_partitions` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/table_partitioning.kt |
+| `fetch_existing_table_with_range_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/table_partitioning.kt |
+| `force_columns_in_range_partitions_to_be_primary_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/table_partitioning.kt |
+| `partition_strategy_is_none_by_default` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/table_partitioning.kt |
 
 ## Weasel.Postgresql.Tests / Tables/pk_migration_with_referencing_fks.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `can_change_pk_columns_when_fk_references_all_pk_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/pk_migration_with_referencing_fks.kt |
-| `can_rename_pk_constraint_with_referencing_fk` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/pk_migration_with_referencing_fks.kt |
-| `ddl_output_includes_fk_recreation_after_pk_change` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/pk_migration_with_referencing_fks.kt |
+| `can_change_pk_columns_when_fk_references_all_pk_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/pk_migration_with_referencing_fks.kt |
+| `can_rename_pk_constraint_with_referencing_fk` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/pk_migration_with_referencing_fks.kt |
+| `ddl_output_includes_fk_recreation_after_pk_change` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/pk_migration_with_referencing_fks.kt |
 
 ## Weasel.Postgresql.Tests / Tables/reading_existing_table_from_database.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `batched_queries_with_mixed_existing_and_nonexistent_schemas_should_not_corrupt_reader` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
-| `read_columns` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
-| `read_fk_with_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
-| `read_fk_with_multiple_columns_with_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
-| `read_fk_with_multiple_columns_without_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
-| `read_fk_without_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
-| `read_indexes_with_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
-| `read_indexes_without_concurrent_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
-| `read_multi_pk_fields` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
-| `read_single_pk_field` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/reading_existing_table_from_database.kt |
+| `batched_queries_with_mixed_existing_and_nonexistent_schemas_should_not_corrupt_reader` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
+| `read_columns` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
+| `read_fk_with_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
+| `read_fk_with_multiple_columns_with_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
+| `read_fk_with_multiple_columns_without_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
+| `read_fk_without_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
+| `read_indexes_with_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
+| `read_indexes_without_concurrent_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
+| `read_multi_pk_fields` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
+| `read_single_pk_field` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/reading_existing_table_from_database.kt |
 
 ## Weasel.Postgresql.Tests / Tables/rolling_back_table_deltas.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `changed_ignored_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/rolling_back_table_deltas.kt |
-| `changed_index` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/rolling_back_table_deltas.kt |
-| `changed_primary_key` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/rolling_back_table_deltas.kt |
-| `columns_forward_and_backwards` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/rolling_back_table_deltas.kt |
-| `if_an_fkey_is_removed_rollback_should_put_it_back` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/rolling_back_table_deltas.kt |
-| `indexes_forward_and_backwards` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/rolling_back_table_deltas.kt |
-| `new_fkey_should_be_dropped_on_rollback` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/rolling_back_table_deltas.kt |
+| `changed_ignored_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/rolling_back_table_deltas.kt |
+| `changed_index` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/rolling_back_table_deltas.kt |
+| `changed_primary_key` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/rolling_back_table_deltas.kt |
+| `columns_forward_and_backwards` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/rolling_back_table_deltas.kt |
+| `if_an_fkey_is_removed_rollback_should_put_it_back` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/rolling_back_table_deltas.kt |
+| `indexes_forward_and_backwards` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/rolling_back_table_deltas.kt |
+| `new_fkey_should_be_dropped_on_rollback` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/rolling_back_table_deltas.kt |
 
 ## Weasel.Postgresql.Tests / Tables/storage_parameter_names_and_fluent_api.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `autovacuum_logging_takes_a_timespan` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/storage_parameter_names_and_fluent_api.kt |
-| `every_constant_is_the_lower_case_reloption_name` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/storage_parameter_names_and_fluent_api.kt |
-| `fill_factor_round_trips_through_the_constant` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/storage_parameter_names_and_fluent_api.kt |
-| `the_fluent_methods_compose_and_return_the_table` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/storage_parameter_names_and_fluent_api.kt |
-| `the_fluent_methods_declare_only_what_was_supplied` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/storage_parameter_names_and_fluent_api.kt |
-| `two_spellings_of_one_parameter_are_refused_rather_than_duplicated` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/storage_parameter_names_and_fluent_api.kt |
-| `with_storage_parameter_normalizes_the_name` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/storage_parameter_names_and_fluent_api.kt |
-| `with_storage_parameter_removes_on_null` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/storage_parameter_names_and_fluent_api.kt |
+| `autovacuum_logging_takes_a_timespan` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/storage_parameter_names_and_fluent_api.kt |
+| `every_constant_is_the_lower_case_reloption_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/storage_parameter_names_and_fluent_api.kt |
+| `fill_factor_round_trips_through_the_constant` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/storage_parameter_names_and_fluent_api.kt |
+| `the_fluent_methods_compose_and_return_the_table` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/storage_parameter_names_and_fluent_api.kt |
+| `the_fluent_methods_declare_only_what_was_supplied` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/storage_parameter_names_and_fluent_api.kt |
+| `two_spellings_of_one_parameter_are_refused_rather_than_duplicated` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/storage_parameter_names_and_fluent_api.kt |
+| `with_storage_parameter_normalizes_the_name` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/storage_parameter_names_and_fluent_api.kt |
+| `with_storage_parameter_removes_on_null` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/storage_parameter_names_and_fluent_api.kt |
 
 ## Weasel.Postgresql.Tests / Tables/table_delta_for_a_missing_table.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `every_declared_item_is_missing_and_nothing_is_extra` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_delta_for_a_missing_table.kt |
-| `has_changes_even_when_the_table_declares_nothing_at_all` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_delta_for_a_missing_table.kt |
-| `has_changes_rather_than_throwing` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_delta_for_a_missing_table.kt |
-| `nothing_is_withheld` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_delta_for_a_missing_table.kt |
-| `the_difference_is_create` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_delta_for_a_missing_table.kt |
+| `every_declared_item_is_missing_and_nothing_is_extra` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_delta_for_a_missing_table.kt |
+| `has_changes_even_when_the_table_declares_nothing_at_all` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_delta_for_a_missing_table.kt |
+| `has_changes_rather_than_throwing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_delta_for_a_missing_table.kt |
+| `nothing_is_withheld` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_delta_for_a_missing_table.kt |
+| `the_difference_is_create` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_delta_for_a_missing_table.kt |
 
 ## Weasel.Postgresql.Tests / Tables/table_storage_parameters.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `changed_parameter_is_an_update_with_an_alter_and_a_restoring_rollback` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `create_and_fetch_round_trip_reads_the_parameters_back` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `create_statement_writes_the_with_clause_after_the_column_list` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `declared_parameter_on_a_table_that_has_none_is_an_update` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `fetching_a_table_without_parameters_gives_an_empty_collection` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `fill_factor_is_a_view_over_the_storage_parameters` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `matching_parameters_yield_no_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `no_storage_parameters_writes_no_with_clause` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `numeric_values_compare_numerically_and_case_insensitively` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `partitioned_parent_does_not_get_the_with_clause_but_every_partition_does` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `partitioned_table_change_alters_each_existing_partition` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `partitioned_table_parameters_land_on_the_partitions_and_round_trip_without_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `range_and_hash_partitions_carry_the_parameters_too` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `table_without_declared_parameters_has_no_delta_even_when_the_database_has_some` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `toast_parameters_are_rejected` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
-| `undeclared_actual_parameters_are_ignored` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/table_storage_parameters.kt |
+| `changed_parameter_is_an_update_with_an_alter_and_a_restoring_rollback` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `create_and_fetch_round_trip_reads_the_parameters_back` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `create_statement_writes_the_with_clause_after_the_column_list` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `declared_parameter_on_a_table_that_has_none_is_an_update` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `fetching_a_table_without_parameters_gives_an_empty_collection` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `fill_factor_is_a_view_over_the_storage_parameters` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `matching_parameters_yield_no_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `no_storage_parameters_writes_no_with_clause` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `numeric_values_compare_numerically_and_case_insensitively` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `partitioned_parent_does_not_get_the_with_clause_but_every_partition_does` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `partitioned_table_change_alters_each_existing_partition` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `partitioned_table_parameters_land_on_the_partitions_and_round_trip_without_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `range_and_hash_partitions_carry_the_parameters_too` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `table_without_declared_parameters_has_no_delta_even_when_the_database_has_some` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `toast_parameters_are_rejected` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
+| `undeclared_actual_parameters_are_ignored` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/table_storage_parameters.kt |
 
 ## Weasel.Postgresql.Tests / Tables/using_default_values_in_tables.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `default_double_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/using_default_values_in_tables.kt |
-| `default_int_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/using_default_values_in_tables.kt |
-| `default_long_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/using_default_values_in_tables.kt |
-| `default_sequence_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/using_default_values_in_tables.kt |
-| `default_string_value` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/using_default_values_in_tables.kt |
+| `default_double_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/using_default_values_in_tables.kt |
+| `default_int_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/using_default_values_in_tables.kt |
+| `default_long_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/using_default_values_in_tables.kt |
+| `default_sequence_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/using_default_values_in_tables.kt |
+| `default_string_value` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/using_default_values_in_tables.kt |
 
 ## Weasel.Postgresql.Tests / Triggers/TriggerTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_changed_trigger_reports_update_and_applying_it_converges` | ported | weasel/src/test/kotlin/critterstack/weasel/triggers/TriggerTests.kt |
-| `a_trigger_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/triggers/TriggerTests.kt |
-| `dropping_the_schema_takes_its_triggers_with_it` | ported | weasel/src/test/kotlin/critterstack/weasel/triggers/TriggerTests.kt |
-| `several_events_render_as_an_or_list_in_a_stable_order` | ported | weasel/src/test/kotlin/critterstack/weasel/triggers/TriggerTests.kt |
-| `the_create_statement_executes_a_function_rather_than_a_body` | ported | weasel/src/test/kotlin/critterstack/weasel/triggers/TriggerTests.kt |
-| `the_trigger_actually_fires` | ported | weasel/src/test/kotlin/critterstack/weasel/triggers/TriggerTests.kt |
+| `a_changed_trigger_reports_update_and_applying_it_converges` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/triggers/TriggerTests.kt |
+| `a_trigger_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/triggers/TriggerTests.kt |
+| `dropping_the_schema_takes_its_triggers_with_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/triggers/TriggerTests.kt |
+| `several_events_render_as_an_or_list_in_a_stable_order` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/triggers/TriggerTests.kt |
+| `the_create_statement_executes_a_function_rather_than_a_body` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/triggers/TriggerTests.kt |
+| `the_trigger_actually_fires` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/triggers/TriggerTests.kt |
 
 ## Weasel.Postgresql.Tests / Types/UserDefinedTypeTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_composite_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/types/UserDefinedTypeTests.kt |
-| `a_domain_enforces_its_constraint` | ported | weasel/src/test/kotlin/critterstack/weasel/types/UserDefinedTypeTests.kt |
-| `a_domain_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/types/UserDefinedTypeTests.kt |
-| `an_enum_does_not_report_permanent_drift` | ported | weasel/src/test/kotlin/critterstack/weasel/types/UserDefinedTypeTests.kt |
-| `an_enum_is_usable_as_a_column_type` | ported | weasel/src/test/kotlin/critterstack/weasel/types/UserDefinedTypeTests.kt |
-| `an_enum_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/critterstack/weasel/types/UserDefinedTypeTests.kt |
-| `changing_an_enum_reports_invalid_rather_than_dropping_it` | ported | weasel/src/test/kotlin/critterstack/weasel/types/UserDefinedTypeTests.kt |
-| `dropping_the_schema_takes_its_types_with_it` | ported | weasel/src/test/kotlin/critterstack/weasel/types/UserDefinedTypeTests.kt |
+| `a_composite_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/types/UserDefinedTypeTests.kt |
+| `a_domain_enforces_its_constraint` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/types/UserDefinedTypeTests.kt |
+| `a_domain_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/types/UserDefinedTypeTests.kt |
+| `an_enum_does_not_report_permanent_drift` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/types/UserDefinedTypeTests.kt |
+| `an_enum_is_usable_as_a_column_type` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/types/UserDefinedTypeTests.kt |
+| `an_enum_round_trips_and_reports_no_delta` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/types/UserDefinedTypeTests.kt |
+| `changing_an_enum_reports_invalid_rather_than_dropping_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/types/UserDefinedTypeTests.kt |
+| `dropping_the_schema_takes_its_types_with_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/types/UserDefinedTypeTests.kt |
 
 ## Weasel.Postgresql.Tests / Views/ViewTests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `build_view_by_name_only_puts_it_in_public` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewTests.kt |
-| `move_to_different_schema` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/TableTests.kt |
-| `smoke_test_writing_view_code` | ported | weasel/src/test/kotlin/critterstack/weasel/views/ViewTests.kt |
+| `build_view_by_name_only_puts_it_in_public` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewTests.kt |
+| `move_to_different_schema` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/TableTests.kt |
+| `smoke_test_writing_view_code` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/ViewTests.kt |
 
 ## Weasel.Postgresql.Tests / Views/creating_views_in_database.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `after_creating_view_no_pending_changes` | ported | weasel/src/test/kotlin/critterstack/weasel/views/creating_views_in_database.kt |
-| `create_then_drop` | ported | weasel/src/test/kotlin/critterstack/weasel/tables/creating_tables_in_database.kt |
-| `create_view_in_the_database` | ported | weasel/src/test/kotlin/critterstack/weasel/views/creating_views_in_database.kt |
+| `after_creating_view_no_pending_changes` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/creating_views_in_database.kt |
+| `create_then_drop` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/tables/creating_tables_in_database.kt |
+| `create_view_in_the_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/views/creating_views_in_database.kt |
 
 ## Weasel.Postgresql.Tests / advisory_lock_behavior.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `another_node_can_take_a_lock_lost_with_its_connection` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `attaining_a_lock_it_already_holds_keeps_the_original_hold` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `attains_a_free_lock_and_excludes_other_sessions` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `disposal_releases_every_held_lock` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `does_not_attain_a_lock_held_by_another_node` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `held_locks_share_a_connection_only_when_multiplexing` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `monitoring_reports_every_lock_lost_with_the_connection` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `multiplexes_across_lock_ids_on_a_multi_host_data_source` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `nodes_sharing_a_data_source_still_exclude_each_other` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `reattains_a_lock_after_losing_its_connection` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `releasing_a_lock_that_is_not_held_is_a_no_op` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
-| `releasing_one_lock_keeps_the_others_held` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_behavior.kt |
+| `another_node_can_take_a_lock_lost_with_its_connection` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `attaining_a_lock_it_already_holds_keeps_the_original_hold` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `attains_a_free_lock_and_excludes_other_sessions` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `disposal_releases_every_held_lock` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `does_not_attain_a_lock_held_by_another_node` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `held_locks_share_a_connection_only_when_multiplexing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `monitoring_reports_every_lock_lost_with_the_connection` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `multiplexes_across_lock_ids_on_a_multi_host_data_source` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `nodes_sharing_a_data_source_still_exclude_each_other` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `reattains_a_lock_after_losing_its_connection` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `releasing_a_lock_that_is_not_held_is_a_no_op` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
+| `releasing_one_lock_keeps_the_others_held` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_behavior.kt |
 
 ## Weasel.Postgresql.Tests / advisory_lock_contention.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_dropped_connection_releases_its_locks_without_monitoring` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_contention.kt |
-| `releasing_one_of_several_held_locks_hands_just_that_one_to_another_node` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_contention.kt |
-| `the_monitor_never_holds_up_a_lock_or_an_unlock` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_contention.kt |
-| `two_holders_contending_for_one_lock_never_both_win` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_contention.kt |
+| `a_dropped_connection_releases_its_locks_without_monitoring` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_contention.kt |
+| `releasing_one_of_several_held_locks_hands_just_that_one_to_another_node` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_contention.kt |
+| `the_monitor_never_holds_up_a_lock_or_an_unlock` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_contention.kt |
+| `two_holders_contending_for_one_lock_never_both_win` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_contention.kt |
 
 ## Weasel.Postgresql.Tests / advisory_lock_release_tests.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `dispose_releases_every_held_lock` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_release_tests.kt |
-| `dispose_with_nothing_held_is_a_no_op` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_release_tests.kt |
+| `dispose_releases_every_held_lock` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_release_tests.kt |
+| `dispose_with_nothing_held_is_a_no_op` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_release_tests.kt |
 
 ## Weasel.Postgresql.Tests / advisory_lock_usage.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `an_acquire_that_completes_after_disposal_does_not_strand_its_lock` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
-| `disposal_releases_a_lock_attained_before_it` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
-| `explicitly_release_global_session_locks` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
-| `explicitly_release_global_session_locks` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
-| `explicitly_release_global_tx_session_locks` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
-| `global_session_locks` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
-| `latches_disposed_so_a_later_poll_never_touches_the_dead_pool` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
-| `returns_false_once_the_lock_itself_has_begun_disposing` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
-| `throws_once_when_the_data_source_is_disposed_out_from_under_it` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
-| `tx_session_locks` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/advisory_lock_usage.kt |
+| `an_acquire_that_completes_after_disposal_does_not_strand_its_lock` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
+| `disposal_releases_a_lock_attained_before_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
+| `explicitly_release_global_session_locks` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
+| `explicitly_release_global_session_locks` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
+| `explicitly_release_global_tx_session_locks` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
+| `global_session_locks` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
+| `latches_disposed_so_a_later_poll_never_touches_the_dead_pool` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
+| `returns_false_once_the_lock_itself_has_begun_disposing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
+| `throws_once_when_the_data_source_is_disposed_out_from_under_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
+| `tx_session_locks` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/advisory_lock_usage.kt |
 
 ## Weasel.Postgresql.Tests / assert_reports_unappliable_drift_as_validation_failure.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `ordinary_drift_still_reads_exactly_as_it_did` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/total_absence_note_on_assert.kt |
-| `says_that_the_drift_cannot_be_applied_incrementally_and_keeps_the_refusal` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/total_absence_note_on_assert.kt |
-| `throws_a_validation_exception_rather_than_a_migration_exception` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/total_absence_note_on_assert.kt |
+| `ordinary_drift_still_reads_exactly_as_it_did` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/total_absence_note_on_assert.kt |
+| `says_that_the_drift_cannot_be_applied_incrementally_and_keeps_the_refusal` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/total_absence_note_on_assert.kt |
+| `throws_a_validation_exception_rather_than_a_migration_exception` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/total_absence_note_on_assert.kt |
 
 ## Weasel.Postgresql.Tests / batched_introspection_queries.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_stored_procedure_followed_by_another_object` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/batched_introspection_queries.kt |
-| `a_trigger_followed_by_another_object` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/batched_introspection_queries.kt |
-| `a_user_defined_type_followed_by_another_object` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/batched_introspection_queries.kt |
+| `a_stored_procedure_followed_by_another_object` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/batched_introspection_queries.kt |
+| `a_trigger_followed_by_another_object` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/batched_introspection_queries.kt |
+| `a_user_defined_type_followed_by_another_object` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/batched_introspection_queries.kt |
 
 ## Weasel.Postgresql.Tests / command_extensions_integrated_test.cs
 
@@ -2493,39 +2493,39 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `can_create_and_drop_a_schema` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/create_and_teardown_schemas.kt |
-| `create_a_schema_on_the_fly_for_migrations` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/create_and_teardown_schemas.kt |
-| `create_a_schema_on_the_fly_for_migrations_with_multiple_tables_in_the_same_schema` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/create_and_teardown_schemas.kt |
+| `can_create_and_drop_a_schema` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/create_and_teardown_schemas.kt |
+| `create_a_schema_on_the_fly_for_migrations` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/create_and_teardown_schemas.kt |
+| `create_a_schema_on_the_fly_for_migrations_with_multiple_tables_in_the_same_schema` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/create_and_teardown_schemas.kt |
 
 ## Weasel.Postgresql.Tests / delimited_schema_name_round_trip.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_later_change_is_applied_rather_than_silently_discarded` | ported | weasel/src/test/kotlin/critterstack/weasel/delimited_schema_name_round_trip.kt |
-| `a_second_check_reports_nothing_to_do` | ported | weasel/src/test/kotlin/critterstack/weasel/delimited_schema_name_round_trip.kt |
-| `the_schema_is_held_without_its_delimiters` | ported | weasel/src/test/kotlin/critterstack/weasel/delimited_schema_name_round_trip.kt |
+| `a_later_change_is_applied_rather_than_silently_discarded` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/delimited_schema_name_round_trip.kt |
+| `a_second_check_reports_nothing_to_do` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/delimited_schema_name_round_trip.kt |
+| `the_schema_is_held_without_its_delimiters` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/delimited_schema_name_round_trip.kt |
 
 ## Weasel.Postgresql.Tests / finding_the_advisory_lock_holder.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_held_lock_reports_its_holder` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/finding_the_advisory_lock_holder.kt |
-| `a_lock_held_in_another_database_is_not_this_database_s_holder` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/finding_the_advisory_lock_holder.kt |
-| `a_negative_lock_id_is_found_too` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/finding_the_advisory_lock_holder.kt |
-| `a_released_lock_has_no_holder_again` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/finding_the_advisory_lock_holder.kt |
-| `a_transactional_lock_reports_its_holder_too` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/finding_the_advisory_lock_holder.kt |
-| `an_unheld_lock_has_no_holder` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/finding_the_advisory_lock_holder.kt |
-| `another_node_can_see_who_holds_the_lock` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/finding_the_advisory_lock_holder.kt |
-| `each_database_reports_its_own_holder_for_the_same_lock_id` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/finding_the_advisory_lock_holder.kt |
-| `the_holder_is_this_node_when_this_node_holds_it` | ported | weasel/src/test/kotlin/critterstack/weasel/locks/finding_the_advisory_lock_holder.kt |
+| `a_held_lock_reports_its_holder` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/finding_the_advisory_lock_holder.kt |
+| `a_lock_held_in_another_database_is_not_this_database_s_holder` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/finding_the_advisory_lock_holder.kt |
+| `a_negative_lock_id_is_found_too` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/finding_the_advisory_lock_holder.kt |
+| `a_released_lock_has_no_holder_again` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/finding_the_advisory_lock_holder.kt |
+| `a_transactional_lock_reports_its_holder_too` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/finding_the_advisory_lock_holder.kt |
+| `an_unheld_lock_has_no_holder` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/finding_the_advisory_lock_holder.kt |
+| `another_node_can_see_who_holds_the_lock` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/finding_the_advisory_lock_holder.kt |
+| `each_database_reports_its_own_holder_for_the_same_lock_id` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/finding_the_advisory_lock_holder.kt |
+| `the_holder_is_this_node_when_this_node_holds_it` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/locks/finding_the_advisory_lock_holder.kt |
 
 ## Weasel.Postgresql.Tests / generating_database_descriptor.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `can_generate_the_descriptor` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/generating_database_descriptor.kt |
-| `can_generate_the_descriptor_multihost` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/generating_database_descriptor.kt |
-| `can_generate_the_descriptor_multihost_portlessdomains` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/generating_database_descriptor.kt |
+| `can_generate_the_descriptor` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/generating_database_descriptor.kt |
+| `can_generate_the_descriptor_multihost` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/generating_database_descriptor.kt |
+| `can_generate_the_descriptor_multihost_portlessdomains` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/generating_database_descriptor.kt |
 
 ## Weasel.Postgresql.Tests / identifier_exception_messages.cs
 
@@ -2538,45 +2538,45 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_name_carrying_ddl_stays_inside_its_delimiters` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_quoting.kt |
-| `a_name_the_caller_already_quoted_is_left_alone` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_quoting.kt |
-| `an_embedded_double_quote_is_doubled_rather_than_closing_the_quoting` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_quoting.kt |
-| `names_the_caller_quoted_are_normalized_on_the_way_into_the_model` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_quoting.kt |
-| `quotes_for_shape_as_well_as_for_case_and_keywords` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_quoting.kt |
-| `the_usage_distinction_still_decides_the_keyword_categories` | ported | weasel/src/test/kotlin/critterstack/weasel/identifier_quoting.kt |
+| `a_name_carrying_ddl_stays_inside_its_delimiters` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_quoting.kt |
+| `a_name_the_caller_already_quoted_is_left_alone` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_quoting.kt |
+| `an_embedded_double_quote_is_doubled_rather_than_closing_the_quoting` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_quoting.kt |
+| `names_the_caller_quoted_are_normalized_on_the_way_into_the_model` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_quoting.kt |
+| `quotes_for_shape_as_well_as_for_case_and_keywords` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_quoting.kt |
+| `the_usage_distinction_still_decides_the_keyword_categories` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/identifier_quoting.kt |
 
 ## Weasel.Postgresql.Tests / insufficient_privilege_detection.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `does_not_claim_an_undefined_table_or_a_syntax_error` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/insufficient_privilege_detection.kt |
-| `names_the_role_from_the_connection` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/insufficient_privilege_detection.kt |
-| `recognises_42501` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/insufficient_privilege_detection.kt |
+| `does_not_claim_an_undefined_table_or_a_syntax_error` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/insufficient_privilege_detection.kt |
+| `names_the_role_from_the_connection` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/insufficient_privilege_detection.kt |
+| `recognises_42501` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/insufficient_privilege_detection.kt |
 
 ## Weasel.Postgresql.Tests / least_privilege_schema_creation.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `a_quoted_schema_name_does_not_reintroduce_the_permission_failure` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/least_privilege_schema_creation.kt |
-| `a_quoted_schema_name_is_checked_by_the_name_the_catalog_holds` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/least_privilege_schema_creation.kt |
-| `a_refused_alter_on_someone_elses_table_is_named_too` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/least_privilege_schema_creation.kt |
-| `can_apply_a_delta_to_an_existing_schema_without_create_on_the_database` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/least_privilege_schema_creation.kt |
-| `schema_creation_is_guarded_by_an_existence_check` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/least_privilege_schema_creation.kt |
-| `schema_name_is_escaped_into_the_existence_check` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/least_privilege_schema_creation.kt |
-| `still_fails_when_the_schema_is_missing_and_the_role_cannot_create_one` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/least_privilege_schema_creation.kt |
-| `undoubling_and_literal_escaping_compose` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/least_privilege_schema_creation.kt |
+| `a_quoted_schema_name_does_not_reintroduce_the_permission_failure` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/least_privilege_schema_creation.kt |
+| `a_quoted_schema_name_is_checked_by_the_name_the_catalog_holds` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/least_privilege_schema_creation.kt |
+| `a_refused_alter_on_someone_elses_table_is_named_too` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/least_privilege_schema_creation.kt |
+| `can_apply_a_delta_to_an_existing_schema_without_create_on_the_database` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/least_privilege_schema_creation.kt |
+| `schema_creation_is_guarded_by_an_existence_check` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/least_privilege_schema_creation.kt |
+| `schema_name_is_escaped_into_the_existence_check` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/least_privilege_schema_creation.kt |
+| `still_fails_when_the_schema_is_missing_and_the_role_cannot_create_one` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/least_privilege_schema_creation.kt |
+| `undoubling_and_literal_escaping_compose` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/least_privilege_schema_creation.kt |
 
 ## Weasel.Postgresql.Tests / total_absence_note_on_assert.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `says_so_when_every_configured_object_is_missing` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/total_absence_note_on_assert.kt |
-| `stays_quiet_when_only_some_of_the_configuration_is_missing` | ported | weasel/src/test/kotlin/critterstack/weasel/migrations/total_absence_note_on_assert.kt |
+| `says_so_when_every_configured_object_is_missing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/total_absence_note_on_assert.kt |
+| `stays_quiet_when_only_some_of_the_configuration_is_missing` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/migrations/total_absence_note_on_assert.kt |
 
 ## Weasel.Postgresql.Tests / warned_before_a_destructive_rebuild.cs
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `refuses_the_rebuild_when_the_migrator_is_told_to` | ported | weasel/src/test/kotlin/critterstack/weasel/warned_before_a_destructive_rebuild.kt |
-| `the_delta_says_why_it_cannot_be_applied_incrementally` | ported | weasel/src/test/kotlin/critterstack/weasel/warned_before_a_destructive_rebuild.kt |
-| `warns_before_running_the_drop` | ported | weasel/src/test/kotlin/critterstack/weasel/warned_before_a_destructive_rebuild.kt |
+| `refuses_the_rebuild_when_the_migrator_is_told_to` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/warned_before_a_destructive_rebuild.kt |
+| `the_delta_says_why_it_cannot_be_applied_incrementally` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/warned_before_a_destructive_rebuild.kt |
+| `warns_before_running_the_drop` | ported | weasel/src/test/kotlin/net/jasperfx/weasel/warned_before_a_destructive_rebuild.kt |

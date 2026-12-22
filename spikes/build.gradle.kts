@@ -10,9 +10,9 @@ repositories { mavenCentral() }
 kotlin { jvmToolchain(25) }
 
 dependencies {
-    implementation(project(":storage"))
+    implementation(project(":marten"))
 
-    testImplementation(testFixtures(project(":storage")))
+    testImplementation(testFixtures(project(":marten")))
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

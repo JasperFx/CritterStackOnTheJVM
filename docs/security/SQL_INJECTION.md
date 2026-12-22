@@ -71,11 +71,11 @@ concatenation, appends, and the prose, JSON and `StringBuilder` cases that must 
 The gate's first run reported 87 findings, all now fixed.
 
 **Production code:**
-- `storage`: `UpsertDocument` and `OptimisticUpdate` interpolated their table (`insert into $table`,
+- `marten`: `UpsertDocument` and `OptimisticUpdate` interpolated their table (`insert into $table`,
   `update $table`). `LoadJson`, `CountRows` and the handler pipeline's snapshot read appended a table name string.
   These now take an `Identifier`; a `String` constructor validates it through `Identifier.of`.
 - `Decider.snapshotTable` is an `Identifier`.
-- `spring`: Modulith's publication table is an `Identifier`.
+- `critterstack-spring`: Modulith's publication table is an `Identifier`.
 - **Removed from the library:** `weasel`'s `RawStatement` and storage's `TwoStatementHandler` took arbitrary SQL, so
   they were an unsafe path in the API. They now live in the test fixtures, and `RawStatement` binds its values as
   parameters.
@@ -86,7 +86,7 @@ The gate's first run reported 87 findings, all now fixed.
   `Db.execOn(conn, sql, vararg)` (arrays become SQL arrays).
 - Table names in test DDL go through `SqlText` and `Identifier`.
 
-`core`, the KSP modules and the event model build no SQL.
+`jasperfx`, the KSP modules and the event model build no SQL.
 
 ## Tests
 

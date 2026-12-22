@@ -6,9 +6,9 @@
 
 Source: `Weasel.Postgresql/Tables/Partitioning/*.cs`, `Tables/Table.Partitioning.cs` and, because
 `ManagedRangePartitions` needs it, `Weasel.Core/Partitioning/RollingWindowPolicy.cs` + `PartitionPeriod.cs`.
-Port: `weasel/src/main/kotlin/critterstack/weasel/tables/partitioning/`. Tests:
-`weasel/src/test/kotlin/critterstack/weasel/tables/partitioning/` (103 tests, run with
-`./gradlew :weasel:test --tests 'critterstack.weasel.tables.partitioning.*'`).
+Port: `weasel/src/main/kotlin/net/jasperfx/weasel/tables/partitioning/`. Tests:
+`weasel/src/test/kotlin/net/jasperfx/weasel/tables/partitioning/` (103 tests, run with
+`./gradlew :weasel:test --tests 'net.jasperfx.weasel.tables.partitioning.*'`).
 
 ## Files
 

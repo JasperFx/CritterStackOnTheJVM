@@ -1,5 +1,7 @@
 # Spike 2 findings: transaction ownership, with optional Spring joining
 
+> **Renamed (issue #17, 2026-12-21).** Modules `core` → `jasperfx`, `core-kotlin` / `core-ksp` → `jasperfx-kotlin` / `jasperfx-ksp`, `core-ksp-it` / `core-javac-it` → `jasperfx-ksp-it` / `jasperfx-javac-it`, `storage` → `marten`, `spring` → `critterstack-spring`; packages `critterstack.*` → `net.jasperfx.*` (`critterstack.storage` → `net.jasperfx.marten`). The paths and commands below use the new names; the notes on earlier moves keep the names of their day.
+
 > **Code moved (issue #2, 2026-12-21).** The paths and commands below have been updated to the module layout: the low-level JDBC layer is `weasel/` (package `critterstack.weasel`), the Marten-shaped operations and handler pipeline `storage/` (package `critterstack.storage`), the Spring integration `spring/` (package `critterstack.spring`). The numbers were measured before the move.
 
 **Date:** 2026-12-21. **Plan:** [`spike_plan.md`](spike_plan.md).
@@ -15,18 +17,18 @@ Modulith 2.2.0 with the JDBC event publication registry (schema V2), and Jackson
 ## Layout and how to run
 
 - **Core** (no Spring dependency):
-  - `storage/src/main/kotlin/critterstack/storage/Pipeline.kt`: the aggregate handler pipeline, mode A, handler-level re-run and the
+  - `marten/src/main/kotlin/net/jasperfx/marten/Pipeline.kt`: the aggregate handler pipeline, mode A, handler-level re-run and the
     `AmbientSpring` guard.
   - The `Conflict` outcome in `Classification.kt`.
-- **`spring/`**, a separate Gradle module (the eventual `-spring` / `-spring-modulith` split):
+- **`critterstack-spring/`**, a separate Gradle module (the eventual `-spring` / `-spring-modulith` split):
   - `SpringTransactions.kt`: mode B (`SpringStartedTransactions`) and mode C (`JoinedTransactions`).
   - `ModulithIntegration.kt`: `SpringEventSink` and the fold-in `FoldingEventPublicationRepository`.
-- **Shared test fixtures** (`weasel/` and `storage/src/testFixtures`): `Db`, `Toxi`, `WireCounter`, `Results` and the `Accounts` decider.
+- **Shared test fixtures** (`weasel/` and `marten/src/testFixtures`): `Db`, `Toxi`, `WireCounter`, `Results` and the `Accounts` decider.
 
 ```bash
 docker compose up -d
-./gradlew :weasel:test :storage:test :spikes:test :spring:test                  # core (spike 1 + spike 2 Q1) and the Spring module
-./gradlew :spring:test -Dspike.pg=15         # the Spring module on PostgreSQL 15
+./gradlew :weasel:test :marten:test :spikes:test :critterstack-spring:test                  # core (spike 1 + spike 2 Q1) and the Spring module
+./gradlew :critterstack-spring:test -Dspike.pg=15         # the Spring module on PostgreSQL 15
 ```
 
 ## Verdict

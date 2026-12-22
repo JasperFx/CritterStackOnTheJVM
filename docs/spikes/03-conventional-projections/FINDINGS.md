@@ -1,5 +1,7 @@
 # Spike 3 findings: conventional projections on the JVM
 
+> **Renamed (issue #17, 2026-12-21).** Modules `core` → `jasperfx`, `core-kotlin` / `core-ksp` → `jasperfx-kotlin` / `jasperfx-ksp`, `core-ksp-it` / `core-javac-it` → `jasperfx-ksp-it` / `jasperfx-javac-it`, `storage` → `marten`, `spring` → `critterstack-spring`; packages `critterstack.*` → `net.jasperfx.*` (`critterstack.storage` → `net.jasperfx.marten`). The paths and commands below use the new names; the notes on earlier moves keep the names of their day.
+
 > **Code moved (issues #2 and #7, 2026-12-21).** `EventEnvelope` is now `critterstack.events.EventEnvelope`, in `core`'s event model. The paths and commands below have been updated to the module layout: `projections` → `core`, `projections-kotlin` → `core-kotlin`, `projections-ksp` → `core-ksp`, `projections-subjects` → `core-ksp-it`, `projections-plainjava` → `core-javac-it`. The numbers were measured before the move.
 
 **Date:** 2026-12-21. **Issue:** [#9](https://github.com/JasperFx/CritterStackOnTheJVM/issues/9). **Plan:**
@@ -31,21 +33,21 @@ decision), and it was measured only as an option: 2.8 ns per event and 0 B/op.
 
 | Module | Language | What |
 |---|---|---|
-| `core/` | **Java** | The runtime API: `EventEnvelope`, `SingleStreamProjection<S, ID, E>` (override `evolve` / `evolveAsync`), `Evolver`, `Evolvers` (one `Class.forName` per type, no classpath scan), `HandledEvents`, and the annotations `@Aggregate`, `@Handles`, `@DeleteOn`, `@Identity`, `@Ignore`. Pure Java, so a Java user needs no Kotlin. |
-| `core-kotlin/` | Kotlin | `SuspendEvolver<S>`, the generated async contract, and its lookups. Kotlin-only by nature. |
-| `core-ksp/` | Kotlin | The KSP processor: `Analysis.kt` (the declaration half of `AggregateAnalyzer`) and `Emitter.kt` (a `when` dispatcher). 111 tests through kctfork. |
-| `core-ksp-it/` | Kotlin + Java | Aggregates and projections compiled by the processor in a real Gradle build, 7 runtime tests, and the JMH dispatch benchmark. |
-| `core-javac-it/` | Java only | Q2's proof: hand-written `evolve` over a sealed type and over `@Handles`. 4 tests, plus a build check that no Kotlin jar is on the classpath. |
+| `jasperfx/` | **Java** | The runtime API: `EventEnvelope`, `SingleStreamProjection<S, ID, E>` (override `evolve` / `evolveAsync`), `Evolver`, `Evolvers` (one `Class.forName` per type, no classpath scan), `HandledEvents`, and the annotations `@Aggregate`, `@Handles`, `@DeleteOn`, `@Identity`, `@Ignore`. Pure Java, so a Java user needs no Kotlin. |
+| `jasperfx-kotlin/` | Kotlin | `SuspendEvolver<S>`, the generated async contract, and its lookups. Kotlin-only by nature. |
+| `jasperfx-ksp/` | Kotlin | The KSP processor: `Analysis.kt` (the declaration half of `AggregateAnalyzer`) and `Emitter.kt` (a `when` dispatcher). 111 tests through kctfork. |
+| `jasperfx-ksp-it/` | Kotlin + Java | Aggregates and projections compiled by the processor in a real Gradle build, 7 runtime tests, and the JMH dispatch benchmark. |
+| `jasperfx-javac-it/` | Java only | Q2's proof: hand-written `evolve` over a sealed type and over `@Handles`. 4 tests, plus a build check that no Kotlin jar is on the classpath. |
 
 ```bash
-./gradlew :core-ksp:test :core-ksp-it:test :core-javac-it:test   # 122 tests, no database
-./gradlew :core-ksp-it:jmh                                                         # dispatch cost
+./gradlew :jasperfx-ksp:test :jasperfx-ksp-it:test :jasperfx-javac-it:test   # 122 tests, no database
+./gradlew :jasperfx-ksp-it:jmh                                                         # dispatch cost
 ```
 
 What the processor generates for a mutable aggregate (`subjects.Meter`) is the whole runtime cost:
 
 ```kotlin
-class MeterEvolver() : critterstack.projections.Evolver<subjects.Meter> {
+class MeterEvolver() : net.jasperfx.projections.Evolver<subjects.Meter> {
     override fun evolve(snapshot: subjects.Meter?, id: Any?, event: EventEnvelope<*>): subjects.Meter? {
         val data = event.data()
         when (data) { is subjects.Closed -> if (snapshot != null && snapshot!!.shouldDelete(data)) return null; else -> {} }
@@ -89,7 +91,7 @@ The JVM-specific rules are:
 The source is `JasperFx.Events.SourceGenerator.Tests` at jasperfx `531b9d9c` (3.34.0). Its declaration-analysis files
 hold 162 cases: 58 port directly, 58 port with a JVM-shaped substitute, and 46 are C#/Roslyn-only. **96 are ported,
 under their original class and method names, and green** (98 tests, with two added parameter types), in
-`core-ksp/src/test`:
+`jasperfx-ksp/src/test`:
 
 | .NET test class | Cases | Ported | Not ported, and why |
 |---|---|---|---|
@@ -133,7 +135,7 @@ message, and the line for JFXEVT009.
 
 ## Q2: Java users. **Pass both ways**
 
-- **Plain `javac`, no KSP, no Kotlin.** `core-javac-it` applies only Gradle's `java` plugin. Its runtime
+- **Plain `javac`, no KSP, no Kotlin.** `jasperfx-javac-it` applies only Gradle's `java` plugin. Its runtime
   classpath is `projections.jar` plus JUnit, and a build task fails if any `kotlin*` jar appears. A Java projection
   overrides `evolve` with a `switch` over a sealed interface, and the store reads the event set from the class file
   (`Class.getPermittedSubclasses`). Deletion (return `null`), `@Handles`, and the "neither, so every event" fallback

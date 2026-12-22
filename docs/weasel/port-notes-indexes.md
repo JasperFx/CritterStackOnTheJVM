@@ -5,12 +5,12 @@
 > "not ported (#6)" entries below are superseded by it and by [ledger/indexes-partitioning.tsv](ledger/indexes-partitioning.tsv).
 
 Ported from `Weasel.Postgresql/Tables/IndexDefinition.cs`, `IndexMethod.cs`, `SortOrder.cs`, `NullsSortOrder.cs`
-and `Tables/Indexes/FullTextIndexDefinition.cs` to `critterstack.weasel.tables` and `critterstack.weasel.tables.indexes`.
+and `Tables/Indexes/FullTextIndexDefinition.cs` to `net.jasperfx.weasel.tables` and `net.jasperfx.weasel.tables.indexes`.
 DDL generation only: parsing an index read back from `pg_indexes`, canonicalising and matching are introspection and
 deltas, issue #6.
 
-Tests: `weasel/src/test/kotlin/critterstack/weasel/tables/indexes/`, run with
-`./gradlew :weasel:test --tests 'critterstack.weasel.tables.indexes.*'` (69 test executions, all green;
+Tests: `weasel/src/test/kotlin/net/jasperfx/weasel/tables/indexes/`, run with
+`./gradlew :weasel:test --tests 'net.jasperfx.weasel.tables.indexes.*'` (69 test executions, all green;
 `sqlInjectionGate` reports no findings). Database tests use schemas prefixed `idx_`, dropped afterwards, or a
 transaction that is always rolled back.
 
