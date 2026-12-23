@@ -73,9 +73,10 @@ value. It never copies a document to give it an id.**
 |---|---|
 | settable: a Kotlin `var`, a Java setter (`set<Name>`, any visibility), a public field that is not final | assigned, when the id is a `UUID` or wraps one |
 | read-only: a Kotlin `val`, a record component, a getter with no setter, a `var` with a private setter | `DocumentIdRequiredException`, at the call |
-| a `String`, or a type wrapping one, whatever the member | `DocumentIdRequiredException`: a `String` id is never generated |
+| a `String` or a day (`LocalDate`), or a type wrapping one, whatever the member | `DocumentIdRequiredException`: only a `UUID` is ever generated |
 
-- **Empty** is null, the nil `UUID` (.NET's `Guid.Empty`) or an empty `String`, bare or inside a wrapping type.
+- **Empty** is null, the nil `UUID` (.NET's `Guid.Empty`), an empty `String`, or the day 0001-01-01 (.NET's
+  `default(DateOnly)`, which Marten refuses as an id too), bare or inside a wrapping type.
 - **When.** At the call that hands the document over, so the document has its id before `saveChanges()` and the
   identity map and the listeners see it. Marten assigns in `Store` too.
 - **What.** A sequential `UUID` in PostgreSQL's order (`SequentialGuid.nextPostgresOrder()`), as Marten's default
@@ -101,9 +102,19 @@ The same holds for the issues that follow: `insert`, `update` and `overwrite` ar
 ## The mapping
 
 `DocumentMapping<T>` (public, immutable; Marten's `DocumentMapping`). A type gets one when the application registers
-it (`registerDocumentType`, `document`), or with every setting at its default the first time a session uses the
-type, as in Marten. Nothing is found by scanning the classpath. `store.mappingFor(type)` returns it, and
-`StoreOptions.documentMappings` lists the registered ones.
+it (`registerDocumentType`, `document`), or the first time a session uses the type, as in Marten. Nothing is found
+by scanning the classpath. `store.mappingFor(type)` returns it, and `StoreOptions.documentMappings` lists the
+registered ones.
+
+A mapping's settings come from three places (#36), each winning over the one before, which is Marten's order
+(`applyPolicies`, `applyAnyMartenAttributes`, then `Schema.For<T>()`):
+
+1. the store's **policies**, for every document type;
+2. the **annotations** on the document class;
+3. what the application set for the type with `document(type, m -> …)`.
+
+The order does not depend on which was called first: a `document(…)` given before a policy still wins over it. A
+type that was never registered is mapped by the first two alone, at its first use.
 
 | Setting | Default | Marten |
 |---|---|---|
@@ -111,11 +122,44 @@ type, as in Marten. Nothing is found by scanning the classpath. `store.mappingFo
 | `databaseSchemaName(name)` | the store's schema | `DatabaseSchemaName` |
 | `identity(memberName)` | found, see below | `IdMember` |
 | `useNumericRevisions(true)` | off: the Guid version | `UseNumericRevisions` |
-| `multiTenanted()` / `tenancyStyle(…)` | single | `MultiTenanted()` |
+| `multiTenanted()` / `singleTenanted()` / `tenancyStyle(…)` | single | `MultiTenanted()`, `SingleTenanted()` |
 
 The table is `<schema>.mt_doc_<alias>`. An alias is lower-cased, as Marten does. Two types that would share a table
 are refused when the second is mapped (`InvalidDocumentException`, Marten's ambiguous aliases). A generic class has
 one mapping, because its type arguments are erased on the JVM.
+
+### Annotations (#36)
+
+For what needs no member reference: the alias, the schema and the tenancy. They are Java annotations in
+`net.jasperfx.marten`, kept at run time, and are read from the document class itself, never from a superclass (two
+types sharing an alias would share a table).
+
+| Annotation | Marten | Sets |
+|---|---|---|
+| `@DocumentAlias("orders")` | `[DocumentAlias]` | `alias` |
+| `@DatabaseSchemaName("archive")` | `[DatabaseSchemaName]` | `databaseSchemaName` |
+| `@MultiTenanted` | `[MultiTenanted]` | conjoined tenancy |
+| `@SingleTenanted` | `[SingleTenanted]` | single tenancy, whatever a policy says |
+
+A class carrying both tenancy annotations is refused (`InvalidDocumentException`). The id member's annotation is
+`@Identity`, below. Member-level annotations (an index, a duplicated field, a metadata member) wait for the issues
+that build what they configure; none of them is here.
+
+### Policies (#36)
+
+| Call on `StoreOptions.Builder` | Marten | |
+|---|---|---|
+| `forAllDocuments(m -> …)` | `Policies.ForAllDocuments` | a lambda over every type's `DocumentMapping.Builder`; it reads the type from `m.getDocumentType()` |
+| `documentPolicy(policy)` | `Policies.OnDocuments` | a `DocumentPolicy` object (a Java functional interface, Marten's `IDocumentPolicy`) |
+| `allDocumentsAreMultiTenanted()` | `Policies.AllDocumentsAreMultiTenanted` | conjoined tenancy for every type but the ones annotated `@SingleTenanted` or mapped with `singleTenanted()` |
+
+- A policy sets values on a mapping's builder and keeps nothing about the types it has seen: it is applied to the
+  registered types when the options are built, to an unregistered type at its first use, and again when the options
+  are copied (`toBuilder()`), which keeps the policies.
+- **Policies run in the order they were added, so a later policy wins over an earlier one.** Marten inserts each new
+  policy at the front of its list, so there the policy added *first* wins. The JVM's order is the one a reader of the
+  options expects; it only shows when two policies set the same value.
+- `StoreOptions.documentPolicies` lists them.
 
 **The alias and JVM names.** The alias comes from the class name, and the rule is Marten's. A .NET type and its JVM
 twin share a table when their simple names are equal, whatever their packages; a JVM type named differently takes
@@ -138,18 +182,42 @@ getter, and a `@field:Identity` on a property is found on its field.
 |---|---|---|
 | `UUID` | `uuid` | |
 | `String` | `varchar` | |
-| a type wrapping one `UUID` or `String` | the wrapped type's | a strong-typed id: a record with one component, or a class with one instance field (Marten's `ValueTypeIdGeneration`) |
+| `LocalDate` | `date` | a day id (#36): Marten's `DateOnly` id (marten#6341). Never generated; 0001-01-01 counts as not set |
+| a type wrapping one `UUID`, `String` or `LocalDate` | the wrapped type's | a strong-typed id: a record with one component, or a class with one instance field (Marten's `ValueTypeIdGeneration`) |
 | `int`, `long` | refused | "numeric ids are not supported yet": a later document issue |
 
 The identity map's key is the id as the document holds it, so a strong-typed id is loaded by an instance of its
-type (`session.load(Order.class, new OrderId(uuid))`); the raw `UUID` is refused with a message naming the type. The
-wrapping type needs `equals` and `hashCode`, which a record and a data class have.
+type (`session.load(Order.class, new OrderId(uuid))`). The wrapping type needs `equals` and `hashCode`, which a
+record and a data class have.
 
-Not here yet:
+**An id of another type is refused** by every call that takes one (`load`, `loadMany`, `checkExists`,
+`delete(type, id)`, a batched load) with `DocumentIdTypeMismatchException`, Marten's exception of that name: it
+carries the document type, the id type and the type given, and is an `IllegalArgumentException`. The raw `UUID` of
+a strong-typed id is such an id.
 
-- **A Kotlin `@JvmInline value class` as the id.** The JVM erases it: the document's field is the underlying `UUID`
-  or `String`, so the mapping is a plain one and the document is loaded by the underlying value. Whether a session
-  should also take the boxed value class is left for `documents-core`.
+**A day id** is bound as a `date`, so the JVM's default `Locale` (a culture with another calendar included) changes
+nothing; `loadMany` sends the days as ISO text in a `date[]`. Inside `data` it is the ISO day (`"2026-12-23"`),
+System.Text.Json's `DateOnly` form. A day outside the years 1 to 9999, the range of .NET's `DateOnly`, is refused
+(`IllegalArgumentException`), though PostgreSQL's `date` reaches further.
+
+**A Kotlin `@JvmInline value class` as the id** (#36; `DocumentIdKindsTests`). The compiler erases it, and the store
+follows the compiled class:
+
+- **The mapping is the underlying type's.** `class Invoice(var id: InvoiceId)` has a `UUID` member: the column is
+  `uuid`, the identity map's key is the `UUID`, and `data` holds the bare value under the property's own name.
+  The accessors' mangled names (`getId-<hash>`, `setId-<hash>`) are read as the property `id`, so an empty id is
+  assigned through the setter like any other.
+- **A session takes the id either way**: as the value class (`session.load<Invoice>(invoice.id)`, which Kotlin boxes
+  because the parameter is `Any`) or as what it wraps. Both are one identity-map entry.
+- **Another value class around the same type is not told apart.** After erasure the mapping knows a `UUID` and
+  nothing of `InvoiceId`, so an `OrderRef(uuid)` loads an invoice. A wrapping class or record is told apart; a value
+  class cannot be. Use a data class or a record for an id that must not be mixed up.
+- **A nullable value class member** (`var id: InvoiceId? = null`) is erased too. Kotlin boxes a nullable value
+  class only when what it wraps is a primitive or is itself nullable, and an id wraps a `UUID`, text or a day. Null
+  is then the member's empty value, and the store assigns the id as it does for a nullable `UUID` (measured).
+- From Java a value class is its underlying type, and the document's accessors have names Java cannot call; a
+  document type meant for both languages takes a record or a class as its id.
+
 - **The id inside `data`.** It is whatever the serializer writes for the member (#31): a wrapper record is an object
   (`{"value": "…"}`) unless the type says otherwise with `@JsonValue`.
 
@@ -160,7 +228,7 @@ Not here yet:
 | Column | Type | When |
 |---|---|---|
 | `tenant_id` | `varchar`, default `'*DEFAULT*'` | conjoined tenancy; first, and first in the key |
-| `id` | `uuid` or `varchar` | always; the key |
+| `id` | `uuid`, `varchar` or `date` | always; the key |
 | `data` | `jsonb`, not null | always |
 | `mt_last_modified` | `timestamp with time zone`, default `transaction_timestamp()` | always |
 | `mt_version` | `uuid`, not null, a random default | the default: Marten's Guid version |
@@ -194,7 +262,7 @@ identity map and the batched query run on the real table with no change to sessi
 
 ```sql
 select d.data from <table> as d where d.id = ?                    -- and d.tenant_id = ? when conjoined
-select d.data from <table> as d where d.id = any(?::uuid[])       -- ::varchar[] for a string id
+select d.data from <table> as d where d.id = any(?::uuid[])       -- ::varchar[] for a string id, ::date[] for a day
 ```
 
 Each is one statement; a batched query puts any number of them in one composite and one round trip. A conjoined
@@ -247,6 +315,14 @@ that changes a statement, not the table.
 | Sessions on the real storage | `:marten:test`, `net.jasperfx.marten.sessions` | #33's 49 session tests (`load`, `loadMany`, the identity map rules, the batched query, listeners, isolation) now run on mapped types; the test-only storage is deleted |
 | The mapping | `:marten:test`, `DocumentMappingTests` | no database; the tests named as in Marten's `DocumentMappingTests` are ports of it |
 | The Java path | `:marten-javac-it:test`, `PlainJavaDocumentTests` | javac only: a record, a bean, an annotated member and a strong-typed id, mapped through the builder and loaded by id |
+| The session calls (#36) | `:marten:test`, `DocumentSessionCallsTests` | `store`, `insert`, `update` and both deletes over any mix of types; the two refusals by the affected-row count; an insert, an update and a delete of three types are one composite and the COMMIT, counted on the wire |
+| Id assignment (#36) | `:marten:test`, `DocumentIdAssignmentTests` | assigned at the call and only to a settable member holding the empty value; the read-only member's refusal and its message; no copy; `update` never assigns |
+| A queued operation joins the commit (#36) | `:marten:test`, `QueuedOperationTests` | the JVM's own seam: the statement rides the composite, `postprocess` may fail the save, it is sent once, a save listener may queue one |
+| The id kinds (#36) | `:marten:test`, `DocumentIdKindsTests` | on real tables: a day in a `date` column through every session call, bare, wrapped and per tenant, the years 1 to 9999 and the refusal outside them; a value class id, non-null and nullable, assigned through its mangled setter and written as the bare value; an id of another type refused by every call that takes one |
+| Annotations and policies (#36) | `:marten:test`, `DocumentPoliciesTests` | no database; Marten's `document_policies` tests under their names, the order of the three layers, a later policy winning, the four annotations and the refusal of both tenancy annotations |
+| Initial data and reset (#36) | `:marten-test:test`, `ResetAllDataTests` | a fixture's initial data is stored once, `resetAllData()` empties the documents and the events and stores it again |
+| The compliance suites (#36) | `:marten:test`, `net.jasperfx.marten.compliance` | eight suites of JasperFx.Events.ComplianceTests, 59 facts, each in its own schema; every other fact of those suites has a row in the ledger saying which node ports it |
+| The Java path of #36 | `:marten-javac-it:test`, `PlainJavaDocumentCallsTests` | javac only: the annotations (a second schema, created by the store), a policy class and a lambda, the session calls with varargs and a collection, a `LocalDate` id, and a reset to initial data |
 
 The .NET store in these checks is on its default casing, so the JVM twins carry `@JsonProperty` with the .NET names
 (#31).
@@ -268,5 +344,5 @@ that row out until the versioned calls exist.
 ## Left for the next document issues
 
 The versioned operations and `session.concurrencyChecks`; metadata members (version, revision, last modified, tenant id, the optional columns);
-policies; soft delete; hierarchies; indexes and duplicated fields; queries; numeric ids and their sequences;
+the member-level annotations; soft delete; hierarchies; indexes and duplicated fields; queries; numeric ids and their sequences;
 `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns or statements.

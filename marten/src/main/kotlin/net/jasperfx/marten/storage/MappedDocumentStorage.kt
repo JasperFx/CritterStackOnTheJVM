@@ -82,14 +82,18 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
 
     override fun requireIdentity(document: T): Any = identity.required(document)
 
+    override fun identityKey(id: Any): Any = identity.keyOf(id)
+
     private fun select(many: Boolean): String {
         val sql = SqlText().append("select d.data from ").appendIdentifier(mapping.tableName).append(" as d where ")
         if (!many) {
             sql.append("d.id = ?")
-        } else if (identity.columnType == IdColumnType.UUID) {
-            sql.append("d.id = any(?::uuid[])")
         } else {
-            sql.append("d.id = any(?::varchar[])")
+            when (identity.columnType) {
+                IdColumnType.UUID -> sql.append("d.id = any(?::uuid[])")
+                IdColumnType.STRING -> sql.append("d.id = any(?::varchar[])")
+                IdColumnType.DATE -> sql.append("d.id = any(?::date[])")
+            }
         }
         if (conjoined) sql.append(" and d.tenant_id = ?")
         return sql.toString()
@@ -144,7 +148,11 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
     }
 
     private fun bindId(builder: CommandBuilder, value: Any) {
-        if (value is UUID) builder.bindUuid(value) else builder.bindString(value as String)
+        when (value) {
+            is UUID -> builder.bindUuid(value)
+            is String -> builder.bindString(value)
+            else -> builder.bindObject(value) // a LocalDate, which the driver sends as a date
+        }
     }
 
     override fun loadHandler(id: Any, tenantId: String): QueryHandler<T> {

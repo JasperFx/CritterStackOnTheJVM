@@ -258,14 +258,15 @@ internal open class SessionImpl(
     final override fun <T : Any> load(type: Class<T>, id: Any): T? {
         core.assertOpen()
         val storage = core.store.documents.storageFor(type)
+        val key = storage.identityKey(id)
         val tracked = trackedDocuments(type)
-        tracked?.get(id)?.let { return type.cast(it) }
-        val capture = Capture(storage.loadHandler(id, tenantId))
+        tracked?.get(key)?.let { return type.cast(it) }
+        val capture = Capture(storage.loadHandler(key, tenantId))
         core.batch.enlist(capture)
         core.read()
         val document = capture.value ?: return null
-        tracked?.put(id, document)
-        if (core.listeners.isNotEmpty()) core.documentLoaded(id, document)
+        tracked?.put(key, document)
+        if (core.listeners.isNotEmpty()) core.documentLoaded(key, document)
         return document
     }
 
@@ -282,7 +283,7 @@ internal open class SessionImpl(
     final override fun <T : Any> checkExists(type: Class<T>, id: Any): Boolean {
         core.assertOpen()
         val storage = core.store.documents.storageFor(type)
-        return read(storage.existsHandler(id, tenantId)) == true
+        return read(storage.existsHandler(storage.identityKey(id), tenantId)) == true
     }
 
     /** Run one [handler] now, in one round trip: the command pipeline's load. */
@@ -426,8 +427,9 @@ internal open class SessionImpl(
     final override fun <T : Any> delete(type: Class<T>, id: Any) {
         assertWritable()
         val storage = core.store.documents.storageFor(type)
-        core.unitOfWork.add(DocumentOperation(type, null, id, ChangeKind.DELETED, storage.delete(id, tenantId)))
-        identityMap.find(type)?.remove(id)
+        val key = storage.identityKey(id)
+        core.unitOfWork.add(DocumentOperation(type, null, key, ChangeKind.DELETED, storage.delete(key, tenantId)))
+        identityMap.find(type)?.remove(key)
     }
 
     final override fun queueOperation(operation: StorageOperation) {
@@ -569,8 +571,9 @@ internal class LoadManyRequest<T : Any>(
         // an id asked for twice gives its document once: the database sees to that for the ids it is asked for, and
         // this set for the ones the identity map answers
         val answered: HashSet<Any>? = if (tracked == null) null else HashSet()
-        for (id in ids) {
-            if (id == null) continue
+        for (given in ids) {
+            if (given == null) continue
+            val id = storage.identityKey(given)
             val held = tracked?.get(id)
             if (held == null) missing.add(id) else if (answered!!.add(id)) found.add(type.cast(held))
         }
@@ -617,21 +620,22 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
     override fun <T : Any> load(type: Class<T>, id: Any): BatchResult<T?> {
         assertPending()
         val storage = session.core.store.documents.storageFor(type)
+        val key = storage.identityKey(id)
         val result = BatchResult<T?>()
         items.add(object : Item() {
             private var capture: Capture<T>? = null
             private var held: T? = null
 
             override fun enlist(batch: BatchedQuery) {
-                held = session.trackedDocumentsFor(type)?.get(id)?.let(type::cast)
-                if (held == null) batch.enlist(Capture(storage.loadHandler(id, session.tenantId)).also { capture = it })
+                held = session.trackedDocumentsFor(type)?.get(key)?.let(type::cast)
+                if (held == null) batch.enlist(Capture(storage.loadHandler(key, session.tenantId)).also { capture = it })
             }
 
             override fun complete() {
                 val document = held ?: capture?.value
                 if (document != null && held == null) {
-                    val existing = session.trackedDocumentsFor(type)?.putIfAbsent(id, document)
-                    if (existing == null && session.core.listeners.isNotEmpty()) session.core.documentLoaded(id, document)
+                    val existing = session.trackedDocumentsFor(type)?.putIfAbsent(key, document)
+                    if (existing == null && session.core.listeners.isNotEmpty()) session.core.documentLoaded(key, document)
                     result.complete(if (existing == null) document else type.cast(existing))
                 } else {
                     result.complete(document)

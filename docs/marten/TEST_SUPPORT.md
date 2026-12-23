@@ -34,6 +34,8 @@ Spring helpers are in `critterstack-spring`, as Marten's `HostExtensions` are in
 | `…clean.deleteDocumentsExcept(types…)` | `DeleteDocumentsExceptAsync` | Empties every other mapped type. A mapped type with no table yet is passed over |
 | `…clean.completelyRemove(type)` | `CompletelyRemoveAsync` | Drops the type's table. Its next use creates it again |
 | `…clean.deleteAllEventData()`, `deleteSingleEventStream`, `completelyRemoveAll()` | the same names | Since #32 (`STORE_OPTIONS.md`) |
+| `InitialData` | `IInitialData` | A set of data a test run starts from: a Java functional interface, `populate(store)` (#36, below) |
+| `StoreData.resetAllData(store, sets…)`, `fixture.resetAllData()`, `resetAllData()` in a `StoreContext` | `Advanced.ResetAllData()`, `host.ResetAllMartenDataAsync()` | `deleteAllDocuments()`, `deleteAllEventData()`, then each set in order |
 | `TestDatabase` | `ConnectionSource` | Where the helpers find the database (below) |
 | `StoreFixture`, `DefaultStoreFixture` | `StoreFixture`, `DefaultStoreFixture` | A store shared across test classes, built once per run and closed at its end. The default one is in the schema `integration` and removes what an earlier run left, once |
 | `@MartenTest` | `IntegrationContext` / `StoreContext<T>` as an annotation | No base class: the store, a session, the fixture and the logger are test method parameters |
@@ -177,6 +179,42 @@ command pays its startup and schema checks, so count after a warm-up command.
 and binary-result counts the driver experiments need). The database layer's test run must not depend on `marten`, so
 the two stay apart.
 
+## Initial data and reset (#36)
+
+```java
+public final class OrdersFixture extends StoreFixture {
+    public OrdersFixture() { super("orders_tests"); }
+
+    @Override protected void configure(StoreOptions.Builder options) { options.registerDocumentType(Country.class); }
+
+    @Override protected List<InitialData> initialData() {
+        return List.of(store -> {
+            try (DocumentSession session = store.lightweightSession()) {
+                session.store(new Country("NO", "Norway"), new Country("SE", "Sweden"));
+                session.saveChanges();
+            }
+        });
+    }
+}
+```
+
+- **`InitialData`** is Marten's `IInitialData`: one method, `populate(DocumentStore)`, so a lambda. A set stores its
+  data with the public session calls and is responsible for not duplicating it (fixed ids, or `store`, which
+  replaces).
+- **A fixture's sets** (`StoreFixture.initialData()`) are stored once, when the fixture's store is built and
+  `initialize` has run, and again by every reset.
+- **Reset** is Marten's `Advanced.ResetAllData()`: every document and every event deleted, the tables kept, then the
+  sets in order. `fixture.resetAllData()` and, in a `StoreContext`, `resetAllData()` use the fixture's sets;
+  `StoreData.resetAllData(store, sets…)` takes any store and any sets, and `StoreData.populate(store, sets)` stores
+  sets and deletes nothing. A set that fails fails the reset; what the sets before it stored stays.
+- **They live in this module, not in `StoreOptions`.** In Marten the sets are a store option and a hosted service
+  stores them when the application starts. The JVM store has no host of its own, so data stored at an application's
+  start is the application's own code (a Spring `ApplicationRunner`, say), and the sets here are for tests.
+- Under Spring: `StoreData.resetAllData(SpringStores.documentStore(context), sets…)`. `critterstack-spring` does not
+  depend on this module, so there is no `SpringStores.resetAllMartenData`.
+
+Measured by `ResetAllDataTests` (`:marten-test:test`) and, from plain Java, `PlainJavaDocumentCallsTests`.
+
 ## A Spring application
 
 ```java
@@ -198,7 +236,6 @@ That is deliberate, and it is test support, not a store: the rule of `NoSharedMu
 
 ## Left to later nodes
 
-- Reset-all-data (`ResetAllMartenDataAsync`) and the initial-data seeders: with the public `store` (core documents).
 - `StubEventStream`: with fetch-for-writing.
 - The daemon and projection helpers (`PauseAllDaemonsAsync`, `WaitForNonStaleProjectionDataAsync`): with the daemon.
 - `@ServiceConnection` for Spring Boot: with the starter (#12).

@@ -26,9 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * #34, the Java path: plain Java (javac, no Kotlin compiler) registers document types and their mappings through
- * the builder, with a record, a bean, an annotated member and a strong-typed id, and loads them by id. The public
- * `store` call is the next document issue, so the rows are written here with `queueSqlCommand`, in the layout the
- * mapping gives the table.
+ * the builder, with a record, a bean, an annotated member and a strong-typed id, and loads them by id. The rows are
+ * written here with `queueSqlCommand`, in the layout the mapping gives the table, which keeps this class a check of
+ * that layout; the public calls from Java are `PlainJavaDocumentCallsTests` (#36).
  */
 class PlainJavaDocumentTests {
     private static final String SCHEMA = "plain_java_documents";

@@ -23,7 +23,7 @@ row then says what), so a node's count below is what it really has to port.
 | `fetch-for-writing` | 70 | 0 | 0 | 82 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
-| `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 48 | 0 | 17 | 0 | 65 |
+| `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 59 | 0 | 1 | 0 | 60 |
 | `documents-versioning-metadata` | 68 | 0 | 0 | 40 | 0 | 40 |
 | `query-where-order` | 100 | 0 | 0 | 142 | 0 | 142 |
 | `query-collections-select` | 72 | 0 | 0 | 72 | 0 | 72 |
@@ -31,7 +31,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-linq-queries` | 40 | 0 | 0 | 40 | 0 | 40 |
 | `document-indexes-search` | 10 | 0 | 0 | 10 | 0 | 10 |
 | `patching` | 63 | 0 | 0 | 63 | 0 | 63 |
-| `document-numeric-ids` | 0 | 0 | 0 | 3 | 0 | 3 |
+| `document-numeric-ids` | 0 | 0 | 0 | 7 | 0 | 7 |
 | `inline-projections` | 43 | 0 | 0 | 31 | 0 | 31 |
 | `daemon-core` | 93 | 0 | 0 | 113 | 0 | 113 |
 | `daemon-errors` | 58 | 0 | 0 | 55 | 0 | 55 |
@@ -42,12 +42,12 @@ row then says what), so a node's count below is what it really has to port.
 | `stream-lifecycle` | 119 | 0 | 0 | 142 | 0 | 142 |
 | `partitioning-tenancy` | 35 | 0 | 0 | 42 | 0 | 42 |
 | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) | 4 | 0 | 0 | 4 | 0 | 4 |
-| `diagnostics-explorer` | 132 | 0 | 0 | 118 | 0 | 118 |
+| `diagnostics-explorer` | 132 | 0 | 0 | 119 | 0 | 119 |
 | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | 0 | 0 | 0 | 5 | 0 | 5 |
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 48 | 0 | 1589 | 1 | 1638 |
+| **Total** | 1638 | 59 | 0 | 1578 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -56,7 +56,7 @@ row then says what), so a node's count below is what it really has to port.
 | `AggregateStreamStatsCompliance` | `diagnostics-explorer` | 13 | `diagnostics-explorer` 12, `stream-lifecycle` 1 |
 | `AsyncDaemonCompliance` | `daemon-core` | 7 | `daemon-core` 6, `rebuilds` 1 |
 | `ConjoinedEventTenancyCompliance` | `event-conjoined-tenancy` | 26 | `event-conjoined-tenancy` 14, `event-linq-queries` 5, `stream-lifecycle` 2, `rebuilds` 2, `daemon-core` 1, `subscriptions-side-effects` 1, `inline-projections` 1 |
-| `DateOnlyIdDocumentCompliance` | `documents-core` | 7 | `documents-core` 5, `query-where-order` 2 |
+| `DateOnlyIdDocumentCompliance` | `documents-core` | 7 | `documents-core` 4, `query-where-order` 2, `diagnostics-explorer` 1 |
 | `DcbConjoinedTenancyCompliance` | `dcb-core` | 11 | `dcb-core` 7, `stream-lifecycle` 3, `dcb-queries-projections` 1 |
 | `DcbDateOnlyTagCompliance` | `dcb-core` | 6 | `dcb-core` 5, `dcb-queries-projections` 1 |
 | `DocumentConjoinedTenancyCompliance` | `documents-versioning-metadata` | 13 | `documents-versioning-metadata` 8, `query-where-order` 5 |
@@ -89,7 +89,7 @@ row then says what), so a node's count below is what it really has to port.
 | `StreamIdentityGuardCompliance` | `event-append-complete` | 12 | `event-append-complete` 4, `fetch-for-writing` 3, `stream-lifecycle` 3, `aggregation-live-inline` 2 |
 | `StreamStateQueryCompliance` | `event-linq-queries` | 15 | `event-linq-queries` 10, `stream-lifecycle` 5 |
 | `StringStreamIdentityCompliance` | `event-append-complete` | 21 | `event-append-complete` 9, `fetch-for-writing` 8, `aggregation-live-inline` 3, `stream-lifecycle` 1 |
-| `StrongTypedDocumentIdCompliance` | `documents-core` | 16 | `documents-core` 11, `query-where-order` 5 |
+| `StrongTypedDocumentIdCompliance` | `documents-core` | 16 | `documents-core` 7, `query-where-order` 5, `document-numeric-ids` 4 |
 | `StrongTypedIdentityCompliance` | `event-append-complete` | 12 | `fetch-for-writing` 8, `aggregation-live-inline` 2, `daemon-core` 2 |
 | `TagValueListingCompliance` | `dcb-core` | 16 | `dcb-core` 15, `stream-lifecycle` 1 |
 
@@ -358,13 +358,13 @@ Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/i
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_document_keyed_by_a_day_round_trips` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds` |
+| `a_document_keyed_by_a_day_round_trips` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DateOnlyIdDocumentCompliance.kt | gated by `SupportsDateOnlyIds` |
 | `storing_the_same_day_again_updates_the_one_document` | deferred | `query-where-order` | gated by `SupportsDateOnlyIds`; uses the document query model |
-| `written_under_one_culture_and_read_under_another` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds` |
+| `written_under_one_culture_and_read_under_another` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DateOnlyIdDocumentCompliance.kt | gated by `SupportsDateOnlyIds`; A culture is the JVM's default `Locale`: `de-DE`, and `ar-SA` and `th-TH` with their calendars named (`-u-ca-islamic-umalqura`, `-u-ca-buddhist`), set for the write or the read and put back |
 | `a_week_of_days_is_queried_by_range_in_date_order` | deferred | `query-where-order` | gated by `SupportsDateOnlyIds`; uses the document query model |
-| `a_document_keyed_by_a_day_is_deleted` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds` |
-| `a_document_keyed_by_a_strong_typed_day_round_trips` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds` |
-| `the_diagnostics_key_a_day_by_its_canonical_text` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds`, `SupportsDocumentDiagnostics` |
+| `a_document_keyed_by_a_day_is_deleted` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DateOnlyIdDocumentCompliance.kt | gated by `SupportsDateOnlyIds` |
+| `a_document_keyed_by_a_strong_typed_day_round_trips` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DateOnlyIdDocumentCompliance.kt | gated by `SupportsDateOnlyIds`; Written under `th-TH` and read under `ar-SA`, as in C#, with the JVM's default `Locale` |
+| `the_diagnostics_key_a_day_by_its_canonical_text` | deferred | `diagnostics-explorer` | gated by `SupportsDateOnlyIds`, `SupportsDocumentDiagnostics`; Set by hand (#36). Reads the document store diagnostics, which that node builds; the day id itself is here |
 
 ## DcbAppendConditionCompliance
 
@@ -2465,22 +2465,22 @@ Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/i
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `an_int_backed_identity_left_at_default_is_assigned` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `a_long_backed_identity_left_at_default_is_assigned` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `an_assigned_numeric_identity_is_kept` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `load_by_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `load_of_a_missing_identity_returns_null` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `insert_with_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `update_with_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `delete_by_document_with_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `check_exists_with_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `an_int_backed_identity_left_at_default_is_assigned` | deferred | `document-numeric-ids` | gated by `SupportsStrongTypedNumericAndStringIds`; Set by hand (#36). About the `int` and `long` backings alone: numeric ids are refused until that node. The suite's other facts run their string part here |
+| `a_long_backed_identity_left_at_default_is_assigned` | deferred | `document-numeric-ids` | gated by `SupportsStrongTypedNumericAndStringIds`; Set by hand (#36). About the `int` and `long` backings alone: numeric ids are refused until that node. The suite's other facts run their string part here |
+| `an_assigned_numeric_identity_is_kept` | deferred | `document-numeric-ids` | gated by `SupportsStrongTypedNumericAndStringIds`; Set by hand (#36). About the `int` and `long` backings alone: numeric ids are refused until that node. The suite's other facts run their string part here |
+| `load_by_each_backing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StrongTypedDocumentIdCompliance.kt | gated by `SupportsStrongTypedNumericAndStringIds`; waits for `document-numeric-ids`: the int and long backings |
+| `load_of_a_missing_identity_returns_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StrongTypedDocumentIdCompliance.kt | gated by `SupportsStrongTypedNumericAndStringIds`; waits for `document-numeric-ids`: the int and long backings |
+| `insert_with_each_backing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StrongTypedDocumentIdCompliance.kt | gated by `SupportsStrongTypedNumericAndStringIds`; waits for `document-numeric-ids`: the int and long backings |
+| `update_with_each_backing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StrongTypedDocumentIdCompliance.kt | gated by `SupportsStrongTypedNumericAndStringIds`; waits for `document-numeric-ids`: the int and long backings |
+| `delete_by_document_with_each_backing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StrongTypedDocumentIdCompliance.kt | gated by `SupportsStrongTypedNumericAndStringIds`; waits for `document-numeric-ids`: the int and long backings |
+| `check_exists_with_each_backing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StrongTypedDocumentIdCompliance.kt | gated by `SupportsStrongTypedNumericAndStringIds`; waits for `document-numeric-ids`: the int and long backings |
 | `the_identity_in_a_where_clause` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
 | `an_int_backed_identity_in_a_captured_collection` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
 | `a_string_backed_identity_in_a_captured_collection` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
 | `the_identity_in_an_order_by` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
 | `the_identity_in_a_select` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
-| `loading_an_int_backed_document_by_the_wrong_type_is_refused` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | theory, 3 rows; gated by `SupportsStrongTypedNumericAndStringIds` |
-| `loading_by_a_guid_or_another_wrapper_is_refused` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `loading_an_int_backed_document_by_the_wrong_type_is_refused` | deferred | `document-numeric-ids` | theory, 3 rows; gated by `SupportsStrongTypedNumericAndStringIds`; Set by hand (#36). About the `int` and `long` backings alone: numeric ids are refused until that node. The suite's other facts run their string part here |
+| `loading_by_a_guid_or_another_wrapper_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StrongTypedDocumentIdCompliance.kt | gated by `SupportsStrongTypedNumericAndStringIds`; waits for `document-numeric-ids`: the long-backed document loaded by a Guid |
 
 ## StrongTypedIdentityCompliance
 

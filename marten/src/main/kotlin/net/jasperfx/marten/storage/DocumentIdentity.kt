@@ -1,18 +1,24 @@
 package net.jasperfx.marten.storage
 
 import net.jasperfx.marten.DocumentIdRequiredException
+import net.jasperfx.marten.DocumentIdTypeMismatchException
 import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.projections.Identity
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.time.LocalDate
 import java.util.UUID
 
-/** The two id column types of this step: Marten's `uuid` and `varchar` ids. Numeric ids come with a later issue. */
+/**
+ * The id column types: Marten's `uuid` and `varchar` ids, and the `date` of a day id (Marten's `DateOnly` id, #6341).
+ * Numeric ids come with a later issue.
+ */
 internal enum class IdColumnType(val sqlType: String) {
     UUID("uuid"),
     STRING("varchar"),
+    DATE("date"),
 }
 
 /**
@@ -21,14 +27,20 @@ internal enum class IdColumnType(val sqlType: String) {
  *
  * The member is, in this order: the one named in the mapping; one annotated [Identity]; one called `id`, whatever
  * its case. A member is a record component, a public getter with no parameter (`getId()`, or `id()`), or a field,
- * declared on the type or inherited. Its type is `UUID`, `String`, or a type that wraps exactly one of them (a record
- * with one component, or a class with one instance field): the column then holds the wrapped value.
+ * declared on the type or inherited. Its type is `UUID`, `String`, `LocalDate`, or a type that wraps exactly one of
+ * them (a record with one component, or a class with one instance field): the column then holds the wrapped value.
+ *
+ * **A Kotlin `@JvmInline value class`** is not such a wrapping type: the compiler erases it, so the member holds the
+ * underlying `UUID`, `String` or `LocalDate` and its accessors carry a mangled name (`getId-<hash>`), which is read
+ * here as the property it is. The mapping, the column and the identity map's key are the underlying type's. An id
+ * handed to a session as the value class (boxed, because the parameter is `Any`) is unwrapped by [keyOf].
  *
  * **Assignment** (#36). The store gives a document an id only when both hold: the member is settable (a Kotlin `var`
  * or a Java setter, found as `set<Name>`; or a public field that is not final) and it holds the empty value (null, the
- * nil `UUID`, or a wrapping type holding one of those). A read-only member (a `val`, a record component, a getter with
+ * nil `UUID`, an empty `String`, the first day of year 1 that .NET's `default(DateOnly)` is, or a wrapping type holding
+ * one of those). A read-only member (a `val`, a record component, a getter with
  * no setter) with an empty id fails the call that stores the document: the store never copies a document to give it
- * an id. Only a `UUID` is ever generated; a `String` id is the application's to set.
+ * an id. Only a `UUID` is ever generated; a `String` or a day is the application's to set.
  *
  * Read with core reflection, resolved once per mapping. Nothing here is static state.
  */
@@ -42,7 +54,7 @@ internal class DocumentIdentity<T : Any> private constructor(
     private val unwrap: ((Any) -> Any?)?,
     private val wrap: ((Any) -> Any)?,
 ) {
-    /** True when the id is a type wrapping a `UUID` or a `String`. */
+    /** True when the id is a type wrapping a `UUID`, a `String` or a `LocalDate`. */
     val isStrongTyped: Boolean get() = unwrap != null
 
     /** The document's id as its member holds it (a `UUID`, a `String` or the wrapping type): the identity map's key. */
@@ -52,13 +64,14 @@ internal class DocumentIdentity<T : Any> private constructor(
     /** True when the store can write the id member: see the class comment. */
     val isSettable: Boolean get() = write != null
 
-    /** True for null, the nil `UUID`, an empty `String`, and a wrapping type that holds one of them. */
+    /** True for null, the nil `UUID`, an empty `String`, .NET's default day, and a wrapping type that holds one of them. */
     fun isEmpty(id: Any?): Boolean {
         if (id == null) return true
         val value = if (unwrap != null && declaredType.isInstance(id)) unwrap.invoke(id) ?: return true else id
         return when (value) {
             is UUID -> value.mostSignificantBits == 0L && value.leastSignificantBits == 0L
             is String -> value.isEmpty()
+            is LocalDate -> value == DOTNET_DEFAULT_DAY
             else -> false
         }
     }
@@ -73,7 +86,7 @@ internal class DocumentIdentity<T : Any> private constructor(
         val member = "${documentType.name}.$memberName"
         if (columnType != IdColumnType.UUID) throw DocumentIdRequiredException(
             "$member is ${if (current == null) "null" else "empty"}: only a UUID id is ever generated, so a ${declaredType.simpleName} id " +
-                "must be set before the document is stored")
+                "must be set before the document is stored" + if (columnType == IdColumnType.DATE) " (0001-01-01, .NET's default day, counts as not set)" else "")
         val setter = write ?: throw DocumentIdRequiredException(
             "$member is ${if (current == null) "null" else "empty"} and cannot be assigned, because the member is read-only (a val, a record " +
                 "component, or a getter with no setter). Either set the id before storing the document (UUID.randomUUID(), or " +
@@ -96,15 +109,47 @@ internal class DocumentIdentity<T : Any> private constructor(
         return current
     }
 
-    /** The value the id column holds for [id]: a `UUID` or a `String`. Refuses an id of another type. */
+    /**
+     * [id] as this identity takes one: an instance of the member's type, which is also the identity map's key. A
+     * boxed Kotlin value class around that type is unwrapped, because the member itself holds the underlying value.
+     * Anything else is refused: Marten's `DocumentIdTypeMismatchException`.
+     */
+    fun keyOf(id: Any): Any {
+        if (declaredType.isInstance(id)) return id
+        val inner = unboxed(id)
+        if (inner != null && declaredType.isInstance(inner)) return inner
+        throw DocumentIdTypeMismatchException(documentType, declaredType, id.javaClass)
+    }
+
+    // The value class last seen and its one field: a mapping meets one such type, if any. Per identity, so per store.
+    @Volatile private var unboxer: Field? = null
+
+    private fun unboxed(id: Any): Any? {
+        val type = id.javaClass
+        if (!type.isAnnotationPresent(JvmInline::class.java)) return null
+        var field = unboxer
+        if (field == null || field.declaringClass != type) {
+            field = instanceFields(type).singleOrNull() ?: return null
+            if (!field.trySetAccessible()) return null
+            unboxer = field
+        }
+        return field.get(id)
+    }
+
+    /** The value the id column holds for [id]: a `UUID`, a `String` or a `LocalDate`. Refuses an id of another type. */
     fun columnValue(id: Any): Any {
-        if (!declaredType.isInstance(id)) throw IllegalArgumentException(
-            "The id of a ${documentType.name} is a ${declaredType.name}, not a ${id.javaClass.name}")
-        val unwrapper = unwrap ?: return id
-        return unwrapper(id) ?: throw IllegalArgumentException("The ${declaredType.name} given as the id of a ${documentType.name} wraps null")
+        val key = keyOf(id)
+        val value = if (unwrap == null) key else unwrap.invoke(key)
+            ?: throw IllegalArgumentException("The ${declaredType.name} given as the id of a ${documentType.name} wraps null")
+        if (value is LocalDate && value.year !in 1..9999) throw IllegalArgumentException(
+            "$value cannot be the id of a ${documentType.name}: a day id is within the years 1 to 9999, the range of .NET's DateOnly")
+        return value
     }
 
     companion object {
+        /** `default(DateOnly)` in .NET, which Marten refuses as a day id: the JVM's empty value for a day. */
+        private val DOTNET_DEFAULT_DAY: LocalDate = LocalDate.of(1, 1, 1)
+
         fun <T : Any> resolve(type: Class<T>, named: String?): DocumentIdentity<T> {
             val member = findMember(type, named) ?: throw InvalidDocumentException(
                 if (named != null) "${type.name} has no member '$named' to use as its id"
@@ -115,9 +160,9 @@ internal class DocumentIdentity<T : Any> private constructor(
             if (direct != null) return DocumentIdentity(type, member.name, declared, direct, member.read, member.write, null, null)
 
             if (declared == Int::class.javaObjectType || declared == Long::class.javaObjectType) throw InvalidDocumentException(
-                "${type.name}.${member.name} is a ${member.type.simpleName}: numeric ids are not supported yet. Use a UUID, a String, or a type wrapping one of them")
+                "${type.name}.${member.name} is a ${member.type.simpleName}: numeric ids are not supported yet. Use a UUID, a String, a LocalDate, or a type wrapping one of them")
             val wrapped = wrappedValue(declared) ?: throw InvalidDocumentException(
-                "${type.name}.${member.name} is a ${declared.name}, which cannot be an id: an id is a UUID, a String, or a type wrapping " +
+                "${type.name}.${member.name} is a ${declared.name}, which cannot be an id: an id is a UUID, a String, a LocalDate, or a type wrapping " +
                     "exactly one of them (a record with one component, or a class with one field)")
             return DocumentIdentity(type, member.name, declared, wrapped.column, member.read, member.write, wrapped.unwrap, wrapped.wrap)
         }
@@ -129,6 +174,7 @@ internal class DocumentIdentity<T : Any> private constructor(
         private fun columnTypeOf(type: Class<*>): IdColumnType? = when (type) {
             UUID::class.java -> IdColumnType.UUID
             String::class.java -> IdColumnType.STRING
+            LocalDate::class.java -> IdColumnType.DATE
             else -> null
         }
 
@@ -163,9 +209,12 @@ internal class DocumentIdentity<T : Any> private constructor(
         private fun preferGetter(field: Field, getters: List<Method>): Member =
             getters.firstOrNull { propertyName(it) == field.name && it.returnType == field.type }?.let { ofMethod(field.name, it) } ?: ofField(field)
 
-        /** `getId` is the property `id`; any other method is named as it is (`id()`). */
+        /**
+         * `getId` is the property `id`; any other method is named as it is (`id()`). Kotlin mangles the accessors of a
+         * property whose type is a value class (`getId-<hash>`): what follows the `-` is not part of the name.
+         */
         private fun propertyName(getter: Method): String {
-            val name = getter.name
+            val name = getter.name.substringBefore('-')
             return if (name.length > 3 && name.startsWith("get") && name[3].isUpperCase()) name[3].lowercaseChar() + name.substring(4) else name
         }
 
@@ -192,13 +241,16 @@ internal class DocumentIdentity<T : Any> private constructor(
             return Member(field.name, field.type, { target -> field.get(target) }, write)
         }
 
-        /** `set<Name>(type)` on [owner] or a superclass, whatever its visibility: a Kotlin `var`'s setter, or a Java one. */
+        /**
+         * `set<Name>(type)` on [owner] or a superclass, whatever its visibility: a Kotlin `var`'s setter, or a Java one.
+         * The setter of a value-class property is `set<Name>-<hash>`.
+         */
         private fun setter(owner: Class<*>, property: String, type: Class<*>): ((Any, Any?) -> Unit)? {
             val name = "set" + property.replaceFirstChar { it.uppercaseChar() }
             var c: Class<*>? = owner
             while (c != null && c != Any::class.java) {
                 for (m in c.declaredMethods) {
-                    if (m.name == name && m.parameterCount == 1 && m.parameterTypes[0] == type && !Modifier.isStatic(m.modifiers)) {
+                    if ((m.name == name || m.name.startsWith("$name-")) && m.parameterCount == 1 && m.parameterTypes[0] == type && !Modifier.isStatic(m.modifiers)) {
                         if (!m.trySetAccessible()) return null
                         return { target, value -> m.invoke(target, value) }
                     }
@@ -214,7 +266,7 @@ internal class DocumentIdentity<T : Any> private constructor(
         }
 
         /**
-         * The column type of a type that wraps exactly one `UUID` or `String`, with the read that unwraps it and, where
+         * The column type of a type that wraps exactly one `UUID`, `String` or `LocalDate`, with the read that unwraps it and, where
          * the type has a constructor taking the wrapped value alone, the call that wraps one. Null for any other type.
          */
         private fun wrappedValue(type: Class<*>): Wrapped? {

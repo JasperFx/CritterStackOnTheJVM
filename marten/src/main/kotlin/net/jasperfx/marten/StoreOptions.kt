@@ -96,11 +96,22 @@ class StoreOptions private constructor(b: Builder) {
     val extendedSchemaObjects: List<SchemaObject> = java.util.List.copyOf(b.extended)
 
     /**
-     * The document types the application registered, each with its mapping, in registration order: Marten's
-     * `Schema.For<T>()` and `RegisterDocumentType<T>()`. A type that is not here is mapped with the defaults the
-     * first time a session uses it ([DocumentStore.mappingFor]).
+     * The conventions applied to every document type's mapping, in the order they were added: Marten's
+     * `Policies.ForAllDocuments` and `Policies.OnDocuments`. A type's annotations and its own settings win over them.
      */
-    val documentMappings: List<DocumentMapping<*>> = java.util.List.copyOf(b.documents.values.map { it.build(b.databaseSchemaName) })
+    val documentPolicies: List<DocumentPolicy> = java.util.List.copyOf(b.policies)
+
+    /**
+     * The document types the application registered, each with its mapping, in registration order: Marten's
+     * `Schema.For<T>()` and `RegisterDocumentType<T>()`. A type that is not here is mapped the first time a session
+     * uses it ([DocumentStore.mappingFor]), by the policies and its annotations alone.
+     */
+    val documentMappings: List<DocumentMapping<*>> =
+        java.util.List.copyOf(b.documents.values.map { DocumentMapping.build(it, documentPolicies, databaseSchemaName) })
+
+    /** The mapping of a type the application did not register: the policies and the type's annotations. */
+    internal fun <T : Any> mappingForUnregistered(type: Class<T>): DocumentMapping<T> =
+        DocumentMapping.build(DocumentMapping.Builder(type), documentPolicies, databaseSchemaName)
 
     /** Told about every command, bound to [storeName] ([StoreObserver.forStore]). */
     val observer: StoreObserver = b.observer.forStore(b.storeName)
@@ -145,6 +156,7 @@ class StoreOptions private constructor(b: Builder) {
         builder.serialization = serialization.toBuilder()
         builder.extended.addAll(extendedSchemaObjects)
         for (mapping in documentMappings) builder.documents[mapping.documentType] = mapping.toBuilder()
+        builder.policies.addAll(documentPolicies)
         builder.listeners.addAll(listeners)
         builder.correlationSource = correlationSource
         return builder
@@ -175,6 +187,7 @@ class StoreOptions private constructor(b: Builder) {
         internal var serialization: SerializationOptions.Builder = SerializationOptions.Builder()
         internal val extended: MutableList<SchemaObject> = ArrayList()
         internal val documents: MutableMap<Class<*>, DocumentMapping.Builder<*>> = LinkedHashMap()
+        internal val policies: MutableList<DocumentPolicy> = ArrayList()
         internal var observer: StoreObserver = StoreObserver.NONE
         internal var migrationLogger: MigrationLogger = MigrationLogger.DEFAULT
         internal val listeners: MutableList<DocumentSessionListener> = ArrayList()
@@ -256,6 +269,26 @@ class StoreOptions private constructor(b: Builder) {
             configure.accept(mapping)
             return this
         }
+
+        /**
+         * Add a convention for every document type's mapping: Marten's `Policies.OnDocuments(policy)`. Policies run
+         * in the order they were added, so a later one wins over an earlier one; a type's annotations and its own
+         * [document] settings win over every policy. (Marten runs the policy added last first.)
+         */
+        fun documentPolicy(value: DocumentPolicy): Builder { policies += value; return this }
+
+        /**
+         * A convention for every document type's mapping, as a lambda: Marten's `Policies.ForAllDocuments`.
+         * `forAllDocuments(m -> m.useNumericRevisions(true))`; the lambda reads the type from `m.getDocumentType()`.
+         */
+        fun forAllDocuments(configure: Consumer<DocumentMapping.Builder<*>>): Builder =
+            documentPolicy(DocumentPolicy { mapping -> configure.accept(mapping) })
+
+        /**
+         * Every document type is stored with conjoined tenancy, except the types annotated [SingleTenanted] and the
+         * ones the application maps with `singleTenanted()`: Marten's `Policies.AllDocumentsAreMultiTenanted()`.
+         */
+        fun allDocumentsAreMultiTenanted(): Builder = documentPolicy(DocumentPolicy { mapping -> mapping.multiTenanted() })
 
         fun observer(value: StoreObserver): Builder { observer = value; return this }
 

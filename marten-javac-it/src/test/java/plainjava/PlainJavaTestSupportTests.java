@@ -31,8 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * #35, the Java path: an application's tests written with `marten-test` in plain Java (javac, no Kotlin compiler).
  * The annotation form on a fixture of the application's own, the two base contexts, the SQL logger and the wire
- * counter. The public `store` call is the next document issue, so documents are written here with
- * `queueSqlCommand`.
+ * counter. Documents are written here with `queueSqlCommand`, as before the public `store` call existed; that call,
+ * the initial data and the reset from Java are `PlainJavaDocumentCallsTests` (#36).
  */
 class PlainJavaTestSupportTests {
     public record Bill(UUID id, String customer, int total) {}

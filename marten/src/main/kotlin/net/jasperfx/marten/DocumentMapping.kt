@@ -8,15 +8,20 @@ import net.jasperfx.weasel.Identifier
 /**
  * How one document type is stored: Marten's `DocumentMapping`, cut down to what the first step of document storage
  * needs (#34). Immutable. A type gets one of these when the application registers it
- * ([StoreOptions.Builder.registerDocumentType], [StoreOptions.Builder.document]) or, with every setting at its
- * default, the first time a session uses the type. Nothing is found by scanning the classpath.
+ * ([StoreOptions.Builder.registerDocumentType], [StoreOptions.Builder.document]) or the first time a session uses
+ * the type. Nothing is found by scanning the classpath.
+ *
+ * A mapping's settings come from three places, each winning over the one before (#36), which is Marten's order:
+ * the store's policies ([DocumentPolicy], [StoreOptions.Builder.forAllDocuments]), in the order they were added;
+ * the annotations on the document class ([DocumentAlias], [DatabaseSchemaName], [MultiTenanted], [SingleTenanted]);
+ * and what the application set for the type with [StoreOptions.Builder.document].
  *
  * The database names are Marten's, so a .NET store can share the table: `mt_doc_<alias>` in the store's schema, the
  * alias being the type's simple name in lower case (a nested type's is `<outer>_<inner>`).
  *
  * Binary compatibility (#10): a new setting is a new [Builder] member and a new property here.
  */
-class DocumentMapping<T : Any> private constructor(b: Builder<T>, storeSchema: String) {
+class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val explicit: Builder<T>, storeSchema: String) {
     val documentType: Class<T> = b.documentType
 
     /** The name the table is derived from: Marten's `Alias`. Lower case. */
@@ -32,45 +37,42 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, storeSchema: S
      * `mt_version` as a `bigint` revision that goes up by one on every write, in place of the Guid version: Marten's
      * `UseNumericRevisions`. The shape a projected snapshot is stored in.
      */
-    val useNumericRevisions: Boolean = b.useNumericRevisions
+    val useNumericRevisions: Boolean = b.useNumericRevisions ?: false
 
     /**
      * Single, or conjoined: a `tenant_id` column that leads the primary key, so the same id is a different document
      * in each tenant. Marten's `MultiTenanted()`.
      */
-    val tenancyStyle: TenancyStyle = b.tenancyStyle
+    val tenancyStyle: TenancyStyle = b.tenancyStyle ?: TenancyStyle.SINGLE
 
     internal val identity: DocumentIdentity<T> = DocumentIdentity.resolve(b.documentType, b.idMember)
 
     /** The name of the member holding the document's id. */
     val idMember: String get() = identity.memberName
 
-    /** The id member's declared type: `UUID`, `String`, or a type wrapping one of them. */
+    /** The id member's declared type: `UUID`, `String`, `LocalDate`, or a type wrapping one of them. */
     val idType: Class<*> get() = identity.declaredType
 
-    internal fun toBuilder(): Builder<T> {
-        val builder = Builder(documentType).useNumericRevisions(useNumericRevisions).tenancyStyle(tenancyStyle)
-        builder.alias = explicitAlias
-        builder.databaseSchemaName = explicitSchema
-        builder.idMember = explicitIdMember
-        return builder
-    }
-
-    private val explicitAlias: String? = b.alias
-    private val explicitSchema: String? = b.databaseSchemaName
-    private val explicitIdMember: String? = b.idMember
+    /** What the application set for this type, without what policies and annotations added: they are applied again. */
+    internal fun toBuilder(): Builder<T> = Builder(documentType).also { it.overlay(explicit) }
 
     override fun toString(): String =
         "DocumentMapping(${documentType.name}, table=${tableName.qualifiedName}, id=$idMember: ${idType.simpleName}, " +
             "useNumericRevisions=$useNumericRevisions, tenancyStyle=$tenancyStyle)"
 
-    /** Every setting starts at Marten's default. */
-    class Builder<T : Any> internal constructor(internal val documentType: Class<T>) {
+    /**
+     * The settings of one document type. Every setting starts at Marten's default, and one that is never set stays
+     * open to the store's policies and the type's annotations.
+     */
+    class Builder<T : Any> internal constructor(
+        /** The document type these settings are for: what a [DocumentPolicy] decides by. */
+        val documentType: Class<T>,
+    ) {
         internal var alias: String? = null
         internal var databaseSchemaName: String? = null
         internal var idMember: String? = null
-        internal var useNumericRevisions: Boolean = false
-        internal var tenancyStyle: TenancyStyle = TenancyStyle.SINGLE
+        internal var useNumericRevisions: Boolean? = null
+        internal var tenancyStyle: TenancyStyle? = null
 
         /** The table becomes `mt_doc_<value>`. Lower-cased, as Marten does. */
         fun alias(value: String): Builder<T> {
@@ -103,7 +105,29 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, storeSchema: S
         /** Conjoined tenancy: Marten's `MultiTenanted()`. */
         fun multiTenanted(): Builder<T> = tenancyStyle(TenancyStyle.CONJOINED)
 
-        internal fun build(storeSchema: String): DocumentMapping<T> = DocumentMapping(this, storeSchema)
+        /** One table for every tenant: Marten's `SingleTenanted()`. The default; it undoes a policy for this type. */
+        fun singleTenanted(): Builder<T> = tenancyStyle(TenancyStyle.SINGLE)
+
+        /** Take every setting [other] made; what it left alone stays as it is here. */
+        internal fun overlay(other: Builder<T>) {
+            other.alias?.let { alias = it }
+            other.databaseSchemaName?.let { databaseSchemaName = it }
+            other.idMember?.let { idMember = it }
+            other.useNumericRevisions?.let { useNumericRevisions = it }
+            other.tenancyStyle?.let { tenancyStyle = it }
+        }
+
+        /** The annotations on the document class itself: Marten's `applyAnyMartenAttributes`. */
+        internal fun applyAnnotations() {
+            documentType.getDeclaredAnnotation(DocumentAlias::class.java)?.let { alias(it.value) }
+            documentType.getDeclaredAnnotation(DatabaseSchemaName::class.java)?.let { databaseSchemaName(it.value) }
+            val multi = documentType.getDeclaredAnnotation(MultiTenanted::class.java) != null
+            val single = documentType.getDeclaredAnnotation(SingleTenanted::class.java) != null
+            if (multi && single) throw InvalidDocumentException(
+                "${documentType.name} is annotated @MultiTenanted and @SingleTenanted: it can only be one of them")
+            if (multi) multiTenanted()
+            if (single) singleTenanted()
+        }
     }
 
     companion object {
@@ -123,7 +147,17 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, storeSchema: S
             return if (declaring == null) simple.lowercase() else declaring.simpleName.lowercase() + "_" + simple.lowercase()
         }
 
-        internal fun <T : Any> defaultFor(type: Class<T>, storeSchema: String): DocumentMapping<T> = Builder(type).build(storeSchema)
+        /**
+         * The mapping of [explicit]'s type: the store's [policies] first, then the type's annotations, then what the
+         * application set for it.
+         */
+        internal fun <T : Any> build(explicit: Builder<T>, policies: List<DocumentPolicy>, storeSchema: String): DocumentMapping<T> {
+            val settings = Builder(explicit.documentType)
+            for (policy in policies) policy.apply(settings)
+            settings.applyAnnotations()
+            settings.overlay(explicit)
+            return DocumentMapping(settings, Builder(explicit.documentType).also { it.overlay(explicit) }, storeSchema)
+        }
     }
 }
 
@@ -143,3 +177,10 @@ class DocumentIdRequiredException(message: String) : IllegalArgumentException(me
  */
 class NonExistentDocumentException(val documentType: Class<*>, val id: Any) :
     net.jasperfx.weasel.DomainException("Nonexistent document ${documentType.name}: $id")
+
+/**
+ * A document was asked for, deleted or checked by an id of another type than its id member's: Marten's
+ * `DocumentIdTypeMismatchException`. A strong-typed id is given as its own type, never as the value it wraps.
+ */
+class DocumentIdTypeMismatchException(val documentType: Class<*>, val idType: Class<*>, val givenType: Class<*>) :
+    IllegalArgumentException("The id of a ${documentType.name} is a ${idType.name}, not a ${givenType.name}")

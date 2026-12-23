@@ -59,6 +59,12 @@ internal interface DocumentStorage<T : Any> {
     /** The document's id for an `update`, which never assigns one: an empty id is refused. */
     fun requireIdentity(document: T): Any = identity(document)
 
+    /**
+     * An id a caller handed to a session, as the identity map keys it: the id member's own type. Refuses an id of
+     * another type (`DocumentIdTypeMismatchException`).
+     */
+    fun identityKey(id: Any): Any = id
+
     /** The operation that inserts [document], and fails the save with a `DocumentAlreadyExistsException` when its id is stored. */
     fun insert(document: T, tenantId: String): StorageOperation
 
@@ -114,7 +120,7 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
     }
 
     private fun <T : Any> create(type: Class<T>): DocumentStorage<T> = synchronized(creation) {
-        find(type) ?: add(DocumentMapping.defaultFor(type, database.options.databaseSchemaName))
+        find(type) ?: add(database.options.mappingForUnregistered(type))
     }
 
     private fun <T : Any> add(mapping: DocumentMapping<T>): DocumentStorage<T> {

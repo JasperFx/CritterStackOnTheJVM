@@ -115,7 +115,7 @@ let's keep a separate test run for the migrations and low level database executi
   one table, `mt_doc_<alias>`, with Marten 10's columns, and no function: Marten 10 has no `mt_upsert_` /
   `mt_insert_` / `mt_update_` / `mt_overwrite_` (marten#4404), so the upsert is Marten 10's
   `insert … on conflict … do update` statement, an internal `StorageOperation` in the unit of work's composite. Ids
-  are `UUID`, `String` or a type wrapping one of them, found by name (`id`), `@Identity` or the mapping. Numeric
+  are `UUID`, `String`, a day (#36) or a type wrapping one of them, found by name (`id`), `@Identity` or the mapping. Numeric
   revisions (`mt_version bigint`; 0 writes the next one, a given revision only over a lower one) and conjoined
   tenancy (`tenant_id` leads the key) are per mapping.
 - **Document session calls (#36, `docs/marten/DOCUMENTS.md`):** `store`, `insert`, `update` (each taking any mix of
@@ -126,6 +126,15 @@ let's keep a separate test run for the migrations and low level database executi
   and only a `UUID` (bare or wrapped) is generated; a read-only member with an empty id fails the call
   (`DocumentIdRequiredException`), and a document is never copied. Calls that name a revision are the next
   document issue.
+- **Id kinds, annotations and policies (#36, `docs/marten/DOCUMENTS.md`):** an id is a `UUID`, a `String`, a day
+  (`LocalDate` in a `date` column, Marten's `DateOnly` id; never generated, and 0001-01-01 counts as not set) or a
+  type wrapping one of them. A Kotlin `@JvmInline value class` id is erased: the mapping is the underlying type's,
+  and a session takes the id as the value class or as what it wraps. An id of another type is refused with
+  `DocumentIdTypeMismatchException`. A mapping's settings come from the store's policies (`forAllDocuments`,
+  `documentPolicy(DocumentPolicy)`, `allDocumentsAreMultiTenanted()`; in the order added, a later one wins), then
+  the class's annotations (`@DocumentAlias`, `@DatabaseSchemaName`, `@MultiTenanted`, `@SingleTenanted`), then
+  `document(type, …)`: each wins over the one before, as in Marten. Reset-all-data and the initial-data sets
+  (`InitialData`, `StoreData`, `StoreFixture.initialData()`) are in `marten-test`, not in `StoreOptions`.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
 - **Store-owned outbox:** planned, but after the early waves, which focus on storage and persistence first. When built it copies Wolverine's design with a single commit; see "Framework integration" below for how outboxes join the unit of work.

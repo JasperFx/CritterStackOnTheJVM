@@ -69,6 +69,12 @@ abstract class StoreContext<F : StoreFixture> protected constructor(internal val
         current.close()
     }
 
+    /**
+     * Empty the fixture's store of documents and events and store the fixture's initial data again: Marten's
+     * `ResetAllData()`. For a test, or a [beforeTest], that needs exactly the data the fixture starts from.
+     */
+    protected fun resetAllData() = fixture.resetAllData()
+
     internal fun bind(fixture: StoreFixture) { bound = fixtureType.cast(fixture) }
     internal fun typesToClear(): List<Class<*>> = clearedBeforeEachTest()
     internal fun runBeforeTest() = beforeTest()

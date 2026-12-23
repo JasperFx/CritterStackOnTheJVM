@@ -42,6 +42,7 @@ abstract class StoreFixture protected constructor(schemaName: String) : AutoClos
         get() = built ?: synchronized(lock) {
             built ?: build().also { store ->
                 initialize(store)
+                StoreData.populate(store, initialData())
                 built = store
             }
         }
@@ -57,6 +58,18 @@ abstract class StoreFixture protected constructor(schemaName: String) : AutoClos
 
     /** Runs once, right after the store is built and before anyone uses it. */
     protected open fun initialize(store: DocumentStore) {}
+
+    /**
+     * The data the store starts from: Marten's `StoreOptions.InitialData`. Stored once the store is built and
+     * [initialize] has run, and again by every [resetAllData]. None by default.
+     */
+    protected open fun initialData(): List<InitialData> = emptyList()
+
+    /**
+     * Delete every document and every event of the fixture's store, keeping its tables, then store [initialData]
+     * again: Marten's `Advanced.ResetAllData()`.
+     */
+    fun resetAllData() = StoreData.resetAllData(store, initialData())
 
     private fun build(): DocumentStore {
         val options = StoreOptions.builder(dataSource())
