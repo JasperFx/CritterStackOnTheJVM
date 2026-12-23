@@ -4,7 +4,22 @@ import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.events.schema.EventTables
+import net.jasperfx.marten.sessions.AutoClosingLifetime
+import net.jasperfx.marten.sessions.BoundLifetime
+import net.jasperfx.marten.sessions.HeldTransactionLifetime
+import net.jasperfx.marten.sessions.IdentityMap
+import net.jasperfx.marten.sessions.ReadOnlySession
+import net.jasperfx.marten.sessions.SessionCore
+import net.jasperfx.marten.sessions.SessionImpl
+import net.jasperfx.marten.storage.DocumentStorageRegistry
 import net.jasperfx.marten.storage.MartenDatabase
+import net.jasperfx.weasel.AttemptContext
+import net.jasperfx.weasel.BatchExecutor
+import net.jasperfx.weasel.CommandKind
+import net.jasperfx.weasel.CompositeCache
+import net.jasperfx.weasel.OwnedTransactions
+import net.jasperfx.weasel.RetryPolicy
+import net.jasperfx.weasel.TransactionStrategy
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
@@ -35,7 +50,7 @@ class DocumentStore private constructor(
     /** This store's settings, read-only: Marten's `IReadOnlyStoreOptions`. */
     val options: StoreOptions,
 ) : AutoCloseable {
-    private val database = MartenDatabase(options)
+    internal val database = MartenDatabase(options)
 
     /** The schema: apply, assert, migrate, export. Marten's `store.Storage`. */
     val storage: StoreStorage = StoreStorage(database)
@@ -51,12 +66,98 @@ class DocumentStore private constructor(
 
     val storeName: String get() = options.storeName
 
+    // What every session of this store shares. Each is safe to share between threads, and none is static: a second
+    // store has its own.
+    internal val documents = DocumentStorageRegistry(database)
+    internal val compositeCache = CompositeCache()
+    internal val readPolicy: RetryPolicy = options.resilience.readRetryPolicy()
+    internal val writePolicy: RetryPolicy = options.resilience.writeRetryPolicy()
+    internal val ownedTransactions = OwnedTransactions(options.dataSource)
+
+    /** Used only for `executePage`, which keeps no state (#18), by the sessions that run inside another transaction. */
+    internal val pageExecutor = BatchExecutor(ownedTransactions, writePolicy)
+
+    /**
+     * Where every composite this store's sessions send is written at debug level, as SQL text with its `?`
+     * placeholders and never a bound value: the JDK's `System.Logger` named [SQL_LOGGER_NAME].
+     */
+    internal val sqlLogger: System.Logger = System.getLogger(SQL_LOGGER_NAME)
+
+    // ---- sessions: Marten's LightweightSession, IdentitySession, QuerySession and OpenSession ----
+
+    /** A session that tracks nothing, for the default tenant: Marten's `LightweightSession()`. The default kind. */
+    fun lightweightSession(): DocumentSession = open(SessionOptions.DEFAULTS, DocumentTracking.NONE)
+
+    /** A lightweight session for [tenantId]. */
+    fun lightweightSession(tenantId: String): DocumentSession = open(SessionOptions.forTenant(tenantId), DocumentTracking.NONE)
+
+    /** A lightweight session with [options]; their tracking is ignored. */
+    fun lightweightSession(options: SessionOptions): DocumentSession = open(options, DocumentTracking.NONE)
+
+    /** A session with an identity map, for the default tenant: Marten's `IdentitySession()`. */
+    fun identitySession(): DocumentSession = open(SessionOptions.DEFAULTS, DocumentTracking.IDENTITY_ONLY)
+
+    /** An identity-map session for [tenantId]. */
+    fun identitySession(tenantId: String): DocumentSession = open(SessionOptions.forTenant(tenantId), DocumentTracking.IDENTITY_ONLY)
+
+    /** An identity-map session with [options]; their tracking is ignored. */
+    fun identitySession(options: SessionOptions): DocumentSession = open(options, DocumentTracking.IDENTITY_ONLY)
+
+    /** A read-only session for the default tenant: Marten's `QuerySession()`. */
+    fun querySession(): QuerySession = openQuery(SessionOptions.DEFAULTS)
+
+    /** A read-only session for [tenantId]. */
+    fun querySession(tenantId: String): QuerySession = openQuery(SessionOptions.forTenant(tenantId))
+
+    /** A read-only session with [options]; their tracking and listeners are ignored. */
+    fun querySession(options: SessionOptions): QuerySession = openQuery(options)
+
+    /** A session of the kind [options] ask for with their tracking: Marten's `OpenSession(SessionOptions)`. */
+    fun openSession(options: SessionOptions): DocumentSession = open(options, options.tracking)
+
+    private fun open(sessionOptions: SessionOptions, tracking: DocumentTracking): DocumentSession =
+        SessionImpl(core(sessionOptions, tracking), tenantFor(sessionOptions), IdentityMap(), null)
+
+    private fun openQuery(sessionOptions: SessionOptions): QuerySession =
+        ReadOnlySession(core(sessionOptions, DocumentTracking.NONE), tenantFor(sessionOptions), IdentityMap(), null)
+
+    private fun tenantFor(sessionOptions: SessionOptions): String =
+        if (sessionOptions.allowAnyTenant) options.maybeCorrectTenantId(sessionOptions.tenantId) else options.resolveTenantId(sessionOptions.tenantId)
+
+    private fun timeoutMillis(sessionOptions: SessionOptions): Long = (sessionOptions.timeout ?: options.commandTimeout).toMillis()
+
+    private fun core(sessionOptions: SessionOptions, tracking: DocumentTracking): SessionCore {
+        val timeout = timeoutMillis(sessionOptions)
+        val lifetime =
+            if (sessionOptions.isolationLevel == IsolationLevel.READ_COMMITTED) AutoClosingLifetime(this, timeout)
+            else HeldTransactionLifetime(this, sessionOptions.isolationLevel, timeout)
+        return SessionCore(this, sessionOptions, tracking, lifetime)
+    }
+
+    /**
+     * A session inside one attempt of a transaction someone else runs, on that attempt's [connection]: the command
+     * pipeline's. It never commits; its after-commit listeners wait for [strategy]'s real commit.
+     */
+    internal fun openBoundSession(
+        sessionOptions: SessionOptions,
+        connection: Connection,
+        strategy: TransactionStrategy,
+        context: AttemptContext,
+        kind: CommandKind,
+    ): SessionImpl {
+        val lifetime = BoundLifetime(this, connection, strategy, context, timeoutMillis(sessionOptions), kind)
+        return SessionImpl(SessionCore(this, sessionOptions, sessionOptions.tracking, lifetime), tenantFor(sessionOptions), IdentityMap(), null)
+    }
+
     /** Nothing to release: the data source is the application's, and stays open. */
     override fun close() {}
 
     override fun toString(): String = "DocumentStore(${options.storeName})"
 
     companion object {
+        /** The name of the `System.Logger` the sessions' SQL is written to at debug level. */
+        const val SQL_LOGGER_NAME: String = "net.jasperfx.marten.sql"
+
         /** The store for [options]: Marten's `DocumentStore.For`. */
         @JvmStatic fun forOptions(options: StoreOptions): DocumentStore = DocumentStore(options)
 

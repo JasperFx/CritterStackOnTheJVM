@@ -102,6 +102,15 @@ class StoreOptions private constructor(b: Builder) {
     val migrationLogger: MigrationLogger = b.migrationLogger
 
     /**
+     * The listeners of every session this store opens, in calling order: Marten's `StoreOptions.Listeners`. The
+     * store-agnostic commit listeners ([Builder.commitListener]) are among them, wrapped.
+     */
+    val listeners: List<DocumentSessionListener> = java.util.List.copyOf(b.listeners)
+
+    /** Asked for a new session's correlation and causation ids. [CorrelationSource.NONE] by default. */
+    val correlationSource: CorrelationSource = b.correlationSource
+
+    /**
      * [tenantId] as the store keeps it: Marten's `MaybeCorrectTenantId`. Null, empty and the default tenant all
      * become the default tenant; anything else follows [tenantIdStyle].
      */
@@ -128,6 +137,8 @@ class StoreOptions private constructor(b: Builder) {
         builder.resilience = resilience.toBuilder()
         builder.serialization = serialization.toBuilder()
         builder.extended.addAll(extendedSchemaObjects)
+        builder.listeners.addAll(listeners)
+        builder.correlationSource = correlationSource
         return builder
     }
 
@@ -157,6 +168,8 @@ class StoreOptions private constructor(b: Builder) {
         internal val extended: MutableList<SchemaObject> = ArrayList()
         internal var observer: StoreObserver = StoreObserver.NONE
         internal var migrationLogger: MigrationLogger = MigrationLogger.DEFAULT
+        internal val listeners: MutableList<DocumentSessionListener> = ArrayList()
+        internal var correlationSource: CorrelationSource = CorrelationSource.NONE
 
         fun storeName(value: String): Builder {
             require(value.isNotBlank()) { "storeName must not be blank" }
@@ -219,6 +232,21 @@ class StoreOptions private constructor(b: Builder) {
 
         fun migrationLogger(value: MigrationLogger): Builder { migrationLogger = value; return this }
 
+        /** Add a listener called around `saveChanges()` of every session of the store. */
+        fun listener(value: DocumentSessionListener): Builder { listeners += value; return this }
+
+        /**
+         * Add a store-agnostic listener (JasperFx's `IDocumentCommitListener`, or `IDocumentSaveListener` for one
+         * that is also told before the save): Marten's `AddCommitListener`. It runs in order with [listener]'s.
+         */
+        fun commitListener(value: net.jasperfx.documents.DocumentCommitListener): Builder {
+            listeners += net.jasperfx.marten.sessions.SaveListenerAdapter(value)
+            return this
+        }
+
+        /** Where a new session's correlation and causation ids come from. */
+        fun correlationSource(value: CorrelationSource): Builder { correlationSource = value; return this }
+
         fun build(): StoreOptions = StoreOptions(this)
 
         /** [build], then [DocumentStore.forOptions]. */
@@ -268,6 +296,13 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
     val enableEventTypeIndex: Boolean = b.enableEventTypeIndex
 
     /**
+     * Keep the aggregate a session fetched for writing in that session, so fetching it again for the same id takes
+     * no round trip: Marten's `Events.UseIdentityMapForAggregates`. On by default, as in Marten 10. It applies to
+     * lightweight sessions too.
+     */
+    val useIdentityMapForAggregates: Boolean = b.useIdentityMapForAggregates
+
+    /**
      * Always quick append with the application's timestamps (Marten's `QuickWithServerTimestamps`). Not a setting:
      * there is no rich append on the JVM, and a .NET store sharing the database must use this mode too.
      */
@@ -280,6 +315,7 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
             .correlationIdEnabled(metadata.correlationIdEnabled).causationIdEnabled(metadata.causationIdEnabled)
             .headersEnabled(metadata.headersEnabled).userNameEnabled(metadata.userNameEnabled)
             .enableUniqueIndexOnEventId(enableUniqueIndexOnEventId).enableEventTypeIndex(enableEventTypeIndex)
+            .useIdentityMapForAggregates(useIdentityMapForAggregates)
         builder.databaseSchemaName = explicitSchema
         return builder
     }
@@ -297,6 +333,7 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         internal var userName: Boolean = false
         internal var enableUniqueIndexOnEventId: Boolean = false
         internal var enableEventTypeIndex: Boolean = false
+        internal var useIdentityMapForAggregates: Boolean = true
 
         /** A schema for the event store apart from the documents'. Lower-cased, as Marten does. */
         fun databaseSchemaName(value: String): Builder { databaseSchemaName = StoreOptions.schemaName(value); return this }
@@ -314,6 +351,7 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         fun enableAllMetadata(): Builder { correlationId = true; causationId = true; headers = true; userName = true; return this }
         fun enableUniqueIndexOnEventId(value: Boolean): Builder { enableUniqueIndexOnEventId = value; return this }
         fun enableEventTypeIndex(value: Boolean): Builder { enableEventTypeIndex = value; return this }
+        fun useIdentityMapForAggregates(value: Boolean): Builder { useIdentityMapForAggregates = value; return this }
 
         internal fun build(storeSchema: String): EventStoreOptions = EventStoreOptions(this, storeSchema)
     }

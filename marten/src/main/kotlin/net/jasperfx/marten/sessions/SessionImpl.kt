@@ -1,0 +1,564 @@
+package net.jasperfx.marten.sessions
+
+import net.jasperfx.documents.DocumentSaveListener
+import net.jasperfx.events.MetadataContext
+import net.jasperfx.marten.BatchResult
+import net.jasperfx.marten.ChangeSet
+import net.jasperfx.marten.ConcurrencyChecks
+import net.jasperfx.marten.DocumentSession
+import net.jasperfx.marten.DocumentSessionListener
+import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.DocumentTracking
+import net.jasperfx.marten.PendingChanges
+import net.jasperfx.marten.QueryBatch
+import net.jasperfx.marten.QuerySession
+import net.jasperfx.marten.SessionOptions
+import net.jasperfx.marten.StoreSerializer
+import net.jasperfx.marten.storage.DocumentStorage
+import net.jasperfx.weasel.BatchedQuery
+import net.jasperfx.weasel.CommandBuilder
+import net.jasperfx.weasel.QueryHandler
+import net.jasperfx.weasel.StorageOperation
+import net.jasperfx.weasel.UnitOfWork
+import java.sql.ResultSet
+import java.sql.Types
+import java.util.Collections
+import java.util.UUID
+
+/** How a pending document write is reported in a [ChangeSet]. */
+internal enum class ChangeKind { INSERTED, UPDATED, DELETED }
+
+/**
+ * A storage's operation with the document it writes, so that `eject` can find it and a [ChangeSet] can report it.
+ * Everything else is the storage's operation, unchanged.
+ */
+internal class DocumentOperation(
+    val documentType: Class<*>,
+    val document: Any,
+    val kind: ChangeKind,
+    val inner: StorageOperation,
+) : StorageOperation by inner
+
+/**
+ * `queueSqlCommand`: one statement the application wrote, its values bound in order. Marten's `ExecuteSqlStorageOperation`.
+ */
+internal class SqlCommandOperation(private val sql: String, private val parameters: Array<out Any?>) : StorageOperation {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.appendTemplate(sql) // sql-gate: the application's own statement, as written in its code; every value is bound below
+        for (value in parameters) {
+            when (value) {
+                null -> builder.bindNull(Types.NULL)
+                is String -> builder.bindString(value)
+                is Int -> builder.bindInt(value)
+                is Long -> builder.bindLong(value)
+                is Boolean -> builder.bindBoolean(value)
+                is UUID -> builder.bindUuid(value)
+                else -> builder.bindObject(value)
+            }
+        }
+    }
+
+    override fun toString(): String = sql
+
+    companion object {
+        /** Marten's rule: one statement per call. A trailing semicolon is dropped, another one is refused. */
+        fun statement(sql: String): String {
+            val trimmed = sql.trim().trimEnd(';').trimEnd()
+            require(trimmed.isNotEmpty()) { "The SQL command is empty" }
+            require(!trimmed.contains(';')) {
+                "You must specify one SQL command at a time, because a session sends its work as one batch. This holds more than one: $sql"
+            }
+            return trimmed
+        }
+    }
+}
+
+/** A handler that keeps what the handler it wraps returned, so a read needs no future. */
+internal class Capture<T>(private val inner: QueryHandler<T>) : QueryHandler<T> {
+    var value: T? = null
+    override fun configureCommand(builder: CommandBuilder) = inner.configureCommand(builder)
+    override val statementCount: Int get() = inner.statementCount
+    override fun handle(rs: ResultSet, index: Int): T? {
+        val result = inner.handle(rs, index)
+        value = result
+        return result
+    }
+}
+
+/** A snapshot of a unit of work: what is pending, or what was just committed. */
+internal class ChangeSetSnapshot(operations: List<StorageOperation>) : PendingChanges {
+    private val all: List<StorageOperation> = ArrayList(operations)
+
+    override fun operations(): List<StorageOperation> =
+        Collections.unmodifiableList(all.map { if (it is DocumentOperation) it.inner else it })
+
+    override fun inserted(): List<Any> = documents(ChangeKind.INSERTED)
+    override fun updated(): List<Any> = documents(ChangeKind.UPDATED)
+    override fun deleted(): List<Any> = documents(ChangeKind.DELETED)
+    override fun hasOutstandingWork(): Boolean = all.isNotEmpty()
+
+    override fun operationsFor(documentType: Class<*>): List<StorageOperation> =
+        all.filter { it is DocumentOperation && it.documentType == documentType }.map { (it as DocumentOperation).inner }
+
+    private fun documents(kind: ChangeKind): List<Any> =
+        all.filter { it is DocumentOperation && it.kind == kind }.map { (it as DocumentOperation).document }
+}
+
+/** One instance per document id, by document type: the identity map of one session and one tenant. */
+internal class IdentityMap {
+    private val byType = HashMap<Class<*>, HashMap<Any, Any>>()
+
+    fun of(type: Class<*>): HashMap<Any, Any> = byType.getOrPut(type) { HashMap() }
+    fun find(type: Class<*>): HashMap<Any, Any>? = byType[type]
+    fun remove(type: Class<*>) { byType.remove(type) }
+}
+
+/** What a session and the sessions it opened for other tenants share: Marten's `NestedTenantSessionState` and its parent. */
+internal class SessionCore(
+    val store: DocumentStore,
+    val options: SessionOptions,
+    val tracking: DocumentTracking,
+    val lifetime: SessionLifetime,
+) {
+    var requestCount = 0
+    var closed = false
+    var correlationId: String? = store.options.correlationSource.correlationId()
+    var causationId: String? = store.options.correlationSource.causationId()
+    var lastModifiedBy: String? = null
+    var headers: HashMap<String, Any?>? = null
+
+    /** Document types that keep an identity map whatever the tracking: `useIdentityMapFor`. */
+    var identityTypes: HashSet<Class<*>>? = null
+
+    /** One session per other tenant, opened on demand and kept. */
+    var nested: HashMap<String, SessionImpl>? = null
+
+    val listeners: MutableList<DocumentSessionListener> = ArrayList<DocumentSessionListener>(
+        store.options.listeners.size + options.listeners.size,
+    ).also { it.addAll(store.options.listeners); it.addAll(options.listeners) }
+
+    private var unitOfWorkField: UnitOfWork? = null
+    private var batchField: BatchedQuery? = null
+
+    /** The session's unit of work, created at the first write: a session that only reads never has one. */
+    val unitOfWork: UnitOfWork
+        get() = unitOfWorkField ?: UnitOfWork(cache = store.compositeCache).also { unitOfWorkField = it }
+
+    val hasPendingWork: Boolean get() = unitOfWorkField?.isEmpty == false
+
+    /** The session's own batch for `load` and `loadMany`, reused: a session reads one thing at a time. */
+    val batch: BatchedQuery get() = batchField ?: lifetime.newBatch().also { batchField = it }
+
+    fun pendingOperations(): List<StorageOperation> = unitOfWorkField?.operations ?: emptyList()
+
+    fun discardPendingWork() { unitOfWorkField?.reset() }
+
+    fun assertOpen() = check(!closed) { "This session is closed" }
+
+    /** One round trip for whatever is enlisted in the session's batch. */
+    fun read() {
+        val b = batch
+        try {
+            requestCount++
+            lifetime.executeRead(b)
+        } finally {
+            b.reset()
+        }
+    }
+}
+
+/**
+ * A session: [QuerySession] when opened read-only, [DocumentSession] otherwise. One class for both so that a
+ * session for another tenant is the same thing as its parent; the store hands a read-only one out as [QuerySession].
+ */
+internal open class SessionImpl(
+    val core: SessionCore,
+    final override val tenantId: String,
+    private val identityMap: IdentityMap,
+    private val parent: SessionImpl?,
+) : DocumentSession {
+    /** The session this one was opened from with `forTenant`, or itself. */
+    protected val root: SessionImpl get() = parent ?: this
+
+    final override val store: DocumentStore get() = core.store
+    final override val serializer: StoreSerializer get() = core.store.serializer
+    final override val requestCount: Int get() = core.requestCount
+
+    final override var correlationId: String?
+        get() = core.correlationId
+        set(value) { core.correlationId = value }
+
+    final override var causationId: String?
+        get() = core.causationId
+        set(value) { core.causationId = value }
+
+    final override var lastModifiedBy: String?
+        get() = core.lastModifiedBy
+        set(value) { core.lastModifiedBy = value }
+
+    final override val headers: Map<String, Any?>
+        get() = core.headers?.let { Collections.unmodifiableMap(it) } ?: emptyMap()
+
+    final override fun setHeader(key: String, value: Any?) {
+        (core.headers ?: HashMap<String, Any?>().also { core.headers = it })[key] = value
+    }
+
+    final override fun getHeader(key: String): Any? = core.headers?.get(key)
+
+    final override val concurrencyChecks: ConcurrencyChecks get() = core.options.concurrencyChecks
+    final override val listeners: MutableList<DocumentSessionListener> get() = core.listeners
+    final override val pendingChanges: PendingChanges get() = ChangeSetSnapshot(core.pendingOperations())
+
+    /** What this session contributes to the events it appends: JasperFx's `IMetadataContext`. */
+    val metadataContext: MetadataContext by lazy(LazyThreadSafetyMode.NONE) {
+        val metadata = core.store.options.events.metadata
+        object : MetadataContext {
+            override fun tenantId(): String = tenantId
+            override fun causationId(): String? = core.causationId
+            override fun correlationId(): String? = core.correlationId
+            override fun currentUserName(): String? = core.lastModifiedBy
+            override fun headers(): Map<String, Any?>? = core.headers
+            override fun causationIdEnabled(): Boolean = metadata.causationIdEnabled
+            override fun correlationIdEnabled(): Boolean = metadata.correlationIdEnabled
+            override fun headersEnabled(): Boolean = metadata.headersEnabled
+            override fun userNameEnabled(): Boolean = metadata.userNameEnabled
+        }
+    }
+
+    // ---- reads ----
+
+    /** The identity map of [type] in this session, or null when the session keeps none for it. */
+    private fun trackedDocuments(type: Class<*>): HashMap<Any, Any>? =
+        if (core.tracking == DocumentTracking.IDENTITY_ONLY || core.identityTypes?.contains(type) == true) identityMap.of(type) else null
+
+    final override fun <T : Any> load(type: Class<T>, id: Any): T? {
+        core.assertOpen()
+        val storage = core.store.documents.storageFor(type)
+        val tracked = trackedDocuments(type)
+        tracked?.get(id)?.let { return type.cast(it) }
+        val capture = Capture(storage.loadHandler(id, tenantId))
+        core.batch.enlist(capture)
+        core.read()
+        val document = capture.value ?: return null
+        tracked?.put(id, document)
+        return document
+    }
+
+    final override fun <T : Any> loadMany(type: Class<T>, ids: Collection<*>): List<T> {
+        core.assertOpen()
+        val storage = core.store.documents.storageFor(type)
+        val request = LoadManyRequest(type, storage, ids, trackedDocuments(type))
+        val handler = request.handler(tenantId) ?: return request.result()
+        core.batch.enlist(handler)
+        core.read()
+        return request.result()
+    }
+
+    final override fun createBatchQuery(): QueryBatch {
+        core.assertOpen()
+        return QueryBatchImpl(this)
+    }
+
+    /** For [QueryBatchImpl]: the identity map of [type], or null. */
+    fun trackedDocumentsFor(type: Class<*>): HashMap<Any, Any>? = trackedDocuments(type)
+
+    // ---- the aggregate identity map (fetch for writing) ----
+
+    /**
+     * The aggregate of [type] with [id] this session already holds, or null: Marten's `TryGetAggregateFromIdentityMap`.
+     * Always null with `events.useIdentityMapForAggregates` off. It is the session's identity map, kept for aggregates
+     * in a lightweight session too, so an identity session's `load` returns the same instance.
+     */
+    fun <T : Any> tryGetAggregateFromIdentityMap(type: Class<T>, id: Any): T? {
+        if (!core.store.options.events.useIdentityMapForAggregates) return null
+        return identityMap.find(type)?.get(id)?.let(type::cast)
+    }
+
+    /** Remember [aggregate] for the rest of the session: Marten's `StoreDocumentInItemMap`. */
+    fun storeAggregateInIdentityMap(type: Class<*>, id: Any, aggregate: Any) {
+        if (core.store.options.events.useIdentityMapForAggregates) identityMap.of(type)[id] = aggregate
+    }
+
+    /** Forget the aggregate of [type] with [id]: Marten's `EjectAggregateFromIdentityMap`. */
+    fun ejectAggregateFromIdentityMap(type: Class<*>, id: Any) {
+        identityMap.find(type)?.remove(id)
+    }
+
+    // ---- writes ----
+
+    private fun assertWritable() {
+        core.assertOpen()
+        check(!isReadOnly) { "This is a query session: it cannot write" }
+    }
+
+    /** True for a session opened with `querySession`. */
+    open val isReadOnly: Boolean get() = false
+
+    /**
+     * Queue an upsert of [document] and, where the session keeps an identity map for its type, make it the map's
+     * instance for its id. The seam the public `store` of document storage builds on.
+     */
+    fun <T : Any> storeDocument(document: T) {
+        assertWritable()
+        val type = document.javaClass
+        val storage = core.store.documents.storageFor(type)
+        core.unitOfWork.add(DocumentOperation(type, document, ChangeKind.UPDATED, storage.upsert(document, tenantId)))
+        trackedDocuments(type)?.put(storage.identity(document), document)
+    }
+
+    final override fun queueOperation(operation: StorageOperation) {
+        assertWritable()
+        core.unitOfWork.add(operation)
+    }
+
+    final override fun queueSqlCommand(sql: String, vararg parameters: Any?) {
+        assertWritable()
+        core.unitOfWork.add(SqlCommandOperation(SqlCommandOperation.statement(sql), parameters))
+    }
+
+    final override fun queueSqlCommand(placeholder: Char, sql: String, vararg parameters: Any?) {
+        assertWritable()
+        val statement = SqlCommandOperation.statement(sql)
+        // pgJDBC reads `??` as a literal question mark, which is how the jsonb operators are written through JDBC
+        val jdbc = if (placeholder == '?') statement else statement.replace("?", "??").replace(placeholder, '?')
+        core.unitOfWork.add(SqlCommandOperation(jdbc, parameters))
+    }
+
+    final override fun eject(document: Any) {
+        core.assertOpen()
+        val type = document.javaClass
+        val storage = core.store.documents.find(type)
+        if (storage != null) identityMap.find(type)?.remove(storage.identity(document))
+        if (core.hasPendingWork) core.unitOfWork.removeIf { it is DocumentOperation && it.document === document }
+    }
+
+    final override fun ejectAllOfType(type: Class<*>) {
+        core.assertOpen()
+        identityMap.remove(type)
+        if (core.hasPendingWork) core.unitOfWork.removeIf { it is DocumentOperation && it.documentType == type }
+    }
+
+    final override fun ejectAllPendingChanges() {
+        core.assertOpen()
+        core.discardPendingWork()
+    }
+
+    final override fun useIdentityMapFor(type: Class<*>) {
+        core.assertOpen()
+        (core.identityTypes ?: HashSet<Class<*>>().also { core.identityTypes = it }).add(type)
+    }
+
+    final override fun addSaveListener(listener: DocumentSaveListener) {
+        core.assertOpen()
+        core.listeners.add(SaveListenerAdapter(listener))
+    }
+
+    /**
+     * Marten's `SaveChangesAsync`: nothing pending, nothing done; the before-save listeners; the composite; the
+     * commit; the after-commit listeners with what was written; a clean unit of work. A failure keeps the pending
+     * work, so the caller may eject from it and save again.
+     */
+    final override fun saveChanges() {
+        assertWritable()
+        if (!core.hasPendingWork) return
+        val session = root
+        val listeners = core.listeners
+        for (i in listeners.indices) listeners[i].beforeSaveChanges(session)
+        if (!core.hasPendingWork) return
+        val unitOfWork = core.unitOfWork
+        unitOfWork.build()
+        core.requestCount += unitOfWork.pageCount
+        try {
+            core.lifetime.commit(unitOfWork)
+        } catch (e: Throwable) {
+            unitOfWork.rewind()
+            throw e
+        }
+        if (listeners.isEmpty()) {
+            unitOfWork.reset()
+            return
+        }
+        val committed = ChangeSetSnapshot(unitOfWork.operations)
+        unitOfWork.reset()
+        val after = ArrayList(listeners)
+        core.lifetime.afterCommit { for (i in after.indices) after[i].afterCommit(session, committed) }
+    }
+
+    // ---- tenants and closing ----
+
+    final override fun forTenant(tenantId: String): DocumentSession {
+        core.assertOpen()
+        val storeOptions = core.store.options
+        val corrected = if (core.options.allowAnyTenant) storeOptions.maybeCorrectTenantId(tenantId) else storeOptions.resolveTenantId(tenantId)
+        val top = root
+        if (corrected == top.tenantId) return top
+        val nested = core.nested ?: HashMap<String, SessionImpl>().also { core.nested = it }
+        // A conjoined document belongs to its tenant, so another tenant gets an identity map of its own (marten#4801)
+        return nested.getOrPut(corrected) { nestedSession(corrected) }
+    }
+
+    protected open fun nestedSession(tenantId: String): SessionImpl = SessionImpl(core, tenantId, IdentityMap(), root)
+
+    final override fun close() {
+        if (parent != null || core.closed) return
+        core.closed = true
+        try {
+            core.discardPendingWork()
+        } finally {
+            core.lifetime.close()
+        }
+    }
+
+    override fun toString(): String = "DocumentSession(${core.store.storeName}, tenant=$tenantId, tracking=${core.tracking})"
+}
+
+/** A session opened with `querySession`: the reads of a session and nothing else. */
+internal class ReadOnlySession(core: SessionCore, tenantId: String, identityMap: IdentityMap, from: SessionImpl?) :
+    SessionImpl(core, tenantId, identityMap, from) {
+    override val isReadOnly: Boolean get() = true
+    override fun nestedSession(tenantId: String): SessionImpl = ReadOnlySession(core, tenantId, IdentityMap(), root)
+    override fun toString(): String = "QuerySession(${core.store.storeName}, tenant=$tenantId)"
+}
+
+/** JasperFx's store-agnostic listener as one of the store's own. */
+internal class SaveListenerAdapter(private val inner: net.jasperfx.documents.DocumentCommitListener) : DocumentSessionListener {
+    override fun beforeSaveChanges(session: DocumentSession) {
+        if (inner is DocumentSaveListener) inner.beforeSaveChanges(session)
+    }
+
+    override fun afterCommit(session: DocumentSession, commit: ChangeSet) = inner.afterCommit(session, commit)
+}
+
+/** `loadMany` for one type: the ids the identity map answers, a handler for the others, and the merged answer. */
+internal class LoadManyRequest<T : Any>(
+    private val type: Class<T>,
+    private val storage: DocumentStorage<T>,
+    ids: Collection<*>,
+    private val tracked: HashMap<Any, Any>?,
+) {
+    private val found = ArrayList<T>()
+    private val missing = ArrayList<Any>()
+    private var capture: Capture<List<T>>? = null
+
+    init {
+        for (id in ids) {
+            if (id == null) continue
+            val held = tracked?.get(id)
+            if (held != null) found.add(type.cast(held)) else missing.add(id)
+        }
+    }
+
+    /** The handler that reads what the identity map does not hold, or null when it holds everything. */
+    fun handler(tenantId: String): QueryHandler<List<T>>? {
+        if (missing.isEmpty()) return null
+        return Capture(storage.loadManyHandler(missing, tenantId)).also { capture = it }
+    }
+
+    /** After the read: map hits first, then what was loaded, each loaded document entered into the identity map. */
+    fun result(): List<T> {
+        val loaded = capture?.value ?: return found
+        for (document in loaded) {
+            if (tracked == null) {
+                found.add(document)
+            } else {
+                val existing = tracked.putIfAbsent(storage.identity(document), document)
+                found.add(if (existing == null) document else type.cast(existing))
+            }
+        }
+        capture = null
+        return found
+    }
+}
+
+/** [QueryBatch] over a session: each item answers from the identity map where it can, the rest go in one composite. */
+internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
+    private val items = ArrayList<Item>()
+    private var executed = false
+
+    private abstract class Item {
+        /** Enlist what this item must read into [batch]. */
+        abstract fun enlist(batch: BatchedQuery)
+        /** After the round trip: complete the item's result. */
+        abstract fun complete()
+    }
+
+    override fun <T : Any> load(type: Class<T>, id: Any): BatchResult<T?> {
+        assertPending()
+        val storage = session.core.store.documents.storageFor(type)
+        val result = BatchResult<T?>()
+        items.add(object : Item() {
+            private var capture: Capture<T>? = null
+            private var held: T? = null
+
+            override fun enlist(batch: BatchedQuery) {
+                held = session.trackedDocumentsFor(type)?.get(id)?.let(type::cast)
+                if (held == null) batch.enlist(Capture(storage.loadHandler(id, session.tenantId)).also { capture = it })
+            }
+
+            override fun complete() {
+                val document = held ?: capture?.value
+                if (document != null && held == null) {
+                    val existing = session.trackedDocumentsFor(type)?.putIfAbsent(id, document)
+                    result.complete(if (existing == null) document else type.cast(existing))
+                } else {
+                    result.complete(document)
+                }
+            }
+        })
+        return result
+    }
+
+    override fun <T : Any> loadMany(type: Class<T>, ids: Collection<*>): BatchResult<List<T>> {
+        assertPending()
+        val storage = session.core.store.documents.storageFor(type)
+        val result = BatchResult<List<T>>()
+        val requested = ArrayList(ids)
+        items.add(object : Item() {
+            private var request: LoadManyRequest<T>? = null
+
+            override fun enlist(batch: BatchedQuery) {
+                val r = LoadManyRequest(type, storage, requested, session.trackedDocumentsFor(type))
+                request = r
+                r.handler(session.tenantId)?.let(batch::enlist)
+            }
+
+            override fun complete() = result.complete(request!!.result())
+        })
+        return result
+    }
+
+    /**
+     * Any other read in the same round trip: the seam the event store's batched reads (stream state, fetch for
+     * writing) join through. The handler writes one or more statements and reads their results in order.
+     */
+    fun <T> query(handler: QueryHandler<T>): BatchResult<T?> {
+        assertPending()
+        val result = BatchResult<T?>()
+        items.add(object : Item() {
+            private val capture = Capture(handler)
+            override fun enlist(batch: BatchedQuery) = batch.enlist(capture)
+            override fun complete() = result.complete(capture.value)
+        })
+        return result
+    }
+
+    override fun execute() {
+        assertPending()
+        session.core.assertOpen()
+        executed = true
+        val core = session.core
+        val batch = core.batch
+        try {
+            for (i in items.indices) items[i].enlist(batch)
+            if (batch.size > 0) {
+                core.requestCount++
+                core.lifetime.executeRead(batch)
+            }
+        } finally {
+            batch.reset()
+        }
+        for (i in items.indices) items[i].complete()
+    }
+
+    private fun assertPending() = check(!executed) { "This batch has already been executed. Create a new one." }
+}

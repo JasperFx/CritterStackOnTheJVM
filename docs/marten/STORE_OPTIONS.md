@@ -36,7 +36,7 @@ store.getStorage().applyAllConfiguredChangesToDatabase();
 | `databaseSchemaName` | `public` | Lower-cased, and must be an identifier. Marten's `DatabaseSchemaName` |
 | `events { databaseSchemaName }` | the store's | Marten's `Events.DatabaseSchemaName`. The dead letter events table follows the events, as in Marten; the system functions stay in the store's schema |
 | `autoCreate` | `CREATE_OR_UPDATE` | The four modes, below |
-| `commandTimeout` | 5 seconds | A `Duration`. The store's own statements (startup checks, cleaning, statistics) use it as their JDBC query timeout, rounded up to whole seconds. How sessions enforce it is chosen in `sessions-unit-of-work` |
+| `commandTimeout` | 5 seconds | A `Duration`. The store's own statements (startup checks, cleaning, statistics) use it as their JDBC query timeout, rounded up to whole seconds. Sessions enforce it with the driver's query timer in milliseconds, and `SessionOptions.timeout` replaces it for one session ([SESSIONS.md](SESSIONS.md)) |
 | `nameDataLength` | 64 | PostgreSQL's `NAMEDATALEN`. An object name of that many characters or more is refused before anything is created |
 | `applyChangesLockId` | 4004, or derived | The advisory lock a full apply holds. See "Several stores" |
 | `applyChangesLockTimeout` | 10 seconds | How long an apply waits for that lock: tried every 50 ms at first, doubling to 250 ms |

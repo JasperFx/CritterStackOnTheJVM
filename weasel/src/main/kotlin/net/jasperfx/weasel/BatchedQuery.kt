@@ -48,6 +48,15 @@ class BatchedQuery(
     private var firstIsResultSet = false
     var lastAttempts = 0; private set
 
+    /** The limit on the round trip, in milliseconds; 0 for none. See [BatchExecutor.commandTimeoutMillis]. */
+    @JvmField var commandTimeoutMillis: Long = 0
+
+    /** Where the composite's SQL is written at debug level, without its bound values; null for nowhere. */
+    @JvmField var sqlLogger: System.Logger? = null
+
+    /** How many handlers are enlisted. */
+    val size: Int get() = handlers.size
+
     // The read's work, allocated once (see BatchExecutor): an execution allocates nothing of its own.
     private var sql: String = ""
     private var reading = false
@@ -124,8 +133,11 @@ class BatchedQuery(
     }
 
     private fun open(c: Connection, sql: String) {
+        val log = sqlLogger
+        if (log != null && log.isLoggable(System.Logger.Level.DEBUG)) log.log(System.Logger.Level.DEBUG, sql)
         val ps = c.prepareStatement(sql)
         statement = ps
+        CommandTimeouts.apply(ps, commandTimeoutMillis)
         builder.bind(ps)
         firstIsResultSet = ps.execute()
     }

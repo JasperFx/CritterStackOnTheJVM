@@ -84,6 +84,35 @@ class UnitOfWork(val paging: PagingOptions = PagingOptions(), val cache: Composi
     fun add(op: StorageOperation): UnitOfWork { check(!built) { "already built" }; ops.add(op); return this }
     val operations: List<StorageOperation> get() = ops
 
+    /** True when nothing was added since the last [reset]. */
+    val isEmpty: Boolean get() = ops.isEmpty()
+
+    /**
+     * Take the operations that match [predicate] out again, before the unit of work is built: a session's eject.
+     * Returns how many were removed. What a removed operation rented stays rented until [reset].
+     */
+    fun removeIf(predicate: java.util.function.Predicate<StorageOperation>): Int {
+        check(!built) { "already built" }
+        var removed = 0
+        var i = 0
+        while (i < ops.size) {
+            if (predicate.test(ops[i])) { ops.removeAt(i); removed++ } else i++
+        }
+        return removed
+    }
+
+    /**
+     * Back to before [build], keeping the operations and what they rented: a session whose commit failed keeps its
+     * pending work, and may add to it, eject from it and try again. An operation's [StorageOperation.configureCommand]
+     * then runs again, which it must allow (see there).
+     */
+    fun rewind() {
+        for (i in 0 until pageCountField) pagePool[i].reset()
+        pageCountField = 0
+        failures.clear()
+        built = false
+    }
+
     fun build() {
         if (built) return
         built = true
@@ -181,6 +210,15 @@ class BatchExecutor(
     /** Told about every execution (#10). [StoreObserver.NONE] by default. */
     @JvmField var observer: StoreObserver = StoreObserver.NONE
 
+    /**
+     * The limit on one round trip, in milliseconds; 0 for none. Enforced by the driver ([CommandTimeouts]): the
+     * statement is cancelled and fails with SQLSTATE 57014, which is never retried.
+     */
+    @JvmField var commandTimeoutMillis: Long = 0
+
+    /** Where each composite's SQL is written at debug level, without its bound values; null for nowhere. */
+    @JvmField var sqlLogger: System.Logger? = null
+
     /** For tests: how many attempts the last [execute] made, and how it classified the last failure. */
     val lastAttempts: Int get() = ctx.attempts
     val lastOutcome: Outcome? get() = ctx.lastOutcome
@@ -264,8 +302,15 @@ class BatchExecutor(
      * Executes one page on [conn] (no retry, no transaction handling); marten's handler pipeline drives this.
      * Thread-safe (#18): it touches only its arguments.
      */
-    fun executePage(conn: Connection, page: OperationPage, failures: MutableList<Throwable>) {
+    fun executePage(conn: Connection, page: OperationPage, failures: MutableList<Throwable>) =
+        executePage(conn, page, failures, commandTimeoutMillis)
+
+    /** [executePage] with a limit of its own, for a caller that shares this executor (the command pipeline). */
+    fun executePage(conn: Connection, page: OperationPage, failures: MutableList<Throwable>, commandTimeoutMillis: Long) {
+        val log = sqlLogger
+        if (log != null && log.isLoggable(System.Logger.Level.DEBUG)) log.log(System.Logger.Level.DEBUG, page.sql)
         conn.prepareStatement(page.sql).use { ps ->
+            CommandTimeouts.apply(ps, commandTimeoutMillis)
             page.builder.bind(ps)
             val first = try {
                 ps.execute()

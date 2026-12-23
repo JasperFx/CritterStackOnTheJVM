@@ -1,0 +1,313 @@
+package net.jasperfx.marten
+
+import net.jasperfx.documents.DocumentChangeSet
+import net.jasperfx.documents.DocumentSessionOperations
+import net.jasperfx.weasel.StorageOperation
+import java.sql.Connection
+import java.time.Duration
+
+/** What a session remembers of the documents it loads and stores: Marten's `DocumentTracking`, without dirty tracking. */
+enum class DocumentTracking {
+    /** Nothing: a lightweight session. The default. */
+    NONE,
+
+    /** An identity map: one instance per document id for the life of the session. */
+    IDENTITY_ONLY,
+}
+
+/** The transaction isolation of a session. PostgreSQL has no read uncommitted, so there is no constant for it. */
+enum class IsolationLevel(
+    /** The `java.sql.Connection.TRANSACTION_*` constant. */
+    val jdbcLevel: Int,
+) {
+    /** The default. The session holds nothing between calls: every read and every save takes a connection and returns it. */
+    READ_COMMITTED(Connection.TRANSACTION_READ_COMMITTED),
+
+    /** One snapshot for the session: it takes a connection at its first read and holds that transaction until `saveChanges()` or `close()`. */
+    REPEATABLE_READ(Connection.TRANSACTION_REPEATABLE_READ),
+
+    /** As [REPEATABLE_READ], at serializable. */
+    SERIALIZABLE(Connection.TRANSACTION_SERIALIZABLE),
+}
+
+/** Whether a session makes its optimistic concurrency checks: Marten's `ConcurrencyChecks`. */
+enum class ConcurrencyChecks {
+    /** The default. */
+    ENABLED,
+
+    /** The session's writes skip their version checks. */
+    DISABLED,
+}
+
+/**
+ * How a session is opened: Marten's `SessionOptions`. Immutable; built with [builder] from Java and Kotlin alike.
+ * A new setting is a new [Builder] member and a new property here, never a new parameter.
+ */
+class SessionOptions private constructor(b: Builder) {
+    /** [DocumentTracking.NONE] by default. `lightweightSession(options)` and `identitySession(options)` replace it. */
+    val tracking: DocumentTracking = b.tracking
+
+    /**
+     * The limit on each round trip of the session, or null for the store's [StoreOptions.commandTimeout]. Zero means
+     * no limit.
+     */
+    val timeout: Duration? = b.timeout
+
+    /** [IsolationLevel.READ_COMMITTED] by default. */
+    val isolationLevel: IsolationLevel = b.isolationLevel
+
+    /** The session's tenant, or null for the default tenant. */
+    val tenantId: String? = b.tenantId
+
+    /** Let the session use the default tenant even when the store has [StoreOptions.defaultTenantUsageEnabled] off. */
+    val allowAnyTenant: Boolean = b.allowAnyTenant
+
+    /** [ConcurrencyChecks.ENABLED] by default. */
+    val concurrencyChecks: ConcurrencyChecks = b.concurrencyChecks
+
+    /** This session's listeners, called after the store's own. */
+    val listeners: List<DocumentSessionListener> = java.util.List.copyOf(b.listeners)
+
+    /** A builder holding these settings. */
+    fun toBuilder(): Builder {
+        val builder = Builder().tracking(tracking).isolationLevel(isolationLevel).allowAnyTenant(allowAnyTenant)
+            .concurrencyChecks(concurrencyChecks)
+        builder.timeout = timeout
+        builder.tenantId = tenantId
+        builder.listeners.addAll(listeners)
+        return builder
+    }
+
+    override fun toString(): String =
+        "SessionOptions(tracking=$tracking, timeout=$timeout, isolationLevel=$isolationLevel, tenantId=$tenantId, " +
+            "allowAnyTenant=$allowAnyTenant, concurrencyChecks=$concurrencyChecks, listeners=${listeners.size})"
+
+    /** Every setting starts at its default; [build] may be called more than once. */
+    class Builder internal constructor() {
+        internal var tracking: DocumentTracking = DocumentTracking.NONE
+        internal var timeout: Duration? = null
+        internal var isolationLevel: IsolationLevel = IsolationLevel.READ_COMMITTED
+        internal var tenantId: String? = null
+        internal var allowAnyTenant: Boolean = false
+        internal var concurrencyChecks: ConcurrencyChecks = ConcurrencyChecks.ENABLED
+        internal val listeners: MutableList<DocumentSessionListener> = ArrayList()
+
+        fun tracking(value: DocumentTracking): Builder { tracking = value; return this }
+
+        /** The limit on each round trip. Zero means no limit; a negative value is refused. */
+        fun timeout(value: Duration): Builder {
+            require(!value.isNegative) { "timeout must not be negative" }
+            timeout = value
+            return this
+        }
+
+        fun isolationLevel(value: IsolationLevel): Builder { isolationLevel = value; return this }
+        fun tenantId(value: String): Builder { tenantId = value; return this }
+        fun allowAnyTenant(value: Boolean): Builder { allowAnyTenant = value; return this }
+        fun concurrencyChecks(value: ConcurrencyChecks): Builder { concurrencyChecks = value; return this }
+
+        /** Add a listener for this session only. */
+        fun listener(value: DocumentSessionListener): Builder { listeners += value; return this }
+
+        fun build(): SessionOptions = SessionOptions(this)
+    }
+
+    companion object {
+        /** Every setting at its default: a lightweight session of the default tenant at read committed. */
+        @JvmField val DEFAULTS: SessionOptions = Builder().build()
+
+        @JvmStatic fun builder(): Builder = Builder()
+
+        /** The defaults for [tenantId]: Marten's `SessionOptions.ForTenant`. */
+        @JvmStatic fun forTenant(tenantId: String): SessionOptions = Builder().tenantId(tenantId).build()
+    }
+}
+
+/**
+ * A read-only session: Marten's `IQuerySession`. Opened from the store (`DocumentStore.querySession`), cheap to open,
+ * and closed by its caller. **Not thread-safe**: one session belongs to one unit of work on one thread at a time.
+ *
+ * A session exposes no connection and joins none. At [IsolationLevel.READ_COMMITTED] it holds nothing between calls.
+ */
+interface QuerySession : AutoCloseable {
+    /** The store that opened this session. */
+    val store: DocumentStore
+
+    /** The store's serializer. */
+    val serializer: StoreSerializer
+
+    /** The session's tenant, as the store keeps it. */
+    val tenantId: String
+
+    /** How many round trips this session has made to the database, commits not counted: Marten's `RequestCount`. */
+    val requestCount: Int
+
+    /**
+     * Copied onto the events this session appends, when the store keeps correlation ids. Starts as what the store's
+     * [CorrelationSource] returned; a value set here replaces it.
+     */
+    var correlationId: String?
+
+    /** As [correlationId], for the causation id. */
+    var causationId: String?
+
+    /** The document of [type] with [id], or null. One round trip, or none when the identity map already holds it. */
+    fun <T : Any> load(type: Class<T>, id: Any): T?
+
+    /**
+     * The documents of [type] with [ids]; an id with no document is left out. One round trip for the ids the identity
+     * map does not hold. Documents already in the identity map come first, then the others as the database returned them.
+     */
+    fun <T : Any> loadMany(type: Class<T>, ids: Collection<*>): List<T>
+
+    /** A batch of reads sent as one composite in one round trip: Marten's `CreateBatchQuery`. */
+    fun createBatchQuery(): QueryBatch
+
+    /**
+     * This session for another tenant: Marten's `ForTenant`. It shares this session's unit of work, transaction and
+     * listeners, so one `saveChanges()` writes both. It has its own identity map unless [tenantId] is this session's
+     * own tenant. Closing it does nothing; close the session it came from.
+     */
+    fun forTenant(tenantId: String): QuerySession
+
+    /** Roll back and release whatever the session holds. Pending work that was never saved is discarded. */
+    override fun close()
+}
+
+/**
+ * A session that writes: Marten's `IDocumentSession`. Work is queued on the session and written by [saveChanges] as
+ * one unit of work: one composite statement in one round trip, in one transaction.
+ *
+ * There is no automatic dirty checking: a document is written because it was stored, never because it changed.
+ */
+interface DocumentSession : QuerySession, DocumentSessionOperations {
+    /** Copied onto the events this session appends, when the store keeps user names: Marten's `LastModifiedBy`. */
+    var lastModifiedBy: String?
+
+    /** Set a header copied onto the events this session appends, when the store keeps headers. */
+    fun setHeader(key: String, value: Any?)
+
+    /** The header [key], or null. */
+    fun getHeader(key: String): Any?
+
+    /** The session's headers. Read-only. */
+    val headers: Map<String, Any?>
+
+    /** Whether this session's writes make their optimistic concurrency checks. */
+    val concurrencyChecks: ConcurrencyChecks
+
+    /**
+     * The session's listeners, in calling order: the store's, then the session's own. A listener may be added while
+     * the session is open.
+     */
+    val listeners: MutableList<DocumentSessionListener>
+
+    /** What [saveChanges] would write now: Marten's `PendingChanges`. */
+    val pendingChanges: PendingChanges
+
+    /**
+     * Queue any operation into this session's unit of work: Marten's `QueueOperation`. It is written by the same
+     * composite, in the same transaction, as everything else the session saves. This is how an outbox joins the unit
+     * of work.
+     */
+    fun queueOperation(operation: StorageOperation)
+
+    /**
+     * Queue one SQL statement with `?` placeholders: Marten's `QueueSqlCommand`. Every value is bound as a parameter.
+     * A trailing semicolon is dropped; a statement that holds another semicolon is refused, since one call queues one
+     * statement.
+     */
+    fun queueSqlCommand(sql: String, vararg parameters: Any?)
+
+    /**
+     * [queueSqlCommand] with [placeholder] marking the parameters instead of `?`, for SQL that uses `?` itself
+     * (the `jsonb` operators).
+     */
+    fun queueSqlCommand(placeholder: Char, sql: String, vararg parameters: Any?)
+
+    /** Forget [document]: out of the identity map, and its pending writes out of the unit of work. */
+    fun eject(document: Any)
+
+    /** [eject] every document of [type]. */
+    fun ejectAllOfType(type: Class<*>)
+
+    /** Discard everything queued and not yet saved. The identity map is kept. */
+    fun ejectAllPendingChanges()
+
+    /** Keep an identity map for [type] in this session, whatever its tracking: Marten's `UseIdentityMapFor<T>`. */
+    fun useIdentityMapFor(type: Class<*>)
+
+    /**
+     * Write everything queued, as one unit of work, and commit. With nothing queued it does nothing: no round trip,
+     * no listener call. When it fails nothing was committed and the queued work is kept.
+     */
+    override fun saveChanges()
+
+    override fun forTenant(tenantId: String): DocumentSession
+}
+
+/** What a unit of work wrote, as a [DocumentSessionListener] sees it after the commit: Marten's `IChangeSet`. */
+interface ChangeSet : DocumentChangeSet {
+    /** Every operation of the unit of work, in the order it was written. */
+    fun operations(): List<StorageOperation>
+}
+
+/** What a session has queued and not yet saved: Marten's `IUnitOfWork`. A snapshot per call. */
+interface PendingChanges : ChangeSet {
+    /** True when [DocumentSession.saveChanges] has something to write. */
+    fun hasOutstandingWork(): Boolean
+
+    /** The pending operations that write a document of [documentType]. */
+    fun operationsFor(documentType: Class<*>): List<StorageOperation>
+}
+
+/**
+ * Reads collected into one composite and sent in one round trip: Marten's `IBatchedQuery`. Each call returns a
+ * [BatchResult] that can be read only after [execute]. A batch is executed once.
+ */
+interface QueryBatch {
+    /** The document of [type] with [id], or null, once the batch has run. */
+    fun <T : Any> load(type: Class<T>, id: Any): BatchResult<T?>
+
+    /** The documents of [type] with [ids], once the batch has run. See [QuerySession.loadMany]. */
+    fun <T : Any> loadMany(type: Class<T>, ids: Collection<*>): BatchResult<List<T>>
+
+    /** Send every read in one round trip; none at all when the identity map answered them all. */
+    fun execute()
+}
+
+/** One answer of a [QueryBatch]. Reading it before the batch was executed fails at once, where the mistake is. */
+class BatchResult<T> internal constructor() {
+    private var ready = false
+    private var value: T? = null
+
+    /** True once the batch has run. */
+    val isReady: Boolean get() = ready
+
+    /** The answer. Throws [IllegalStateException] before [QueryBatch.execute]. */
+    @Suppress("UNCHECKED_CAST")
+    fun get(): T {
+        check(ready) { "This result belongs to a batch that has not been executed yet. Call execute() on the batch first." }
+        return value as T
+    }
+
+    internal fun complete(result: T) { value = result; ready = true }
+}
+
+/** [QuerySession.load] with the type from the call site. */
+inline fun <reified T : Any> QuerySession.load(id: Any): T? = load(T::class.java, id)
+
+/** [QuerySession.loadMany] with the type from the call site. */
+inline fun <reified T : Any> QuerySession.loadMany(ids: Collection<*>): List<T> = loadMany(T::class.java, ids)
+
+/** [QueryBatch.load] with the type from the call site. */
+inline fun <reified T : Any> QueryBatch.load(id: Any): BatchResult<T?> = load(T::class.java, id)
+
+/** [QueryBatch.loadMany] with the type from the call site. */
+inline fun <reified T : Any> QueryBatch.loadMany(ids: Collection<*>): BatchResult<List<T>> = loadMany(T::class.java, ids)
+
+/** [DocumentSession.useIdentityMapFor] with the type from the call site. */
+inline fun <reified T : Any> DocumentSession.useIdentityMapFor() = useIdentityMapFor(T::class.java)
+
+/** [DocumentSession.ejectAllOfType] with the type from the call site. */
+inline fun <reified T : Any> DocumentSession.ejectAllOfType() = ejectAllOfType(T::class.java)
