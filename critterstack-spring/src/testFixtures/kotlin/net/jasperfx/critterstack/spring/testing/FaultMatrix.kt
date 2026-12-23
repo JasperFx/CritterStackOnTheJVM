@@ -85,10 +85,10 @@ class FaultMatrix(
             override fun after() { release(); super.after() }
         },
         object : Fault("version conflict at ReadCommitted (MT003)") {
-            override fun beforeAppend(attempt: Int, conn: Connection, stream: UUID) { if (attempt == 1) CommandPipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
+            override fun beforeAppend(attempt: Int, conn: Connection, stream: UUID) { if (attempt == 1) SpikeStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
         },
         object : Fault("serialization failure at Serializable (40001)", iso = Connection.TRANSACTION_SERIALIZABLE) {
-            override fun beforeAppend(attempt: Int, conn: Connection, stream: UUID) { if (attempt == 1) CommandPipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
+            override fun beforeAppend(attempt: Int, conn: Connection, stream: UUID) { if (attempt == 1) SpikeStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
         },
         object : Fault("commit response lost (timeout toxic)") {
             override fun onCommit(attempt: Int) { if (attempt == 1) Toxi.timeout(ToxicDirection.DOWNSTREAM) }
@@ -101,8 +101,8 @@ class FaultMatrix(
         val ctx = if (fault.tinyPool) tiny else main
         val ds = ctx.getBean(DataSource::class.java)
         val stream = UUID.randomUUID()
-        CommandPipeline(direct).handle(Accounts, Accounts.Open(stream))
-        val p = CommandPipeline(ds, PipelineOptions.builder().isolation(fault.iso).build())
+        SpikeStore.pipeline(direct).handle(Accounts, Accounts.Open(stream))
+        val p = SpikeStore.pipeline(ds, PipelineOptions.builder().isolation(fault.iso).build())
         var firstFailure = "–"; var firstOutcome = "–"
         // The fault hooks and the failure record, through the StoreObserver (#10). Mode C reports no Acquire or Commit
         // phase (the caller owns both), as before; its commit fault is a Spring synchronization below.

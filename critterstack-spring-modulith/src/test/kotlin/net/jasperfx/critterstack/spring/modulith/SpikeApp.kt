@@ -1,5 +1,6 @@
 package net.jasperfx.critterstack.spring.modulith
 
+import net.jasperfx.marten.testing.SpikeStore
 import net.jasperfx.critterstack.spring.testing.JoinedService
 import net.jasperfx.marten.CommandPipeline
 import net.jasperfx.marten.PipelineOptions
@@ -74,10 +75,10 @@ object SpringCtx {
         )
         props.putAll(extra)
         val ctx = SpringApplicationBuilder(SpikeApp::class.java).web(WebApplicationType.NONE).properties(props).run()
-        // Db.resetSchema() does not touch Modulith's table; earlier classes leave deliberate incomplete rows behind.
+        // SpikeStore.reset() does not touch Modulith's table; earlier classes leave deliberate incomplete rows behind.
         if (extra["spring.modulith.events.jdbc.schema-initialization.enabled"] != false) Db.exec("truncate event_publication")
         return ctx
     }
 }
 
-fun pipelineFor(ds: DataSource, options: PipelineOptions = PipelineOptions.DEFAULTS) = CommandPipeline(ds, options)
+fun pipelineFor(ds: DataSource, options: PipelineOptions = PipelineOptions.DEFAULTS): CommandPipeline = SpikeStore.pipeline(ds, options)

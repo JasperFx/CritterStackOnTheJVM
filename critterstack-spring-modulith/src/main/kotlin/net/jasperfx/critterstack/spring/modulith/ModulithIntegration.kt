@@ -3,10 +3,10 @@ package net.jasperfx.critterstack.spring.modulith
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.marten.CommandPipeline
+import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.NewEvent
 import net.jasperfx.weasel.StatementResult
 import net.jasperfx.weasel.StorageOperation
-import net.jasperfx.weasel.UnitOfWork
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.modulith.events.core.EventPublicationRepository
 import org.springframework.modulith.events.core.EventSerializer
@@ -19,8 +19,9 @@ data class StreamEvent(val stream: UUID, val type: String, val json: String, val
 
 /**
  * Publishes appended events as Spring application events INSIDE the transaction (modes B and C), so Modulith's
- * registry writes its publication rows in the same commit. With [foldIn], the publication inserts are handed to the
- * command's own composite through [FoldingEventPublicationRepository] instead of being executed one by one.
+ * registry writes its publication rows in the same commit. With [foldIn], the publication inserts are queued on the
+ * command's session ([DocumentSession.queueOperation]) through [FoldingEventPublicationRepository], so they ride its
+ * composite instead of being executed one by one.
  *
  * Only for modes B (`SpringStartedTransactions`) and C (`JoinedTransactions`). In mode A (owned) there is no Spring
  * transaction: Modulith writes the publication row on another, autocommitted connection before the append, and the
@@ -28,25 +29,26 @@ data class StreamEvent(val stream: UUID, val type: String, val json: String, val
  * this itself; the Spring Boot starter refuses mode A with a Modulith sink (#12).
  */
 class SpringEventSink(private val publisher: ApplicationEventPublisher, private val foldIn: Boolean = false) : CommandPipeline.EventSink {
-    override fun publish(stream: UUID, events: List<NewEvent>, firstVersion: Long, uow: UnitOfWork) {
-        if (foldIn) CurrentUnitOfWork.set(uow)
+    override fun publish(stream: UUID, events: List<NewEvent>, firstVersion: Long, session: DocumentSession) {
+        if (foldIn) CurrentSession.set(session)
         try {
             for (i in events.indices) publisher.publishEvent(StreamEvent(stream, events[i].type, events[i].json, firstVersion + i))
         } finally {
-            if (foldIn) CurrentUnitOfWork.remove()
+            if (foldIn) CurrentSession.remove()
         }
     }
 }
 
 /**
- * The unit of work being built on this thread, for the fold-in. A ThreadLocal, set and removed around one synchronous
- * publishEvent call: Modulith calls `create()` on the publishing thread. Not a pool (JEP 444's concern), just a scope.
+ * The session whose unit of work is being built on this thread, for the fold-in. A ThreadLocal, set and removed around
+ * one synchronous publishEvent call: Modulith calls `create()` on the publishing thread. Not a pool (JEP 444's
+ * concern), just a scope.
  */
-object CurrentUnitOfWork : ThreadLocal<UnitOfWork?>()
+object CurrentSession : ThreadLocal<DocumentSession?>()
 
 /**
- * Folds Modulith's publication INSERT into the store's composite: when a command's unit of work is being built on
- * this thread, `create()` adds an operation to it instead of executing its own statement; otherwise it delegates.
+ * Folds Modulith's publication INSERT into the store's composite: when a command's session is publishing on this
+ * thread, `create()` queues an operation on it instead of executing its own statement; otherwise it delegates.
  * Registered as the @Primary EventPublicationRepository (Modulith's JDBC bean is not @ConditionalOnMissingBean).
  */
 class FoldingEventPublicationRepository(
@@ -55,8 +57,8 @@ class FoldingEventPublicationRepository(
     private val table: Identifier = Identifier.of("event_publication"),
 ) : EventPublicationRepository by delegate {
     override fun create(publication: TargetEventPublication): TargetEventPublication {
-        val uow = CurrentUnitOfWork.get() ?: return delegate.create(publication)
-        uow.add(InsertPublication(table, publication, serializer.serialize(publication.event).toString()))
+        val session = CurrentSession.get() ?: return delegate.create(publication)
+        session.queueOperation(InsertPublication(table, publication, serializer.serialize(publication.event).toString()))
         return publication
     }
 }

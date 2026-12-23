@@ -1,26 +1,24 @@
 package net.jasperfx.marten
 
-import net.jasperfx.weasel.*
-import java.sql.Connection
+import net.jasperfx.weasel.CommandBuilder
+import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.QueryHandler
 import java.sql.ResultSet
-import java.util.concurrent.CompletableFuture
-import javax.sql.DataSource
 
-/** Simple handlers for tests and benchmarks. */
-class LoadJson(val table: Identifier, val id: java.util.UUID) : QueryHandler<String> {
-    constructor(table: String, id: java.util.UUID) : this(Identifier.of(table), id)
+/** Simple handlers for tests and benchmarks, on schema-qualified names (#33). */
+class LoadJson(val table: DbObjectName, val id: java.util.UUID) : QueryHandler<String> {
     override fun configureCommand(builder: CommandBuilder) { builder.append("select data::text from ").appendIdentifier(table).append(" where id = ").appendParameter(id) }
     override fun handle(rs: ResultSet, index: Int): String? = if (rs.next()) rs.getString(1) else null
 }
 
-class StreamVersion(val id: java.util.UUID) : QueryHandler<Long> {
-    override fun configureCommand(builder: CommandBuilder) { builder.append("select version from mt_streams where id = ").appendParameter(id) }
+class StreamVersion(private val streams: DbObjectName, val id: java.util.UUID) : QueryHandler<Long> {
+    /** On the streams of the store with [options]. */
+    constructor(options: StoreOptions, id: java.util.UUID) : this(streamsTable(options), id)
+    override fun configureCommand(builder: CommandBuilder) { builder.append("select version from ").appendIdentifier(streams).append(" where id = ").appendParameter(id) }
     override fun handle(rs: ResultSet, index: Int): Long? = if (rs.next()) rs.getLong(1) else null
 }
 
-class CountRows(val table: Identifier) : QueryHandler<Long> {
-    constructor(table: String) : this(Identifier.of(table))
+class CountRows(val table: DbObjectName) : QueryHandler<Long> {
     override fun configureCommand(builder: CommandBuilder) { builder.append("select count(*) from ").appendIdentifier(table) }
     override fun handle(rs: ResultSet, index: Int): Long? = if (rs.next()) rs.getLong(1) else null
 }
-

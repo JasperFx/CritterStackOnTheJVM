@@ -5,6 +5,7 @@ import net.jasperfx.marten.StreamVersion
 import net.jasperfx.marten.UpsertDocument
 import net.jasperfx.weasel.BatchExecutor
 import net.jasperfx.weasel.BatchedQuery
+import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.weasel.UnitOfWork
 import org.junit.jupiter.api.AfterAll
@@ -59,7 +60,7 @@ class JvmWritesDotnetReadsTests {
             NewEvent("task_noted", TaskNoted::class.java.name, WrittenForm.taskNoted(2)),
         ), firstCommit, expectedVersion = 0)
         uow.add(append)
-        uow.add(UpsertDocument("mt_doc_interopuser", user, WrittenForm.user(user), userVersion))
+        uow.add(UpsertDocument(DbObjectName(schema, "mt_doc_interopuser"), user, WrittenForm.user(user), userVersion))
         BatchExecutor(ds).execute(uow)
         assertEquals(3L, append.version)
         firstSequences = append.sequences.copyOf()
@@ -79,7 +80,7 @@ class JvmWritesDotnetReadsTests {
     private fun dotnetReads(streams: List<UUID> = listOf(stream), users: List<UUID> = listOf(user)): JsonNode =
         DotnetHarness.run("read", shape, schema, json.writeValueAsString(mapOf("streams" to streams.map { it.toString() }, "users" to users.map { it.toString() })))
 
-    private fun streamVersion(id: UUID): Long? = BatchedQuery(ds).let { batch -> batch.add(StreamVersion(id)).also { batch.execute() }.get() }
+    private fun streamVersion(id: UUID): Long? = BatchedQuery(ds).let { batch -> batch.add(StreamVersion(DbObjectName(schema, "mt_streams"), id)).also { batch.execute() }.get() }
 
     @Test
     fun `dotnet reads the stream the JVM appended`() {

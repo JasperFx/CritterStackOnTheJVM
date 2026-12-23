@@ -11,11 +11,11 @@ object Fixtures {
 
     /** Q1's commit shape: upserts to two tables, a quick append with array parameters, a version-check select. */
     fun commitShape(uow: UnitOfWork, stream: UUID = UUID.randomUUID(), events: Int = 3, expected: Long? = null): QuickAppendEvents {
-        uow.add(UpsertDocument("mt_doc_target", UUID.randomUUID(), json(1), UUID.randomUUID()))
-        uow.add(UpsertDocument("mt_doc_user", UUID.randomUUID(), json(2), UUID.randomUUID()))
+        uow.add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), json(1), UUID.randomUUID()))
+        uow.add(UpsertDocument(SpikeStore.USER, UUID.randomUUID(), json(2), UUID.randomUUID()))
         val append = quickAppend(uow, stream, events, expected)
         uow.add(append)
-        uow.add(AssertStreamVersion(stream, (expected ?: 0L) + events))
+        uow.add(AssertStreamVersion(SpikeStore.options, stream, (expected ?: 0L) + events))
         return append
     }
 
@@ -25,25 +25,25 @@ object Fixtures {
         for (i in 0 until events) {
             ids[i] = UUID.randomUUID(); types[i] = "member_joined"; bodies[i] = """{"member":"m$i","seq":$i}"""; ts[i] = 1_700_000_000_000L + i
         }
-        return QuickAppendEvents(stream, ids, types, bodies, ts, expected)
+        return QuickAppendEvents(SpikeStore.options, stream, ids, types, bodies, ts, expected)
     }
 
     /** A unit of work whose `position` statement fails with `kind`; returns it, that index, and its SQL (Q2). */
     fun failingUow(position: String, kind: String): Triple<UnitOfWork, Int, String> {
         val existing = UUID.randomUUID()
-        BatchExecutor(Db.dataSource()).execute(UnitOfWork().add(InsertUser(existing, "{}", UUID.randomUUID(), null, null)))
+        BatchExecutor(Db.dataSource()).execute(UnitOfWork().add(InsertUser(SpikeStore.USER, existing, "{}", UUID.randomUUID(), null, null)))
         val stream = UUID.randomUUID()
         BatchExecutor(Db.dataSource()).execute(UnitOfWork().also { it.add(Fixtures.quickAppend(it, stream, 1, null)) })
         val uow = UnitOfWork()
         val failing: StorageOperation = when (kind) {
-            "unique violation" -> InsertUser(existing, "{}", UUID.randomUUID(), null, null)
-            "check violation" -> InsertUser(UUID.randomUUID(), "{}", UUID.randomUUID(), null, -1)
+            "unique violation" -> InsertUser(SpikeStore.USER, existing, "{}", UUID.randomUUID(), null, null)
+            "check violation" -> InsertUser(SpikeStore.USER, UUID.randomUUID(), "{}", UUID.randomUUID(), null, -1)
             "function raising (MT003)" -> Fixtures.quickAppend(uow, stream, 2, expected = 99)
             else -> error(kind)
         }
         val fillers = listOf<StorageOperation>(
-            UpsertDocument("mt_doc_target", UUID.randomUUID(), "{}", UUID.randomUUID()),
-            InsertUser(UUID.randomUUID(), "{}", UUID.randomUUID(), null, null), // same table as two of the failures
+            UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), "{}", UUID.randomUUID()),
+            InsertUser(SpikeStore.USER, UUID.randomUUID(), "{}", UUID.randomUUID(), null, null), // same table as two of the failures
             Fixtures.quickAppend(uow, UUID.randomUUID(), 1, null),              // same function as the third
         )
         val ops = when (position) {

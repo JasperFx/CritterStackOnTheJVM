@@ -254,6 +254,21 @@ internal open class SessionImpl(
         return request.result()
     }
 
+    /** Run one [handler] now, in one round trip: the command pipeline's load. */
+    fun <T> read(handler: QueryHandler<T>): T? {
+        core.assertOpen()
+        val capture = Capture(handler)
+        core.batch.enlist(capture)
+        core.read()
+        return capture.value
+    }
+
+    /** The session's headers as the `headers` column takes them, or null when it has none. */
+    fun headersJson(): String? {
+        val headers = core.headers
+        return if (headers.isNullOrEmpty()) null else serializer.toJson(headers)
+    }
+
     final override fun createBatchQuery(): QueryBatch {
         core.assertOpen()
         return QueryBatchImpl(this)

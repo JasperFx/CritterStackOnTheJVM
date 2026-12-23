@@ -1,5 +1,6 @@
 package net.jasperfx.spikes
 
+import net.jasperfx.marten.testing.SpikeStore
 import net.jasperfx.weasel.*
 
 import net.jasperfx.marten.*
@@ -31,8 +32,8 @@ open class BuilderBenchmark {
     @Setup
     fun setup() {
         ops = List(operations) { i ->
-            if (i % 2 == 0) UpsertDocument("mt_doc_target", UUID.randomUUID(), """{"n":$i}""", UUID.randomUUID())
-            else UpsertDocument("mt_doc_user", UUID.randomUUID(), """{"n":$i}""", UUID.randomUUID())
+            if (i % 2 == 0) UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), """{"n":$i}""", UUID.randomUUID())
+            else UpsertDocument(SpikeStore.USER, UUID.randomUUID(), """{"n":$i}""", UUID.randomUUID())
         }
         uow = UnitOfWork(cache = cache)
     }

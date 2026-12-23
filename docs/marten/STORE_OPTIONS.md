@@ -3,8 +3,9 @@
 `StoreOptions` holds a store's settings, and `DocumentStore` is the singleton built from them. The store creates the
 event store's schema as weasel objects with Marten 10's names and layouts, so a .NET Marten 10 store with the same
 settings and a JVM store can share a database. This replaces the spikes' fixed `spike-schema.sql` for everything
-built on the store. The spike-era operations and their tests still read that file until the nodes
-`event-append-complete` and `sessions-unit-of-work` replace them; a store never reads it.
+built on the store. Since #33 the spike-era operations and the command pipeline run on a store's schema objects too
+([SESSIONS.md](SESSIONS.md)); the file serves only the database layer's own tests until `event-append-complete`
+deletes it, and a store never reads it.
 
 ```java
 DocumentStore store = StoreOptions.builder(dataSource)
@@ -215,8 +216,8 @@ stay a list. Function sources are read from the classpath when a store is built 
 
 ## Left for other nodes
 
-- The store's append operation, sessions and the pipeline's use of `StoreOptions`: `event-append-complete` and
-  `sessions-unit-of-work`. Until then tests append through `mt_quick_append_events` directly.
+- The store's append operation: `event-append-complete`. Sessions and the pipeline's use of the store are #33
+  ([SESSIONS.md](SESSIONS.md)); the spike's `QuickAppendEvents` calls the store's `mt_quick_append_events` meanwhile.
 - Document tables: `documents-core`. The harness registers `mt_doc_interopuser` as an application object meanwhile.
 - Tenant-bound sessions and snapshot documents under conjoined tenancy: with sessions and documents.
 - Marten's `EventSequenceOwnershipRelease` (a one-time fix for sequences an older Marten created as owned by

@@ -10,8 +10,6 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
-// The spike schema, read straight from weasel's test fixtures: depending on the fixtures would bring HikariCP.
-sourceSets["test"].resources.srcDir(rootProject.file("weasel/src/testFixtures/resources"))
 tasks.test {
     useJUnitPlatform()
     maxParallelForks = 1

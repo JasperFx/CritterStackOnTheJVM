@@ -24,7 +24,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
-    jmh(testFixtures(project(":weasel"))) // the EndToEnd benchmark reads spike-schema.sql
+    jmh(testFixtures(project(":marten"))) // the EndToEnd benchmark runs on the spike tests' store (SpikeStore)
     // Comparators for the retry-overhead benchmark only (never on the library's own path).
     jmh("io.github.resilience4j:resilience4j-retry:2.4.0")
     jmh("org.springframework:spring-core:7.1.1")

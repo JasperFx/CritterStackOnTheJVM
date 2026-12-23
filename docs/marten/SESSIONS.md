@@ -239,6 +239,61 @@ A session carries `correlationId`, `causationId`, `lastModifiedBy` and headers (
 ids. The default returns nothing, and **a value the caller sets on the session wins**. A tracing integration returns
 the current trace and span there; the store depends on no tracing library.
 
+## The command pipeline on sessions
+
+`CommandPipeline` is built on a store (`CommandPipeline.builder(store)`, or `new CommandPipeline(store)`), no longer
+on a `DataSource`. Its defaults come from the store: `resilience.pipelineOptions()`, the write retry rules, the
+observer, the composite cache, and the store's own schema. Every attempt of a command:
+
+1. checks the event storage once per store (`ensureEventStorageExists`), before the attempt's connection is taken,
+   so a database that cannot be reached there is an attempt that never started;
+2. opens a session bound to the attempt's connection and transaction, with the pipeline's `sessionOptions(...)`
+   (tenant, timeout, listeners; the isolation level is `PipelineOptions.isolation`, since the pipeline owns the
+   transaction);
+3. loads the stream's version and state through the session's batch: one composite, one round trip;
+4. decides, queues the append and the inline snapshot on the session, hands the session to the `EventSink`
+   (`publish(stream, events, firstVersion, session)`), which may queue more with `queueOperation`;
+5. calls `saveChanges()`: the before-save listeners, one composite, one round trip. The transaction strategy commits,
+   and the after-commit listeners run only for the attempt whose transaction committed. With a caller-owned
+   transaction they wait for the caller's commit.
+
+So one command is three round trips on the wire: the load (with the `BEGIN`), the save and the `COMMIT`
+(`PipelineOnSessionsTests`). A failed attempt is re-run from the start on a new session, by the pipeline's rules, so
+a handler never sees a session that was used before.
+
+A handler that wants the session itself, Wolverine-style, is a `SessionHandler<C, R>`:
+
+```java
+Integer queued = pipeline.execute(command, (cmd, session) -> {
+    session.queueOperation(new InsertUser(users, cmd.id(), cmd.json(), UUID.randomUUID(), cmd.name(), null));
+    return session.getPendingChanges().operations().size();
+});
+```
+
+The handler reads and queues; the pipeline saves and commits, and returns what the handler returned on the attempt
+that committed. `pipeline.load(session, decider, stream)` is the load step for such a handler.
+
+`RerunMode.BatchReplay`, the negative control for marten#5528, sends the composite built on the first attempt again
+without a session, so session listeners do not run on its replays.
+
+### The spike-era operations
+
+`UpsertDocument`, `InsertUser`, `OptimisticUpdate`, `LoadJson` and `CountRows` take a `DbObjectName`, so every table
+is schema-qualified and nothing falls back to the search path. `AssertStreamVersion` and `StreamVersion` take the
+store's options (or the `mt_streams` name) and `QuickAppendEvents` the store's options: it calls the store's own
+`mt_quick_append_events`, Marten 10's function, in the store's events schema, with the tenant of the session that
+appends and, for the metadata columns the store keeps, the session's correlation id, causation id, user name and
+headers, read when the command is written and therefore after the before-save listeners. It is still the spike's
+append (Guid stream ids, no stream type, no .NET type name, no tags, one metadata value for every event of the call);
+`event-append-complete` replaces it. A version check that fails in the function (`MT003`) and the unique violations
+two concurrent appends to one stream end in (`mt_events`' stream-and-version key, or the streams' primary key when
+both started the stream) are `EventStreamUnexpectedMaxEventIdException`, so the pipeline re-runs the command.
+
+`spike-schema.sql` now serves only the database layer's own tests (`weasel`). The tests of these operations and of
+the pipeline run on `SpikeStore` (marten's test fixtures): a store with every default, so in `public`, with
+`mt_doc_target` and `mt_doc_user` as schema objects of the store. Its `reset()` drops every `mt_` object in
+`public`, whatever made it, and applies the store's schema.
+
 ## Internals
 
 | Piece | Where | |

@@ -25,7 +25,7 @@ class ModulithConcurrencyTests {
         lateinit var direct: DataSource
 
         @JvmStatic @BeforeAll fun start() {
-            Db.resetSchema(); Toxi.clear()
+            SpikeStore.reset(); Toxi.clear()
             ctx = SpringCtx.start(proxied = false, maxPool = 16, connectionTimeoutMs = 10_000)
             ds = ctx.getBean(DataSource::class.java)
             direct = Db.dataSource(maxPool = 4)
@@ -34,12 +34,12 @@ class ModulithConcurrencyTests {
         @JvmStatic @AfterAll fun stop() { ctx.close(); (direct as AutoCloseable).close() }
     }
 
-    private fun newStream(): UUID = UUID.randomUUID().also { CommandPipeline(direct).handle(Accounts, Accounts.Open(it)) }
+    private fun newStream(): UUID = UUID.randomUUID().also { SpikeStore.pipeline(direct).handle(Accounts, Accounts.Open(it)) }
 
     @Test
     fun q1_mode_b_with_modulith_under_contention_loses_nothing_and_publishes_exactly_once() {
         val stream = newStream()
-        val p = CommandPipeline(ds).also {
+        val p = SpikeStore.pipeline(ds).also {
             it.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds)
             it.eventSink = SpringEventSink(ctx)
         }

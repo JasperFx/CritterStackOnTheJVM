@@ -25,7 +25,7 @@ class JoinedModeTests {
         lateinit var direct: DataSource
 
         @JvmStatic @BeforeAll fun start() {
-            Db.resetSchema(); Toxi.clear()
+            SpikeStore.reset(); Toxi.clear()
             Db.exec("drop table if exists app_rows; create table app_rows (id uuid primary key, note text)")
             ctx = SpringCtx.start(proxied = false)
             svc = ctx.getBean(JoinedService::class.java)
@@ -36,8 +36,8 @@ class JoinedModeTests {
         @JvmStatic @AfterAll fun stop() { ctx.close(); (direct as AutoCloseable).close() }
     }
 
-    private fun joinedPipeline(): CommandPipeline = CommandPipeline(ds).also { it.transactions = JoinedTransactions(ds); svc.pipeline = it }
-    private fun newStream(): UUID = UUID.randomUUID().also { CommandPipeline(direct).handle(Accounts, Accounts.Open(it)) }
+    private fun joinedPipeline(): CommandPipeline = SpikeStore.pipeline(ds).also { it.transactions = JoinedTransactions(ds); svc.pipeline = it }
+    private fun newStream(): UUID = UUID.randomUUID().also { SpikeStore.pipeline(direct).handle(Accounts, Accounts.Open(it)) }
     private fun deposits(stream: UUID) = Db.scalarLong("select count(*) from mt_events where stream_id = ? and type = 'deposited'", stream)
     private fun appRow(id: UUID) = Db.scalarLong("select count(*) from app_rows where id = ?", id)
     private fun pid(c: java.sql.Connection) = c.unwrap(PGConnection::class.java).backendPID
@@ -80,7 +80,7 @@ class JoinedModeTests {
         val p = joinedPipeline()
         val stream = newStream()
         val appId = UUID.randomUUID()
-        p.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) CommandPipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
+        p.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) SpikeStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
         var surfaced: Throwable? = null
         val e = assertThrows(UnexpectedRollbackException::class.java) {
             svc.inTransaction {
@@ -166,7 +166,7 @@ class JoinedModeTests {
         val p = joinedPipeline()
         val stream = newStream()
         val appId = UUID.randomUUID()
-        p.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) CommandPipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
+        p.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) SpikeStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
         svc.inTransaction {
             svc.jdbc.update("insert into app_rows values (?, 'outer')", appId)
             // The store fails with a SQL error (MT003) inside a NESTED scope: rollback to the savepoint, outer goes on.
@@ -190,7 +190,7 @@ class JoinedModeTests {
             ctx2.use {
                 val svc2 = it.getBean(JoinedService::class.java)
                 val ds2 = it.getBean(DataSource::class.java)
-                svc2.pipeline = CommandPipeline(ds2).also { pp -> pp.transactions = JoinedTransactions(ds2); pp.observer = counting }
+                svc2.pipeline = SpikeStore.pipeline(ds2).also { pp -> pp.transactions = JoinedTransactions(ds2); pp.observer = counting }
                 val e = assertThrows(CommandException::class.java) { svc2.deposit(stream, 1) }
                 assertEquals("55P03", (e.cause as PSQLException).sqlState)
             }

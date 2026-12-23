@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
 @TestMethodOrder(MethodOrderer.MethodName::class)
 class HandlerRetryTests {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { Db.resetSchema(); Toxi.clear() }
+        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear() }
         const val THREADS = 16
         const val PER_THREAD = 25
     }
@@ -26,7 +26,7 @@ class HandlerRetryTests {
     @Test
     fun a_command_loads_in_one_round_trip_and_appends_in_one() {
         Db.dataSource(maxPool = 2).use { ds ->
-            val p = CommandPipeline(ds)
+            val p = SpikeStore.pipeline(ds)
             val stream = open(p)
             p.handle(Accounts, Accounts.Deposit(stream, 10)) // warm
             WireCounter().use { w ->
@@ -44,7 +44,7 @@ class HandlerRetryTests {
     @Test
     fun a_refused_command_is_not_re_run() {
         Db.dataSource(maxPool = 2).use { ds ->
-            val p = CommandPipeline(ds)
+            val p = SpikeStore.pipeline(ds)
             val stream = open(p)
             val e = assertThrows(Accounts.InsufficientFunds::class.java) { p.handle(Accounts, Accounts.Withdraw(stream, 1)) }
             assertTrue(e.message!!.contains("balance"))
@@ -108,9 +108,9 @@ class HandlerRetryTests {
             Results.line("s2-q1", "|---|---|---|---|---|---|---|---|---|---|---|---|")
         }
         Db.dataSource(maxPool = 16, connectionTimeoutMs = 10_000).use { ds ->
-            val p = CommandPipeline(ds, options)
+            val p = SpikeStore.pipeline(ds, options)
             p.unsafeReplay = unsafeReplay
-            val stream = open(CommandPipeline(ds))
+            val stream = open(SpikeStore.pipeline(ds))
             val out = hammer(p, stream)
             val db = Accounts.persisted(stream)
             val committedSum = out.successes.sum()

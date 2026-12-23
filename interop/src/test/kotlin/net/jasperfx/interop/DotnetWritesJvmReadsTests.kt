@@ -6,6 +6,7 @@ import net.jasperfx.marten.LoadJson
 import net.jasperfx.marten.StreamVersion
 import net.jasperfx.marten.testing.JsonShape
 import net.jasperfx.weasel.BatchedQuery
+import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.QueryHandler
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -117,8 +118,8 @@ class DotnetWritesJvmReadsTests {
     @Test
     fun `the stream rows dotnet wrote`() {
         // the spike's own query handler, unchanged, reads Marten's real mt_streams
-        assertEquals(4L, read(StreamVersion(taskStream)))
-        assertEquals(2L, read(StreamVersion(oddNamesStream)))
+        assertEquals(4L, read(StreamVersion(DbObjectName(schema, "mt_streams"), taskStream)))
+        assertEquals(2L, read(StreamVersion(DbObjectName(schema, "mt_streams"), oddNamesStream)))
 
         val typed = read(StoredStreamRow(taskStream))!!
         // StartStream<TaskSummary>: the aggregate's alias. EXTENSION POINT (issue #24): the JVM registry's aliasFor is
@@ -160,7 +161,7 @@ class DotnetWritesJvmReadsTests {
         assertEquals(FixtureData.noted(1), serializer.fromJson(events[1].data, TaskNoted::class.java))
         assertEquals(FixtureData.noted(2), serializer.fromJson(events[2].data, TaskNoted::class.java))
         assertEquals(FixtureData.completed(), serializer.fromJson(events[3].data, TaskCompleted::class.java))
-        assertEquals(FixtureData.user(user), serializer.fromJson(read(LoadJson("mt_doc_interopuser", user))!!, InteropUser::class.java))
+        assertEquals(FixtureData.user(user), serializer.fromJson(read(LoadJson(DbObjectName(schema, "mt_doc_interopuser"), user))!!, InteropUser::class.java))
     }
 
     @Test
@@ -170,7 +171,7 @@ class DotnetWritesJvmReadsTests {
         assertEquals(emptyList<String>(), JsonShape.differences(events[0].data, WrittenForm.TASK_STARTED))
         assertEquals(emptyList<String>(), JsonShape.differences(events[1].data, WrittenForm.taskNoted(1)))
         assertEquals(emptyList<String>(), JsonShape.differences(events[3].data, WrittenForm.TASK_COMPLETED))
-        assertEquals(emptyList<String>(), JsonShape.differences(read(LoadJson("mt_doc_interopuser", user))!!, WrittenForm.user(user)))
+        assertEquals(emptyList<String>(), JsonShape.differences(read(LoadJson(DbObjectName(schema, "mt_doc_interopuser"), user))!!, WrittenForm.user(user)))
         // and the forms pinned in StoredForm, which the trees above are held against
         assertEquals(emptyList<String>(), JsonShape.differences(StoredForm.TASK_STARTED, WrittenForm.TASK_STARTED))
         assertEquals(emptyList<String>(), JsonShape.differences(StoredForm.TASK_COMPLETED, WrittenForm.TASK_COMPLETED))
@@ -183,14 +184,14 @@ class DotnetWritesJvmReadsTests {
         assertTrue(started["Priority"].isIntegralNumber, "an enum is a JSON number")
         assertEquals(2, started["Priority"].asInt(), "TaskPriority.High is the third member: ordinal 2")
 
-        val document = tree(read(LoadJson("mt_doc_interopuser", user))!!)
+        val document = tree(read(LoadJson(DbObjectName(schema, "mt_doc_interopuser"), user))!!)
         assertEquals(1, document["Priority"].asInt(), "TaskPriority.Normal: ordinal 1, in a document as in an event")
     }
 
     @Test
     fun `the document dotnet stored`() {
         // the spike's own query handler, unchanged, reads Marten's real document table
-        val stored = read(LoadJson("mt_doc_interopuser", user))
+        val stored = read(LoadJson(DbObjectName(schema, "mt_doc_interopuser"), user))
         assertNotNull(stored, "mt_doc_interopuser is the table of the document type InteropUser")
         assertEquals(tree(StoredForm.user(user)), tree(stored!!))
 

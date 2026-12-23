@@ -1,0 +1,187 @@
+package net.jasperfx.marten
+
+import net.jasperfx.marten.sessions.SingleConnectionDataSource
+import net.jasperfx.marten.testing.Accounts
+import net.jasperfx.marten.testing.SpikeStore
+import net.jasperfx.marten.testing.StoreTesting
+import net.jasperfx.marten.testing.TestDataSource
+import net.jasperfx.weasel.CallerOwnedTransaction
+import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.SqlStates
+import net.jasperfx.weasel.testing.Db
+import net.jasperfx.weasel.testing.WireCounter
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Test
+import java.sql.SQLException
+import java.time.Duration
+import java.util.UUID
+
+/**
+ * The command pipeline on sessions and on the store's own schema objects (#33): each attempt opens a session bound to
+ * the attempt's transaction, loads through the session's batch, queues the append and the snapshot on the session and
+ * saves them as one composite. The events go through the store's own `mt_quick_append_events` into its `mt_streams`
+ * and `mt_events`.
+ */
+class PipelineOnSessionsTests {
+    companion object {
+        const val METADATA_SCHEMA = "pipeline_metadata"
+
+        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset() }
+    }
+
+    @Test
+    fun a_command_writes_through_the_stores_own_function_into_its_own_tables() {
+        Db.dataSource().use { ds ->
+            val pipeline = SpikeStore.pipeline(ds)
+            val stream = UUID.randomUUID()
+            pipeline.handle(Accounts, Accounts.Open(stream))
+            val result = pipeline.handle(Accounts, Accounts.Deposit(stream, 40))
+
+            assertEquals(2L, result.version)
+            // Marten's columns, which the spike's own table never had: the tenant, the timestamp, the archive flag
+            assertEquals(2L, Db.scalarLong(
+                "select count(*) from public.mt_events where stream_id = ? and tenant_id = '*DEFAULT*' and timestamp > now() - interval '1 hour' and not is_archived", stream))
+            assertEquals(2L, Db.scalarLong("select version from public.mt_streams where id = ? and tenant_id = '*DEFAULT*'", stream))
+            assertEquals(40L, Db.scalarLong("select (data->>'balance')::bigint from public.mt_doc_target where id = ?", stream))
+            assertEquals(1L, Db.scalarLong(
+                "select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'mt_quick_append_events' and p.pronargs > 6"),
+                "Marten's function, not the spike's six-argument one")
+        }
+    }
+
+    @Test
+    fun one_command_is_a_load_a_save_and_a_commit_on_the_wire() {
+        SingleConnectionDataSource().use { connection ->
+            val pipeline = SpikeStore.pipeline(connection)
+            val stream = UUID.randomUUID()
+            pipeline.handle(Accounts, Accounts.Open(stream)) // the store's first use makes its startup check
+            WireCounter().use { wire ->
+                pipeline.handle(Accounts, Accounts.Deposit(stream, 5))
+                // BEGIN rides with the load; the append and the snapshot are one composite; then the COMMIT
+                assertEquals(3, wire.syncs.get(), wire.lines.joinToString("\n"))
+            }
+        }
+    }
+
+    @Test
+    fun the_sessions_listeners_run_before_each_save_and_after_the_commit_that_stands() {
+        Db.dataSource().use { ds ->
+            val calls = ArrayList<String>()
+            val listener = object : DocumentSessionListener {
+                override fun beforeSaveChanges(session: DocumentSession) { calls.add("before:" + session.pendingChanges.operations().size) }
+                override fun afterCommit(session: DocumentSession, commit: ChangeSet) { calls.add("after:" + commit.operations().size) }
+            }
+            val pipeline = SpikeStore.pipelineBuilder(ds)
+                .sessionOptions(SessionOptions.builder().timeout(Duration.ZERO).listener(listener).build()).build()
+            val other = SpikeStore.pipeline(ds)
+            val stream = UUID.randomUUID().also { other.handle(Accounts, Accounts.Open(it)) }
+
+            // attempt 1 loses to another writer and is rolled back: its after-commit never runs
+            pipeline.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) other.handle(Accounts, Accounts.Deposit(stream, 1000)) }
+            val result = pipeline.handle(Accounts, Accounts.Deposit(stream, 7))
+
+            assertEquals(2, result.attempts)
+            assertEquals(listOf("before:2", "before:2", "after:2"), calls, "the append and the snapshot, saved twice, committed once")
+        }
+    }
+
+    @Test
+    fun after_commit_waits_for_the_callers_commit_when_the_caller_owns_the_transaction() {
+        Db.dataSource().use { ds ->
+            val calls = ArrayList<String>()
+            val listener = object : DocumentSessionListener {
+                override fun afterCommit(session: DocumentSession, commit: ChangeSet) { calls.add("after") }
+            }
+            val pipeline = SpikeStore.pipelineBuilder(ds)
+                .sessionOptions(SessionOptions.builder().timeout(Duration.ZERO).listener(listener).build()).build()
+            val stream = UUID.randomUUID()
+            ds.connection.use { conn ->
+                val tx = CallerOwnedTransaction(conn)
+                pipeline.handle(Accounts, Accounts.Open(stream), tx)
+                assertEquals(emptyList<String>(), calls, "written, not committed")
+                tx.commit()
+                assertEquals(listOf("after"), calls)
+            }
+        }
+    }
+
+    @Test
+    fun a_session_handler_is_given_the_session_and_its_work_is_saved_in_the_attempts_transaction() {
+        Db.dataSource().use { ds ->
+            val pipeline = SpikeStore.pipeline(ds)
+            val id = UUID.randomUUID()
+            val handler = SessionHandler<String, Int> { name, session ->
+                session.queueOperation(InsertUser(SpikeStore.USER, id, "{}", UUID.randomUUID(), name, 30))
+                session.queueSqlCommand("update public.mt_doc_user set age = age + ? where id = ?", 1, id)
+                session.pendingChanges.operations().size
+            }
+            val queued = pipeline.execute("handler-" + id, handler)
+
+            assertEquals(2, queued)
+            assertEquals(31L, Db.scalarLong("select age from public.mt_doc_user where id = ?", id))
+            // the same command again violates the primary key: nothing of the second attempt stays
+            assertThrows(net.jasperfx.weasel.DocumentAlreadyExistsException::class.java) { pipeline.execute("handler-" + id, handler) }
+            assertEquals(31L, Db.scalarLong("select age from public.mt_doc_user where id = ?", id))
+        }
+    }
+
+    @Test
+    fun the_sessions_tenant_and_correlation_reach_the_events_it_appends() {
+        val dataSource = TestDataSource()
+        StoreTesting.dropSchema(dataSource, METADATA_SCHEMA)
+        val snapshots = net.jasperfx.weasel.tables.Table(DbObjectName(METADATA_SCHEMA, "mt_doc_target")).also {
+            it.addColumn("id", "uuid").asPrimaryKey()
+            it.addColumn("data", "jsonb").notNull()
+            it.addColumn("mt_version", "uuid").notNull()
+            it.addColumn("mt_last_modified", "timestamp with time zone").defaultValueByExpression("now()")
+        }
+        val store = StoreOptions.builder(dataSource).databaseSchemaName(METADATA_SCHEMA).addSchemaObject(snapshots)
+            .events { it.enableAllMetadata() }
+            .correlationSource(object : CorrelationSource {
+                override fun correlationId(): String = "trace-1"
+                override fun causationId(): String = "span-9"
+            })
+            .buildStore()
+        store.storage.applyAllConfiguredChangesToDatabase() // the snapshot table is an application object: not part of the event storage check
+        val who = object : DocumentSessionListener {
+            override fun beforeSaveChanges(session: DocumentSession) {
+                session.lastModifiedBy = "pat"
+                session.setHeader("region", "eu")
+            }
+        }
+        val pipeline = CommandPipeline.builder(store).sessionOptions(SessionOptions.builder().tenantId("acme").listener(who).build()).build()
+        val stream = UUID.randomUUID()
+
+        pipeline.handle(Accounts, Accounts.Open(stream))
+
+        val events = DbObjectName(METADATA_SCHEMA, "mt_events")
+        val sql = net.jasperfx.weasel.SqlText().append("select count(*) from ").appendIdentifier(events)
+            .append(" where stream_id = ? and tenant_id = 'acme' and correlation_id = 'trace-1' and causation_id = 'span-9'")
+            .append(" and user_name = 'pat' and headers->>'region' = 'eu'").toString()
+        assertEquals(1L, StoreTesting.scalarLong(dataSource, sql, stream))
+    }
+
+    @Test
+    fun a_statement_past_the_sessions_timeout_is_cancelled_and_the_command_is_not_re_run() {
+        Db.dataSource().use { ds ->
+            val stream = UUID.randomUUID().also { SpikeStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
+            val pipeline = SpikeStore.pipelineBuilder(ds).sessionOptions(SessionOptions.builder().timeout(Duration.ofMillis(300)).build()).build()
+            ds.connection.use { holder ->
+                holder.autoCommit = false
+                Db.execOn(holder, "select 1 from public.mt_streams where id = ? for update", stream)
+                val started = System.nanoTime()
+                val failure = assertThrows(Exception::class.java) { pipeline.handle(Accounts, Accounts.Deposit(stream, 5)) }
+                val ms = (System.nanoTime() - started) / 1_000_000
+                holder.rollback()
+
+                val cancelled = generateSequence<Throwable>(failure) { it.cause }.filterIsInstance<SQLException>().any { it.sqlState == SqlStates.QUERY_CANCELED }
+                assertTrue(cancelled, "cancelled by the session's timeout (57014): $failure")
+                assertTrue(ms < 3_000, "one attempt, cancelled after $ms ms")
+            }
+            assertEquals(1L, Db.scalarLong("select version from public.mt_streams where id = ?", stream))
+        }
+    }
+}

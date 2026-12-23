@@ -13,6 +13,7 @@ import net.jasperfx.marten.testing.membertypes.MemberTypesDocument
 import net.jasperfx.marten.testing.membertypes.MemberTypesRecorded
 import net.jasperfx.weasel.BatchExecutor
 import net.jasperfx.weasel.BatchedQuery
+import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.UnitOfWork
 import org.junit.jupiter.api.AfterAll
@@ -106,8 +107,8 @@ class MemberTypeRoundTripTests {
                 listOf(NewEvent(alias, MemberTypesRecorded::class.java.name, serializer.toJson(MemberTypeData.matrix()))), commit, expectedVersion = 0))
             uow.add(MartenQuickAppend(uow, round.javaStream, null,
                 listOf(NewEvent(alias, JavaMemberTypes.MemberTypesRecorded::class.java.name, serializer.toJson(JavaMemberTypes.matrix()))), commit, expectedVersion = 0))
-            uow.add(UpsertDocument(DOCUMENT_TABLE, round.kotlinDocument, serializer.toJson(MemberTypeData.document(round.kotlinDocument)), UUID.randomUUID()))
-            uow.add(UpsertDocument(DOCUMENT_TABLE, round.javaDocument, serializer.toJson(JavaMemberTypes.document(round.javaDocument)), UUID.randomUUID()))
+            uow.add(UpsertDocument(DbObjectName(round.schema, DOCUMENT_TABLE), round.kotlinDocument, serializer.toJson(MemberTypeData.document(round.kotlinDocument)), UUID.randomUUID()))
+            uow.add(UpsertDocument(DbObjectName(round.schema, DOCUMENT_TABLE), round.javaDocument, serializer.toJson(JavaMemberTypes.document(round.javaDocument)), UUID.randomUUID()))
             BatchExecutor(round.ds).execute(uow)
         }
     }
@@ -124,7 +125,7 @@ class MemberTypeRoundTripTests {
 
     private fun eventData(round: Round, stream: UUID): String = read(round, StoredEvents(stream))!!.single().data
 
-    private fun documentData(round: Round, id: UUID): String = read(round, LoadJson(DOCUMENT_TABLE, id))!!
+    private fun documentData(round: Round, id: UUID): String = read(round, LoadJson(DbObjectName(round.schema, DOCUMENT_TABLE), id))!!
 
     private fun assertSameJson(expected: String, actual: String, what: String) =
         assertEquals(emptyList<String>(), JsonShape.differences(expected, actual), what)

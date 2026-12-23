@@ -3,8 +3,10 @@ package plainjava;
 import net.jasperfx.marten.CommandPipeline;
 import net.jasperfx.marten.CommandResult;
 import net.jasperfx.marten.Decider;
+import net.jasperfx.marten.DocumentStore;
 import net.jasperfx.marten.NewEvent;
 import net.jasperfx.marten.PipelineOptions;
+import net.jasperfx.marten.StoreOptions;
 import net.jasperfx.weasel.AttemptContext;
 import net.jasperfx.weasel.CallerOwnedTransaction;
 import net.jasperfx.weasel.CommandKind;
@@ -21,9 +23,6 @@ import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 
 import javax.sql.DataSource;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -39,28 +38,32 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * #10, done-when: plain Java (javac, no Kotlin compiler, no HikariCP) configures the command pipeline through the
- * builders and a TransactionStrategy of its own, and runs commands against PostgreSQL.
+ * builders and a TransactionStrategy of its own, and runs commands against PostgreSQL. Since #33 the pipeline is built
+ * on a store, here one in the schema {@code plain_java_pipeline}, and runs each attempt on a session.
  */
 class PlainJavaPipelineTests {
+    private static final String SCHEMA = "plain_java_pipeline";
     private static DataSource dataSource;
+    private static DocumentStore store;
 
-    /** The spike's database: latest on 15432, 15 on 15433 with -Dspike.pg=15, the name from SPIKE_DATABASE. */
+    /**
+     * The spike's database: latest on 15432, 15 on 15433 with -Dspike.pg=15, the name from SPIKE_DATABASE. The store
+     * creates its event tables in its own schema at the first command.
+     */
     @BeforeAll
-    static void schema() throws IOException, SQLException {
+    static void schema() throws SQLException {
         boolean pg15 = "15".equals(System.getProperty("spike.pg"));
         String database = System.getenv("SPIKE_DATABASE") == null || System.getenv("SPIKE_DATABASE").isBlank() ? "spike" : System.getenv("SPIKE_DATABASE");
         PGSimpleDataSource ds = new PGSimpleDataSource();
         ds.setUrl("jdbc:postgresql://localhost:" + (pg15 ? 15433 : 15432) + "/" + database);
         ds.setUser("postgres");
         ds.setPassword("postgres");
+        ds.setOptions("-c idle_in_transaction_session_timeout=60000"); // the store's startup check asks for it
         dataSource = ds;
-        String sql;
-        try (InputStream in = PlainJavaPipelineTests.class.getResourceAsStream("/spike-schema.sql")) {
-            sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
         try (Connection c = ds.getConnection(); var s = c.createStatement()) {
-            s.execute(sql);
+            s.execute("drop schema if exists " + SCHEMA + " cascade"); // sql-gate: a constant
         }
+        store = StoreOptions.builder(ds).databaseSchemaName(SCHEMA).buildStore();
     }
 
     // ---- a decider written in Java: a bank account ----
@@ -191,7 +194,7 @@ class PlainJavaPipelineTests {
     }
 
     private static long events(UUID stream) throws SQLException {
-        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement("select count(*) from mt_events where stream_id = ?")) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement("select count(*) from " + SCHEMA + ".mt_events where stream_id = ?")) { // sql-gate: a constant
             ps.setObject(1, stream);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
@@ -208,7 +211,7 @@ class PlainJavaPipelineTests {
             .maxAttempts(5)
             .conflictBaseDelayMs(1)
             .build();
-        CommandPipeline pipeline = CommandPipeline.builder(dataSource)
+        CommandPipeline pipeline = CommandPipeline.builder(store)
             .options(options)
             .rules(WriteRetryRules.Default)
             .transactionStrategy(strategy)
@@ -235,8 +238,8 @@ class PlainJavaPipelineTests {
     void a_version_conflict_is_re_run_through_the_java_strategy() throws SQLException {
         CountingStrategy strategy = new CountingStrategy(dataSource);
         Counts counts = new Counts();
-        CommandPipeline pipeline = CommandPipeline.builder(dataSource).transactionStrategy(strategy).observer(counts).build();
-        CommandPipeline interfering = new CommandPipeline(dataSource, PipelineOptions.DEFAULTS);
+        CommandPipeline pipeline = CommandPipeline.builder(store).transactionStrategy(strategy).observer(counts).build();
+        CommandPipeline interfering = new CommandPipeline(store, PipelineOptions.DEFAULTS);
         UUID stream = UUID.randomUUID();
         pipeline.handle(new Accounts(), new Open(stream));
         // A test hook is a Java lambda too: on attempt 1, another command appends to the stream before ours does.
@@ -254,7 +257,7 @@ class PlainJavaPipelineTests {
     @Test
     void a_refused_command_is_attempted_once_and_reported() {
         Counts counts = new Counts();
-        CommandPipeline pipeline = CommandPipeline.builder(dataSource).observer(counts).build();
+        CommandPipeline pipeline = CommandPipeline.builder(store).observer(counts).build();
         assertThrows(NotOpen.class, () -> pipeline.handle(new Accounts(), new Deposit(UUID.randomUUID(), 1)));
         assertEquals(List.of(Outcome.Deterministic), counts.failedAttempts);
         assertEquals(List.of(Outcome.Deterministic), counts.gaveUp);
@@ -263,7 +266,7 @@ class PlainJavaPipelineTests {
     @Test
     void a_command_joins_the_callers_own_jdbc_transaction() throws SQLException {
         Counts counts = new Counts();
-        CommandPipeline pipeline = CommandPipeline.builder(dataSource).observer(counts).build();
+        CommandPipeline pipeline = CommandPipeline.builder(store).observer(counts).build();
         UUID stream = UUID.randomUUID();
         try (Connection c = dataSource.getConnection()) {
             CallerOwnedTransaction tx = new CallerOwnedTransaction(c);
@@ -275,6 +278,28 @@ class PlainJavaPipelineTests {
         }
         assertEquals(2, events(stream));
         assertEquals(2, counts.committed.get());
+    }
+
+    @Test
+    void a_session_handler_written_as_a_java_lambda_is_given_the_session_and_its_work_is_saved() throws SQLException {
+        CommandPipeline pipeline = CommandPipeline.builder(store).build();
+        UUID stream = UUID.randomUUID();
+        pipeline.handle(new Accounts(), new Open(stream));
+
+        Integer queued = pipeline.execute(stream, (id, session) -> {
+            session.queueSqlCommand("update " + SCHEMA + ".mt_streams set type = ? where id = ?", "account", id); // sql-gate: a constant
+            return session.getPendingChanges().operations().size();
+        });
+
+        assertEquals(1, queued);
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("select type from " + SCHEMA + ".mt_streams where id = ?")) { // sql-gate: a constant
+            ps.setObject(1, stream);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals("account", rs.getString(1));
+            }
+        }
     }
 
     @Test

@@ -20,7 +20,7 @@ import javax.sql.DataSource
 @TestMethodOrder(MethodOrderer.MethodName::class)
 class RetryTests {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { Db.resetSchema(); Toxi.clear() }
+        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear() }
         @JvmStatic @AfterAll fun cleanup() = Toxi.clear()
     }
 
@@ -81,7 +81,7 @@ class RetryTests {
         val holder = RowLock(locked)
         val stream = UUID.randomUUID()
         val uow = UnitOfWork()
-        uow.add(OptimisticUpdate("mt_doc_target", locked, """{"v":2}""", UUID.randomUUID(), UUID.randomUUID()).let { RawStatement("update mt_doc_target set data = '{\"v\":2}' where id = ?", locked) })
+        uow.add(OptimisticUpdate(SpikeStore.TARGET, locked, """{"v":2}""", UUID.randomUUID(), UUID.randomUUID()).let { RawStatement("update mt_doc_target set data = '{\"v\":2}' where id = ?", locked) })
         val append = Fixtures.quickAppend(uow, stream, 4, null)
         uow.add(append)
         val backends = HashSet<Int>()
@@ -123,7 +123,7 @@ class RetryTests {
         for ((rules, expectedAttempts) in listOf(WriteRetryRules.MartenParity to 1, WriteRetryRules.Default to 2)) {
             val id = UUID.randomUUID()
             val uow = UnitOfWork()
-                .add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))
+                .add(UpsertDocument(SpikeStore.TARGET, id, "{}", UUID.randomUUID()))
                 .add(RawStatement("select pg_sleep(2)", expectRows = true))
             val exec = BatchExecutor(Db.dataSource(extra = mapOf("socketTimeout" to "1")), RetryPolicy(baseDelayMs = 1, rules = rules))
             val t0 = System.nanoTime()
@@ -150,7 +150,7 @@ class RetryTests {
             }
         }
         val exec = BatchExecutor(tap, RetryPolicy(baseDelayMs = 10)).also { it.observer = tap }
-        exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID())))
+        exec.execute(UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, id, "{}", UUID.randomUUID())))
         assertEquals(3, exec.lastAttempts)
         assertEquals(1, count("select count(*) from mt_doc_target where id = ?", id))
         Results.line("q4", "Backend killed (57P01) before commit on attempts 1 and 2, default rules: committed on attempt 3, rows=1.")
@@ -164,7 +164,7 @@ class RetryTests {
                 val id = UUID.randomUUID()
                 val exec = BatchExecutor(ds, RetryPolicy(baseDelayMs = 50, rules = rules))
                 exec.observer = PhaseHooks.phases { phase, attempt -> if (phase == Phase.Acquire && attempt == 2) Toxi.proxy.enable() }
-                val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))) }
+                val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, id, "{}", UUID.randomUUID()))) }
                 Toxi.proxy.enable()
                 val rows = count("select count(*) from mt_doc_target where id = ?", id)
                 Results.line("q4", "Pool cannot connect (proxy disabled for attempt 1; Hikari timeout carrying 08001), ${if (rules === WriteRetryRules.MartenParity) "parity" else "default"}: ${if (r.isSuccess) "committed" else "failed"}, attempts=${exec.lastAttempts}, outcome=${exec.lastOutcome}, rows=$rows")
@@ -195,7 +195,7 @@ class RetryTests {
         // Fail at commit time on attempt 1 with a retryable failure that happens after beforeCommit.
         val exec = BatchExecutor(Db.dataSource(), RetryPolicy(baseDelayMs = 1))
         exec.observer = PhaseHooks.phases { phase, attempt -> if (phase == Phase.Commit && attempt == 1) throw CommandException("hook: fail before COMMIT is sent", null) }
-        exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID())), listOf(p))
+        exec.execute(UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, id, "{}", UUID.randomUUID())), listOf(p))
         assertEquals(2, before); assertEquals(1, after); assertEquals(1, committedWhenAfterRan)
     }
 
@@ -219,7 +219,7 @@ class RetryTests {
                 assertEquals("25P02", state.sqlState)
                 // The next unit of work on it reports the FIRST failure, not a bare 25P02 (#5578/#5583).
                 val next = assertThrows(SessionTransactionUnusableException::class.java) {
-                    exec.executeOn(tx, UnitOfWork().add(UpsertDocument("mt_doc_target", UUID.randomUUID(), "{}", UUID.randomUUID())))
+                    exec.executeOn(tx, UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), "{}", UUID.randomUUID())))
                 }
                 assertSame(first, next.cause)
                 c.rollback()
@@ -253,15 +253,15 @@ class RetryTests {
         Db.connect().use { c ->
             val tx = CallerOwnedTransaction(c)
             val exec = BatchExecutor(Db.dataSource())
-            exec.executeOn(tx, UnitOfWork().add(UpsertDocument("mt_doc_target", UUID.randomUUID(), "{}", UUID.randomUUID())))
+            exec.executeOn(tx, UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), "{}", UUID.randomUUID())))
             val pid = c.createStatement().use { s -> s.executeQuery("select pg_backend_pid()").use { it.next(); it.getInt(1) } }
             Db.exec("select pg_terminate_backend(?)", pid); Thread.sleep(200)
             val first = assertThrows(CommandException::class.java) {
-                exec.executeOn(tx, UnitOfWork().add(UpsertDocument("mt_doc_target", UUID.randomUUID(), "{}", UUID.randomUUID())))
+                exec.executeOn(tx, UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), "{}", UUID.randomUUID())))
             }
             assertTrue(c.isClosed)
             val next = assertThrows(SessionTransactionUnusableException::class.java) {
-                exec.executeOn(tx, UnitOfWork().add(UpsertDocument("mt_doc_target", UUID.randomUUID(), "{}", UUID.randomUUID())))
+                exec.executeOn(tx, UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), "{}", UUID.randomUUID())))
             }
             assertSame(first, next.cause)
         }
@@ -279,7 +279,7 @@ class RetryTests {
                 val id = UUID.randomUUID()
                 val exec = BatchExecutor(ds, RetryPolicy(baseDelayMs = 50, rules = rules))
                 val t0 = System.nanoTime()
-                val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))) }
+                val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, id, "{}", UUID.randomUUID()))) }
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 releaser.shutdown(); releaser.awaitTermination(2, TimeUnit.SECONDS)
                 val rows = count("select count(*) from mt_doc_target where id = ?", id)
@@ -296,7 +296,7 @@ class RetryTests {
             val payload = "x".repeat(2_000)
             val uow = UnitOfWork()
             val ids = List(60) { UUID.randomUUID() }
-            ids.forEach { uow.add(UpsertDocument("mt_doc_target", it, """{"p":"$payload"}""", UUID.randomUUID())) }
+            ids.forEach { uow.add(UpsertDocument(SpikeStore.TARGET, it, """{"p":"$payload"}""", UUID.randomUUID())) }
             val exec = BatchExecutor(Db.dataSource(proxied = true), RetryPolicy(baseDelayMs = 10, rules = rules))
             exec.observer = PhaseHooks.phases { phase, attempt ->
                 if (phase == Phase.Execute && attempt == 1) Toxi.resetPeerUpstream(afterBytes = 30_000)
@@ -317,7 +317,7 @@ class RetryTests {
         val id = UUID.randomUUID()
         val exec = BatchExecutor(Db.dataSource(proxied = true, extra = mapOf("socketTimeout" to "1")), RetryPolicy(baseDelayMs = 10, rules = WriteRetryRules.BeyondMarten))
         exec.observer = PhaseHooks.phases { phase, attempt -> if (phase == Phase.Commit && attempt == 1) Toxi.timeout(ToxicDirection.DOWNSTREAM) }
-        val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument("mt_doc_target", id, "{}", UUID.randomUUID()))) }
+        val r = runCatching { exec.execute(UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, id, "{}", UUID.randomUUID()))) }
         Toxi.clear()
         assertTrue(r.isFailure)
         assertEquals(1, exec.lastAttempts)
@@ -376,7 +376,7 @@ class RetryTests {
             val marker = UUID.randomUUID()
             val uow = UnitOfWork()
                 .add(RawStatement("update mt_doc_target set data = ?::jsonb where id = ?", "{\"m\":\"$marker\"}", target))
-                .add(UpsertDocument("mt_doc_target", marker, "{}", UUID.randomUUID()))
+                .add(UpsertDocument(SpikeStore.TARGET, marker, "{}", UUID.randomUUID()))
                 .add(RawStatement("select pg_sleep(1.2)", expectRows = true))
             var sawZombie = false
             val watcher = scheduler.scheduleAtFixedRate({

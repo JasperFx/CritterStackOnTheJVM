@@ -33,7 +33,7 @@ class CostPerCommandTests {
         lateinit var direct: DataSource
 
         @JvmStatic @BeforeAll fun start() {
-            Db.resetSchema(); Toxi.clear()
+            SpikeStore.reset(); Toxi.clear()
             plain = SpringCtx.start(proxied = true, maxPool = 4)
             fold = SpringCtx.start(proxied = true, maxPool = 4, foldIn = true, extra = mapOf("spring.modulith.events.jdbc.schema-initialization.enabled" to false))
             mapped = SpringCtx.start(proxied = true, maxPool = 4, extra = mapOf("spike.json-mapper-bean" to true, "spring.modulith.events.jdbc.schema-initialization.enabled" to false))
@@ -50,7 +50,7 @@ class CostPerCommandTests {
 
     private fun invoker(v: Variant): (UUID, Long) -> Unit {
         val ds = v.ctx.getBean(DataSource::class.java)
-        val p = CommandPipeline(ds, opts)
+        val p = SpikeStore.pipeline(ds, opts)
         if (v.modulith) p.eventSink = SpringEventSink(v.ctx, foldIn = v.ctx === fold || v.ctx === mappedFold)
         return when (v.mode) {
             'A' -> { s, a -> p.handle(Accounts, Accounts.Deposit(s, a)) }
@@ -83,7 +83,7 @@ class CostPerCommandTests {
         var baseline = 0.0
         for (v in variants) {
             val run = invoker(v)
-            val stream = UUID.randomUUID().also { CommandPipeline(direct, opts).handle(Accounts, Accounts.Open(it)) }
+            val stream = UUID.randomUUID().also { SpikeStore.pipeline(direct, opts).handle(Accounts, Accounts.Open(it)) }
             var amount = 1L
             // Allocation, at 0 ms.
             repeat(3_000) { run(stream, amount++) }

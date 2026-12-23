@@ -1,5 +1,6 @@
 package net.jasperfx.critterstack.spring.modulith
 
+import net.jasperfx.marten.testing.SpikeStore
 import net.jasperfx.critterstack.spring.testing.FaultMatrix
 import net.jasperfx.weasel.testing.*
 import org.junit.jupiter.api.*
@@ -25,7 +26,7 @@ class ModulithFaultMatrixTests {
         val rows = ArrayList<FaultMatrix.Row>()
 
         @JvmStatic @BeforeAll fun start() {
-            Db.resetSchema(); Toxi.clear()
+            SpikeStore.reset(); Toxi.clear()
             main = SpringCtx.start()
             tiny = SpringCtx.start(maxPool = 1, connectionTimeoutMs = 300, extra = mapOf("spring.modulith.events.jdbc.schema-initialization.enabled" to false))
             direct = Db.dataSource(maxPool = 4)

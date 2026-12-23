@@ -28,7 +28,7 @@ import kotlin.random.Random
  */
 class CompositeCachingExperiment {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { Db.resetSchema(); Toxi.clear(); Db.exec("insert into mt_streams(id, version) values (?, 7) on conflict do nothing", PROBE) }
+        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear(); Db.exec("insert into mt_streams(id, version) values (?, 7) on conflict do nothing", PROBE) }
         @JvmStatic @AfterAll fun clear() = Toxi.clear()
         val PROBE: UUID = UUID.fromString("00000000-0000-0000-0000-0000000000aa")
         const val UNITS = 1500
@@ -92,10 +92,10 @@ class CompositeCachingExperiment {
                 uow.add(BulkUpsert(table.first, ids, js, vs))
             }
         } else if (shape.order != null) {
-            for ((i, k) in shape.order.withIndex()) uow.add(UpsertDocument(if (k == 'u') "mt_doc_user" else "mt_doc_target", UUID.randomUUID(), Fixtures.json(i), UUID.randomUUID()))
+            for ((i, k) in shape.order.withIndex()) uow.add(UpsertDocument(if (k == 'u') SpikeStore.USER else SpikeStore.TARGET, UUID.randomUUID(), Fixtures.json(i), UUID.randomUUID()))
         } else {
-            repeat(shape.users) { uow.add(UpsertDocument("mt_doc_user", UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
-            repeat(shape.targets) { uow.add(UpsertDocument("mt_doc_target", UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
+            repeat(shape.users) { uow.add(UpsertDocument(SpikeStore.USER, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
+            repeat(shape.targets) { uow.add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
         }
         for (events in shape.streams) uow.add(Fixtures.quickAppend(uow, UUID.randomUUID(), events, null))
         uow.add(probe)

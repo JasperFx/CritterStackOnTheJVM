@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 @TestMethodOrder(MethodOrderer.OrderAnnotation::class)
 class ErrorMatrixTests {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { Db.resetSchema(); Toxi.clear() }
+        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear() }
         @JvmStatic @AfterAll fun cleanup() { Toxi.clear() }
     }
 
@@ -210,7 +210,7 @@ class ErrorMatrixTests {
     private fun bigUow(n: Int): UnitOfWork {
         val u = UnitOfWork()
         val payload = "x".repeat(2_000)
-        repeat(n) { u.add(UpsertDocument("mt_doc_target", UUID.randomUUID(), """{"p":"$payload"}""", UUID.randomUUID())) }
+        repeat(n) { u.add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), """{"p":"$payload"}""", UUID.randomUUID())) }
         u.build()
         return u
     }

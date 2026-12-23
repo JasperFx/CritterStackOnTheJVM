@@ -1,5 +1,6 @@
 package net.jasperfx.spikes
 
+import net.jasperfx.marten.testing.SpikeStore
 import net.jasperfx.weasel.*
 
 import net.jasperfx.marten.*
@@ -102,10 +103,7 @@ open class EndToEndBenchmark {
     @Setup
     fun setup() {
         val url = "jdbc:postgresql://localhost:15432/spike"
-        DriverManager.getConnection(url, props()).use { c ->
-            val exists = c.createStatement().use { s -> s.executeQuery("select to_regproc('mt_quick_append_events') is not null").use { it.next(); it.getBoolean(1) } }
-            if (!exists) c.createStatement().use { it.execute(EndToEndBenchmark::class.java.getResource("/spike-schema.sql")!!.readText()) }
-        }
+        SpikeStore.reset() // the store's own schema objects in `public`, and the two document tables
         conn = DriverManager.getConnection(url, props())
         conn.autoCommit = false
         executor = BatchExecutor(SingleConnectionDataSource(conn))
@@ -115,12 +113,12 @@ open class EndToEndBenchmark {
         eventIds = Array(3) { UUID.randomUUID() }
         val ids = rentals.rentUuids(3); val types = rentals.rentStrings(3); val bodies = rentals.rentStrings(3); val ts = rentals.rentLongs(3)
         for (i in 0 until 3) { ids[i] = eventIds[i]; types[i] = eventTypes[i]; bodies[i] = eventBodies[i]; ts[i] = 1_700_000_000_000L + i }
-        append = QuickAppendEvents(stream, ids, types, bodies, ts, null)
+        append = QuickAppendEvents(SpikeStore.options, stream, ids, types, bodies, ts, null)
         ops = listOf(
-            UpsertDocument("mt_doc_target", docA, json, verA),
-            UpsertDocument("mt_doc_user", docB, json, verB),
+            UpsertDocument(SpikeStore.TARGET, docA, json, verA),
+            UpsertDocument(SpikeStore.USER, docB, json, verB),
             append,
-            AssertStreamVersion(stream, 3), // every iteration rolls back, so the stream is always new and ends at 3
+            AssertStreamVersion(SpikeStore.options, stream, 3), // every iteration rolls back, so the stream is always new and ends at 3
         )
         for (op in ops) uow.add(op)
         uow.build()
@@ -140,8 +138,8 @@ open class EndToEndBenchmark {
 
         // One committed event, so every load folds one; the benchmark's own commands roll back.
         DriverManager.getConnection(url, props()).use { c -> Db.execOn(c, "delete from mt_events where stream_id = ?", pipelineStream); Db.execOn(c, "delete from mt_streams where id = ?", pipelineStream) }
-        CommandPipeline(ds).handle(CountingDecider, pipelineStream)
-        pipeline = CommandPipeline.builder(ds).transactionStrategy(OwnedTransactions(ds).also { it.rollbackInsteadOfCommit = true }).build()
+        SpikeStore.pipeline(ds).handle(CountingDecider, pipelineStream)
+        pipeline = SpikeStore.pipelineBuilder(ds).transactionStrategy(OwnedTransactions(ds).also { it.rollbackInsteadOfCommit = true }).build()
     }
 
     @TearDown

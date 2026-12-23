@@ -1,5 +1,7 @@
 package net.jasperfx.marten
 
+import net.jasperfx.events.TenancyStyle
+import net.jasperfx.marten.sessions.SessionImpl
 import net.jasperfx.weasel.*
 
 import java.sql.Connection
@@ -120,48 +122,65 @@ class PipelineOptions private constructor(b: Builder) {
 class CommandResult(@JvmField val version: Long, @JvmField val attempts: Int, @JvmField val events: Int)
 
 /**
- * The aggregate handler workflow. By default the pipeline owns its transaction (mode A, [OwnedTransactions]): it
- * opens, commits and retries its own. A [TransactionStrategy] changes where the transaction comes from (#10): the
- * Spring module's spring-started (B) and joined (C) strategies, a [CallerOwnedTransaction], or any custom one.
+ * A command handler that is given the session, Wolverine-style: it reads and queues its work on [DocumentSession],
+ * and the pipeline saves it, in the transaction of the attempt. It may run any number of times, so its side effects
+ * must go through the session.
+ */
+fun interface SessionHandler<C, R> {
+    @Throws(Exception::class)
+    fun handle(command: C, session: DocumentSession): R
+}
+
+/**
+ * The aggregate handler workflow of a [DocumentStore], on a session (#33). By default the pipeline owns its
+ * transaction (mode A, [OwnedTransactions]): it opens, commits and retries its own. A [TransactionStrategy] changes
+ * where the transaction comes from (#10): the Spring module's spring-started (B) and joined (C) strategies, a
+ * [CallerOwnedTransaction], or any custom one.
  *
- * One attempt = acquire a connection, begin, LOAD in one round trip (stream version [for update] + the stream's events,
- * as one composite), fold, decide, APPEND in one round trip (quick append with the expected version + inline snapshot
- * upsert), commit.
+ * One attempt = acquire a connection, begin, open a session bound to that connection, LOAD in one round trip (stream
+ * version [for update] + the stream's events, one composite through the session's batch), fold, decide, queue the
+ * append and the inline snapshot on the session, and `saveChanges()`: one composite, one round trip. Then commit.
+ * The session's listeners, correlation and timeout apply as in any session; its after-commit listeners run once the
+ * transaction has really committed, whoever owns it.
  *
- * Retry at the HANDLER level re-runs the whole attempt from a fresh read, so the decision is always made from current
- * state. That makes 40001 at Serializable and the optimistic version conflict safe to retry, which a batch replay
- * (Marten) must refuse. Unknown outcomes (a lost commit response) and deterministic errors are never re-run, and
- * nothing is re-run under a strategy that does not own its transaction.
+ * Retry at the HANDLER level re-runs the whole attempt from a fresh read on a new session, so the decision is always
+ * made from current state. That makes 40001 at Serializable and the optimistic version conflict safe to retry, which
+ * a batch replay (Marten) must refuse. Unknown outcomes (a lost commit response) and deterministic errors are never
+ * re-run, and nothing is re-run under a strategy that does not own its transaction.
  *
  * Built with [builder] (Java and Kotlin alike), or the two constructors for the common cases. A singleton: one per
  * store, shared by every thread.
  */
 class CommandPipeline private constructor(b: Builder) {
-    /** Owned transactions on [dataSource] with every default. */
-    constructor(dataSource: DataSource) : this(Builder(dataSource))
+    /** Owned transactions on [store]'s data source, with the store's settings. */
+    constructor(store: DocumentStore) : this(Builder(store))
 
-    /** Owned transactions on [dataSource] with [options]. */
-    constructor(dataSource: DataSource, options: PipelineOptions) : this(Builder(dataSource).options(options))
+    /** Owned transactions on [store]'s data source with [options]. */
+    constructor(store: DocumentStore, options: PipelineOptions) : this(Builder(store).options(options))
 
-    private val dataSource: DataSource = b.dataSource
-    @JvmField val options: PipelineOptions = b.options
-    @JvmField val rules: WriteRetryRules = b.rules
-    private val cache: CompositeCache? = if (b.cacheSet) b.cache else CompositeCache()
+    /** The store whose schema, serializer, composite cache and sessions this pipeline uses. */
+    @JvmField val store: DocumentStore = b.store
+    private val dataSource: DataSource = store.options.dataSource
+    @JvmField val options: PipelineOptions = b.options ?: store.options.resilience.pipelineOptions()
+    @JvmField val rules: WriteRetryRules = b.rules ?: store.writePolicy.rules
+
+    /** How the session of each attempt is opened: its tenant, timeout and listeners. The isolation is [PipelineOptions.isolation]. */
+    @JvmField val sessionOptions: SessionOptions = b.sessionOptions
 
     /** Where the transaction comes from. Mutable for tests; configure it through [Builder.transactionStrategy]. */
     @JvmField var transactions: TransactionStrategy = b.strategy
         ?: OwnedTransactions(dataSource, options.isolation,
             if (options.allowAmbientTransaction) AmbientTransactionDetector.NONE else b.ambient ?: AmbientTransactionDetector.defaultDetector())
 
-    /** Told about every command (#10). [StoreObserver.NONE] by default. Mutable for tests. */
-    @JvmField var observer: StoreObserver = b.observer
+    /** Told about every command (#10). The store's observer by default. Mutable for tests. */
+    @JvmField var observer: StoreObserver = b.observer ?: store.options.observer
 
     /**
-     * Receives the appended events INSIDE the transaction, before the append composite is executed, with the unit of
-     * work so it can add operations to the same composite (the Modulith publication fold-in). Runs on every attempt
+     * Receives the appended events INSIDE the transaction, before the append composite is executed, with the session
+     * so it can queue operations for the same composite (the Modulith publication fold-in). Runs on every attempt
      * that gets that far; only the committed attempt's effects survive.
      */
-    fun interface EventSink { fun publish(stream: UUID, events: List<NewEvent>, firstVersion: Long, uow: UnitOfWork) }
+    fun interface EventSink { fun publish(stream: UUID, events: List<NewEvent>, firstVersion: Long, session: DocumentSession) }
     @JvmField var eventSink: EventSink? = b.eventSink
 
     /** Test hook: runs after load and decide, right before the append composite is sent, with the attempt's connection. */
@@ -171,48 +190,50 @@ class CommandPipeline private constructor(b: Builder) {
     }
     @JvmField var beforeAppend: AttemptHook? = null
 
-    /**
-     * Shared by every thread, and used only for [BatchExecutor.executePage], which keeps no state of its own (#18): each
-     * page dispatches its results through its own holder. Everything else a command needs is per call: the attempt
-     * context, the unit of work (and its pages), the loaded state.
-     */
-    private val executor = BatchExecutor(dataSource)
+    private val schema: Identifier = Identifier.of(store.options.databaseSchemaName)
+    private val defaultSnapshotTable = DbObjectName(schema, DEFAULT_SNAPSHOT_TABLE)
+    private val streams: DbObjectName = streamsTable(store.options)
+    private val events: DbObjectName = eventsTable(store.options)
+    private val conjoined = store.options.events.tenancyStyle == TenancyStyle.CONJOINED
+    private val timeoutMillis: Long = (sessionOptions.timeout ?: store.options.commandTimeout).toMillis()
 
     /**
      * Configures a [CommandPipeline]. Every setting has a default; future settings are new members here, never new
      * constructor parameters (#10, binary compatibility).
      */
-    class Builder(internal val dataSource: DataSource) {
-        internal var options: PipelineOptions = PipelineOptions.DEFAULTS
-        internal var rules: WriteRetryRules = WriteRetryRules.Default
-        internal var cache: CompositeCache? = null
-        internal var cacheSet = false
+    class Builder(internal val store: DocumentStore) {
+        internal var options: PipelineOptions? = null
+        internal var rules: WriteRetryRules? = null
+        internal var sessionOptions: SessionOptions = SessionOptions.DEFAULTS
         internal var strategy: TransactionStrategy? = null
         internal var ambient: AmbientTransactionDetector? = null
-        internal var observer: StoreObserver = StoreObserver.NONE
+        internal var observer: StoreObserver? = null
         internal var eventSink: EventSink? = null
 
+        /** The store's `resilience.pipelineOptions()` by default. */
         fun options(value: PipelineOptions): Builder { options = value; return this }
+        /** The store's write retry rules by default. */
         fun rules(value: WriteRetryRules): Builder { rules = value; return this }
-        /** The composite cache, or null for none. A new cache by default. */
-        fun cache(value: CompositeCache?): Builder { cache = value; cacheSet = true; return this }
-        /** Where transactions come from. [OwnedTransactions] (mode A) on the data source by default. */
+        /** How each attempt's session is opened: tenant, timeout, listeners. The defaults by default. */
+        fun sessionOptions(value: SessionOptions): Builder { sessionOptions = value; return this }
+        /** Where transactions come from. [OwnedTransactions] (mode A) on the store's data source by default. */
         fun transactionStrategy(value: TransactionStrategy): Builder { strategy = value; return this }
         /**
          * The default owned strategy's guard against an ambient framework transaction ([AmbientSpring] by default).
          * Ignored with an explicit [transactionStrategy], and when [PipelineOptions.allowAmbientTransaction] is on.
          */
         fun ambientTransactionDetector(value: AmbientTransactionDetector): Builder { ambient = value; return this }
+        /** The store's observer by default. */
         fun observer(value: StoreObserver): Builder { observer = value; return this }
         fun eventSink(value: EventSink?): Builder { eventSink = value; return this }
         fun build(): CommandPipeline = CommandPipeline(this)
     }
 
     companion object {
-        @JvmStatic fun builder(dataSource: DataSource): Builder = Builder(dataSource)
+        @JvmStatic fun builder(store: DocumentStore): Builder = Builder(store)
     }
 
-    /** Handle one command. Thread-safe: every call has its own unit of work and context. */
+    /** Handle one command. Thread-safe: every call has its own session, unit of work and context. */
     fun <C, S> handle(decider: Decider<C, S>, command: C): CommandResult = handle(decider, command, transactions)
 
     /**
@@ -220,8 +241,60 @@ class CommandPipeline private constructor(b: Builder) {
      * caller's own JDBC connection, say. A strategy that does not own its transaction gets exactly one attempt.
      */
     fun <C, S> handle(decider: Decider<C, S>, command: C, strategy: TransactionStrategy): CommandResult {
+        val stream = decider.streamId(command)
+        var built: UnitOfWork? = null // BatchReplay only: the batch built on attempt 1
+        var appended = 0
+        return attempts(strategy, { built?.reset() }) { ctx, attempt, conn ->
+            val replay = built
+            if (replay != null) {
+                // Marten's model, the #5528 negative control: the batch built on attempt 1, sent again as it is
+                beforeAppend?.run(attempt, conn)
+                send(ctx, conn, replay)
+                return@attempts CommandResult(finalVersion(replay, appended), attempt, appended)
+            }
+            val session = store.openBoundSession(sessionOptions, conn, strategy, ctx, CommandKind.Command)
+            val loaded = load(session, decider, stream)
+            val events = decider.decide(command, loaded.state)
+            appended = events.size
+            if (events.isEmpty()) return@attempts CommandResult(loaded.version, attempt, 0)
+            val append = queueAppend(session, decider, stream, loaded, events)
+            eventSink?.publish(stream, events, loaded.version + 1, session)
+            if (options.rerun == RerunMode.BatchReplay) {
+                val uow = session.core.unitOfWork
+                uow.build()
+                built = uow
+                beforeAppend?.run(attempt, conn)
+                send(ctx, conn, uow)
+            } else {
+                beforeAppend?.run(attempt, conn)
+                session.saveChanges() // one composite, one round trip; resets the unit of work, and the rentals with it
+            }
+            CommandResult(append.versions[events.size - 1], attempt, events.size)
+        }
+    }
+
+    /**
+     * Run [handler] with a session, in a transaction: the handler reads and queues its work on the session, and the
+     * pipeline saves it. Re-run from the start, on a new session, by the same rules as [handle]. Returns what the
+     * handler returned on the attempt that committed.
+     */
+    fun <C, R> execute(command: C, handler: SessionHandler<C, R>): R = execute(command, handler, transactions)
+
+    /** [execute] in [strategy]'s transaction instead of the configured one. */
+    fun <C, R> execute(command: C, handler: SessionHandler<C, R>, strategy: TransactionStrategy): R =
+        attempts(strategy, {}) { ctx, attempt, conn ->
+            val session = store.openBoundSession(sessionOptions, conn, strategy, ctx, CommandKind.Command)
+            val result = handler.handle(command, session)
+            beforeAppend?.run(attempt, conn)
+            session.saveChanges()
+            result
+        }
+
+    private fun interface Attempt<R> { fun run(ctx: AttemptContext, attempt: Int, conn: Connection): R }
+
+    /** The attempt loop: every attempt in a transaction of [tx], re-run by the pipeline's rules while [tx] owns it. */
+    private fun <R> attempts(tx: TransactionStrategy, finished: Runnable, work: Attempt<R>): R {
         val ctx = AttemptContext()
-        val tx = strategy
         val obs = observer
         val owns = tx.ownsTransaction()
         ctx.reset(ownsTransaction = owns)
@@ -229,56 +302,30 @@ class CommandPipeline private constructor(b: Builder) {
         ctx.kind = CommandKind.Command
         val started = if (obs === StoreObserver.NONE) 0L else System.nanoTime()
         obs.commandStarted(CommandKind.Command)
-        val stream = decider.streamId(command)
-        var built: UnitOfWork? = null // BatchReplay only: the batch built on attempt 1
-        var appended = 0
         var attempt = 1
         while (true) {
             ctx.attempts = attempt
             ctx.sentWrites = false
             try {
                 val current = attempt
-                val version = tx.inTransaction(ctx, attempt, ConnectionWork { conn ->
-                    val uow: UnitOfWork
-                    if (options.rerun == RerunMode.BatchReplay && built != null) {
-                        uow = built!!
-                    } else {
-                        val loaded = load(conn, decider, stream)
-                        val events = decider.decide(command, loaded.state)
-                        appended = events.size
-                        if (events.isEmpty()) return@ConnectionWork loaded.version
-                        uow = buildAppend(decider, stream, loaded, events)
-                        eventSink?.publish(stream, events, loaded.version + 1, uow)
-                        uow.build()
-                        if (options.rerun == RerunMode.BatchReplay) built = uow
-                    }
-                    beforeAppend?.run(current, conn)
-                    ctx.sentWrites = true
-                    for (i in 0 until uow.pageCount) {
-                        val page = uow.page(i)
-                        if (page.containsTransactionControl) ctx.sqlMayCommit = true
-                        executor.executePage(conn, page, uow.failures)
-                    }
-                    if (uow.failures.isNotEmpty()) throw if (uow.failures.size == 1) uow.failures[0] else AggregateFailureException(ArrayList(uow.failures))
-                    ctx.observer.flushed(CommandKind.Command, uow.pageCount, uow.operations.size)
-                    val append = uow.operations.firstNotNullOfOrNull { it as? QuickAppendEvents }
-                    val finalVersion = append?.let { it.versions[it.ids.count - 1] } ?: -1L
-                    if (options.rerun == RerunMode.Handler) uow.reset() // after reading results: reset releases the rentals
-                    finalVersion
-                })
-                built?.reset()
+                // Once per store, before the attempt's connection is taken: the check uses one of its own. Inside the
+                // attempt, so a database that cannot be reached here is an attempt that never started, and is re-run.
+                ctx.phase = Phase.Acquire
+                store.storage.ensureEventStorageExists()
+                val result = tx.inTransaction(ctx, attempt, ConnectionWork { conn -> work.run(ctx, current, conn) })
+                finished.run()
                 if (obs !== StoreObserver.NONE) {
                     // Owned: returning means committed. Otherwise the caller commits later, or rolls back.
                     if (owns) obs.committed(CommandKind.Command, current, System.nanoTime() - started)
                     else tx.afterCommit(ctx) { obs.committed(CommandKind.Command, current, System.nanoTime() - started) }
                 }
-                return CommandResult(version, attempt, appended)
+                return result
             } catch (e: Exception) {
                 val o = classify(e, ctx)
                 ctx.lastOutcome = o
                 obs.attemptFailed(CommandKind.Command, attempt, o, e)
                 if (!shouldRerun(o, e, ctx, attempt)) {
-                    built?.reset()
+                    finished.run()
                     obs.commandFailed(CommandKind.Command, attempt, o, e)
                     throw e
                 }
@@ -287,6 +334,23 @@ class CommandPipeline private constructor(b: Builder) {
             }
         }
     }
+
+    /** Send a built unit of work on [conn], outside a session: the batch replay. */
+    private fun send(ctx: AttemptContext, conn: Connection, uow: UnitOfWork) {
+        val failures = uow.failures
+        failures.clear()
+        ctx.sentWrites = true
+        for (i in 0 until uow.pageCount) {
+            val page = uow.page(i)
+            if (page.containsTransactionControl) ctx.sqlMayCommit = true
+            store.pageExecutor.executePage(conn, page, failures, timeoutMillis)
+        }
+        if (failures.isNotEmpty()) throw if (failures.size == 1) failures[0] else AggregateFailureException(ArrayList(failures))
+        ctx.observer.flushed(CommandKind.Command, uow.pageCount, uow.operations.size)
+    }
+
+    private fun finalVersion(uow: UnitOfWork, events: Int): Long =
+        uow.operations.firstNotNullOfOrNull { it as? QuickAppendEvents }?.let { it.versions[events - 1] } ?: -1L
 
     /** The outcome of the last failed attempt on the calling thread is not kept; tests use the exception. */
     fun classify(e: Throwable, ctx: AttemptContext): Outcome {
@@ -322,45 +386,69 @@ class CommandPipeline private constructor(b: Builder) {
 
     class Loaded<S>(@JvmField val version: Long, @JvmField val state: S)
 
-    /** Stream version [for update] and its events: ONE composite, ONE round trip. */
-    fun <C, S> load(conn: Connection, decider: Decider<C, S>, stream: UUID): Loaded<S> {
-        val b = CommandBuilder()
-        b.append("select version from mt_streams where id = ").appendParameter(stream)
-        if (options.exclusive) b.append(" for update")
-        b.startNewCommand()
-        if (options.stateFromSnapshot) {
-            b.append("select data::text from ").appendIdentifier(decider.snapshotTable).append(" where id = ").appendParameter(stream)
-        } else {
-            b.append("select type, data::text from mt_events where stream_id = ").appendParameter(stream).append(" order by version")
+    /**
+     * The stream's version [for update] and its events (or its snapshot document): two statements written by one
+     * handler, read in order.
+     */
+    private inner class LoadStream<C, S>(private val decider: Decider<C, S>, private val stream: UUID, private val tenantId: String) : QueryHandler<Loaded<S>> {
+        private var version = 0L
+        override val statementCount: Int get() = 2
+
+        override fun configureCommand(builder: CommandBuilder) {
+            builder.append("select version from ").appendIdentifier(streams).append(" where id = ").appendParameter(stream)
+            if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenantId)
+            if (options.exclusive) builder.append(" for update")
+            builder.startNewCommand()
+            if (options.stateFromSnapshot) {
+                builder.append("select data::text from ").appendIdentifier(snapshotTable(decider)).append(" where id = ").appendParameter(stream)
+            } else {
+                builder.append("select type, data::text from ").appendIdentifier(events).append(" where stream_id = ").appendParameter(stream)
+                if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenantId)
+                builder.append(" order by version")
+            }
         }
-        conn.prepareStatement(b.compose(cache)).use { ps ->
-            b.bind(ps)
-            check(ps.execute())
-            val version = ps.resultSet.use { rs: ResultSet -> if (rs.next()) rs.getLong(1) else 0L }
-            check(ps.moreResults)
+
+        override fun handle(rs: ResultSet, index: Int): Loaded<S>? {
+            if (index == 0) {
+                version = if (rs.next()) rs.getLong(1) else 0L
+                return null
+            }
             var state = decider.initial()
-            ps.resultSet.use { rs ->
-                if (options.stateFromSnapshot) {
-                    if (rs.next()) state = decider.fromSnapshot(rs.getString(1)) ?: state
-                } else {
-                    while (rs.next()) state = decider.evolve(state, rs.getString(1), rs.getString(2))
-                }
+            if (options.stateFromSnapshot) {
+                if (rs.next()) state = decider.fromSnapshot(rs.getString(1)) ?: state
+            } else {
+                while (rs.next()) state = decider.evolve(state, rs.getString(1), rs.getString(2))
             }
             return Loaded(version, state)
         }
     }
 
-    private fun <C, S> buildAppend(decider: Decider<C, S>, stream: UUID, loaded: Loaded<S>, events: List<NewEvent>): UnitOfWork {
-        val uow = UnitOfWork(cache = cache)
-        val r = uow.rentals
+    private fun snapshotTable(decider: Decider<*, *>): DbObjectName {
+        val table = decider.snapshotTable
+        return if (table === DEFAULT_SNAPSHOT_TABLE) defaultSnapshotTable else DbObjectName(schema, table)
+    }
+
+    /** Stream version [for update] and its events: ONE composite, ONE round trip, through the session's batch. */
+    private fun <C, S> load(session: SessionImpl, decider: Decider<C, S>, stream: UUID): Loaded<S> =
+        session.read(LoadStream(decider, stream, session.tenantId))!!
+
+    /**
+     * Load a stream's version and state through [session]: the load step of [handle], for a [SessionHandler] that
+     * decides for itself.
+     */
+    fun <C, S> load(session: DocumentSession, decider: Decider<C, S>, stream: UUID): Loaded<S> = load(session as SessionImpl, decider, stream)
+
+    private fun <C, S> queueAppend(session: SessionImpl, decider: Decider<C, S>, stream: UUID, loaded: Loaded<S>, events: List<NewEvent>): QuickAppendEvents {
+        val r = session.core.unitOfWork.rentals
         val n = events.size
         val ids = r.rentUuids(n); val types = r.rentStrings(n); val bodies = r.rentStrings(n); val ts = r.rentLongs(n)
         val now = System.currentTimeMillis()
         for (i in 0 until n) { ids[i] = UUID.randomUUID(); types[i] = events[i].type; bodies[i] = events[i].json; ts[i] = now }
-        uow.add(QuickAppendEvents(stream, ids, types, bodies, ts, if (options.optimistic) loaded.version else null))
+        val append = QuickAppendEvents(store.options, stream, ids, types, bodies, ts, if (options.optimistic) loaded.version else null, session)
+        session.queueOperation(append)
         var state = loaded.state
         for (ev in events) state = decider.evolve(state, ev.type, ev.json)
-        decider.snapshot(state)?.let { uow.add(UpsertDocument(decider.snapshotTable, stream, it, UUID.randomUUID())) }
-        return uow
+        decider.snapshot(state)?.let { session.queueOperation(UpsertDocument(snapshotTable(decider), stream, it, UUID.randomUUID())) }
+        return append
     }
 }
