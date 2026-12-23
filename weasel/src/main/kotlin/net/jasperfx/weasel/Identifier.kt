@@ -137,8 +137,11 @@ class DbObjectName(@JvmField val schema: Identifier, @JvmField val name: Identif
     /** `schema.name`, unquoted, as Weasel's `QualifiedName`. */
     val qualifiedName: String get() = schema.value + "." + name.value
 
-    /** The quoted form for SQL. */
-    val sql: String get() = schema.sql + "." + name.sql
+    /**
+     * The quoted form for SQL. Built once: operations append it for every command, and building it there cost a
+     * `byte[]` per name per command (88 B/op over the raw-JDBC floor for two names, measured in #33).
+     */
+    @JvmField val sql: String = schema.sql + "." + name.sql
 
     override fun equals(other: Any?): Boolean = other is DbObjectName && other.schema == schema && other.name == name
     override fun hashCode(): Int = 31 * schema.hashCode() + name.hashCode()

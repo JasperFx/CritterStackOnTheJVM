@@ -200,8 +200,9 @@ never re-run**.
   when the statement is pgJDBC's or unwraps to it (HikariCP's does), and is rounded **up** to a second otherwise.
 
 What the timer costs: pgJDBC schedules a task on its shared timer thread for each execute and, when it fires, sends
-a cancel request on a second socket. Its allocation per execute is not measured here: that needs a JMH run, which
-was not made (see the delivery notes on #33). *(inferred)* from pgJDBC's source: one `TimerTask` per execute.
+a cancel request on a second socket. Measured (`EndToEndBenchmark`, one command through the pipeline with and without
+the store's 5 second timeout): **121 B per command, about 60 B per round trip**, and no time outside the noise
+(608 ± 43 against 592 ± 31 µs).
 
 ## Listeners
 
@@ -260,6 +261,10 @@ observer, the composite cache, and the store's own schema. Every attempt of a co
 So one command is three round trips on the wire: the load (with the `BEGIN`), the save and the `COMMIT`
 (`PipelineOnSessionsTests`). A failed attempt is re-run from the start on a new session, by the pipeline's rules, so
 a handler never sees a session that was used before.
+
+What the session costs a command, measured (`docs/spikes/01-batching-and-resiliency/FINDINGS.md`, Q5): 9,340 B per
+command against 8,428 B before, so +912 B, of which 296 B is the session itself, and no measurable time. The
+operations themselves stay on the raw-JDBC floor.
 
 A handler that wants the session itself, Wolverine-style, is a `SessionHandler<C, R>`:
 

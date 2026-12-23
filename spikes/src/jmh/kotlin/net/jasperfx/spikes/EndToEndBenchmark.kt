@@ -18,8 +18,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Q5 end to end against local PostgreSQL (localhost:15432, `docker compose up -d`). The Q1 commit shape: two upserts,
- * a quick append of 3 events with uuid[]/text[]/jsonb[]/bigint[] parameters, a version-check select. Every variant ROLLS
- * BACK, so identical inputs replay forever and the caller allocates nothing per iteration: B/op is driver + library.
+ * a quick append of 3 events with uuid[]/varchar[]/jsonb[]/bigint[] parameters through the store's own function (#33),
+ * a version-check select. Every variant ROLLS BACK, so identical inputs replay forever and the caller allocates nothing
+ * per iteration: B/op is driver + library.
  *
  * - rawJdbcComposite: the floor. The same composite text, the same parameter objects, the same result decoding, by
  *   hand on one PreparedStatement. Everything the library adds is the difference from this line.
@@ -28,6 +29,9 @@ import java.util.concurrent.TimeUnit
  * - libraryThroughHikari: the full BatchExecutor.execute path: pool checkout, retry loop, phases, rollback, close.
  * - pipelineThroughHikari (#18): one command through a shared CommandPipeline: load composite (stream version + events),
  *   decide, append composite (quick append + snapshot upsert), rollback. The decider allocates nothing of its own.
+ *   Since #33 every attempt runs on a session, and the append is the store's own `mt_quick_append_events`.
+ * - pipelineWithTimeoutThroughHikari (#33): the same with the store's command timeout, enforced by the driver's timer.
+ * - sessionOpenClose (#33): a session opened from the store and closed, untouched: the fixed part of a session.
  * - executeBatchLiterals: Statement.addBatch with literals for the writes (executeBatch discards results), then the
  *   select separately: two round trips plus rollback.
  * - separateExecutes: four PreparedStatements, four round trips, plus rollback.
@@ -56,6 +60,9 @@ open class EndToEndBenchmark {
     private lateinit var eventIds: Array<UUID>
     private val eventTypes = arrayOf("member_joined", "member_joined", "member_joined")
     private val eventBodies = arrayOf("""{"m":"a"}""", """{"m":"b"}""", """{"m":"c"}""")
+
+    /** The append's composite parameters since #33: the stream, the tenant, ids, types, bodies, timestamps. */
+    private val tenant = "*DEFAULT*"
 
     private fun props() = Properties().apply {
         setProperty("user", "postgres"); setProperty("password", "postgres"); setProperty("autosave", "never")
@@ -89,6 +96,8 @@ open class EndToEndBenchmark {
     // ---- the command pipeline (#18) ----
     private val pipelineStream = UUID.fromString("00000000-0000-0000-0000-0000000018ff")
     private lateinit var pipeline: CommandPipeline
+    private lateinit var pipelineWithTimeout: CommandPipeline
+    private lateinit var store: DocumentStore
 
     /** A decider that allocates nothing: a constant event, a constant snapshot, small (cached) boxed longs as state. */
     object CountingDecider : Decider<UUID, Long> {
@@ -139,7 +148,11 @@ open class EndToEndBenchmark {
         // One committed event, so every load folds one; the benchmark's own commands roll back.
         DriverManager.getConnection(url, props()).use { c -> Db.execOn(c, "delete from mt_events where stream_id = ?", pipelineStream); Db.execOn(c, "delete from mt_streams where id = ?", pipelineStream) }
         SpikeStore.pipeline(ds).handle(CountingDecider, pipelineStream)
+        store = SpikeStore.over(ds)
         pipeline = SpikeStore.pipelineBuilder(ds).transactionStrategy(OwnedTransactions(ds).also { it.rollbackInsteadOfCommit = true }).build()
+        // The same, with the store's command timeout (5 s) on every statement: what the driver's query timer costs (#33)
+        pipelineWithTimeout = SpikeStore.pipelineBuilder(ds).sessionOptions(SessionOptions.DEFAULTS)
+            .transactionStrategy(OwnedTransactions(ds).also { it.rollbackInsteadOfCommit = true }).build()
     }
 
     @TearDown
@@ -153,8 +166,8 @@ open class EndToEndBenchmark {
             c.prepareStatement(compositeSql).use { ps ->
                 ps.setObject(1, docA); ps.setString(2, json); ps.setObject(3, verA)
                 ps.setObject(4, docB); ps.setString(5, json); ps.setObject(6, verB)
-                ps.setObject(7, stream); ps.setObject(8, append.ids); ps.setObject(9, append.types); ps.setObject(10, append.bodies)
-                ps.setObject(11, append.timestamps); ps.setNull(12, java.sql.Types.BIGINT)
+                ps.setObject(7, stream); ps.setString(8, tenant); ps.setObject(9, append.ids); ps.setObject(10, append.types)
+                ps.setObject(11, append.bodies); ps.setObject(12, append.timestamps)
                 ps.setObject(13, stream)
                 ps.execute()
                 bh.consume(ps.largeUpdateCount); ps.moreResults
@@ -225,8 +238,8 @@ open class EndToEndBenchmark {
         c.prepareStatement(compositeSql).use { ps ->
             ps.setObject(1, docA); ps.setString(2, json); ps.setObject(3, verA)
             ps.setObject(4, docB); ps.setString(5, json); ps.setObject(6, verB)
-            ps.setObject(7, stream); ps.setObject(8, append.ids); ps.setObject(9, append.types); ps.setObject(10, append.bodies)
-            ps.setObject(11, append.timestamps); ps.setNull(12, java.sql.Types.BIGINT)
+            ps.setObject(7, stream); ps.setString(8, tenant); ps.setObject(9, append.ids); ps.setObject(10, append.types)
+            ps.setObject(11, append.bodies); ps.setObject(12, append.timestamps)
             ps.setObject(13, stream)
             ps.execute()
             bh.consume(ps.largeUpdateCount); ps.moreResults
@@ -243,10 +256,10 @@ open class EndToEndBenchmark {
         c.prepareStatement(compositeSql).use { ps ->
             ps.setObject(1, docA); ps.setString(2, json); ps.setObject(3, verA)
             ps.setObject(4, docB); ps.setString(5, json); ps.setObject(6, verB)
-            ps.setObject(7, stream)
-            ps.setArray(8, c.createArrayOf("uuid", eventIds)); ps.setArray(9, c.createArrayOf("text", eventTypes))
-            ps.setArray(10, c.createArrayOf("text", eventBodies))
-            ps.setObject(11, longArrayOf(1_700_000_000_000L, 1_700_000_000_001L, 1_700_000_000_002L)); ps.setNull(12, java.sql.Types.BIGINT)
+            ps.setObject(7, stream); ps.setString(8, tenant)
+            ps.setArray(9, c.createArrayOf("uuid", eventIds)); ps.setArray(10, c.createArrayOf("text", eventTypes))
+            ps.setArray(11, c.createArrayOf("text", eventBodies))
+            ps.setObject(12, longArrayOf(1_700_000_000_000L, 1_700_000_000_001L, 1_700_000_000_002L))
             ps.setObject(13, stream)
             ps.execute()
             bh.consume(ps.largeUpdateCount); ps.moreResults
@@ -283,12 +296,23 @@ open class EndToEndBenchmark {
     }
 
     @Benchmark
+    fun pipelineWithTimeoutThroughHikari(bh: Blackhole) {
+        bh.consume(pipelineWithTimeout.handle(CountingDecider, pipelineStream).version)
+    }
+
+    /** What a session costs before it does anything (#33): opened and closed, with no connection taken. */
+    @Benchmark
+    fun sessionOpenClose(bh: Blackhole) {
+        store.lightweightSession().use { bh.consume(it) }
+    }
+
+    @Benchmark
     fun executeBatchLiterals(bh: Blackhole) {
         val c = conn
         c.createStatement().use { s ->
             s.addBatch("insert into mt_doc_target (id, data, mt_version) values ('$docA', '$json', '$verA') on conflict (id) do update set data = excluded.data, mt_version = excluded.mt_version, mt_last_modified = now()") // sql-gate: the literal-SQL comparator measures exactly this; generated UUIDs and constant JSON
             s.addBatch("insert into mt_doc_user (id, data, mt_version) values ('$docB', '$json', '$verB') on conflict (id) do update set data = excluded.data, mt_version = excluded.mt_version, mt_last_modified = now()") // sql-gate: the literal-SQL comparator measures exactly this; generated UUIDs and constant JSON
-            s.addBatch("select mt_quick_append_events('$stream', '{${eventIds.joinToString(",")}}', '{${eventTypes.joinToString(",")}}', array['${eventBodies[0]}','${eventBodies[1]}','${eventBodies[2]}']::jsonb[], '{1700000000000,1700000000001,1700000000002}', null)") // sql-gate: the literal-SQL comparator measures exactly this; generated UUIDs and constant JSON
+            s.addBatch("select mt_quick_append_events('$stream'::uuid, null::varchar, '*DEFAULT*', '{${eventIds.joinToString(",")}}'::uuid[], '{${eventTypes.joinToString(",")}}'::varchar[], null::varchar[], array['${eventBodies[0]}','${eventBodies[1]}','${eventBodies[2]}']::jsonb[], null::bytea[], array[to_timestamp(1700000000.000), to_timestamp(1700000000.001), to_timestamp(1700000000.002)], null::bigint)") // sql-gate: the literal-SQL comparator measures exactly this; generated UUIDs and constant JSON
             bh.consume(s.executeBatch())
         }
         c.prepareStatement("select version from mt_streams where id = ?").use { ps -> ps.setObject(1, stream); ps.executeQuery().use { rs -> rs.next(); bh.consume(rs.getLong(1)) } }
@@ -302,8 +326,8 @@ open class EndToEndBenchmark {
         c.prepareStatement(parts[0]).use { ps -> ps.setObject(1, docA); ps.setString(2, json); ps.setObject(3, verA); bh.consume(ps.executeUpdate()) }
         c.prepareStatement(parts[1]).use { ps -> ps.setObject(1, docB); ps.setString(2, json); ps.setObject(3, verB); bh.consume(ps.executeUpdate()) }
         c.prepareStatement(parts[2]).use { ps ->
-            ps.setObject(1, stream); ps.setObject(2, append.ids); ps.setObject(3, append.types); ps.setObject(4, append.bodies)
-            ps.setObject(5, append.timestamps); ps.setNull(6, java.sql.Types.BIGINT)
+            ps.setObject(1, stream); ps.setString(2, tenant); ps.setObject(3, append.ids); ps.setObject(4, append.types)
+            ps.setObject(5, append.bodies); ps.setObject(6, append.timestamps)
             ps.executeQuery().use { rs -> rs.next(); bh.consume(PgArrays.decodeLongs(rs.getBytes(1), decoded)) }
         }
         c.prepareStatement(parts[3]).use { ps -> ps.setObject(1, stream); ps.executeQuery().use { rs -> rs.next(); bh.consume(rs.getLong(1)) } }

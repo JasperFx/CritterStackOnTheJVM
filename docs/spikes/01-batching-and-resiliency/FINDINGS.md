@@ -338,6 +338,50 @@ Two allocations of ours were found and removed along the way:
   unassigned slots sent as NULL (#5569, tested).
 - `getBytes()` hands back the row buffer itself, so the `bigint[]` result of the quick append is decoded with no boxing.
 
+### Kept current: sessions and the store's own append (#33, 2026-12-23)
+
+Measured again after #33 moved the operations onto the store's schema objects and the command pipeline onto
+sessions. `EndToEndBenchmark`, 2 forks × 5 iterations, `gc.alloc.rate.norm`, PostgreSQL latest. The tables above are
+the spike's and are not re-measured; the write shape differs from theirs in one way: the append is now Marten 10's
+`mt_quick_append_events`, which takes the tenant id as one more bound parameter.
+
+| variant | µs/op | B/op | above its floor | whose bytes |
+|---|---|---|---|---|
+| `rawJdbcComposite`: **floor**, raw connection | 417 ± 7 | **3,095 ± 19** | — | pgJDBC. +34 on the spike's floor: the tenant parameter |
+| `libraryOnConnection` | 432 ± 6 | **3,096 ± 19** | **0** | — |
+| `rawJdbcThroughHikari`: **floor**, through the pool | 414 ± 4 | **3,231 ± 18** | — | pgJDBC + HikariCP (+136) |
+| `libraryThroughHikari` | 419 ± 7 | **3,231 ± 19** | **0** | — |
+| `readRawJdbc` / `readLibraryOnConnection` | 180 ± 2 / 180 ± 1 | 2,451 ± 8 / 2,451 ± 8 | **0** | — |
+| `readRawJdbcThroughHikari` / `readLibraryThroughHikari` | 181 ± 2 / 181 ± 1 | 2,611 ± 8 / 2,611 ± 8 | **0** | — |
+| `readLibraryFutures` | 183 ± 5 | 2,523 ± 8 | +72 | ours, as before: 3 × 24 B `CompletableFuture` |
+
+**One allocation of ours was found and removed.** The first run after the move showed the library **88 B/op above
+the floor** on writes (3,183 vs 3,095; 3,319 vs 3,231 through the pool). `DbObjectName.sql` built the quoted
+`schema.name` text on every read, and the operations append a schema-qualified name per command since #33: two names
+in this unit of work, a `byte[]` each (40 B and 48 B; the `String` headers are scalar-replaced). The text is now
+built once per name, and the library is back on the floor.
+
+**One command through the pipeline** (`pipelineThroughHikari`: load, decide, append and snapshot, three round trips):
+
+| | µs/op | B/op |
+|---|---|---|
+| before #33's move (commit `615546a`): the pipeline on a `DataSource`, the spike's schema and function | 608 ± 58 | **8,428 ± 27** |
+| after: every attempt on a session, the store's own schema and function | 592 ± 31 | **9,340 ± 26** |
+| after, with the store's 5 s command timeout on both round trips (`pipelineWithTimeoutThroughHikari`) | 608 ± 43 | **9,460 ± 30** |
+| a session opened and closed, untouched (`sessionOpenClose`) | 0.024 | **296** |
+
+A session per command costs **+912 B per command**, and no measurable time. Of that:
+
+- **296 B** is the session itself (measured: the session, its core, its lifetime, its identity map and its listener
+  list);
+- **34 B** is the tenant parameter of Marten's function (measured on the floor);
+- **about 580 B** is the rest *(inferred, not profiled: async-profiler is not installed on the machine that ran
+  this)*: the session's batched query for the load (the query object, its two lists, the capturing handler and the
+  two-statement load handler, where the old pipeline wrote into one builder), and the longer text of Marten's
+  function in the builder each command allocates.
+- **The command timeout costs 121 B per command**, about 60 B per round trip: pgJDBC's cancel task for each execute.
+  Its time is inside the noise.
+
 ## Q6: how much does composite-as-cache-key hurt? **Badly under session order. Canonicalisation fixes it (pass, reshape)**
 
 The workload is 1,500 units of work with a seeded random mix. The pgJDBC defaults are `prepareThreshold=5` and
