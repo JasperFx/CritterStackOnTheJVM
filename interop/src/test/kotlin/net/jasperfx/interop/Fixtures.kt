@@ -1,27 +1,102 @@
 package net.jasperfx.interop
 
+import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.StoreOptions
+import net.jasperfx.marten.StoreSerializer
+import net.jasperfx.marten.testing.NoDatabase
+import net.jasperfx.marten.testing.membertypes.TaskPriority
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.testing.Db
 import com.zaxxer.hikari.HikariDataSource
+import java.math.BigDecimal
 import java.sql.ResultSet
+import java.time.Duration
+import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
-// The JVM mirrors of the console's fixture events (interop/dotnet/MartenInterop/Fixtures.cs): same simple names, so
-// the alias the JVM computes for each can be compared with the one .NET Marten stored. They carry no members: the
-// harness compares stored JSON as trees. Binding JSON to JVM classes is the node `json-serialization`.
-class TaskStarted
-class TaskNoted
-class TaskCompleted
+// The JVM twins of the console's fixtures (interop/dotnet/MartenInterop/Fixtures.cs): same simple names, so the alias
+// the JVM computes for each can be compared with the one .NET Marten stored, and the same members with a lower-case
+// first letter, so the store's serializer (#31) writes and reads Marten's JSON for them. The fixture of every
+// supported member type is separate: marten's test fixtures, `net.jasperfx.marten.testing.membertypes`.
+data class TaskDetails(val notes: String, val counts: Map<String, Int>)
+
+data class TaskStarted(
+    val taskId: UUID,
+    val title: String,
+    val priority: TaskPriority,
+    val escalation: TaskPriority?,
+    val startedAt: OffsetDateTime,
+    val estimate: BigDecimal,
+    val weight: Double,
+    val budget: Long,
+    val assigneeNumber: Int?,
+    val labels: List<String>,
+    val details: TaskDetails,
+)
+
+data class TaskNoted(val note: String, val number: Int)
+
+data class TaskCompleted(val taskId: UUID, val completedOn: LocalDate, val elapsed: Duration, val onTime: Boolean)
+
 class HTTPRequestLogged
 class Shipment { class Dispatched }
+
+data class Address(val street: String, val city: String)
+
+data class InteropUser(
+    val id: UUID,
+    val userName: String,
+    val age: Int,
+    val priority: TaskPriority,
+    val joined: OffsetDateTime,
+    val tags: List<String>,
+    val address: Address?,
+)
+
+/** The console's `FixtureData`, value for value. */
+object FixtureData {
+    fun started(): TaskStarted = TaskStarted(
+        UUID.fromString(StoredForm.TASK_ID), "Port the event store", TaskPriority.HIGH, null,
+        OffsetDateTime.of(2026, 3, 4, 5, 6, 7, 123_000_000, ZoneOffset.ofHours(2)), BigDecimal("12.50"), 0.75, 9_007_199_254_740_993L,
+        null, listOf("jvm", "interop"), TaskDetails("first \"quoted\" note", linkedMapOf("open" to 3, "closed" to 1)),
+    )
+
+    fun noted(number: Int): TaskNoted = TaskNoted("note $number", number)
+
+    fun completed(): TaskCompleted = TaskCompleted(
+        UUID.fromString(StoredForm.TASK_ID), LocalDate.of(2026, 3, 9), Duration.ofDays(1).plusHours(2).plusMinutes(3).plusSeconds(4).plusMillis(5), true,
+    )
+
+    fun user(id: UUID): InteropUser = InteropUser(
+        id, "ada", 36, TaskPriority.NORMAL, OffsetDateTime.of(2025, 12, 31, 23, 59, 58, 0, ZoneOffset.UTC), listOf("admin", "ops"), Address("1 Main St", "Austin"),
+    )
+}
+
+/**
+ * The fixtures as the JVM store writes them: the store's serializer (#31), with Marten's default settings, over the
+ * JVM twins. What the JVM sends to the database in these tests comes from here; [StoredForm] is what Marten wrote,
+ * measured, and `DotnetWritesJvmReadsTests` holds the two against each other.
+ */
+object WrittenForm {
+    val serializer: StoreSerializer = DocumentStore.forOptions(StoreOptions.builder(NoDatabase).build()).serializer
+
+    val TASK_STARTED: String get() = serializer.toJson(FixtureData.started())
+
+    fun taskNoted(number: Int): String = serializer.toJson(FixtureData.noted(number))
+
+    val TASK_COMPLETED: String get() = serializer.toJson(FixtureData.completed())
+
+    fun user(id: UUID): String = serializer.toJson(FixtureData.user(id))
+}
 
 /**
  * The stored JSON of the console's fixtures, as Marten 10 wrote it (measured, and pinned here).
  *
- * EXTENSION POINT (issue #24), for the node `json-serialization`: the store's serializer has to write these trees for
- * the same values and read them back; its tests can hold its output against these constants.
+ * The store's serializer (#31) writes these for the same values ([WrittenForm]) and reads them back into the JVM
+ * twins: `DotnetWritesJvmReadsTests` checks both.
  */
 object StoredForm {
     const val TASK_ID = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9"

@@ -1,0 +1,330 @@
+package net.jasperfx.interop
+
+import com.zaxxer.hikari.HikariDataSource
+import net.jasperfx.events.EventRegistry
+import net.jasperfx.marten.Casing
+import net.jasperfx.marten.EnumStorage
+import net.jasperfx.marten.LoadJson
+import net.jasperfx.marten.StoreSerializer
+import net.jasperfx.marten.UpsertDocument
+import net.jasperfx.marten.testing.JsonShape
+import net.jasperfx.marten.testing.membertypes.JavaMemberTypes
+import net.jasperfx.marten.testing.membertypes.MemberTypeData
+import net.jasperfx.marten.testing.membertypes.MemberTypeShapes
+import net.jasperfx.marten.testing.membertypes.MemberTypesDocument
+import net.jasperfx.marten.testing.membertypes.MemberTypesRecorded
+import net.jasperfx.weasel.BatchExecutor
+import net.jasperfx.weasel.BatchedQuery
+import net.jasperfx.weasel.QueryHandler
+import net.jasperfx.weasel.UnitOfWork
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.databind.JsonNode
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.UUID
+
+/**
+ * Issue #31's done condition: a fixture of every supported member type goes round in both directions, and the event
+ * `data` and document `data` columns the JVM writes are, byte for byte, what Marten 10 writes.
+ *
+ * The fixture is `MemberTypesRecorded` (an event) and `MemberTypesDocument` (a document holding the same members):
+ * interop/dotnet/MartenInterop/MemberTypes.cs in .NET, and on the JVM a Kotlin class and a Java record with the same
+ * values (marten's test fixtures, `net.jasperfx.marten.testing.membertypes`). It runs under four serializer settings,
+ * the `json-*` shapes: Marten's defaults, enums as strings, camel case, and snake case with enums as strings.
+ *
+ * For each setting, .NET Marten writes the event and the document through its session, and the JVM writes the same
+ * values from both twins with the store's serializer ([StoreSerializer]) through Marten's real
+ * `mt_quick_append_events` ([MartenQuickAppend]) and the spike's `UpsertDocument`. Then:
+ *
+ * 1. the raw JSON the JVM serializer writes is, token for token, the raw JSON Marten's serializer writes;
+ * 2. the JVM reads the rows .NET wrote into both twins, and writes them back the same;
+ * 3. .NET Marten reads the rows the JVM wrote and finds the values of its own fixture;
+ * 4. `data::text` of a row the JVM wrote equals `data::text` of the row .NET wrote.
+ *
+ * The append and the upsert are the harness's stand-ins: the store's own operations are later nodes, and they take
+ * their JSON from the same serializer.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class MemberTypeRoundTripTests {
+    private class Round(val shape: String) {
+        val schema: String = InteropShapes.schemaFor(shape)
+        val serializer: StoreSerializer = MemberTypeShapes.serializer(shape)
+        var pool: HikariDataSource? = null
+        val ds: HikariDataSource get() = checkNotNull(pool) { "the schema for $shape was not created" }
+        val dotnetStream: UUID = UUID.randomUUID()
+        val dotnetDocument: UUID = UUID.randomUUID()
+        val kotlinStream: UUID = UUID.randomUUID()
+        val javaStream: UUID = UUID.randomUUID()
+        val kotlinDocument: UUID = UUID.randomUUID()
+        val javaDocument: UUID = UUID.randomUUID()
+    }
+
+    companion object {
+        const val DOCUMENT_TABLE = "mt_doc_membertypesdocument"
+
+        @JvmStatic fun shapes(): List<String> = MemberTypeShapes.all
+    }
+
+    private val json = DotnetHarness.json
+    private val rounds = LinkedHashMap<String, Round>()
+    private val alias = EventRegistry().eventMappingFor(MemberTypesRecorded::class.java).alias()
+
+    private fun round(shape: String): Round = rounds.getValue(shape)
+
+    @BeforeAll
+    fun bothSidesWrite() {
+        DotnetHarness.assumeAvailable()
+        val commit = OffsetDateTime.of(2026, 5, 6, 7, 8, 9, 0, ZoneOffset.UTC)
+        for (shape in MemberTypeShapes.all) {
+            val round = Round(shape)
+            DotnetHarness.run("create-schema", shape, round.schema)
+            round.pool = dataSourceIn(round.schema)
+            rounds[shape] = round
+
+            DotnetHarness.run("write-matrix", shape, round.schema,
+                json.writeValueAsString(mapOf("stream" to round.dotnetStream.toString(), "document" to round.dotnetDocument.toString())))
+
+            // the JVM: two streams and two documents in one unit of work, one composite, one commit
+            val serializer = round.serializer
+            val uow = UnitOfWork()
+            uow.add(MartenQuickAppend(uow, round.kotlinStream, null,
+                listOf(NewEvent(alias, MemberTypesRecorded::class.java.name, serializer.toJson(MemberTypeData.matrix()))), commit, expectedVersion = 0))
+            uow.add(MartenQuickAppend(uow, round.javaStream, null,
+                listOf(NewEvent(alias, JavaMemberTypes.MemberTypesRecorded::class.java.name, serializer.toJson(JavaMemberTypes.matrix()))), commit, expectedVersion = 0))
+            uow.add(UpsertDocument(DOCUMENT_TABLE, round.kotlinDocument, serializer.toJson(MemberTypeData.document(round.kotlinDocument)), UUID.randomUUID()))
+            uow.add(UpsertDocument(DOCUMENT_TABLE, round.javaDocument, serializer.toJson(JavaMemberTypes.document(round.javaDocument)), UUID.randomUUID()))
+            BatchExecutor(round.ds).execute(uow)
+        }
+    }
+
+    @AfterAll
+    fun close() { rounds.values.forEach { it.pool?.close() } }
+
+    private fun <T> read(round: Round, handler: QueryHandler<T>): T? {
+        val batch = BatchedQuery(round.ds)
+        val result = batch.add(handler)
+        batch.execute()
+        return result.get()
+    }
+
+    private fun eventData(round: Round, stream: UUID): String = read(round, StoredEvents(stream))!!.single().data
+
+    private fun documentData(round: Round, id: UUID): String = read(round, LoadJson(DOCUMENT_TABLE, id))!!
+
+    private fun assertSameJson(expected: String, actual: String, what: String) =
+        assertEquals(emptyList<String>(), JsonShape.differences(expected, actual), what)
+
+    /**
+     * The same JSON but for the fixture's one negative zero: `jsonb` holds `0` for `-0` whichever runtime wrote it,
+     * so a value read from the database is written back as `0`.
+     */
+    private fun assertSameJsonButForNegativeZero(expected: String, actual: String, what: String) {
+        val negativeZero = Regex(""".*\.[Dd]oubles\[1]: expected -0 but was 0""")
+        assertEquals(emptyList<String>(), JsonShape.differences(expected, actual).filterNot(negativeZero::matches), what)
+    }
+
+    // ---------------------------------------------------------------- the two serializers, with no database between them
+
+    @ParameterizedTest
+    @MethodSource("shapes")
+    fun `the raw JSON the JVM writes is the raw JSON Marten writes`(shape: String) {
+        val round = round(shape)
+        val marten = DotnetHarness.run("serialize-matrix", shape, round.schema)
+        // the JVM settings for the shape are the settings Marten reports for it
+        assertEquals(mapOf(EnumStorage.AS_INTEGER to "AsInteger", EnumStorage.AS_STRING to "AsString")[round.serializer.enumStorage], marten["enumStorage"].asString())
+        assertEquals(mapOf(Casing.DEFAULT to "Default", Casing.CAMEL_CASE to "CamelCase", Casing.SNAKE_CASE to "SnakeCase")[round.serializer.casing], marten["casing"].asString())
+
+        val event = marten["event"].asString()
+        assertSameJson(event, round.serializer.toJson(MemberTypeData.matrix()), "the Kotlin class")
+        assertSameJson(event, round.serializer.toJson(JavaMemberTypes.matrix()), "the Java record")
+
+        val document = marten["document"].asString()
+        assertSameJson(document, round.serializer.toJson(MemberTypeData.document(MemberTypeData.identifier)), "the Kotlin document")
+        assertSameJson(document, round.serializer.toJson(JavaMemberTypes.document(JavaMemberTypes.IDENTIFIER)), "the Java document")
+    }
+
+    @ParameterizedTest
+    @MethodSource("shapes")
+    fun `the answers kept for the tests that run without dotnet are what Marten answers today`(shape: String) {
+        // marten's MemberTypeMatrixTests holds the JVM's JSON against these kept answers, where there is no .NET SDK.
+        // When this fails the console's fixture or Marten changed: copy the new answers over the kept ones
+        // (marten/src/testFixtures/resources/marten-10-json), as interop/README.md says.
+        val marten = DotnetHarness.run("serialize-matrix", shape, round(shape).schema)
+        val kept = MemberTypeShapes.kept(shape)
+        assertEquals(kept["event"].asString(), marten["event"].asString())
+        assertEquals(kept["document"].asString(), marten["document"].asString())
+        assertEquals(kept["martenVersion"].asString(), marten["martenVersion"].asString())
+    }
+
+    @Test
+    fun `the kept naming answers are what System Text Json's policies answer today`() {
+        val kept = MemberTypeShapes.keptNaming()["names"].items()
+        val asked = json.writeValueAsString(mapOf("names" to kept.map { it["name"].asString() }))
+        val answered = DotnetHarness.run("naming", input = asked)["names"].items()
+        assertEquals(kept.map { Triple(it["name"].asString(), it["camelCase"].asString(), it["snakeCase"].asString()) },
+            answered.map { Triple(it["name"].asString(), it["camelCase"].asString(), it["snakeCase"].asString()) })
+    }
+
+    // ---------------------------------------------------------------- .NET writes, the JVM reads
+
+    @ParameterizedTest
+    @MethodSource("shapes")
+    fun `the JVM reads the event dotnet wrote into a Kotlin class and a Java record`(shape: String) {
+        val round = round(shape)
+        val stored = read(round, StoredEvents(round.dotnetStream))!!.single()
+        assertEquals(alias, stored.type, "the alias the JVM computes is the one Marten stored")
+
+        val kotlin = round.serializer.fromJson(stored.data, MemberTypesRecorded::class.java)
+        assertSameJsonButForNegativeZero(round.serializer.toJson(MemberTypeData.matrix()), round.serializer.toJson(kotlin), "the Kotlin class")
+        assertEquals(MemberTypeData.matrix().offsetMoment, kotlin.offsetMoment)
+        assertEquals(ZoneOffset.ofHours(2), kotlin.offsetMoment.offset)
+        assertEquals(MemberTypeData.matrix().price, kotlin.price)
+        assertEquals(ULong.MAX_VALUE, kotlin.unsigned)
+
+        val java = round.serializer.fromJson(stored.data, JavaMemberTypes.MemberTypesRecorded::class.java)
+        assertSameJsonButForNegativeZero(round.serializer.toJson(JavaMemberTypes.matrix()), round.serializer.toJson(java), "the Java record")
+        assertEquals(JavaMemberTypes.Status.IN_PROGRESS, java.status())
+        assertEquals(JavaMemberTypes.matrix().elapsed(), java.elapsed())
+    }
+
+    @ParameterizedTest
+    @MethodSource("shapes")
+    fun `the JVM reads the document dotnet stored into a Kotlin class and a Java record`(shape: String) {
+        val round = round(shape)
+        val stored = documentData(round, round.dotnetDocument)
+
+        val kotlin = round.serializer.fromJson(stored, MemberTypesDocument::class.java)
+        assertEquals(round.dotnetDocument, kotlin.id)
+        assertEquals("member types", kotlin.name)
+        assertEquals(3, kotlin.revision)
+        assertSameJsonButForNegativeZero(round.serializer.toJson(MemberTypeData.document(round.dotnetDocument)), round.serializer.toJson(kotlin), "the Kotlin document")
+
+        val java = round.serializer.fromJson(stored, JavaMemberTypes.MemberTypesDocument::class.java)
+        assertSameJsonButForNegativeZero(round.serializer.toJson(JavaMemberTypes.document(round.dotnetDocument)), round.serializer.toJson(java), "the Java document")
+    }
+
+    // ---------------------------------------------------------------- the JVM writes, .NET reads
+
+    private fun dotnetReads(round: Round): JsonNode = DotnetHarness.run("read-matrix", round.shape, round.schema, json.writeValueAsString(mapOf(
+        "streams" to listOf(round.kotlinStream, round.javaStream, round.dotnetStream).map { it.toString() },
+        "documents" to listOf(round.kotlinDocument, round.javaDocument, round.dotnetDocument).map { it.toString() },
+    )))
+
+    private fun assertEqualInDotnet(read: JsonNode, what: String) {
+        assertFalse(read.has("error"), "$what: ${read["message"]}")
+        val comparison = read["comparison"]
+        assertTrue(comparison["equal"].asBoolean()) {
+            "$what: Marten read something else than its own fixture: " +
+                JsonShape.differences(comparison["expected"].asString(), comparison["actual"].asString())
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("shapes")
+    fun `dotnet reads the events the JVM appended and finds its own fixture's values`(shape: String) {
+        val read = dotnetReads(round(shape))["streams"].items()
+        assertEquals(3, read.size)
+        for ((index, what) in listOf("the Kotlin class's event", "the Java record's event", "the event .NET wrote itself").withIndex()) {
+            val stream = read[index]
+            assertEqualInDotnet(stream, what)
+            assertEquals(1, stream["count"].asInt(), what)
+            assertEquals("member_types_recorded", stream["eventTypeName"].asString(), what)
+            assertEquals("MartenInterop.MemberTypesRecorded", stream["clrType"].asString(), what)
+            // a few members as .NET holds them, in the console's report format (enums by name)
+            assertEquals("InProgress", stream["status"].asString(), what)
+            assertEquals("OnHold", stream["maybeStatus"].asString(), what)
+            assertEquals("High", stream["priority"].asString(), what)
+            assertEquals(120.0, stream["offsetMomentOffsetMinutes"].asDouble(), what)
+            assertEquals("Utc", stream["utcMomentKind"].asString(), what)
+            assertEquals("Unspecified", stream["localMomentKind"].asString(), what)
+            assertEquals(937_840_050_000L, stream["elapsedTicks"].asLong(), what)
+            assertEquals("Circle", stream["outline"].asString(), what)
+            assertEquals("renamed", stream["renamed"].asString(), what)
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("shapes")
+    fun `dotnet loads the documents the JVM upserted and finds its own fixture's values`(shape: String) {
+        val read = dotnetReads(round(shape))["documents"].items()
+        assertEquals(3, read.size)
+        for ((index, what) in listOf("the Kotlin document", "the Java document", "the document .NET stored itself").withIndex()) {
+            val document = read[index]
+            assertFalse(document.has("error"), "$what: ${document["message"]}")
+            assertTrue(document["found"].asBoolean(), what)
+            assertEqualInDotnet(document, what)
+            assertEquals("member types", document["name"].asString(), what)
+            assertEquals(3, document["revision"].asInt(), what)
+        }
+    }
+
+    // ---------------------------------------------------------------- the stored bytes
+
+    @ParameterizedTest
+    @MethodSource("shapes")
+    fun `the event data column the JVM writes is byte for byte what Marten writes`(shape: String) {
+        val round = round(shape)
+        val marten = eventData(round, round.dotnetStream)
+        assertTrue(marten.length > 2_000, "the row is there, with the whole fixture in it")
+        assertEquals(marten, eventData(round, round.kotlinStream), "the Kotlin class")
+        assertEquals(marten, eventData(round, round.javaStream), "the Java record")
+    }
+
+    @ParameterizedTest
+    @MethodSource("shapes")
+    fun `the document data column the JVM writes is byte for byte what Marten writes`(shape: String) {
+        val round = round(shape)
+        // each document's data holds its own id, and nothing else differs
+        val marten = documentData(round, round.dotnetDocument).replace(round.dotnetDocument.toString(), "ID")
+        assertTrue(marten.length > 2_000 && marten.contains("\"ID\""), "the row is there, with its id in the data")
+        assertEquals(marten, documentData(round, round.kotlinDocument).replace(round.kotlinDocument.toString(), "ID"), "the Kotlin document")
+        assertEquals(marten, documentData(round, round.javaDocument).replace(round.javaDocument.toString(), "ID"), "the Java document")
+    }
+
+    // ---------------------------------------------------------------- values only the JVM can hold
+
+    private fun dotnetDeserializes(event: String): JsonNode =
+        DotnetHarness.run("deserialize-matrix", MemberTypeShapes.DEFAULT, round(MemberTypeShapes.DEFAULT).schema, json.writeValueAsString(mapOf("event" to event)))
+
+    @Test
+    fun `what Marten makes of the JVM's nanoseconds`() {
+        // .NET's tick is 100 ns. The JVM store keeps a date-time's nine digits; this is what a .NET reader does with them.
+        val serializer = round(MemberTypeShapes.DEFAULT).serializer
+        val written = serializer.toJson(MemberTypeData.matrix())
+        assertTrue(written.contains("\"2026-03-04T05:06:07.12Z\"") && written.contains("\"2026-03-04T05:06:07.123+02:00\""), written)
+        val nanos = written
+            .replace("\"2026-03-04T05:06:07.12Z\"", "\"2026-03-04T05:06:07.123456789Z\"")
+            .replace("\"2026-03-04T05:06:07.123+02:00\"", "\"2026-03-04T05:06:07.123456789+02:00\"")
+
+        val read = dotnetDeserializes(nanos)
+        assertTrue(read["ok"].asBoolean(), "Marten refused nine fraction digits: ${read["message"]}")
+        val rewritten = json.readTree(read["written"].asString())
+        assertEquals("2026-03-04T05:06:07.1234567Z", rewritten["UtcMoment"].asString(), "the last two digits are dropped, not rounded")
+        assertEquals("2026-03-04T05:06:07.1234567+02:00", rewritten["OffsetMoment"].asString())
+    }
+
+    @Test
+    fun `what Marten makes of a value nested deeper than System Text Json reads`() {
+        // System.Text.Json reads 64 levels by default and Marten does not raise that; the JVM store writes 1,000.
+        val serializer = round(MemberTypeShapes.DEFAULT).serializer
+        val written = serializer.toJson(MemberTypeData.matrix())
+        assertTrue(written.contains("\"nested\":{\"k\":\"v\"}"), written)
+        fun nested(levels: Int): String = written.replace("\"nested\":{\"k\":\"v\"}", "\"nested\":" + "{\"k\":".repeat(levels) + "\"v\"" + "}".repeat(levels))
+
+        // the event is level 1 and Extra level 2: 61 more objects end at level 63, 70 more pass 64
+        assertTrue(dotnetDeserializes(nested(61))["ok"].asBoolean(), "63 levels are read")
+        val deep = dotnetDeserializes(nested(70))
+        assertFalse(deep["ok"].asBoolean(), "72 levels were read: ${deep["written"]}")
+        assertTrue(deep["message"].asString().contains("64"), deep["message"].asString())
+        // and the JVM reads its own
+        assertEquals(70, generateSequence(serializer.fromJson(nested(70), MemberTypesRecorded::class.java).extra["nested"]) { (it as? Map<*, *>)?.get("k") }.count() - 1)
+    }
+}

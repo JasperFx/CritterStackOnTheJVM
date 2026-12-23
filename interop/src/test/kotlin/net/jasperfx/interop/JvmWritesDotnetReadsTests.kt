@@ -26,8 +26,9 @@ import java.util.UUID
  * `UpsertDocument`, in one composite; Marten 10 then reads the stream, builds its aggregate live, and loads the
  * document through its own session.
  *
- * The JVM's bodies are written by hand in Marten's stored form. Producing them from JVM classes waits on the node
- * `json-serialization`, and the store's own append operation on a later node; both then replace the stand-ins here.
+ * The JVM's bodies are written by the store's serializer (#31) from the JVM twins of the fixtures ([WrittenForm]).
+ * The append and the upsert are still the harness's stand-ins; the store's own operations, on later nodes, replace
+ * them here.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class JvmWritesDotnetReadsTests {
@@ -52,12 +53,12 @@ class JvmWritesDotnetReadsTests {
         // one unit of work, one composite, one commit: a new stream with three events, and a document
         val uow = UnitOfWork()
         val append = MartenQuickAppend(uow, stream, "task_summary", listOf(
-            NewEvent("task_started", TaskStarted::class.java.name, StoredForm.TASK_STARTED),
-            NewEvent("task_noted", TaskNoted::class.java.name, StoredForm.taskNoted(1)),
-            NewEvent("task_noted", TaskNoted::class.java.name, StoredForm.taskNoted(2)),
+            NewEvent("task_started", TaskStarted::class.java.name, WrittenForm.TASK_STARTED),
+            NewEvent("task_noted", TaskNoted::class.java.name, WrittenForm.taskNoted(1)),
+            NewEvent("task_noted", TaskNoted::class.java.name, WrittenForm.taskNoted(2)),
         ), firstCommit, expectedVersion = 0)
         uow.add(append)
-        uow.add(UpsertDocument("mt_doc_interopuser", user, StoredForm.user(user), userVersion))
+        uow.add(UpsertDocument("mt_doc_interopuser", user, WrittenForm.user(user), userVersion))
         BatchExecutor(ds).execute(uow)
         assertEquals(3L, append.version)
         firstSequences = append.sequences.copyOf()
@@ -65,7 +66,7 @@ class JvmWritesDotnetReadsTests {
         // a second commit on the same stream, at the version the first one left
         val second = UnitOfWork()
         val completion = MartenQuickAppend(second, stream, "task_summary",
-            listOf(NewEvent("task_completed", TaskCompleted::class.java.name, StoredForm.TASK_COMPLETED)), secondCommit, expectedVersion = 3)
+            listOf(NewEvent("task_completed", TaskCompleted::class.java.name, WrittenForm.TASK_COMPLETED)), secondCommit, expectedVersion = 3)
         second.add(completion)
         BatchExecutor(ds).execute(second)
         assertEquals(4L, completion.version)
@@ -149,7 +150,7 @@ class JvmWritesDotnetReadsTests {
     fun `each side appends to a stream the other started, at the version the other left`() {
         val shared = UUID.randomUUID()
         val start = UnitOfWork()
-        start.add(MartenQuickAppend(start, shared, null, listOf(NewEvent("task_noted", TaskNoted::class.java.name, StoredForm.taskNoted(1))), firstCommit, expectedVersion = 0))
+        start.add(MartenQuickAppend(start, shared, null, listOf(NewEvent("task_noted", TaskNoted::class.java.name, WrittenForm.taskNoted(1))), firstCommit, expectedVersion = 0))
         BatchExecutor(ds).execute(start)
 
         // .NET appends in its own default mode (the same function)
@@ -159,11 +160,11 @@ class JvmWritesDotnetReadsTests {
 
         // the JVM goes on from there, and a stale expected version is refused by the function itself (MT003)
         val stale = UnitOfWork()
-        stale.add(MartenQuickAppend(stale, shared, null, listOf(NewEvent("task_noted", null, StoredForm.taskNoted(9))), secondCommit, expectedVersion = 1))
+        stale.add(MartenQuickAppend(stale, shared, null, listOf(NewEvent("task_noted", null, WrittenForm.taskNoted(9))), secondCommit, expectedVersion = 1))
         assertThrows(EventStreamUnexpectedMaxEventIdException::class.java) { BatchExecutor(ds).execute(stale) }
 
         val next = UnitOfWork()
-        val fourth = MartenQuickAppend(next, shared, null, listOf(NewEvent("task_noted", null, StoredForm.taskNoted(4))), secondCommit, expectedVersion = 3)
+        val fourth = MartenQuickAppend(next, shared, null, listOf(NewEvent("task_noted", null, WrittenForm.taskNoted(4))), secondCommit, expectedVersion = 3)
         next.add(fourth)
         BatchExecutor(ds).execute(next)
         assertEquals(4L, fourth.version)

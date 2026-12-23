@@ -48,6 +48,7 @@ Every schema it creates starts with `interop_`, each test class drops and recrea
 | `dotnet/MartenInterop/MartenInterop.csproj` | The console. **Marten is pinned** (`10.6.0`): raise it on purpose |
 | `dotnet/MartenInterop/Shapes.cs` | The named `StoreOptions` shapes |
 | `dotnet/MartenInterop/Fixtures.cs` | The fixture events, aggregate and document |
+| `dotnet/MartenInterop/MemberTypes.cs` | The fixture of every supported member type (#31): one event and one document. Its JVM twins are in marten's test fixtures |
 | `dotnet/MartenInterop/Program.cs` | The commands |
 | `build.gradle.kts` | Builds the console (`dotnetBuild`), passes its path to the tests, skips both without an SDK |
 | `src/test/kotlin/net/jasperfx/interop/` | The JVM side: `DotnetHarness` (runs the console), `SchemaSnapshot` (a whole schema read through weasel), `MartenQuickAppend`, and the checks |
@@ -66,6 +67,11 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `write-fixtures` | Writes the fixture streams and document through Marten's session, and answers with their ids |
 | `read` | Reads streams (events, live aggregate) and documents through Marten's session, whoever wrote them |
 | `append` | Appends to streams in the shape's append mode, one commit per iteration, and reports every outcome |
+| `serialize-matrix` | What Marten's serializer writes, as text, for the fixture of every supported member type (#31): the event and the document. No database |
+| `write-matrix` | Writes that fixture through Marten's session: one event on a new stream and one document |
+| `read-matrix` | Reads fixture events and documents through Marten, whoever wrote them, and says whether each holds the fixture's values |
+| `deserialize-matrix` | Reads one fixture event from JSON text with Marten's serializer and writes it again. No database |
+| `naming` | What System.Text.Json's camel-case and lower snake-case policies make of each name it is given. No database |
 
 ### The shapes
 
@@ -80,6 +86,8 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `string-conjoined-metadata` | String stream ids, conjoined tenancy and `Events.MetadataConfig.EnableAll()` at once |
 | `event-indexes` | `Events.EnableUniqueIndexOnEventId` and `Events.EnableEventTypeIndex` |
 
+| `json-default`, `json-string-enums`, `json-camel`, `json-snake-string-enums` | The serializer settings (#31): `UseSystemTextJsonForSerialization` with its defaults, with `EnumStorage.AsString`, with `Casing.CamelCase`, and with `Casing.SnakeCase` and `EnumStorage.AsString`. They also register `MemberTypesRecorded` and `MemberTypesDocument`, the fixture of every supported member type (`MemberTypes.cs`). Not schema parity shapes: the event store's schema is the default's |
+
 Every shape also registers the fixture event types and the `InteropUser` document.
 
 ## The checks, and what is live
@@ -89,8 +97,9 @@ Every shape also registers the fixture event types and the `InteropUser` documen
 | **Schema parity, .NET to JVM**: weasel's diff of the JVM store's schema objects against a schema .NET Marten created is empty, and .NET created nothing the store does not define | `SchemaParityTests` | **Live** (#32), on the store's own objects (`DocumentStore.storage.allObjects()`), for seven shapes: `default`, `metadata`, `string-streams`, `conjoined`, `string-streams-conjoined`, `string-conjoined-metadata`, `event-indexes`. The store's own `assertDatabaseMatchesConfiguration()` runs against the same schemas. The stand-in (weasel's model of the schema, read back by introspection) still runs beside it, as the check on weasel's introspection |
 | **Schema parity, JVM to .NET**: .NET Marten's migration finds nothing to change in a schema the JVM created | `SchemaParityTests` | **Live**, twice per shape: the store's objects written with weasel's DDL, and a schema the store applies itself (`applyAllConfiguredChangesToDatabase()`, under its advisory lock) |
 | **The shared-database check**: a .NET store whose event settings differ from the JVM store's is refused, naming the setting | `SharedDatabaseCheckTests` | **Live** (#32): the JVM store with default settings against schemas .NET created as `rich`, `quick`, `no-bigint-events`, `metadata` and `string-streams`; and it passes against `default` |
-| **.NET writes, the JVM reads**: event type aliases, metadata, JSON shapes, enum storage | `DotnetWritesJvmReadsTests` | **Live** at the row level: read through weasel's batched query and the spike's `StreamVersion` and `LoadJson`, JSON compared as trees. Binding the JSON to JVM classes **waits on `json-serialization`** |
-| **The JVM writes, .NET reads** | `JvmWritesDotnetReadsTests` | **Live**: the JVM appends through Marten's real `mt_quick_append_events` and upserts a document in one composite; Marten reads the stream, builds its aggregate, loads the document, and appends on from there. The append is a harness-side operation (`MartenQuickAppend`) and the bodies are hand-written in Marten's stored form; the store's own append operation and its serializer **replace them in later nodes** |
+| **.NET writes, the JVM reads**: event type aliases, metadata, JSON shapes, enum storage | `DotnetWritesJvmReadsTests` | **Live** at the row level: read through weasel's batched query and the spike's `StreamVersion` and `LoadJson`, JSON compared as trees, bound to the JVM twins of the fixtures with the store's serializer, and held token for token against what that serializer writes for the same values (#31) |
+| **The JVM writes, .NET reads** | `JvmWritesDotnetReadsTests` | **Live**: the JVM appends through Marten's real `mt_quick_append_events` and upserts a document in one composite; Marten reads the stream, builds its aggregate, loads the document, and appends on from there. The bodies are written by the store's serializer from the JVM twins of the fixtures (#31). The append is a harness-side operation (`MartenQuickAppend`); the store's own append operation **replaces it in a later node** |
+| **Every supported member type, both directions** (#31) | `MemberTypeRoundTripTests` | **Live**, under the four `json-*` shapes, for a Kotlin class and a Java record: the raw JSON of the two serializers is the same token for token; the JVM reads what .NET wrote into both twins and writes it back the same; .NET reads what the JVM wrote and finds its own fixture's values; and `data::text` of the event and document rows the JVM wrote equals that of the rows .NET wrote. Two probes of values only the JVM can hold: nine fraction digits in a date-time, and nesting deeper than 64 |
 
 The fixture document's table, `mt_doc_interopuser`, is not the store's yet (document storage is the node
 `documents-core`). `JvmStoreSchema` registers it on the store as an application object, with Marten's layout, so that
@@ -106,9 +115,13 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
   store's `StoreOptions`. A node that adds a store setting adds its shape there.
 - **The store's append operation**: `MartenQuickAppend` is the harness's stand-in, for the `default` shape only. The
   `metadata` shape's function takes four more arrays, which nothing sends yet.
-- **The store's serializer** (`json-serialization`): `StoredForm` holds Marten's stored JSON for the fixtures, measured.
-  The serializer's output for the same values has to equal those trees, and its input is what
-  `DotnetWritesJvmReadsTests` reads.
+- **A new supported member type** (#31, `docs/marten/JSON.md`): add the member to `MemberTypesRecorded` in
+  `MemberTypes.cs` and to both JVM twins (marten's test fixtures, `net.jasperfx.marten.testing.membertypes`:
+  `MemberTypes.kt` and `JavaMemberTypes.java`), with the same value in all three. Then run the harness: the test
+  `the answers kept for the tests that run without dotnet are what Marten answers today` fails and says so. Copy
+  the console's new `serialize-matrix` answers (`interop/build/interop/*-serialize-matrix.out.json`, one per shape)
+  over `marten/src/testFixtures/resources/marten-10-json/<shape>.json`, which `:marten:test` reads where there is no
+  .NET SDK. `naming.json` there is the `naming` command's answer for the names it lists.
 - **The aggregate alias**: Marten stores `task_summary` in `mt_streams.type` for `StartStream<TaskSummary>`. jasperfx's
   `EventRegistry.aliasFor` is the store's to supply; the value is pinned in `DotnetWritesJvmReadsTests`.
 

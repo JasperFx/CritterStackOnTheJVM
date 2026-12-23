@@ -1,0 +1,214 @@
+{
+  "names": [
+    {
+      "name": "TaskId",
+      "camelCase": "taskId",
+      "snakeCase": "task_id"
+    },
+    {
+      "name": "taskId",
+      "camelCase": "taskId",
+      "snakeCase": "task_id"
+    },
+    {
+      "name": "Id",
+      "camelCase": "id",
+      "snakeCase": "id"
+    },
+    {
+      "name": "ID",
+      "camelCase": "id",
+      "snakeCase": "id"
+    },
+    {
+      "name": "URL",
+      "camelCase": "url",
+      "snakeCase": "url"
+    },
+    {
+      "name": "URLValue",
+      "camelCase": "urlValue",
+      "snakeCase": "url_value"
+    },
+    {
+      "name": "urlValue",
+      "camelCase": "urlValue",
+      "snakeCase": "url_value"
+    },
+    {
+      "name": "I",
+      "camelCase": "i",
+      "snakeCase": "i"
+    },
+    {
+      "name": "Person",
+      "camelCase": "person",
+      "snakeCase": "person"
+    },
+    {
+      "name": "iPhone",
+      "camelCase": "iPhone",
+      "snakeCase": "i_phone"
+    },
+    {
+      "name": "IPhone",
+      "camelCase": "iPhone",
+      "snakeCase": "i_phone"
+    },
+    {
+      "name": "I Phone",
+      "camelCase": "i Phone",
+      "snakeCase": "i_phone"
+    },
+    {
+      "name": "IsCIA",
+      "camelCase": "isCIA",
+      "snakeCase": "is_cia"
+    },
+    {
+      "name": "VmQ",
+      "camelCase": "vmQ",
+      "snakeCase": "vm_q"
+    },
+    {
+      "name": "Xml2Json",
+      "camelCase": "xml2Json",
+      "snakeCase": "xml2_json"
+    },
+    {
+      "name": "SnAkEcAsE",
+      "camelCase": "snAkEcAsE",
+      "snakeCase": "sn_ak_ec_as_e"
+    },
+    {
+      "name": "IsJSONProperty",
+      "camelCase": "isJSONProperty",
+      "snakeCase": "is_json_property"
+    },
+    {
+      "name": "SNAKE_CASE",
+      "camelCase": "snakE_CASE",
+      "snakeCase": "snake_case"
+    },
+    {
+      "name": "URL24",
+      "camelCase": "urL24",
+      "snakeCase": "url24"
+    },
+    {
+      "name": "Sha512Hash",
+      "camelCase": "sha512Hash",
+      "snakeCase": "sha512_hash"
+    },
+    {
+      "name": "XMLReader",
+      "camelCase": "xmlReader",
+      "snakeCase": "xml_reader"
+    },
+    {
+      "name": "HTTPServer",
+      "camelCase": "httpServer",
+      "snakeCase": "http_server"
+    },
+    {
+      "name": "X",
+      "camelCase": "x",
+      "snakeCase": "x"
+    },
+    {
+      "name": "already_snake",
+      "camelCase": "already_snake",
+      "snakeCase": "already_snake"
+    },
+    {
+      "name": "With Space",
+      "camelCase": "with Space",
+      "snakeCase": "with_space"
+    },
+    {
+      "name": "A1B2",
+      "camelCase": "a1B2",
+      "snakeCase": "a1_b2"
+    },
+    {
+      "name": "Number1",
+      "camelCase": "number1",
+      "snakeCase": "number1"
+    },
+    {
+      "name": "IsActive",
+      "camelCase": "isActive",
+      "snakeCase": "is_active"
+    },
+    {
+      "name": "ByID",
+      "camelCase": "byID",
+      "snakeCase": "by_id"
+    },
+    {
+      "name": "\u00C9coleName",
+      "camelCase": "\u00E9coleName",
+      "snakeCase": "\u00E9cole_name"
+    },
+    {
+      "name": "_Private",
+      "camelCase": "_Private",
+      "snakeCase": "_private"
+    },
+    {
+      "name": "Ab",
+      "camelCase": "ab",
+      "snakeCase": "ab"
+    },
+    {
+      "name": "AB",
+      "camelCase": "ab",
+      "snakeCase": "ab"
+    },
+    {
+      "name": "ABc",
+      "camelCase": "aBc",
+      "snakeCase": "a_bc"
+    },
+    {
+      "name": "explicit_name",
+      "camelCase": "explicit_name",
+      "snakeCase": "explicit_name"
+    },
+    {
+      "name": "Kebab-Case",
+      "camelCase": "kebab-Case",
+      "snakeCase": "kebab-case"
+    },
+    {
+      "name": "T",
+      "camelCase": "t",
+      "snakeCase": "t"
+    },
+    {
+      "name": "Order2Go",
+      "camelCase": "order2Go",
+      "snakeCase": "order2_go"
+    },
+    {
+      "name": "SHA512",
+      "camelCase": "shA512",
+      "snakeCase": "sha512"
+    },
+    {
+      "name": "Utf8Json",
+      "camelCase": "utf8Json",
+      "snakeCase": "utf8_json"
+    },
+    {
+      "name": "IOStream",
+      "camelCase": "ioStream",
+      "snakeCase": "io_stream"
+    },
+    {
+      "name": "MyIO",
+      "camelCase": "myIO",
+      "snakeCase": "my_io"
+    }
+  ]
+}

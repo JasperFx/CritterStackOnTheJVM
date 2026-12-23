@@ -88,6 +88,17 @@ classifiers are weasel's.
 `readRetryPolicy()`, `writeRetryPolicy()` and `pipelineOptions()` hand these to weasel's retry loop and to the command
 pipeline. Batch replay and stale-snapshot replay stay test-only controls and are not settings.
 
+### JSON
+
+| Setting | Default | Notes |
+|---|---|---|
+| `serialization { enumStorage }` | `AS_INTEGER` | Marten's `EnumStorage`. `AS_STRING` stores the name of the .NET twin (`InProgress`) |
+| `serialization { casing }` | `DEFAULT` | Marten's `Casing`: `DEFAULT` stores `TaskId`, `CAMEL_CASE` `taskId`, `SNAKE_CASE` `task_id` |
+| `serialization { addModule }` | none | A Jackson module for a type the application does not own. It must not change naming |
+
+JSON is not pluggable: the store builds its serializer from these (`store.serializer`) and uses no mapper of the
+application's. The whole configuration, and why Jackson 3, is in [JSON.md](JSON.md) (#31).
+
 ## Schema operations: `store.storage`
 
 | Call | Marten's | |

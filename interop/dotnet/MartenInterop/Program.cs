@@ -51,6 +51,11 @@ public static class Program
                 "write-fixtures" => await WriteFixtures(options),
                 "read" => await Read(options),
                 "append" => await Append(options),
+                "serialize-matrix" => SerializeMatrix(options),
+                "naming" => await Naming(options),
+                "deserialize-matrix" => await DeserializeMatrix(options),
+                "write-matrix" => await WriteMatrix(options),
+                "read-matrix" => await ReadMatrix(options),
                 _ => throw new ArgumentException($"Unknown command '{command}'")
             };
 
@@ -343,6 +348,167 @@ public static class Program
             failures,
             elapsedMs = clock.ElapsedMilliseconds
         };
+    }
+
+    /// <summary>
+    /// The member-type matrix (#31) as Marten's own serializer writes it in the shape, BEFORE PostgreSQL stores it:
+    /// the raw text, so number forms (1E+15, 12.50) can be compared, which jsonb would normalize. No database is used.
+    /// </summary>
+    private static object SerializeMatrix(Dictionary<string, string> o)
+    {
+        using var store = OpenStore(o);
+        var serializer = store.Serializer;
+        return new
+        {
+            martenVersion = MartenVersion,
+            shape = o["shape"],
+            enumStorage = serializer.EnumStorage.ToString(),
+            casing = serializer.Casing.ToString(),
+            @event = serializer.ToJson(MemberTypeData.Matrix()),
+            document = serializer.ToJson(MemberTypeData.Document(MemberTypeData.Identifier))
+        };
+    }
+
+    /// <summary>
+    /// Read one member-type matrix event from JSON text with Marten's serializer and write it again: what Marten makes
+    /// of a text the JVM wrote, with no database between them. --in: { "event": "json text" }.
+    /// </summary>
+    private static async Task<object> DeserializeMatrix(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        var text = request["event"]!.GetValue<string>();
+        using var store = OpenStore(o);
+        var serializer = store.Serializer;
+        try
+        {
+            using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
+            var value = serializer.FromJson<MemberTypesRecorded>(stream);
+            return new { ok = true, written = serializer.ToJson(value) };
+        }
+        catch (Exception e)
+        {
+            return new { ok = false, error = e.GetType().FullName, message = e.Message };
+        }
+    }
+
+    /// <summary>
+    /// What System.Text.Json's two naming policies, the ones Marten's Casing.CamelCase and Casing.SnakeCase use, make
+    /// of each name. --in: { "names": [ ... ] }. No database.
+    /// </summary>
+    private static async Task<object> Naming(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        return new
+        {
+            names = request["names"]!.AsArray().Select(x => x!.GetValue<string>()).Select(name => new
+            {
+                name,
+                camelCase = System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(name),
+                snakeCase = System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(name)
+            }).ToArray()
+        };
+    }
+
+    /// <summary>
+    /// Write the member-type matrix through Marten's session: one event on a new stream and one document.
+    /// --in: { "stream": guid, "document": guid }.
+    /// </summary>
+    private static async Task<object> WriteMatrix(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        var stream = request["stream"]!.GetValue<Guid>();
+        var document = request["document"]!.GetValue<Guid>();
+
+        await using var store = OpenStore(o);
+        await using var session = store.LightweightSession();
+        session.Events.StartStream(stream, MemberTypeData.Matrix());
+        session.Store(MemberTypeData.Document(document));
+        await session.SaveChangesAsync();
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], stream, document };
+    }
+
+    /// <summary>
+    /// Read member-type matrix events and documents through Marten, whoever wrote them, and say whether each one is
+    /// the value <see cref="MemberTypeData"/> holds. --in: { "streams": [guid], "documents": [guid] }.
+    /// "equal" compares what Marten deserialized, serialized again by Marten's serializer, with the expected value
+    /// serialized the same way, as JSON trees (a dictionary read back from jsonb has its keys in jsonb's order).
+    /// </summary>
+    private static async Task<object> ReadMatrix(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+        await using var session = store.QuerySession();
+        var serializer = store.Serializer;
+
+        object Compare(object? actual, object expected)
+        {
+            var actualJson = serializer.ToJson(actual);
+            var expectedJson = serializer.ToJson(expected);
+            return new
+            {
+                equal = JsonNode.DeepEquals(JsonNode.Parse(actualJson), JsonNode.Parse(expectedJson)),
+                actual = actualJson,
+                expected = expectedJson
+            };
+        }
+
+        var streams = new List<object>();
+        foreach (var node in request["streams"]?.AsArray() ?? [])
+        {
+            var id = node!.GetValue<Guid>();
+            try
+            {
+                var events = await session.Events.FetchStreamAsync(id);
+                var matrix = events.Select(e => e.Data).OfType<MemberTypesRecorded>().FirstOrDefault();
+                streams.Add(new
+                {
+                    id,
+                    count = events.Count,
+                    eventTypeName = events.FirstOrDefault()?.EventTypeName,
+                    clrType = events.FirstOrDefault()?.EventType.FullName,
+                    comparison = Compare(matrix, MemberTypeData.Matrix()),
+                    // A few members as .NET holds them, in the report's own format (enums by name)
+                    status = matrix?.Status,
+                    maybeStatus = matrix?.MaybeStatus,
+                    priority = matrix?.Priority,
+                    offsetMomentOffsetMinutes = matrix?.OffsetMoment.Offset.TotalMinutes,
+                    utcMomentKind = matrix?.UtcMoment.Kind.ToString(),
+                    localMomentKind = matrix?.LocalMoment.Kind.ToString(),
+                    elapsedTicks = matrix?.Elapsed.Ticks,
+                    outline = matrix?.Outline.GetType().Name,
+                    renamed = matrix?.Renamed
+                });
+            }
+            catch (Exception e)
+            {
+                streams.Add(new { id, error = e.GetType().FullName, message = e.ToString() });
+            }
+        }
+
+        var documents = new List<object>();
+        foreach (var node in request["documents"]?.AsArray() ?? [])
+        {
+            var id = node!.GetValue<Guid>();
+            try
+            {
+                var document = await session.LoadAsync<MemberTypesDocument>(id);
+                documents.Add(new
+                {
+                    id,
+                    found = document != null,
+                    comparison = Compare(document, MemberTypeData.Document(id)),
+                    name = document?.Name,
+                    revision = document?.Revision
+                });
+            }
+            catch (Exception e)
+            {
+                documents.Add(new { id, error = e.GetType().FullName, message = e.ToString() });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], streams, documents };
     }
 
     /** The SQLSTATE of the PostgreSQL error at the bottom of an exception, however deep Marten wrapped it. */

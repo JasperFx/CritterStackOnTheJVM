@@ -3,20 +3,32 @@ package plainjava;
 import net.jasperfx.events.StreamIdentity;
 import net.jasperfx.events.TenancyStyle;
 import net.jasperfx.events.TenantIdStyle;
+import net.jasperfx.marten.Casing;
 import net.jasperfx.marten.DocumentStore;
+import net.jasperfx.marten.EnumStorage;
 import net.jasperfx.marten.EventStoreStatistics;
 import net.jasperfx.marten.StoreOptions;
+import net.jasperfx.marten.StoreSerializer;
 import net.jasperfx.marten.WriteRetryRuleSet;
 import net.jasperfx.weasel.StoreObserver;
 import net.jasperfx.weasel.schema.AutoCreate;
 import net.jasperfx.weasel.schema.SchemaPatchDifference;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.module.SimpleModule;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,5 +131,67 @@ class PlainJavaStoreTests {
         assertEquals("public", store.getOptions().getDatabaseSchemaName());
         assertEquals(AutoCreate.CREATE_OR_UPDATE, store.getOptions().getAutoCreate());
         assertEquals(4004, store.getOptions().getApplyChangesLockId());
+    }
+
+    // ---------------------------------------------------------------- #31: the JSON settings and the serializer
+
+    enum Priority { LOW, NORMAL, HIGH }
+
+    record Line(String sku, int quantity, BigDecimal unitPrice) {}
+
+    record OrderPlaced(UUID orderId, String customerName, Priority priority, Instant placedAt, List<Line> lines,
+                       @JsonProperty("po_number") String purchaseOrder) {}
+
+    private static final OrderPlaced ORDER = new OrderPlaced(
+        UUID.fromString("0f8fad5b-d9cb-469f-a165-70867728950e"), "Ada", Priority.HIGH, Instant.parse("2026-03-04T05:06:07Z"),
+        List.of(new Line("SKU-1", 2, new BigDecimal("9.90"))), "PO-7");
+
+    @Test
+    void the_json_settings_are_builder_members_and_the_stores_serializer_reads_and_writes_java_records() {
+        StoreOptions options = StoreOptions.builder(dataSource())
+            .serialization(json -> json
+                .enumStorage(EnumStorage.AS_STRING)
+                .casing(Casing.SNAKE_CASE)
+                .addModule(new SimpleModule("the-applications-own")))
+            .build();
+        assertEquals(EnumStorage.AS_STRING, options.getSerialization().getEnumStorage());
+        assertEquals(Casing.SNAKE_CASE, options.getSerialization().getCasing());
+        assertEquals(1, options.getSerialization().getModules().size());
+
+        try (DocumentStore store = DocumentStore.forOptions(options)) {
+            StoreSerializer serializer = store.getSerializer();
+            assertEquals(EnumStorage.AS_STRING, serializer.getEnumStorage());
+
+            String json = serializer.toJson(ORDER);
+            assertEquals("{\"order_id\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"customer_name\":\"Ada\",\"priority\":\"High\","
+                + "\"placed_at\":\"2026-03-04T05:06:07Z\",\"lines\":[{\"sku\":\"SKU-1\",\"quantity\":2,\"unit_price\":9.90}],\"po_number\":\"PO-7\"}", json);
+            assertEquals(ORDER, serializer.fromJson(json, OrderPlaced.class));
+            assertEquals(ORDER, serializer.fromJson(serializer.toJsonBytes(ORDER), OrderPlaced.class));
+
+            // a type with type arguments, the Java way
+            Object many = serializer.fromJson("[" + json + "," + json + "]", new TypeReference<List<OrderPlaced>>() { }.getType());
+            assertEquals(List.of(ORDER, ORDER), many);
+
+            // what a query against the stored JSON has to use
+            Map<String, String> names = new LinkedHashMap<>();
+            names.put("orderId", "order_id");
+            names.put("customerName", "customer_name");
+            names.put("priority", "priority");
+            names.put("placedAt", "placed_at");
+            names.put("lines", "lines");
+            names.put("purchaseOrder", "po_number");
+            assertEquals(names, serializer.jsonNames(OrderPlaced.class));
+            assertEquals("High", serializer.storedEnumValue(Priority.HIGH));
+        }
+    }
+
+    @Test
+    void the_default_store_writes_what_a_default_marten_store_writes() {
+        StoreSerializer serializer = DocumentStore.forDataSource(dataSource()).getSerializer();
+        assertEquals("{\"OrderId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"CustomerName\":\"Ada\",\"Priority\":2,"
+            + "\"PlacedAt\":\"2026-03-04T05:06:07Z\",\"Lines\":[{\"Sku\":\"SKU-1\",\"Quantity\":2,\"UnitPrice\":9.90}],\"po_number\":\"PO-7\"}",
+            serializer.toJson(ORDER));
+        assertEquals(2, serializer.storedEnumValue(Priority.HIGH));
+        assertEquals(ORDER, serializer.fromJson(serializer.toJson(ORDER), OrderPlaced.class));
     }
 }

@@ -30,6 +30,8 @@ import javax.sql.DataSource
  * - **`restoreV8Defaults` / `restoreV9Defaults` and the flags behind them**: the store always has Marten 10's
  *   behaviour (bigint events, advanced async tracking, extended progression tracking, event skipping, side effects
  *   on inline projections, the event and fetch-for-writing metrics);
+ * - **the JSON serializer**: one Jackson configuration with two settings ([serialization]); no mapper of the
+ *   application's is used and there is no callback on the store's;
  * - **the append mode**: quick append with the application's timestamps ([EventStoreOptions.appendMode]).
  */
 class StoreOptions private constructor(b: Builder) {
@@ -82,6 +84,12 @@ class StoreOptions private constructor(b: Builder) {
     val resilience: ResilienceOptions = b.resilience.build()
 
     /**
+     * The JSON settings: enum storage, casing, and modules for types the application does not own. Marten's
+     * `UseSystemTextJsonForSerialization`. The store builds its serializer from them ([DocumentStore.serializer]).
+     */
+    val serialization: SerializationOptions = b.serialization.build()
+
+    /**
      * Tables, functions and sequences of the application's own, migrated with the store: Marten's
      * `Storage.ExtendedSchemaObjects`.
      */
@@ -118,6 +126,7 @@ class StoreOptions private constructor(b: Builder) {
         builder.applyChangesLockId = explicitLockId
         builder.events = events.toBuilder(databaseSchemaName)
         builder.resilience = resilience.toBuilder()
+        builder.serialization = serialization.toBuilder()
         builder.extended.addAll(extendedSchemaObjects)
         return builder
     }
@@ -129,7 +138,7 @@ class StoreOptions private constructor(b: Builder) {
     private val unboundObserver: StoreObserver = b.observer
 
     override fun toString(): String =
-        "StoreOptions(storeName=$storeName, databaseSchemaName=$databaseSchemaName, autoCreate=$autoCreate, events=$events)"
+        "StoreOptions(storeName=$storeName, databaseSchemaName=$databaseSchemaName, autoCreate=$autoCreate, events=$events, serialization=$serialization)"
 
     /** Every setting starts at Marten 10's default; [build] may be called more than once. */
     class Builder internal constructor(internal val dataSource: DataSource) {
@@ -144,6 +153,7 @@ class StoreOptions private constructor(b: Builder) {
         internal var defaultTenantUsageEnabled: Boolean = true
         internal var events: EventStoreOptions.Builder = EventStoreOptions.Builder()
         internal var resilience: ResilienceOptions.Builder = ResilienceOptions.Builder()
+        internal var serialization: SerializationOptions.Builder = SerializationOptions.Builder()
         internal val extended: MutableList<SchemaObject> = ArrayList()
         internal var observer: StoreObserver = StoreObserver.NONE
         internal var migrationLogger: MigrationLogger = MigrationLogger.DEFAULT
@@ -192,6 +202,12 @@ class StoreOptions private constructor(b: Builder) {
 
         /** Change the retry settings: `resilience(r -> r.writeRetryRules(WriteRetryRuleSet.MARTEN_PARITY))`. */
         fun resilience(configure: Consumer<ResilienceOptions.Builder>): Builder { configure.accept(resilience); return this }
+
+        /**
+         * Change the JSON settings: `serialization(s -> s.enumStorage(EnumStorage.AS_STRING).casing(Casing.CAMEL_CASE))`.
+         * Enum storage, casing and modules are all there is: JSON is not pluggable.
+         */
+        fun serialization(configure: Consumer<SerializationOptions.Builder>): Builder { configure.accept(serialization); return this }
 
         /**
          * A table, function or sequence of the application's own, created and migrated with the store's objects:

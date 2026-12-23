@@ -1,6 +1,7 @@
 using JasperFx.Events;
 using JasperFx.MultiTenancy;
 using Marten;
+using Weasel.Core;
 
 namespace MartenInterop;
 
@@ -69,7 +70,36 @@ public static class Shapes
             o.Events.EnableUniqueIndexOnEventId = true;
             o.Events.EnableEventTypeIndex = true;
         }),
+
+        // The serializer's two settings (#31), each with the member-type matrix registered. The default serializer
+        // is System.Text.Json with EnumStorage.AsInteger and Casing.Default. These are not schema-parity shapes: the
+        // matrix document's table is the harness's, not the JVM store's.
+        new("json-default", "The default serializer (System.Text.Json, enums as integers, member names as declared), with the member-type matrix.",
+            MemberTypes),
+        new("json-string-enums", "UseSystemTextJsonForSerialization(EnumStorage.AsString), with the member-type matrix.", o =>
+        {
+            o.UseSystemTextJsonForSerialization(EnumStorage.AsString);
+            MemberTypes(o);
+        }),
+        new("json-camel", "UseSystemTextJsonForSerialization(casing: Casing.CamelCase), with the member-type matrix.", o =>
+        {
+            o.UseSystemTextJsonForSerialization(casing: Casing.CamelCase);
+            MemberTypes(o);
+        }),
+        new("json-snake-string-enums",
+            "UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.SnakeCase), with the member-type matrix.", o =>
+            {
+                o.UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.SnakeCase);
+                MemberTypes(o);
+            }),
     ];
+
+    /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>
+    private static void MemberTypes(StoreOptions options)
+    {
+        options.Events.AddEventType<MemberTypesRecorded>();
+        options.RegisterDocumentType<MemberTypesDocument>();
+    }
 
     public static Shape Find(string name) =>
         All.FirstOrDefault(s => s.Name == name)

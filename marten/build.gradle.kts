@@ -14,6 +14,12 @@ dependencies {
     api(project(":weasel"))
     implementation("org.slf4j:slf4j-nop:2.0.17")
 
+    // JSON (#31, docs/marten/JSON.md): Jackson 3, the line Spring Boot 4 ships. databind is api because a store's
+    // settings take a JacksonModule and the application annotates its own types; the Kotlin module is the store's own.
+    api(platform("tools.jackson:jackson-bom:3.1.9"))
+    api("tools.jackson.core:jackson-databind")
+    implementation("tools.jackson.module:jackson-module-kotlin")
+
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

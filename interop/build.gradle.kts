@@ -14,8 +14,8 @@ dependencies {
     testImplementation(project(":jasperfx"))
     testImplementation(project(":marten"))
     testImplementation(testFixtures(project(":marten"))) // and with it weasel's database plumbing (Db, Results)
-    // Reads the console's answers and the stored JSON as trees. Jackson is the store's JSON library to be (the
-    // json-serialization node); nothing here binds to classes.
+    // Reads the console's answers and the stored JSON as trees. Binding to classes goes through the store's own
+    // serializer (#31), which is Jackson 3 too.
     testImplementation("tools.jackson.core:jackson-databind:3.1.9")
 
     testImplementation(platform("org.junit:junit-bom:6.0.3"))

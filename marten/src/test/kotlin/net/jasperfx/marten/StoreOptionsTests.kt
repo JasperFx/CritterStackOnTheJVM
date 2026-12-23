@@ -33,6 +33,32 @@ class StoreOptionsTests {
     }
 
     @Test
+    fun default_enum_storage_should_be_integer() {
+        assertEquals(EnumStorage.AS_INTEGER, builder().build().serialization.enumStorage)
+        assertEquals(Casing.DEFAULT, builder().build().serialization.casing)
+        assertEquals(emptyList<Any>(), builder().build().serialization.modules)
+    }
+
+    // Marten's `UseSystemTextJsonForSerialization(enumStorage, casing)`
+    @Test
+    fun the_serialization_settings_are_kept_and_survive_toBuilder() {
+        val module = tools.jackson.databind.module.SimpleModule("geometry")
+        val options = builder().serialization { it.enumStorage(EnumStorage.AS_STRING).casing(Casing.SNAKE_CASE).addModule(module) }.build()
+        assertEquals(EnumStorage.AS_STRING, options.serialization.enumStorage)
+        assertEquals(Casing.SNAKE_CASE, options.serialization.casing)
+        assertEquals(listOf(module), options.serialization.modules)
+        assertTrue(options.toString().contains("serialization=SerializationOptions(enumStorage=AS_STRING, casing=SNAKE_CASE, modules=[geometry])"), options.toString())
+
+        val copy = options.toBuilder().serialization { it.casing(Casing.CAMEL_CASE) }.build()
+        assertEquals(EnumStorage.AS_STRING, copy.serialization.enumStorage)
+        assertEquals(Casing.CAMEL_CASE, copy.serialization.casing)
+        assertEquals(listOf(module), copy.serialization.modules)
+        // the first options are unchanged, and their list of modules cannot be changed
+        assertEquals(Casing.SNAKE_CASE, options.serialization.casing)
+        assertThrows(UnsupportedOperationException::class.java) { (options.serialization.modules as MutableList<Any>).clear() }
+    }
+
+    @Test
     fun using_auto_create_field() {
         for (mode in AutoCreate.entries) assertEquals(mode, builder().autoCreate(mode).build().autoCreate)
     }

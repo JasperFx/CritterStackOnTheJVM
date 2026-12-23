@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariDataSource
 import net.jasperfx.events.EventRegistry
 import net.jasperfx.marten.LoadJson
 import net.jasperfx.marten.StreamVersion
+import net.jasperfx.marten.testing.JsonShape
 import net.jasperfx.weasel.BatchedQuery
 import net.jasperfx.weasel.QueryHandler
 import org.junit.jupiter.api.AfterAll
@@ -26,7 +27,8 @@ import java.util.UUID
  * `StreamVersion` and `LoadJson`, unchanged) and holds them against what it expects: the event type aliases the JVM's
  * `EventRegistry` computes, the metadata columns, the JSON shapes and the enum storage.
  *
- * JSON is compared as trees. Binding it to JVM classes waits on the node `json-serialization`.
+ * JSON is compared as trees, and bound to the JVM twins of the fixtures with the store's serializer (#31). The
+ * fixture of every supported member type, under four serializer settings, is `MemberTypeRoundTripTests`.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DotnetWritesJvmReadsTests {
@@ -146,6 +148,31 @@ class DotnetWritesJvmReadsTests {
         assertTrue(started.has("Escalation") && started["Escalation"].isNull)
         // DateTimeOffset keeps its offset, with as many fraction digits as it needs
         assertEquals("2026-03-04T05:06:07.123+02:00", started["StartedAt"].asString())
+    }
+
+    @Test
+    fun `the JVM binds the events dotnet stored to its own classes`() {
+        val events = read(StoredEvents(taskStream))!!
+        val serializer = WrittenForm.serializer
+        assertEquals(FixtureData.started(), serializer.fromJson(events[0].data, TaskStarted::class.java))
+        assertEquals(FixtureData.noted(1), serializer.fromJson(events[1].data, TaskNoted::class.java))
+        assertEquals(FixtureData.noted(2), serializer.fromJson(events[2].data, TaskNoted::class.java))
+        assertEquals(FixtureData.completed(), serializer.fromJson(events[3].data, TaskCompleted::class.java))
+        assertEquals(FixtureData.user(user), serializer.fromJson(read(LoadJson("mt_doc_interopuser", user))!!, InteropUser::class.java))
+    }
+
+    @Test
+    fun `the store's serializer writes what dotnet stored`() {
+        // token for token: a 12.5 for the 12.50, or a Z for the +00:00, is a difference
+        val events = read(StoredEvents(taskStream))!!
+        assertEquals(emptyList<String>(), JsonShape.differences(events[0].data, WrittenForm.TASK_STARTED))
+        assertEquals(emptyList<String>(), JsonShape.differences(events[1].data, WrittenForm.taskNoted(1)))
+        assertEquals(emptyList<String>(), JsonShape.differences(events[3].data, WrittenForm.TASK_COMPLETED))
+        assertEquals(emptyList<String>(), JsonShape.differences(read(LoadJson("mt_doc_interopuser", user))!!, WrittenForm.user(user)))
+        // and the forms pinned in StoredForm, which the trees above are held against
+        assertEquals(emptyList<String>(), JsonShape.differences(StoredForm.TASK_STARTED, WrittenForm.TASK_STARTED))
+        assertEquals(emptyList<String>(), JsonShape.differences(StoredForm.TASK_COMPLETED, WrittenForm.TASK_COMPLETED))
+        assertEquals(emptyList<String>(), JsonShape.differences(StoredForm.user(user), WrittenForm.user(user)))
     }
 
     @Test

@@ -43,6 +43,12 @@ class DocumentStore private constructor(
     /** Cleaning and diagnostics. Marten's `store.Advanced`. */
     val advanced: AdvancedOperations = AdvancedOperations(database)
 
+    /**
+     * This store's JSON serializer, built from [StoreOptions.serialization] and owned by the store: Marten's
+     * `store.Serializer`. Events, documents and headers are written and read with it, and with nothing else.
+     */
+    val serializer: StoreSerializer = StoreSerializer(options.serialization)
+
     val storeName: String get() = options.storeName
 
     /** Nothing to release: the data source is the application's, and stays open. */

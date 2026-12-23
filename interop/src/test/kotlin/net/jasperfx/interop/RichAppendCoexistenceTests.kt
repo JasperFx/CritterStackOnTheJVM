@@ -68,7 +68,7 @@ class RichAppendCoexistenceTests {
 
     private fun jvmAppend(stream: UUID, number: Int, expectedVersion: Long? = null): MartenQuickAppend {
         val uow = UnitOfWork()
-        val append = MartenQuickAppend(uow, stream, null, listOf(NewEvent("task_noted", TaskNoted::class.java.name, StoredForm.taskNoted(number))), now, expectedVersion)
+        val append = MartenQuickAppend(uow, stream, null, listOf(NewEvent("task_noted", TaskNoted::class.java.name, WrittenForm.taskNoted(number))), now, expectedVersion)
         uow.add(append)
         val executor = BatchExecutor(ds)
         try { executor.execute(uow) } finally { jvmRetries += maxOf(0, executor.lastAttempts - 1) }

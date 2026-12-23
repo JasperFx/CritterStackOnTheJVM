@@ -17,6 +17,9 @@ import javax.sql.DataSource
  *
  * EXTENSION POINT (issue #24): a later node adds its feature's shape to Shapes.cs and its name here, then lists it in
  * [parity] so the schema checks cover it.
+ *
+ * The serializer settings' shapes (#31: `json-default`, `json-string-enums`, `json-camel`, `json-snake-string-enums`)
+ * are named in marten's test fixtures, `MemberTypeShapes`, because `:marten:test` checks them too.
  */
 object InteropShapes {
     /** Marten 10's defaults, which are the JVM store's fixed settings. */
