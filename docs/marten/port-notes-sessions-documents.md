@@ -55,12 +55,13 @@ in, and what cost time. The Marten paths are relative to Marten's `src/Marten`.
 ## The interop harness and documents
 
 - `Shapes.Baseline` (.NET) registers `InteropUser`, `InteropLedger` (numeric revisions), `InteropNote` (conjoined,
-  string id) and `InteropTenantLedger` (both) in every shape; `JvmStoreSchema.optionsFor` maps the same four types.
-  A new document shape goes in both places, or schema parity fails on every shape.
-- The console commands are `write-documents` and `read-documents`.
-- Marten 10.6.0's `MetadataForAsync` answers with another tenant's row for an id two conjoined tenants hold;
-  `LoadAsync` is right. Read revisions of such rows from the table. It is JasperFx/marten#6417, fixed in Marten
-  10.7.0; the harness pins 10.6.0, so the work-around stays until the pin moves (the core documents node).
+  string id), `InteropTenantLedger` (both) and, since #36, `InteropCoupon` (a strong-typed id) and
+  `InteropDailyTotal` (a day id) in every shape; `JvmStoreSchema.optionsFor` maps the same six types. A new
+  document shape goes in both places, or schema parity fails on every shape.
+- The console commands are `write-documents` and `read-documents` (#34), and `document-calls` and `read-calls`
+  (#36: `Insert`, `Update`, `Delete` and `Store`, each call in a commit of its own, a refusal reported by its type).
+- Marten 10.6.0's `MetadataForAsync` answered with another tenant's row for an id two conjoined tenants hold
+  (JasperFx/marten#6417). The harness is on Marten 10.7.0 since #36, where it is fixed, and asserts the right row.
 
 ## Things that cost time
 

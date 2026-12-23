@@ -53,6 +53,8 @@ public static class Program
                 "append" => await Append(options),
                 "write-documents" => await WriteDocuments(options),
                 "read-documents" => await ReadDocuments(options),
+                "document-calls" => await DocumentCalls(options),
+                "read-calls" => await ReadCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -428,6 +430,122 @@ public static class Program
         }
 
         return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], ledgers, notes, tenantLedgers };
+    }
+
+    /// <summary>
+    /// The public session calls of #36 through Marten, each in a session and a commit of its own, in the order given.
+    /// --in: { "calls": [{ "kind": "coupon" | "day", "op": "store" | "insert" | "update" | "delete" | "delete-by-id",
+    /// "id", "description", "percentOff", "orders" }] }: a coupon's id is a Guid, a day's is yyyy-MM-dd. A call Marten
+    /// refuses is reported with the exception's type, not thrown.
+    /// </summary>
+    private static async Task<object> DocumentCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var calls = new List<object>();
+        foreach (var node in request["calls"]?.AsArray() ?? [])
+        {
+            var kind = node!["kind"]!.GetValue<string>();
+            var op = node["op"]!.GetValue<string>();
+            var id = node["id"]!.GetValue<string>();
+            try
+            {
+                await using var session = store.LightweightSession();
+                if (kind == "coupon")
+                {
+                    var coupon = new InteropCoupon
+                    {
+                        Id = new InteropCouponCode(Guid.Parse(id)),
+                        Description = node["description"]?.GetValue<string>() ?? "",
+                        PercentOff = node["percentOff"]?.GetValue<int>() ?? 0
+                    };
+                    switch (op)
+                    {
+                        case "store": session.Store(coupon); break;
+                        case "insert": session.Insert(coupon); break;
+                        case "update": session.Update(coupon); break;
+                        case "delete": session.Delete(coupon); break;
+                        case "delete-by-id": session.Delete<InteropCoupon>((object)coupon.Id); break;
+                        default: throw new ArgumentException($"Unknown op '{op}'");
+                    }
+                }
+                else if (kind == "day")
+                {
+                    var total = new InteropDailyTotal
+                    {
+                        Id = DateOnly.ParseExact(id, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                        Orders = node["orders"]?.GetValue<int>() ?? 0
+                    };
+                    switch (op)
+                    {
+                        case "store": session.Store(total); break;
+                        case "insert": session.Insert(total); break;
+                        case "update": session.Update(total); break;
+                        case "delete": session.Delete(total); break;
+                        case "delete-by-id": session.Delete<InteropDailyTotal>((object)total.Id); break;
+                        default: throw new ArgumentException($"Unknown op '{op}'");
+                    }
+                }
+                else throw new ArgumentException($"Unknown kind '{kind}'");
+
+                await session.SaveChangesAsync();
+                calls.Add(new { kind, op, id });
+            }
+            catch (Exception e)
+            {
+                calls.Add(new { kind, op, id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls };
+    }
+
+    /// <summary>
+    /// Load the #36 documents through Marten, whoever wrote them, with CheckExistsAsync for each.
+    /// --in: { "coupons": [guid], "days": ["yyyy-MM-dd"] }.
+    /// </summary>
+    private static async Task<object> ReadCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+        await using var session = store.QuerySession();
+
+        var coupons = new List<object>();
+        foreach (var node in request["coupons"]?.AsArray() ?? [])
+        {
+            var id = node!.GetValue<Guid>();
+            try
+            {
+                var code = new InteropCouponCode(id);
+                var coupon = await session.LoadAsync<InteropCoupon>((object)code);
+                var exists = await session.CheckExistsAsync<InteropCoupon>((object)code);
+                coupons.Add(new { id, found = coupon != null, exists, description = coupon?.Description, percentOff = coupon?.PercentOff, wrappedId = coupon?.Id.Value });
+            }
+            catch (Exception e)
+            {
+                coupons.Add(new { id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        var days = new List<object>();
+        foreach (var node in request["days"]?.AsArray() ?? [])
+        {
+            var id = node!.GetValue<string>();
+            try
+            {
+                var day = DateOnly.ParseExact(id, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                var total = await session.LoadAsync<InteropDailyTotal>((object)day);
+                var exists = await session.CheckExistsAsync<InteropDailyTotal>((object)day);
+                days.Add(new { id, found = total != null, exists, orders = total?.Orders, day = total?.Id.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) });
+            }
+            catch (Exception e)
+            {
+                days.Add(new { id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], coupons, days };
     }
 
     /// <summary>

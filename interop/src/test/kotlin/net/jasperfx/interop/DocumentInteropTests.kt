@@ -116,7 +116,7 @@ class DocumentInteropTests {
         val read = dotnetReads(notes = listOf("tenant-a" to id, "tenant-b" to id, "tenant-c" to id, "tenant-b" to only))["notes"].items()
         assertEquals(listOf("for a", "for b"), read.take(2).map { it["document"]["Text"].asString() })
         assertFalse(read[2]["found"].asBoolean(), "a third tenant has no such document")
-        // Marten's metadata for an id that two tenants hold is read below from the rows: see sharedIdMetadata
+        assertEquals(listOf("tenant-a", "tenant-b"), read.take(2).map { it["tenantId"].asString() }, "Marten's metadata is each tenant's own row (marten#6417, fixed in 10.7.0)")
         assertEquals("tenant-b", read[3]["tenantId"].asString(), "the tenant .NET reads for a row the JVM wrote")
         assertEquals(1L, rowCount("mt_doc_interopnote", "tenant-a", id))
         assertEquals(1L, rowCount("mt_doc_interopnote", "tenant-b", id))
@@ -132,6 +132,7 @@ class DocumentInteropTests {
         val read = dotnetReads(tenantLedgers = listOf("tenant-a" to id, "tenant-b" to id))["tenantLedgers"].items()
         assertEquals(listOf(3, 7), read.map { it["document"]["Balance"].asInt() })
         assertEquals(listOf(3L, 1L), listOf(revision("tenant-a", id), revision("tenant-b", id)), "each tenant's row has its own revision")
+        assertEquals(listOf(3L, 1L), read.map { it["revision"].asLong() }, "and Marten's metadata reads the same two")
 
         val written = dotnetWrites(tenantLedgers = listOf("tenant-b" to InteropTenantLedger(id, "bob", 8)))["tenantLedgers"][0]
         assertNull(written["error"]) { written.toString() }
@@ -149,19 +150,21 @@ class DocumentInteropTests {
     }
 
     /**
-     * Measured, and not the JVM's doing: for an id that two tenants hold, Marten ${DotnetHarness.martenVersion}'s
-     * `MetadataForAsync` in the second tenant's session answers with the first tenant's row (its tenant id and its
-     * revision), while `LoadAsync` returns the right document. The checks above read such rows directly.
+     * Marten 10.6.0's `MetadataForAsync` answered with the first tenant's row for an id two tenants hold
+     * (JasperFx/marten#6417, fixed in 10.7.0), and this test recorded what it said. On the fixed Marten it is a check
+     * like the others: the metadata is each tenant's own row.
      */
     @Test
-    fun `sharedIdMetadata - dotnet's metadata for an id two tenants hold is recorded as measured`() {
+    fun `dotnet's metadata for an id two tenants hold is each tenant's own row`() {
         val id = UUID.randomUUID()
         repeat(2) { jvmStores(InteropTenantLedger(id, "ada", it), tenant = "tenant-a") }
         jvmStores(InteropTenantLedger(id, "bob", 7), tenant = "tenant-b")
         val read = dotnetReads(tenantLedgers = listOf("tenant-a" to id, "tenant-b" to id))["tenantLedgers"].items()
         assertEquals(listOf(1, 7), read.map { it["document"]["Balance"].asInt() }, "the documents are each tenant's own")
-        Results.line("interop-documents", "- measured: for an id held by tenant-a (revision 2) and tenant-b (revision 1), .NET Marten ${DotnetHarness.martenVersion}'s " +
-            "`MetadataForAsync` reported tenants ${read.map { it["tenantId"].asString() }} and revisions ${read.map { it["revision"].asLong() }}; the rows hold 2 and 1.")
+        assertEquals(listOf("tenant-a", "tenant-b"), read.map { it["tenantId"].asString() })
+        assertEquals(listOf(2L, 1L), read.map { it["revision"].asLong() })
+        Results.line("interop-documents", "- an id held by tenant-a (revision 2) and tenant-b (revision 1): .NET Marten ${DotnetHarness.martenVersion}'s " +
+            "`MetadataForAsync` reported tenants ${read.map { it["tenantId"].asString() }} and revisions ${read.map { it["revision"].asLong() }}, each tenant's own row.")
     }
 
     private fun rowCount(table: String, tenant: String, id: String): Long =
@@ -210,7 +213,8 @@ class DocumentInteropTests {
         store.storage.assertDatabaseMatchesConfiguration()
         Db.connect().use { conn ->
             val tables = SchemaSnapshot.read(conn, schema).names.filter { it.startsWith("table mt_doc_interop") }
-            assertEquals(listOf("table mt_doc_interopledger", "table mt_doc_interopnote", "table mt_doc_interoptenantledger", "table mt_doc_interopuser"), tables.sorted())
+            assertEquals(listOf("table mt_doc_interopcoupon", "table mt_doc_interopdailytotal", "table mt_doc_interopledger", "table mt_doc_interopnote",
+                "table mt_doc_interoptenantledger", "table mt_doc_interopuser"), tables.sorted())
         }
     }
 }

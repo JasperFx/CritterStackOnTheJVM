@@ -118,5 +118,8 @@ public static class Shapes
         options.Schema.For<InteropLedger>().UseNumericRevisions(true);
         options.Schema.For<InteropNote>().MultiTenanted();
         options.Schema.For<InteropTenantLedger>().MultiTenanted().UseNumericRevisions(true);
+        // #36: a strong-typed id and a day id, with the default mapping
+        options.RegisterDocumentType<InteropCoupon>();
+        options.RegisterDocumentType<InteropDailyTotal>();
     }
 }

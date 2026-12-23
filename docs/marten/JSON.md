@@ -20,7 +20,7 @@ String json = serializer.toJson(order);
 Order order = serializer.fromJson(json, Order.class);
 ```
 
-Everything here marked **measured** was compared with released Marten 10.6.0 through the interop harness
+Everything here marked **measured** was compared with released Marten 10.7.0 through the interop harness
 (`interop/README.md`), on PostgreSQL latest and 15. Anything else is marked *(inferred)*.
 
 ## What the done condition measured

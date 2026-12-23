@@ -131,6 +131,13 @@ first use.
 classpath resources. The interop harness (`interop/README.md`) compares them with what released .NET Marten creates,
 both ways, for each shape.
 
+**The interop baseline is Marten 10.7.0** (the owner's decision, 2026-12-23, with #36): parity is held against
+10.7.0 and later, and 10.6.0 is not a target. The harness pins that release
+(`interop/dotnet/MartenInterop/MartenInterop.csproj`), and the function sources here are 10.7.0's. The table
+structure is the hard requirement: it is what lets a .NET store and a JVM store share a database. The function
+sources are checked the same way, and when a later Marten release changes a function's source and no table,
+taking the new source is a routine update, reported by the node that raises the pin.
+
 One difference from Marten: a .NET store with no event types registered leaves the event store out of an apply. The
 JVM store always includes it.
 

@@ -104,6 +104,26 @@ public class InteropTenantLedger
     public int Balance { get; set; }
 }
 
+// The id kinds of the public session calls (#36), registered in Shapes.Baseline like the four above.
+
+/// <summary>A strong-typed id around a Guid: a record struct with one positional Value, the shape Marten detects.</summary>
+public readonly record struct InteropCouponCode(Guid Value);
+
+/// <summary>A document keyed by a strong-typed id. Its column is the wrapped Guid's.</summary>
+public class InteropCoupon
+{
+    public InteropCouponCode Id { get; set; }
+    public string Description { get; set; } = "";
+    public int PercentOff { get; set; }
+}
+
+/// <summary>A document keyed by a day (Marten's DateOnly id, marten#6341): a date column.</summary>
+public class InteropDailyTotal
+{
+    public DateOnly Id { get; set; }
+    public int Orders { get; set; }
+}
+
 public static class FixtureData
 {
     public static readonly Guid TaskId = Guid.Parse("0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9");

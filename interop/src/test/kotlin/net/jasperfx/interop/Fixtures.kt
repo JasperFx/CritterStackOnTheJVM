@@ -75,6 +75,20 @@ data class InteropNote(@JsonProperty("Id") val id: String, @JsonProperty("Text")
 
 data class InteropTenantLedger(@JsonProperty("Id") val id: UUID, @JsonProperty("Owner") val owner: String, @JsonProperty("Balance") val balance: Int)
 
+// The id kinds of the public session calls (#36): the console's InteropCoupon, keyed by a strong-typed id around a
+// Guid, and InteropDailyTotal, keyed by a day. Mapped with the defaults on both sides.
+
+/** .NET's `readonly record struct InteropCouponCode(Guid Value)`: System.Text.Json writes it as `{"Value": …}`. */
+data class InteropCouponCode(@JsonProperty("Value") val value: UUID)
+
+data class InteropCoupon(
+    @JsonProperty("Id") val id: InteropCouponCode,
+    @JsonProperty("Description") val description: String,
+    @JsonProperty("PercentOff") val percentOff: Int,
+)
+
+data class InteropDailyTotal(@JsonProperty("Id") val id: LocalDate, @JsonProperty("Orders") val orders: Int)
+
 /** The console's `FixtureData`, value for value. */
 object FixtureData {
     fun started(): TaskStarted = TaskStarted(

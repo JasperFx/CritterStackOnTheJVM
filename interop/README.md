@@ -45,7 +45,7 @@ Every schema it creates starts with `interop_`, each test class drops and recrea
 | Path | What it is |
 |---|---|
 | `dotnet/nuget.config` | Clears every package source except nuget.org, so a local feed can never supply Marten |
-| `dotnet/MartenInterop/MartenInterop.csproj` | The console. **Marten is pinned** (`10.6.0`): raise it on purpose |
+| `dotnet/MartenInterop/MartenInterop.csproj` | The console. **Marten is pinned** (`10.7.0`, since #36): raise it on purpose |
 | `dotnet/MartenInterop/Shapes.cs` | The named `StoreOptions` shapes |
 | `dotnet/MartenInterop/Fixtures.cs` | The fixture events, aggregate and document |
 | `dotnet/MartenInterop/MemberTypes.cs` | The fixture of every supported member type (#31): one event and one document. Its JVM twins are in marten's test fixtures |
@@ -92,8 +92,10 @@ The answer is one JSON document. A schema difference or a failed append is data 
 
 Every shape also registers the fixture event types and the fixture documents (`Shapes.Baseline`): `InteropUser`
 with the default mapping, and for document storage (#34) `InteropLedger` with numeric revisions, `InteropNote` with
-conjoined tenancy and a string id, and `InteropTenantLedger` with both. `JvmStoreSchema.optionsFor` registers the same
-four types with the same mappings, so every schema check covers their tables.
+conjoined tenancy and a string id, `InteropTenantLedger` with both, and for the public session calls (#36)
+`InteropCoupon`, keyed by a strong-typed id around a Guid, and `InteropDailyTotal`, keyed by a day (`DateOnly`).
+`JvmStoreSchema.optionsFor` registers the same six types with the same mappings, so every schema check covers their
+tables.
 
 ## The checks, and what is live
 
@@ -105,15 +107,32 @@ four types with the same mappings, so every schema check covers their tables.
 | **.NET writes, the JVM reads**: event type aliases, metadata, JSON shapes, enum storage | `DotnetWritesJvmReadsTests` | **Live** at the row level: read through weasel's batched query and the spike's `StreamVersion` and `LoadJson`, JSON compared as trees, bound to the JVM twins of the fixtures with the store's serializer, and held token for token against what that serializer writes for the same values (#31). The .NET store is on Marten's default casing (`TaskId`), which no JVM setting stores, so the twins name every member with `@JsonProperty` |
 | **The JVM writes, .NET reads** | `JvmWritesDotnetReadsTests` | **Live**: the JVM appends through Marten's real `mt_quick_append_events` and upserts a document in one composite; Marten reads the stream, builds its aggregate, loads the document, and appends on from there. The bodies are written by the store's serializer from the JVM twins of the fixtures, whose members carry their .NET names with `@JsonProperty` (#31). The append is a harness-side operation (`MartenQuickAppend`); the store's own append operation **replaces it in a later node** |
 | **Documents, both directions** (#34) | `DocumentInteropTests` | **Live**, on the store's own document storage in one schema .NET created: .NET loads what the JVM stored and the JVM loads (`load`, `loadMany`) what .NET stored, for the default mapping, numeric revisions, conjoined tenancy with a string id, and conjoined tenancy with numeric revisions; each side writes over the other's revision; a conjoined document is seen in its tenant only. The JVM stores through the public `store` (#36) |
+| **The public session calls, both directions** (#36) | `DocumentCallsInteropTests` | **Live**, in one schema .NET created, for a document keyed by a strong-typed id around a Guid and one keyed by a day: .NET loads (`LoadAsync`, `CheckExistsAsync`) what the JVM's `insert` and `update` wrote and finds nothing after its `delete`; the JVM loads what .NET's `Insert` and `Update` wrote and finds nothing after its `Delete`; an insert of an id the other side stored and an update of an id nobody stored are refused on both sides by exceptions of the same names (.NET's are `JasperFx.DocumentAlreadyExistsException` and `Marten.Exceptions.NonExistentDocumentException`); and the `data` column is equal, as jsonb text, whichever side's `store` wrote the row |
 | **Every supported member type, both directions** (#31) | `MemberTypeRoundTripTests` | **Live**, under four pairs of settings that give both sides the same names (`MemberTypeShapes`: a default JVM store with a .NET store on camel case, with enums as integers and as strings; both on camel case; both on snake case with enums as strings), for a Kotlin class and a Java record with no annotation on a member. The enums carry their .NET names (declared so in Kotlin, `@JsonProperty` on each constant in Java), because .NET stores `InProgress` for a string enum and for a dictionary key. Then: the raw JSON of the two serializers is the same token for token; the JVM reads what .NET wrote into both twins and writes it back the same; .NET reads what the JVM wrote and finds its own fixture's values; and `data::text` of the event and document rows the JVM wrote equals that of the rows .NET wrote. Two probes of values only the JVM can hold: nine fraction digits in a date-time, and nesting deeper than 64 |
 
-The four document tables are the store's own since #34 (`docs/marten/DOCUMENTS.md`). Marten 10 creates no
+The six document tables are the store's own (#34, #36; `docs/marten/DOCUMENTS.md`). Marten 10 creates no
 per-document function (marten#4404), and neither does the store, so the "nothing .NET created is unknown" half of the
 check holds for every table and function.
 
-**Measured in `DocumentInteropTests`, and not the JVM's doing:** for an id that two tenants hold, Marten 10.6.0's
-`MetadataForAsync` in the second tenant's session answers with the first tenant's row (its tenant id and revision),
-while `LoadAsync` returns the right document. The harness reads such rows directly.
+**Marten's metadata for an id two tenants hold.** Marten 10.6.0's `MetadataForAsync` in the second tenant's session
+answered with the first tenant's row (its tenant id and revision), while `LoadAsync` returned the right document:
+JasperFx/marten#6417, fixed in Marten 10.7.0. The harness recorded it and read such rows directly. On 10.7.0 the
+work-around is gone: `DocumentInteropTests` asserts that the metadata is each tenant's own row.
+
+**The baseline is Marten 10.7.0** (the owner's decision, 2026-12-23): parity is held against 10.7.0 and later, and
+10.6.0 is not a target. The table structure is the hard requirement. A later release that changes a function's
+source and no table is a routine update of the store's copy, reported by the node that raises the pin
+(`docs/marten/STORE_OPTIONS.md`).
+
+**What raising the pin from 10.6.0 to 10.7.0 took** (#36, measured: the harness failed until each was done).
+
+- Marten changed two of its function sources, `mt_jsonb_patch` and `mt_jsonb_remove` (a removal by a predicate
+  honours the remove action, marten GH-6406; `mt_jsonb_remove` no longer answers null when the array is absent).
+  The store's copies under `marten/src/main/resources/net/jasperfx/marten/schema/sql` are Marten 10.7.0's now; with
+  10.6.0's, schema parity failed in both directions on every shape.
+- The kept answers under `marten-10-json/` carry Marten's version. The JSON in them is unchanged from 10.6.0.
+- Marten 10.7.0 also changed `mt_quick_append_events`, for the server-clock append modes only (marten#6418). The
+  store appends with the application's timestamps, whose function text is unchanged.
 
 ## Extension points for later nodes
 
@@ -137,7 +156,7 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
 
 ## Findings
 
-Both are **measured** by tests in this module, against Marten 10.6.0 on PostgreSQL latest and 15, and regenerated
+Both are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
 into `build/spike-results/` on every run. Anything not measured is marked *(inferred)*.
 
 ### 1. Can a JVM store in the default append mode run beside a .NET store in Rich append mode?

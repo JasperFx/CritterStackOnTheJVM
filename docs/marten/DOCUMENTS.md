@@ -4,8 +4,8 @@ A mapped document type has a table with Marten's names and layout. A session loa
 updates and deletes it through the unit of work's one composite. This is the storage an application's own documents
 and a projected snapshot both use, so the table shape fixed in #34 is the one later document work builds on.
 
-The reference is Marten 10 (10.6.0 for the table and the upsert, `master` at 10.7 for the insert, the update and the
-date id) (`Schema/DocumentMapping.cs`, `Storage/DocumentTable.cs`,
+The reference is Marten 10 (the table and the upsert as ported at 10.6.0; the insert, the update and the date id
+at 10.7.0, the release the interop harness runs since #36) (`Schema/DocumentMapping.cs`, `Storage/DocumentTable.cs`,
 `Internal/ClosedShape/DocumentStorageDescriptorBuilder.cs`). API names are the JVM's own; database names are
 Marten's, because a .NET store must be able to share the schema.
 
@@ -309,8 +309,9 @@ that changes a statement, not the table.
 
 | Check | Where | |
 |---|---|---|
-| Schema parity both ways, on seven shapes, PostgreSQL latest and 15 | `interop`, `SchemaParityTests` | every shape's .NET schema now holds four document tables (default, numeric revisions, conjoined with a string id, conjoined with numeric revisions), and the JVM store maps the same four types: weasel's diff is empty in both directions, .NET created nothing the store does not define, and .NET's own migration finds nothing to change in a schema the JVM created |
-| Documents both ways | `interop`, `DocumentInteropTests` | .NET Marten 10.6.0 loads what the JVM stored and the JVM loads what .NET stored, for all four shapes; each side writes over the other's numeric revision (JVM 1 and 2, .NET 3, JVM 4); a conjoined document is seen in its tenant only |
+| Schema parity both ways, on seven shapes, PostgreSQL latest and 15 | `interop`, `SchemaParityTests` | every shape's .NET schema holds six document tables (default, numeric revisions, conjoined with a string id, conjoined with numeric revisions, and since #36 a strong-typed id around a Guid and a day id in a `date` column), and the JVM store maps the same six types: weasel's diff is empty in both directions, .NET created nothing the store does not define, and .NET's own migration finds nothing to change in a schema the JVM created |
+| Documents both ways | `interop`, `DocumentInteropTests` | .NET Marten 10.7.0 loads what the JVM stored and the JVM loads what .NET stored, for all four shapes; each side writes over the other's numeric revision (JVM 1 and 2, .NET 3, JVM 4); a conjoined document is seen in its tenant only |
+| The public calls both ways (#36) | `interop`, `DocumentCallsInteropTests` | by a strong-typed id and by a day: .NET reads what the JVM's `insert`, `update` and `delete` left and the JVM what .NET's did; an insert of a stored id and an update of a missing one are refused on both sides (.NET's `JasperFx.DocumentAlreadyExistsException` and `Marten.Exceptions.NonExistentDocumentException`); `data` is equal as jsonb text whichever side stored the row |
 | The storage on a real table | `:marten:test`, `DocumentStorageTests` | AutoCreate on first use and its refusal under `NONE`, the upsert, revisions, tenancy, string and strong-typed ids, the identity map; a save of four document types and an SQL command is one composite and the COMMIT, and four loads of four tables are one round trip, counted on the wire |
 | Sessions on the real storage | `:marten:test`, `net.jasperfx.marten.sessions` | #33's 49 session tests (`load`, `loadMany`, the identity map rules, the batched query, listeners, isolation) now run on mapped types; the test-only storage is deleted |
 | The mapping | `:marten:test`, `DocumentMappingTests` | no database; the tests named as in Marten's `DocumentMappingTests` are ports of it |
@@ -327,12 +328,9 @@ that changes a statement, not the table.
 The .NET store in these checks is on its default casing, so the JVM twins carry `@JsonProperty` with the .NET names
 (#31).
 
-**Measured and not the JVM's doing:** for an id that two tenants hold, Marten 10.6.0's `MetadataForAsync` in the
-second tenant's session answers with the first tenant's row (its tenant id and its revision), while `LoadAsync`
-returns the right document. `DocumentInteropTests` records it and reads such rows directly.
-
-**Not checked against .NET:** a strong-typed id (its column is the wrapped type's, the same table as a plain id) and
-the JSON of a wrapper id inside `data`.
+**Marten's metadata for an id two tenants hold** was wrong in Marten 10.6.0 (its `MetadataForAsync` answered with
+the first tenant's row; JasperFx/marten#6417) and is fixed in 10.7.0, which the harness runs since #36:
+`DocumentInteropTests` asserts each tenant's own tenant id and revision.
 
 ## Tests outside the marten module
 

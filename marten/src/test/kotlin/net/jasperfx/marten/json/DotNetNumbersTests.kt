@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 import java.util.Random
 
 /**
- * A `double` and a `float` as System.Text.Json writes them (#31). The expected texts were measured: Marten 10.6.0
+ * A `double` and a `float` as System.Text.Json writes them (#31). The expected texts were measured: Marten 10.7.0
  * wrote them for these values (the interop console's `serialize-matrix`, kept under `marten-10-json/`).
  */
 class DotNetNumbersTests {

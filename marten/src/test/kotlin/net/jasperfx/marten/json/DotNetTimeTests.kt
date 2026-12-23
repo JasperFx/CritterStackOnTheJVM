@@ -13,7 +13,7 @@ import java.time.ZoneOffset
 
 /**
  * Dates, times, offsets and durations in the text System.Text.Json writes (#31). The texts marked "measured" are what
- * Marten 10.6.0 wrote for the same value (the interop console's `serialize-matrix`, kept under `marten-10-json/`).
+ * Marten 10.7.0 wrote for the same value (the interop console's `serialize-matrix`, kept under `marten-10-json/`).
  */
 class DotNetTimeTests {
     // ---------------------------------------------------------------- written

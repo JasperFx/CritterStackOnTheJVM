@@ -65,8 +65,9 @@ object JvmStoreSchema {
     /**
      * The store's options for [shape] in [schema]. The .NET shapes all register the fixture documents
      * (`Shapes.Baseline`), so they are registered here with the same mappings (#34): `InteropUser` with the defaults,
-     * `InteropLedger` with numeric revisions, `InteropNote` with conjoined tenancy and a string id, and
-     * `InteropTenantLedger` with both.
+     * `InteropLedger` with numeric revisions, `InteropNote` with conjoined tenancy and a string id,
+     * `InteropTenantLedger` with both, and (#36) `InteropCoupon` with its strong-typed id and `InteropDailyTotal`
+     * with its day id, on the defaults.
      */
     fun optionsFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource): StoreOptions =
         StoreOptions.builder(dataSource)
@@ -75,6 +76,8 @@ object JvmStoreSchema {
             .document(InteropLedger::class.java) { it.useNumericRevisions(true) }
             .document(InteropNote::class.java) { it.multiTenanted() }
             .document(InteropTenantLedger::class.java) { it.multiTenanted().useNumericRevisions(true) }
+            .registerDocumentType(InteropCoupon::class.java)
+            .registerDocumentType(InteropDailyTotal::class.java)
             .events { events ->
                 when (shape) {
                     InteropShapes.DEFAULT -> {}
