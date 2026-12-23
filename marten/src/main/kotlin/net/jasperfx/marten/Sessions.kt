@@ -160,6 +160,9 @@ interface QuerySession : AutoCloseable {
      */
     fun <T : Any> loadMany(type: Class<T>, ids: Collection<*>): List<T>
 
+    /** True when a document of [type] with [id] is stored: Marten's `CheckExistsAsync`. One round trip, reading no document. */
+    fun <T : Any> checkExists(type: Class<T>, id: Any): Boolean
+
     /** A batch of reads sent as one composite in one round trip: Marten's `CreateBatchQuery`. */
     fun createBatchQuery(): QueryBatch
 
@@ -181,6 +184,47 @@ interface QuerySession : AutoCloseable {
  * There is no automatic dirty checking: a document is written because it was stored, never because it changed.
  */
 interface DocumentSession : QuerySession, DocumentSessionOperations {
+    /**
+     * Queue an insert-or-replace of each document: Marten's `Store`. The documents may be of any mix of types; each
+     * is stored as its runtime class, so there is no separate untyped form (Marten's `StoreObjects`). Nothing is
+     * written until [saveChanges].
+     *
+     * A document whose id is empty is given one here, when its id member is settable (a Kotlin `var`, a Java setter)
+     * and the id is a `UUID` or wraps one. An empty id the store cannot assign fails this call with a
+     * [DocumentIdRequiredException]. See `docs/marten/DOCUMENTS.md`.
+     */
+    fun store(vararg documents: Any)
+
+    /** [store] for a collection of documents. */
+    fun store(documents: Collection<*>)
+
+    /**
+     * Queue an insert of each document: Marten's `Insert`. Ids are assigned as [store] assigns them. The save fails
+     * with a `DocumentAlreadyExistsException` when an id is already stored, and then writes nothing.
+     */
+    fun insert(vararg documents: Any)
+
+    /** [insert] for a collection of documents. */
+    fun insert(documents: Collection<*>)
+
+    /**
+     * Queue a replacement of each document: Marten's `Update`. The save fails with a [NonExistentDocumentException]
+     * when an id is not stored, and then writes nothing. A document with an empty id is refused here.
+     */
+    fun update(vararg documents: Any)
+
+    /** [update] for a collection of documents. */
+    fun update(documents: Collection<*>)
+
+    /**
+     * Queue the deletion of [document], by its id: Marten's `Delete(T)`. Deleting a document that is not stored does
+     * nothing. To delete by id alone, name the type: [delete] with a class, or `delete<T>(id)` in Kotlin.
+     */
+    fun delete(document: Any)
+
+    /** Queue the deletion of the document of [type] with [id]: Marten's `Delete<T>(id)`. The document is not read. */
+    fun <T : Any> delete(type: Class<T>, id: Any)
+
     /** Copied onto the events this session appends, when the store keeps user names: Marten's `LastModifiedBy`. */
     var lastModifiedBy: String?
 
@@ -299,6 +343,10 @@ inline fun <reified T : Any> QuerySession.load(id: Any): T? = load(T::class.java
 
 /** [QuerySession.loadMany] with the type from the call site. */
 inline fun <reified T : Any> QuerySession.loadMany(ids: Collection<*>): List<T> = loadMany(T::class.java, ids)
+inline fun <reified T : Any> QuerySession.checkExists(id: Any): Boolean = checkExists(T::class.java, id)
+
+/** Queue the deletion of the `T` with [id]. The type argument is required: `session.delete<Invoice>(id)`. */
+inline fun <reified T : Any> DocumentSession.delete(id: Any) = delete(T::class.java, id)
 
 /** [QueryBatch.load] with the type from the call site. */
 inline fun <reified T : Any> QueryBatch.load(id: Any): BatchResult<T?> = load(T::class.java, id)

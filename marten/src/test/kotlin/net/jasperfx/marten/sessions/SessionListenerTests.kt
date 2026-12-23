@@ -40,7 +40,7 @@ class SessionListenerTests : StoreContext<ListenerSessions>(ListenerSessions::cl
         store.lightweightSession(SessionOptions.builder().listener(own).build()).use { session ->
             session.listeners.add(added)
             assertEquals(listOf<DocumentSessionListener>(storeWide, own, added), session.listeners)
-            session.storeDocument(target)
+            session.store(target)
             session.queueSqlCommand("select 1")
             calls.clear()
             session.saveChanges()
@@ -76,7 +76,7 @@ class SessionListenerTests : StoreContext<ListenerSessions>(ListenerSessions::cl
     fun a_before_save_listener_may_queue_work_and_its_exception_stops_the_save() {
         val target = Target(name = "added-by-a-listener")
         val adding = object : DocumentSessionListener {
-            override fun beforeSaveChanges(session: DocumentSession) { session.storeDocument(target) }
+            override fun beforeSaveChanges(session: DocumentSession) { session.store(target) }
         }
         store.lightweightSession(SessionOptions.builder().listener(adding).build()).use { session ->
             session.queueSqlCommand("select 1")
@@ -89,7 +89,7 @@ class SessionListenerTests : StoreContext<ListenerSessions>(ListenerSessions::cl
         }
         val never = Target(name = "never")
         store.lightweightSession(SessionOptions.builder().listener(refusing).build()).use { session ->
-            session.storeDocument(never)
+            session.store(never)
             calls.clear()
             assertEquals("not today", assertThrows(IllegalStateException::class.java) { session.saveChanges() }.message)
             assertEquals(listOf("store:before"), calls, "no after-commit: nothing was sent")
@@ -105,7 +105,7 @@ class SessionListenerTests : StoreContext<ListenerSessions>(ListenerSessions::cl
         }
         val target = Target(name = "committed-anyway")
         store.lightweightSession(SessionOptions.builder().listener(throwing).build()).use { session ->
-            session.storeDocument(target)
+            session.store(target)
             assertThrows(IllegalStateException::class.java) { session.saveChanges() }
             assertTrue(!session.pendingChanges.hasOutstandingWork(), "the unit of work is clean: it committed")
         }
@@ -117,7 +117,7 @@ class SessionListenerTests : StoreContext<ListenerSessions>(ListenerSessions::cl
         val own = Recording("session")
         store.lightweightSession(SessionOptions.builder().tenantId("alpha").listener(own).build()).use { session ->
             val beta = session.forTenant("beta")
-            beta.storeDocument(TenantNote(text = "beta's"))
+            beta.store(TenantNote(text = "beta's"))
             beta.saveChanges()
             assertSame(session, own.lastSession)
             assertSame(session.listeners, beta.listeners)
@@ -139,7 +139,7 @@ class SessionListenerTests : StoreContext<ListenerSessions>(ListenerSessions::cl
                 override fun beforeSaveChanges(session: DocumentSessionOperations) { seen += "added:before" }
                 override fun afterCommit(session: DocumentSessionOperations, commit: DocumentChangeSet) { seen += "added:after" }
             })
-            session.storeDocument(Target(name = "agnostic"))
+            session.store(Target(name = "agnostic"))
             session.saveChanges()
         }
         assertEquals(listOf("save:before", "added:before", "commit:1", "save:after:1", "added:after"), seen)

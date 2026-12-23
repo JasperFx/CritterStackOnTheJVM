@@ -15,7 +15,17 @@ class CommandException(
 /** Domain failures an operation adds to the failure list instead of throwing (baseline §2.4). */
 open class DomainException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 class ConcurrencyException(message: String) : DomainException(message)
-class DocumentAlreadyExistsException(message: String, cause: Throwable?) : DomainException(message, cause)
+/**
+ * An insert of an id that is already stored: JasperFx's `DocumentAlreadyExistsException`. [documentType] and [id] are
+ * set when a document session raised it.
+ */
+class DocumentAlreadyExistsException(message: String, cause: Throwable?, val documentType: Class<*>?, val id: Any?) :
+    DomainException(message, cause) {
+    constructor(message: String, cause: Throwable?) : this(message, cause, null, null)
+
+    /** JasperFx's message: `Document already exists <type>: <id>`. */
+    constructor(documentType: Class<*>, id: Any) : this("Document already exists ${documentType.name}: $id", null, documentType, id)
+}
 class EventStreamUnexpectedMaxEventIdException(message: String, cause: Throwable?) : DomainException(message, cause)
 class ConcurrentUpdateException(message: String, cause: Throwable?) : DomainException(message, cause)
 

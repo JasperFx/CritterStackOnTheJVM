@@ -4,7 +4,6 @@ import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.test.TestDatabase
 import net.jasperfx.marten.test.TestSchemas
-import net.jasperfx.marten.testing.DocumentTesting
 import net.jasperfx.marten.testing.StoreTesting
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -63,8 +62,8 @@ class SpringStoresTests {
 
     private fun write(store: DocumentStore, events: Int) {
         store.lightweightSession().use { session ->
-            DocumentTesting.store(session, SpringNote(text = "a"))
-            DocumentTesting.store(session, SpringNote(text = "b"))
+            session.store(SpringNote(text = "a"))
+            session.store(SpringNote(text = "b"))
             session.saveChanges()
         }
         store.storage.ensureEventStorageExists()

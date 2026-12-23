@@ -1,10 +1,11 @@
-# Document storage, first step: mapping, table, upsert and load by id (#34)
+# Document storage: mapping, table, the session calls and id assignment (#34, #36)
 
-A mapped document type has a table with Marten's names and layout, a session loads it by id, and its upsert rides
-the unit of work's one composite. This is the storage an application's own documents and a projected snapshot both
-use, so the table shape fixed here is the one later document work builds on.
+A mapped document type has a table with Marten's names and layout. A session loads it by id, and stores, inserts,
+updates and deletes it through the unit of work's one composite. This is the storage an application's own documents
+and a projected snapshot both use, so the table shape fixed in #34 is the one later document work builds on.
 
-The reference is Marten 10.6.0 (`Schema/DocumentMapping.cs`, `Storage/DocumentTable.cs`,
+The reference is Marten 10 (10.6.0 for the table and the upsert, `master` at 10.7 for the insert, the update and the
+date id) (`Schema/DocumentMapping.cs`, `Storage/DocumentTable.cs`,
 `Internal/ClosedShape/DocumentStorageDescriptorBuilder.cs`). API names are the JVM's own; database names are
 Marten's, because a .NET store must be able to share the schema.
 
@@ -15,12 +16,75 @@ DocumentStore store = StoreOptions.builder(dataSource)
     .document(Note.class, m -> m.multiTenanted().alias("notes"))          // conjoined tenancy
     .buildStore();
 
+try (DocumentSession session = store.lightweightSession()) {
+    session.store(invoice, note);              // any mix of types
+    session.delete(Invoice.class, oldId);
+    session.saveChanges();                     // one composite, one round trip
+}
+
 try (QuerySession session = store.querySession()) {
     Invoice invoice = session.load(Invoice.class, id);
+    boolean there = session.checkExists(Invoice.class, id);
 }
 ```
 
-Kotlin has the same calls (`document(Ledger::class.java) { it.useNumericRevisions(true) }`, `session.load<Invoice>(id)`).
+Kotlin has the same calls (`document(Ledger::class.java) { it.useNumericRevisions(true) }`, `session.load<Invoice>(id)`,
+`session.delete<Invoice>(id)`, `session.checkExists<Invoice>(id)`).
+
+## The session calls (#36)
+
+| Call | Marten | What `saveChanges()` sends | When the row is not as expected |
+|---|---|---|---|
+| `store(documents…)` / `store(collection)` | `Store`, `StoreObjects` | the upsert (below) | never fails: it inserts or replaces |
+| `insert(documents…)` / `insert(collection)` | `Insert` | `insert … on conflict (<key>) do nothing` | the id is stored already: `DocumentAlreadyExistsException`, and the stored document is untouched |
+| `update(documents…)` / `update(collection)` | `Update` | `update … set … where id = ?` | the id is not stored: `NonExistentDocumentException` |
+| `delete(document)` | `Delete(T)` | `delete … where id = ?` | not stored: nothing happens |
+| `delete(type, id)` | `Delete<T>(id)` | the same; the document is never read | not stored: nothing happens |
+| `checkExists(type, id)` (any session) | `CheckExistsAsync` | `select exists(select 1 … where id = ?)`, at once | |
+
+- **One call each, for any mix of types.** The runtime class of each document picks its mapping, so there are no
+  separate untyped forms: Marten's `StoreObjects` is `store`. A collection is stored element by element; pass an array
+  with the spread operator in Kotlin (`store(*widgets)`).
+- **Nothing is written until `saveChanges()`**, and one save is one composite in one round trip (`SESSIONS.md`). The
+  operations go in the order they were queued: storing the same id twice keeps the last write.
+- **A failed save writes nothing.** The insert and the update report through the affected-row count, as the upsert
+  does: no statement returns rows. Marten's own statements end in `returning`, which the JVM leaves off.
+- **The statements are Marten 10's** (`DocumentStorageDescriptorBuilder.BuildInsertSql`, `BuildUpdateSql`), with the
+  upsert's columns. On a type with numeric revisions an insert writes revision 1 and an update the next revision; the
+  calls that name a revision are the next document issue.
+- **`delete(document)` given an id** (a `UUID`, a `String`, a number) is refused with a message naming
+  `delete(type, id)`: both languages would otherwise compile it.
+- **The identity map.** A stored, inserted or updated document becomes its session's instance for its id; a deleted
+  one leaves the map.
+- **The change set.** `inserted()` holds what was inserted, `updated()` what was stored or updated, and `deleted()` a
+  `DocumentDeletion` per deletion with the type and the id, never the document: a deletion by id has no document to
+  report (JasperFx's `IDocumentDeletion`).
+- **Listeners** (`DocumentSessionListener`): `documentAddedForStorage(id, document)` when a document is handed to
+  `store`, `insert` or `update`, after its id was assigned; `documentLoaded(id, document)` when a session reads a
+  document from the database (`load`, `loadMany`, a batch), not when its identity map answers. Marten's
+  `DocumentAddedForStorage` and `DocumentLoaded`.
+
+### Id assignment
+
+The rule (the owner's, 2026-12-22): **the store assigns an id only when the member is settable and holds the empty
+value. It never copies a document to give it an id.**
+
+| The id member | Empty id at `store` or `insert` |
+|---|---|
+| settable: a Kotlin `var`, a Java setter (`set<Name>`, any visibility), a public field that is not final | assigned, when the id is a `UUID` or wraps one |
+| read-only: a Kotlin `val`, a record component, a getter with no setter, a `var` with a private setter | `DocumentIdRequiredException`, at the call |
+| a `String`, or a type wrapping one, whatever the member | `DocumentIdRequiredException`: a `String` id is never generated |
+
+- **Empty** is null, the nil `UUID` (.NET's `Guid.Empty`) or an empty `String`, bare or inside a wrapping type.
+- **When.** At the call that hands the document over, so the document has its id before `saveChanges()` and the
+  identity map and the listeners see it. Marten assigns in `Store` too.
+- **What.** A sequential `UUID` in PostgreSQL's order (`SequentialGuid.nextPostgresOrder()`), as Marten's default
+  `SequentialGuidIdGeneration` gives. A strong-typed id is built through the wrapping type's constructor that takes
+  the `UUID` alone; a type with no such constructor is refused with a message saying so.
+- **The message names the ways out**: set the id before storing (`UUID.randomUUID()`, or the sequential one), or
+  make the member settable.
+- **`update` never assigns.** A document with an empty id is not stored, so there is nothing to update: the call
+  refuses it.
 
 ## There is no upsert function
 
@@ -83,8 +147,6 @@ wrapping type needs `equals` and `hashCode`, which a record and a data class hav
 
 Not here yet:
 
-- **Assigning an id.** A document's id must be set before it is stored; a null id is refused. Generated ids arrive
-  with the public `store`.
 - **A Kotlin `@JvmInline value class` as the id.** The JVM erases it: the document's field is the underlying `UUID`
   or `String`, so the mapping is a plain one and the document is loaded by the underlying value. Whether a session
   should also take the boxed value class is left for `documents-core`.
@@ -143,9 +205,8 @@ concurrency check, belongs to the metadata and versioning work of `documents-cor
 
 ## The upsert
 
-An internal `StorageOperation` (`MappedDocumentStorage.upsert`), queued by the session's internal `storeDocument`
-and written into the same composite as everything else in `saveChanges()`. The public `store` is the next issue. The
-statement is Marten 10's (`BuildUpsertSql`), with the table aliased:
+An internal `StorageOperation` (`MappedDocumentStorage.upsert`), queued by `store` and written into the same
+composite as everything else in `saveChanges()`. The statement is Marten 10's (`BuildUpsertSql`), with the table aliased:
 
 ```sql
 -- the Guid version: every write puts a new one, nothing is checked
@@ -181,7 +242,7 @@ that changes a statement, not the table.
 | Check | Where | |
 |---|---|---|
 | Schema parity both ways, on seven shapes, PostgreSQL latest and 15 | `interop`, `SchemaParityTests` | every shape's .NET schema now holds four document tables (default, numeric revisions, conjoined with a string id, conjoined with numeric revisions), and the JVM store maps the same four types: weasel's diff is empty in both directions, .NET created nothing the store does not define, and .NET's own migration finds nothing to change in a schema the JVM created |
-| Documents both ways | `interop`, `DocumentInteropTests` | .NET Marten 10.6.0 loads what the JVM upserted and the JVM loads what .NET stored, for all four shapes; each side writes over the other's numeric revision (JVM 1 and 2, .NET 3, JVM 4, then 9 as given, a second 9 refused); a conjoined document is seen in its tenant only |
+| Documents both ways | `interop`, `DocumentInteropTests` | .NET Marten 10.6.0 loads what the JVM stored and the JVM loads what .NET stored, for all four shapes; each side writes over the other's numeric revision (JVM 1 and 2, .NET 3, JVM 4); a conjoined document is seen in its tenant only |
 | The storage on a real table | `:marten:test`, `DocumentStorageTests` | AutoCreate on first use and its refusal under `NONE`, the upsert, revisions, tenancy, string and strong-typed ids, the identity map; a save of four document types and an SQL command is one composite and the COMMIT, and four loads of four tables are one round trip, counted on the wire |
 | Sessions on the real storage | `:marten:test`, `net.jasperfx.marten.sessions` | #33's 49 session tests (`load`, `loadMany`, the identity map rules, the batched query, listeners, isolation) now run on mapped types; the test-only storage is deleted |
 | The mapping | `:marten:test`, `DocumentMappingTests` | no database; the tests named as in Marten's `DocumentMappingTests` are ports of it |
@@ -199,13 +260,13 @@ the JSON of a wrapper id inside `data`.
 
 ## Tests outside the marten module
 
-The interop harness and other modules store a document through `DocumentTesting.store(session, document, revision)`
-in marten's test fixtures, which reach the module's internals (`associateWith` in `marten/build.gradle.kts`). Delete
-it when the public `store` exists.
+They store through the public calls. `DocumentTesting` in marten's test fixtures, which reached the module's
+internals for #34, is deleted (#36), and with it the fixtures' access to those internals. A write at a revision the
+caller names has no public call yet, so marten's own tests reach the internal one and the interop harness leaves
+that row out until the versioned calls exist.
 
 ## Left for the next document issues
 
-`store`, `insert`, `update` and `delete` as public calls with id assignment; the versioned operations and
-`session.concurrencyChecks`; metadata members (version, revision, last modified, tenant id, the optional columns);
+The versioned operations and `session.concurrencyChecks`; metadata members (version, revision, last modified, tenant id, the optional columns);
 policies; soft delete; hierarchies; indexes and duplicated fields; queries; numeric ids and their sequences;
 `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns or statements.

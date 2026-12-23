@@ -1,6 +1,5 @@
 package net.jasperfx.marten.test
 
-import net.jasperfx.marten.testing.DocumentTesting
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -22,14 +21,14 @@ class WireCounterTests : OneOffConfigurationsContext("marten_test_wire") {
 
     private fun warmStore() {
         storeOptions { it.registerDocumentType(Declared::class.java) }
-        DocumentTesting.store(session, Declared(name = "warm-up")) // the store's first use checks and creates its schema
+        session.store(Declared(name = "warm-up")) // the store's first use checks and creates its schema
         session.saveChanges()
     }
 
     @Test
     fun a_save_is_one_composite_and_the_commit() {
         warmStore()
-        repeat(10) { DocumentTesting.store(session, Declared(name = "n$it")) }
+        repeat(10) { session.store(Declared(name = "n$it")) }
         WireCounter().use { wire ->
             session.saveChanges()
             assertEquals(2, wire.roundTrips(), "the composite and the COMMIT:\n" + wire.messages().joinToString("\n"))
@@ -41,7 +40,7 @@ class WireCounterTests : OneOffConfigurationsContext("marten_test_wire") {
     @Test
     fun the_round_trips_of_a_piece_of_work_and_the_sessions_own_request_count_agree() {
         warmStore()
-        val id = Declared(name = "read").also { DocumentTesting.store(session, it); session.saveChanges() }.id
+        val id = Declared(name = "read").also { session.store(it); session.saveChanges() }.id
         var requests = -1
         val roundTrips = WireCounter.roundTripsOf {
             requests = SessionRequests.during(session) {

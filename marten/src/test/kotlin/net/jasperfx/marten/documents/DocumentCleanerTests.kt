@@ -1,7 +1,5 @@
 package net.jasperfx.marten.documents
 
-import net.jasperfx.marten.DocumentSession
-import net.jasperfx.marten.sessions.SessionImpl
 import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource
@@ -32,10 +30,8 @@ internal data class CleanNeverStored(val id: UUID = UUID.randomUUID())
 class DocumentCleanerTests : OneOffConfigurationsContext("documents_cleaner") {
     private val cleaner get() = store.advanced.clean
 
-    private fun DocumentSession.storeDocument(document: Any) = (this as SessionImpl).storeDocument(document)
-
     private fun saved(vararg documents: Any) {
-        for (document in documents) session.storeDocument(document)
+        for (document in documents) session.store(document)
         session.saveChanges()
     }
 
@@ -164,8 +160,8 @@ class DocumentCleanerTests : OneOffConfigurationsContext("documents_cleaner") {
     @Test
     fun the_cleaners_work_on_a_conjoined_and_revisioned_type_for_every_tenant() {
         storeOptions { it.document(CleanCompany::class.java) { m -> m.multiTenanted().useNumericRevisions(true) } }
-        store.lightweightSession("tenant-a").use { it.storeDocument(CleanCompany(name = "a")); it.saveChanges() }
-        store.lightweightSession("tenant-b").use { it.storeDocument(CleanCompany(name = "b")); it.saveChanges() }
+        store.lightweightSession("tenant-a").use { it.store(CleanCompany(name = "a")); it.saveChanges() }
+        store.lightweightSession("tenant-b").use { it.store(CleanCompany(name = "b")); it.saveChanges() }
         assertEquals(2L, rows("mt_doc_cleancompany"))
 
         cleaner.deleteDocumentsByType(CleanCompany::class.java)

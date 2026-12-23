@@ -12,7 +12,7 @@ fetch-for-writing	-	aggregation-live-inline	FetchForWriting, FetchForExclusiveWr
 event-conjoined-tenancy	-	event-append-complete,event-reads,aggregation-live-inline	Conjoined tenancy for events
 events-green	-	event-append-complete,event-reads,aggregation-live-inline,fetch-for-writing,event-conjoined-tenancy	Event store milestone green locally
 dcb-core	-	events-green	DCB core: tag types, tag tables, append conditions, boundary fetches and tag queries
-documents-core	-	snapshot-documents,dcb-core	Documents: mapping, storage functions, identity, store, load and delete
+documents-core	36	snapshot-documents,dcb-core	Documents: mapping, storage functions, identity, store, load and delete
 documents-versioning-metadata	-	documents-core	Documents: revisions, optimistic concurrency, soft delete, metadata, hierarchies, tenancy
 query-dsl-spike	28	-	Spike: the query DSL, from Kotlin and from Java
 query-where-order	-	query-dsl-spike,documents-core	Queries: the member and filter model, where, ordering and paging
@@ -38,6 +38,7 @@ partitioning-tenancy	-	stream-lifecycle,daemon-core	Partitioning and multi-datab
 advanced-green	-	dcb-queries-projections,natural-keys,stream-lifecycle,partitioning-tenancy	Advanced event store milestone green locally
 micrometer	15	sessions-unit-of-work	critterstack-micrometer: StoreObserver to Micrometer observations with Marten's metric names
 diagnostics-explorer	-	documents-green,daemon-core	Diagnostics: the event store explorer, document store diagnostics and stream statistics
+session-exposes-connection	20	documents-green,daemon-green	Low priority: a session exposes its own connection for raw JDBC work
 binary-serialization	-	documents-green,daemon-green	Binary serialization for events and documents
 vector-search	-	documents-green	Vector search on pgvector, as an optional module
 sharded-tenancy	-	partitioning-tenancy,diagnostics-explorer	Sharded databases: several tenants in each of several databases

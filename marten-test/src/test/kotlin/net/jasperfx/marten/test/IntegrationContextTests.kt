@@ -1,7 +1,6 @@
 package net.jasperfx.marten.test
 
 import net.jasperfx.marten.DocumentTracking
-import net.jasperfx.marten.testing.DocumentTesting
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -33,7 +32,7 @@ class IntegrationContextTests : IntegrationContext() {
         assertNotSame(fixture.store, store)
         assertTrue(store.mappingFor(Ledger::class.java).useNumericRevisions)
 
-        DocumentTesting.store(session, Ledger(id, "ada", 1))
+        session.store(Ledger(id, "ada", 1))
         session.saveChanges()
         assertNotNull(session.load(Ledger::class.java, id))
     }
@@ -46,7 +45,7 @@ class IntegrationContextTests : IntegrationContext() {
 
     @Test
     fun a_session_of_each_kind_can_be_opened_for_the_test() {
-        DocumentTesting.store(session, Undeclared(id, "kept"))
+        session.store(Undeclared(id, "kept"))
         session.saveChanges()
 
         val identity = openSession(DocumentTracking.IDENTITY_ONLY)
@@ -76,7 +75,7 @@ class DestructiveIntegrationContextTests : DestructiveIntegrationContext() {
     @Order(1)
     fun the_test_starts_on_a_schema_with_nothing_of_martens_in_it() {
         assertEquals(emptyList<String>(), objects())
-        DocumentTesting.store(session, Undeclared(name = "made a table"))
+        session.store(Undeclared(name = "made a table"))
         session.saveChanges()
         assertTrue(objects().contains("mt_doc_undeclared"))
     }
@@ -86,7 +85,7 @@ class DestructiveIntegrationContextTests : DestructiveIntegrationContext() {
     fun and_so_does_the_next_one() {
         assertEquals(emptyList<String>(), objects(), "what the last test made was removed after it and before this one")
         // the shared store creates what it needs again
-        DocumentTesting.store(session, Undeclared(name = "made again"))
+        session.store(Undeclared(name = "made again"))
         session.saveChanges()
         assertEquals(1L, Rows.count(DefaultStoreFixture.SCHEMA, "mt_doc_undeclared"))
     }
@@ -100,7 +99,7 @@ class DestructiveMartenTestTests {
     @Order(1)
     fun the_schema_is_empty_before_a_test(session: net.jasperfx.marten.DocumentSession) {
         assertEquals(emptyList<String>(), StoreTesting.martenObjects(TestDataSource(), DefaultStoreFixture.SCHEMA))
-        DocumentTesting.store(session, Undeclared(name = "made a table"))
+        session.store(Undeclared(name = "made a table"))
         session.saveChanges()
     }
 

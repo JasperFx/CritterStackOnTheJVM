@@ -2,7 +2,6 @@ package net.jasperfx.marten.test
 
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
-import net.jasperfx.marten.testing.DocumentTesting
 import net.jasperfx.weasel.schema.AutoCreate
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -36,7 +35,7 @@ class OneOffConfigurationsContextTests : OneOffConfigurationsContext() {
         assertFalse(Rows.exists(schemaName, "mt_doc_books"), "nothing is created until the type is used")
 
         val ledger = Ledger(owner = "ada", balance = 3)
-        DocumentTesting.store(session, ledger)
+        session.store(ledger)
         session.saveChanges()
         assertEquals(1L, Rows.count(schemaName, "mt_doc_books"))
         staleSession = session
@@ -49,7 +48,7 @@ class OneOffConfigurationsContextTests : OneOffConfigurationsContext() {
         storeOptions { it.registerDocumentType(Ledger::class.java) }
         assertFalse(Rows.exists(schemaName, "mt_doc_books"), "the last test's table went with the schema")
 
-        DocumentTesting.store(session, Ledger(keptId, "bob", 1))
+        session.store(Ledger(keptId, "bob", 1))
         session.saveChanges()
         val first = session
 
@@ -69,7 +68,7 @@ class OneOffConfigurationsContextTests : OneOffConfigurationsContext() {
     @Order(5)
     fun a_separate_store_works_in_the_same_schema() {
         storeOptions { it.registerDocumentType(Ledger::class.java) }
-        DocumentTesting.store(session, Ledger(keptId, "cy", 9))
+        session.store(Ledger(keptId, "cy", 9))
         session.saveChanges()
 
         val other = separateStore { it.registerDocumentType(Ledger::class.java) }

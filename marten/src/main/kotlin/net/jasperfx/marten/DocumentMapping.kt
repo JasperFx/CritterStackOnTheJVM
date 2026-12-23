@@ -129,3 +129,17 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, storeSchema: S
 
 /** A document type the store cannot map: Marten's `InvalidDocumentException`. */
 class InvalidDocumentException(message: String) : RuntimeException(message)
+
+/**
+ * A document was stored with an empty id that the store may not assign: the id member is read-only, or its type is
+ * one the store never generates (a `String`). The message names the ways out. Raised by the call that stores the
+ * document, never by `saveChanges()`.
+ */
+class DocumentIdRequiredException(message: String) : IllegalArgumentException(message)
+
+/**
+ * An `update` of a document that is not stored: Marten's `NonExistentDocumentException`. Raised by `saveChanges()`,
+ * which then commits nothing.
+ */
+class NonExistentDocumentException(val documentType: Class<*>, val id: Any) :
+    net.jasperfx.weasel.DomainException("Nonexistent document ${documentType.name}: $id")

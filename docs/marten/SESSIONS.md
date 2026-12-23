@@ -81,12 +81,13 @@ What can be queued on a `DocumentSession`:
 
 | Call | Marten | |
 |---|---|---|
+| `store`, `insert`, `update`, `delete(document)`, `delete(type, id)` | `Store`, `Insert`, `Update`, `Delete` | the document calls (#36, `DOCUMENTS.md`): each queues one statement of Marten 10's |
 | `queueOperation(StorageOperation)` | `QueueOperation` | any operation, written by the same composite in the same transaction. **This is the seam an outbox uses** |
 | `queueSqlCommand(sql, values...)` | `QueueSqlCommand` | one statement with `?` placeholders; every value is bound as a parameter |
 | `queueSqlCommand(placeholder, sql, values...)` | the `char placeholder` overload | for SQL that uses `?` itself (the `jsonb` operators) |
 | `eject(document)`, `ejectAllOfType(type)` | `Eject`, `EjectAllOfType` | below |
 | `ejectAllPendingChanges()` | `EjectAllPendingChanges` | discards everything queued; the identity map is kept |
-| `pendingChanges` | `PendingChanges` | a snapshot: `operations()`, `inserted()`, `updated()`, `deleted()`, `operationsFor(type)`, `hasOutstandingWork()` |
+| `pendingChanges` | `PendingChanges` | a snapshot: `operations()`, `inserted()`, `updated()`, `deleted()` (a `DocumentDeletion` each: the type and the id), `operationsFor(type)`, `hasOutstandingWork()` |
 
 `queueSqlCommand` follows Marten's rule: one statement per call. A trailing semicolon is dropped and a statement that
 holds another one is refused. The SQL is the application's own text; a value never goes into it. A `null` value is
@@ -213,6 +214,8 @@ the store's 5 second timeout): **121 B per command, about 60 B per round trip**,
 |---|---|
 | `beforeSaveChanges(session)` | once per `saveChanges()` that has pending work, before anything is sent |
 | `afterCommit(session, changeSet)` | after the commit, with what was written. Never after a failed save, and never when there was nothing to save |
+| `documentAddedForStorage(id, document)` | when a document is handed to `store`, `insert` or `update`, after its id was assigned (#36) |
+| `documentLoaded(id, document)` | when the session reads a document from the database (`load`, `loadMany`, a batched query); not when its identity map answers (#36) |
 
 - Store-wide: `StoreOptions.Builder.listener(...)`. Per session: `SessionOptions.Builder.listener(...)`, or
   `session.listeners.add(...)` while it is open. The store's run first, each group in the order it was added.
@@ -222,7 +225,12 @@ the store's 5 second timeout): **121 B per command, about 60 B per round trip**,
   `DocumentSaveListener` (adds `beforeSaveChanges`), over `DocumentSessionOperations` and `DocumentChangeSet`.
   Register one with `StoreOptions.Builder.commitListener(...)` (Marten's `AddCommitListener`) or
   `session.addSaveListener(...)`; it runs in order with the store's own.
-- The callbacks for a document being loaded or added arrive with document storage.
+- **A queued operation joins the commit.** `queueOperation(StorageOperation)` is the JVM's seam for a writer of
+  its own rows (an outbox's envelopes): the operation's statement rides the composite, its `postprocess` reads its
+  own result before the commit and may fail the save, it is sent once, and a save listener's `beforeSaveChanges`
+  may queue one into the save that called it (`QueuedOperationTests`). JasperFx's `IDbTransactionParticipant` is
+  handed the session's connection and transaction instead; a JVM session will expose its connection later, at low
+  priority (issue #20), and the participant facts of the compliance suites are deferred to that.
 
 There is no logger on a session and no `IMartenLogger`: `StoreObserver` (#10) is the hook for metrics, tracing and
 logging. The composite SQL of every save and read is written at debug level, as SQL text with its `?` placeholders

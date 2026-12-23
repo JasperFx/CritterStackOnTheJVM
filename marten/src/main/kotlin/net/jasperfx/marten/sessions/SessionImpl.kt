@@ -1,5 +1,6 @@
 package net.jasperfx.marten.sessions
 
+import net.jasperfx.documents.DocumentDeletion
 import net.jasperfx.documents.DocumentSaveListener
 import net.jasperfx.events.MetadataContext
 import net.jasperfx.marten.BatchResult
@@ -34,10 +35,20 @@ internal enum class ChangeKind { INSERTED, UPDATED, DELETED }
  */
 internal class DocumentOperation(
     val documentType: Class<*>,
-    val document: Any,
+    /** The document written or deleted; null for a deletion by id. */
+    val document: Any?,
+    /** The document's id, as its member holds it. Null only for the internal store of a spike-era operation. */
+    val id: Any?,
     val kind: ChangeKind,
     val inner: StorageOperation,
 ) : StorageOperation by inner
+
+/** A deletion in a [ChangeSet]: the type and the id, never the document. */
+internal class Deletion(private val type: Class<*>, private val identity: Any) : DocumentDeletion {
+    override fun documentType(): Class<*> = type
+    override fun id(): Any = identity
+    override fun toString(): String = "Deletion(${type.name}, $identity)"
+}
 
 /**
  * `queueSqlCommand`: one statement the application wrote, its values bound in order. Marten's `ExecuteSqlStorageOperation`.
@@ -94,14 +105,15 @@ internal class ChangeSetSnapshot(operations: List<StorageOperation>) : PendingCh
 
     override fun inserted(): List<Any> = documents(ChangeKind.INSERTED)
     override fun updated(): List<Any> = documents(ChangeKind.UPDATED)
-    override fun deleted(): List<Any> = documents(ChangeKind.DELETED)
+    override fun deleted(): List<DocumentDeletion> =
+        all.filter { it is DocumentOperation && it.kind == ChangeKind.DELETED }.map { Deletion((it as DocumentOperation).documentType, it.id!!) }
     override fun hasOutstandingWork(): Boolean = all.isNotEmpty()
 
     override fun operationsFor(documentType: Class<*>): List<StorageOperation> =
         all.filter { it is DocumentOperation && it.documentType == documentType }.map { (it as DocumentOperation).inner }
 
     private fun documents(kind: ChangeKind): List<Any> =
-        all.filter { it is DocumentOperation && it.kind == kind }.map { (it as DocumentOperation).document }
+        all.filter { it is DocumentOperation && it.kind == kind }.map { (it as DocumentOperation).document!! }
 }
 
 /** One instance per document id, by document type: the identity map of one session and one tenant. */
@@ -154,6 +166,18 @@ internal class SessionCore(
     fun discardPendingWork() { unitOfWorkField?.reset() }
 
     fun assertOpen() = check(!closed) { "This session is closed" }
+
+    /** Marten's `DocumentLoaded`: a document read from the database, not one the identity map answered. */
+    fun documentLoaded(id: Any, document: Any) {
+        val all = listeners
+        for (i in all.indices) all[i].documentLoaded(id, document)
+    }
+
+    /** Marten's `DocumentAddedForStorage`: a document handed to `store`, `insert` or `update`. */
+    fun documentAdded(id: Any, document: Any) {
+        val all = listeners
+        for (i in all.indices) all[i].documentAddedForStorage(id, document)
+    }
 
     /** One round trip for whatever is enlisted in the session's batch. */
     fun read() {
@@ -241,17 +265,24 @@ internal open class SessionImpl(
         core.read()
         val document = capture.value ?: return null
         tracked?.put(id, document)
+        if (core.listeners.isNotEmpty()) core.documentLoaded(id, document)
         return document
     }
 
     final override fun <T : Any> loadMany(type: Class<T>, ids: Collection<*>): List<T> {
         core.assertOpen()
         val storage = core.store.documents.storageFor(type)
-        val request = LoadManyRequest(type, storage, ids, trackedDocuments(type))
+        val request = LoadManyRequest(type, storage, ids, trackedDocuments(type), core)
         val handler = request.handler(tenantId) ?: return request.result()
         core.batch.enlist(handler)
         core.read()
         return request.result()
+    }
+
+    final override fun <T : Any> checkExists(type: Class<T>, id: Any): Boolean {
+        core.assertOpen()
+        val storage = core.store.documents.storageFor(type)
+        return read(storage.existsHandler(id, tenantId)) == true
     }
 
     /** Run one [handler] now, in one round trip: the command pipeline's load. */
@@ -317,8 +348,86 @@ internal open class SessionImpl(
         assertWritable()
         val type = document.javaClass
         val storage = core.store.documents.storageFor(type)
-        core.unitOfWork.add(DocumentOperation(type, document, ChangeKind.UPDATED, storage.upsert(document, tenantId, revision)))
-        trackedDocuments(type)?.put(storage.identity(document), document)
+        val id = storage.assignIdentity(document)
+        added(type, document, id, ChangeKind.UPDATED, storage.upsert(document, tenantId, revision))
+    }
+
+    /** Queue [operation] for [document], make the document the identity map's instance for its id, and tell the listeners. */
+    private fun added(type: Class<*>, document: Any, id: Any, kind: ChangeKind, operation: StorageOperation) {
+        core.unitOfWork.add(DocumentOperation(type, document, id, kind, operation))
+        trackedDocuments(type)?.put(id, document)
+        if (core.listeners.isNotEmpty()) core.documentAdded(id, document)
+    }
+
+    private fun <T : Any> insertDocument(document: T) {
+        val type = document.javaClass
+        val storage = core.store.documents.storageFor(type)
+        val id = storage.assignIdentity(document)
+        added(type, document, id, ChangeKind.INSERTED, storage.insert(document, tenantId))
+    }
+
+    private fun <T : Any> updateDocument(document: T) {
+        val type = document.javaClass
+        val storage = core.store.documents.storageFor(type)
+        // an update never assigns: a document with no id is not stored, so there is nothing to update
+        val id = storage.requireIdentity(document)
+        added(type, document, id, ChangeKind.UPDATED, storage.update(document, tenantId))
+    }
+
+    private fun document(candidate: Any?): Any = candidate ?: throw IllegalArgumentException("A document is null")
+
+    final override fun store(vararg documents: Any) {
+        assertWritable()
+        for (document in documents) storeDocument(document)
+    }
+
+    final override fun store(documents: Collection<*>) {
+        assertWritable()
+        for (candidate in documents) storeDocument(document(candidate))
+    }
+
+    final override fun insert(vararg documents: Any) {
+        assertWritable()
+        for (document in documents) insertDocument(document)
+    }
+
+    final override fun insert(documents: Collection<*>) {
+        assertWritable()
+        for (candidate in documents) insertDocument(document(candidate))
+    }
+
+    final override fun update(vararg documents: Any) {
+        assertWritable()
+        for (document in documents) updateDocument(document)
+    }
+
+    final override fun update(documents: Collection<*>) {
+        assertWritable()
+        for (candidate in documents) updateDocument(document(candidate))
+    }
+
+    final override fun delete(document: Any) {
+        assertWritable()
+        deleteDocument(document)
+    }
+
+    private fun <T : Any> deleteDocument(document: T) {
+        // the one mistake Kotlin and Java both let through: an id where the document belongs
+        if (document is UUID || document is CharSequence || document is Number) throw IllegalArgumentException(
+            "delete(document) takes the document, and was given a ${document.javaClass.simpleName}. To delete by id, name the type: " +
+                "delete(Type.class, id), or delete<Type>(id) in Kotlin")
+        val type = document.javaClass
+        val storage = core.store.documents.storageFor(type)
+        val id = storage.identity(document)
+        core.unitOfWork.add(DocumentOperation(type, document, id, ChangeKind.DELETED, storage.delete(id, tenantId)))
+        identityMap.find(type)?.remove(id)
+    }
+
+    final override fun <T : Any> delete(type: Class<T>, id: Any) {
+        assertWritable()
+        val storage = core.store.documents.storageFor(type)
+        core.unitOfWork.add(DocumentOperation(type, null, id, ChangeKind.DELETED, storage.delete(id, tenantId)))
+        identityMap.find(type)?.remove(id)
     }
 
     final override fun queueOperation(operation: StorageOperation) {
@@ -450,16 +559,20 @@ internal class LoadManyRequest<T : Any>(
     private val storage: DocumentStorage<T>,
     ids: Collection<*>,
     private val tracked: HashMap<Any, Any>?,
+    private val core: SessionCore,
 ) {
     private val found = ArrayList<T>()
     private val missing = ArrayList<Any>()
     private var capture: Capture<List<T>>? = null
 
     init {
+        // an id asked for twice gives its document once: the database sees to that for the ids it is asked for, and
+        // this set for the ones the identity map answers
+        val answered: HashSet<Any>? = if (tracked == null) null else HashSet()
         for (id in ids) {
             if (id == null) continue
             val held = tracked?.get(id)
-            if (held != null) found.add(type.cast(held)) else missing.add(id)
+            if (held == null) missing.add(id) else if (answered!!.add(id)) found.add(type.cast(held))
         }
     }
 
@@ -472,12 +585,16 @@ internal class LoadManyRequest<T : Any>(
     /** After the read: map hits first, then what was loaded, each loaded document entered into the identity map. */
     fun result(): List<T> {
         val loaded = capture?.value ?: return found
+        val listening = core.listeners.isNotEmpty()
         for (document in loaded) {
             if (tracked == null) {
                 found.add(document)
+                if (listening) core.documentLoaded(storage.identity(document), document)
             } else {
-                val existing = tracked.putIfAbsent(storage.identity(document), document)
+                val id = storage.identity(document)
+                val existing = tracked.putIfAbsent(id, document)
                 found.add(if (existing == null) document else type.cast(existing))
+                if (listening && existing == null) core.documentLoaded(id, document)
             }
         }
         capture = null
@@ -514,6 +631,7 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
                 val document = held ?: capture?.value
                 if (document != null && held == null) {
                     val existing = session.trackedDocumentsFor(type)?.putIfAbsent(id, document)
+                    if (existing == null && session.core.listeners.isNotEmpty()) session.core.documentLoaded(id, document)
                     result.complete(if (existing == null) document else type.cast(existing))
                 } else {
                     result.complete(document)
@@ -532,7 +650,7 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
             private var request: LoadManyRequest<T>? = null
 
             override fun enlist(batch: BatchedQuery) {
-                val r = LoadManyRequest(type, storage, requested, session.trackedDocumentsFor(type))
+                val r = LoadManyRequest(type, storage, requested, session.trackedDocumentsFor(type), session.core)
                 request = r
                 r.handler(session.tenantId)?.let(batch::enlist)
             }

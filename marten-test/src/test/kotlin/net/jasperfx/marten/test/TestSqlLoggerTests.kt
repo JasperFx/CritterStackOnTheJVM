@@ -1,7 +1,6 @@
 package net.jasperfx.marten.test
 
 import net.jasperfx.marten.StoreOptions
-import net.jasperfx.marten.testing.DocumentTesting
 import net.jasperfx.weasel.CommandKind
 import net.jasperfx.weasel.Outcome
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -29,13 +28,13 @@ class TestSqlLoggerTests : OneOffConfigurationsContext("marten_test_logger") {
     fun each_composite_is_written_once_per_round_trip_reads_and_writes_alike() {
         storeWithLogger()
         val document = Declared(name = "warm-up")
-        DocumentTesting.store(session, document)
+        session.store(document)
         session.saveChanges()
         logger.clear(); lines.clear()
 
         val requests = SessionRequests.during(session) {
-            DocumentTesting.store(session, Declared(name = "one"))
-            DocumentTesting.store(session, Declared(name = "two"))
+            session.store(Declared(name = "one"))
+            session.store(Declared(name = "two"))
             session.saveChanges()
             session.load(Declared::class.java, document.id)
         }
@@ -55,7 +54,7 @@ class TestSqlLoggerTests : OneOffConfigurationsContext("marten_test_logger") {
         storeWithLogger()
         val secret = "s3cret-" + UUID.randomUUID()
         val document = Declared(name = secret)
-        DocumentTesting.store(session, document)
+        session.store(document)
         session.saveChanges()
         session.load(Declared::class.java, document.id)
 
@@ -69,7 +68,7 @@ class TestSqlLoggerTests : OneOffConfigurationsContext("marten_test_logger") {
     fun a_failure_is_written_as_its_class_state_and_primary_message_without_the_detail() {
         storeWithLogger()
         val id = UUID.randomUUID()
-        DocumentTesting.store(session, Declared(id, "first"))
+        session.store(Declared(id, "first"))
         session.saveChanges()
         logger.clear(); lines.clear()
 
@@ -97,7 +96,7 @@ class TestSqlLoggerTests : OneOffConfigurationsContext("marten_test_logger") {
     @Test
     fun schema_changes_are_kept_apart_from_the_composites() {
         storeWithLogger()
-        DocumentTesting.store(session, Declared(name = "creates the table"))
+        session.store(Declared(name = "creates the table"))
         session.saveChanges()
 
         assertTrue(logger.schemaChanges().any { it.contains("mt_doc_declared") }, logger.schemaChanges().toString())
@@ -109,7 +108,7 @@ class TestSqlLoggerTests : OneOffConfigurationsContext("marten_test_logger") {
     fun with_echo_off_it_records_and_writes_nothing() {
         logger.echo = false
         storeWithLogger()
-        DocumentTesting.store(session, Declared(name = "quiet"))
+        session.store(Declared(name = "quiet"))
         session.saveChanges()
         assertTrue(logger.statements().isNotEmpty())
         assertEquals(emptyList<String>(), lines.toList())
@@ -118,7 +117,7 @@ class TestSqlLoggerTests : OneOffConfigurationsContext("marten_test_logger") {
     @Test
     fun clear_forgets_what_was_recorded() {
         storeWithLogger()
-        DocumentTesting.store(session, Declared(name = "x"))
+        session.store(Declared(name = "x"))
         session.saveChanges()
         logger.clear()
         assertEquals(emptyList<String>(), logger.statements())

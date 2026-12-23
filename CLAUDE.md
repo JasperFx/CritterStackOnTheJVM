@@ -117,8 +117,15 @@ let's keep a separate test run for the migrations and low level database executi
   `insert … on conflict … do update` statement, an internal `StorageOperation` in the unit of work's composite. Ids
   are `UUID`, `String` or a type wrapping one of them, found by name (`id`), `@Identity` or the mapping. Numeric
   revisions (`mt_version bigint`; 0 writes the next one, a given revision only over a lower one) and conjoined
-  tenancy (`tenant_id` leads the key) are per mapping. The public `store` / `insert` / `update` / `delete` are the
-  next document issue; tests outside the module store through `DocumentTesting` in marten's test fixtures.
+  tenancy (`tenant_id` leads the key) are per mapping.
+- **Document session calls (#36, `docs/marten/DOCUMENTS.md`):** `store`, `insert`, `update` (each taking any mix of
+  types; the runtime class picks the mapping), `delete(document)`, `delete(type, id)` and `checkExists(type, id)`,
+  on Marten 10's inline statements, in the unit of work's one composite. An insert of a stored id fails with
+  `DocumentAlreadyExistsException` and an update of a missing one with `NonExistentDocumentException`, decided by
+  the affected-row count. The store assigns an id only to a settable member holding the empty value, at the call,
+  and only a `UUID` (bare or wrapped) is generated; a read-only member with an empty id fails the call
+  (`DocumentIdRequiredException`), and a document is never copied. Calls that name a revision are the next
+  document issue.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
 - **Store-owned outbox:** planned, but after the early waves, which focus on storage and persistence first. When built it copies Wolverine's design with a single commit; see "Framework integration" below for how outboxes join the unit of work.

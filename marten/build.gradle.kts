@@ -9,9 +9,6 @@ repositories { mavenCentral() }
 
 kotlin {
     jvmToolchain(25)
-    // The test fixtures reach the module's internals (#34): the interop harness and the other modules' tests store a
-    // document through DocumentTesting while the public `store` call does not exist yet.
-    target.compilations.getByName("testFixtures").associateWith(target.compilations.getByName("main"))
 }
 
 dependencies {

@@ -2,7 +2,6 @@ package net.jasperfx.marten.test
 
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentTracking
-import net.jasperfx.marten.testing.DocumentTesting
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNotSame
@@ -27,8 +26,8 @@ class StoreContextTests : StoreContext<LedgerFixture>(LedgerFixture::class.java)
         assertEquals("marten_test_ledgers", store.options.databaseSchemaName)
         assertSame(session, session, "one session per test")
 
-        DocumentTesting.store(session, Declared(declaredId))
-        DocumentTesting.store(session, Ledger(ledgerId, "ada", 5), 0)
+        session.store(Declared(declaredId))
+        session.store(Ledger(ledgerId, "ada", 5))
         session.saveChanges()
         staleSession = session
         firstFixture = fixture

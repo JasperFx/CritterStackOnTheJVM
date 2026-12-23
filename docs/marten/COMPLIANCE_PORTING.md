@@ -95,10 +95,27 @@ behaviour and cuts the number of schemas:
   partitions). The ledger's "Fixture axes" table says which the JVM runs. An axis run is a subclass of the suite
   class whose fixture sets the axis, in a schema with the axis's suffix (`_quick`, `_part`), as in C#.
 
-The fixture does not exist yet: the first node that ports a suite builds it to these rules, on the store that
-`store-options-and-schema` and `sessions-unit-of-work` provide. The test-support module (#35, `TEST_SUPPORT.md`) has
-what it is built from: `StoreFixture` for a store kept for the whole test run, `TestDatabase` for the lane database,
-and the store's cleaners (`deleteAllDocuments()`, `deleteAllEventData()`) for an empty store before each fact.
+### The document suites' fixture (#36)
+
+The document suites were the first to be ported, so the document half of the fixture exists and the event half is
+still to be built to the rules above:
+
+- `net.jasperfx.marten.compliance.fixture.DocumentStorageComplianceSuite<F>` is the base of every document suite: a
+  `StoreContext<F>` of the test-support module (#35, `TEST_SUPPORT.md`), with `lightweightSession()`,
+  `querySession()` and `persist(...)` (C#'s `LightweightSession()`, `QuerySession()` and `PersistAsync`). The store
+  is built once per test run, on first use, and the sessions a fact opens are closed after it.
+- **A configuration is a `StoreFixture` subclass** (public, with a no-argument constructor), in the schema the C#
+  configuration names: `ComplianceDocumentsFixture` (`compliance_documents`), `ComplianceIdentityAssignmentFixture`
+  (`compliance_identity_assignment`). A suite that adds something to the store (two commit listeners, say) declares
+  its own fixture in its own file, and may share the schema of another: the tables are the same.
+- **Every fact starts with no documents:** the base runs `store.advanced.clean.deleteAllDocuments()` before each
+  fact, C#'s `CleanDocumentDataAsync()`.
+- **The suite's documents** (`ComplianceWidget`, `ComplianceGadget`, `ComplianceCoupon`, …) are in
+  `net.jasperfx.marten.compliance.model`, with a `var` id that starts at the empty value, as the C# classes have a
+  settable `Id` at its default.
+- **Where C# hands a cancellation token**, the JVM has none: the fact is ported without it. Where a cancelled
+  token is the point of the fact (a save that must not complete), the save is made to fail on the server, by a
+  statement queued in the same unit of work, and the ledger says so on the fact's row.
 
 ## Keeping the ledger current
 

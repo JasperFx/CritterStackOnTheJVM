@@ -40,7 +40,7 @@ DocumentMetadataCompliance	documents-versioning-metadata	-
 DocumentQueryCompliance	query-where-order	-	
 DocumentSearchCompliance	vector-search	-	
 DocumentSessionCompliance	documents-core	-	
-DocumentSessionEventsCompliance	documents-core	-	
+DocumentSessionEventsCompliance	event-reads	-	Every fact goes through `session.events` (`startStream`, `fetchStreamState`, `fetchStream`), the event store's API on a session, so the suite belongs to the event work and not to `documents-core`, where the plan first had it (#36).
 DocumentStoreDiagnosticsCompliance	diagnostics-explorer	-	
 DocumentWriteContractCompliance	documents-core	-	
 EventAppendCompliance	event-append-complete	-	

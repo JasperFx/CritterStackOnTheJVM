@@ -49,6 +49,27 @@ internal interface DocumentStorage<T : Any> {
         require(revision == 0L) { "${documentType.name} is not stored with numeric revisions" }
         return upsert(document, tenantId)
     }
+
+    /**
+     * The document's id, assigned first when it is empty and the store may assign it: Marten's `AssignIdentity`.
+     * Called by `store` and `insert` when the document is handed over, never at the save.
+     */
+    fun assignIdentity(document: T): Any = identity(document)
+
+    /** The document's id for an `update`, which never assigns one: an empty id is refused. */
+    fun requireIdentity(document: T): Any = identity(document)
+
+    /** The operation that inserts [document], and fails the save with a `DocumentAlreadyExistsException` when its id is stored. */
+    fun insert(document: T, tenantId: String): StorageOperation
+
+    /** The operation that replaces [document], and fails the save with a `NonExistentDocumentException` when its id is not stored. */
+    fun update(document: T, tenantId: String): StorageOperation
+
+    /** The operation that deletes the document with [id]. Deleting an id that is not stored does nothing. */
+    fun delete(id: Any, tenantId: String): StorageOperation
+
+    /** One statement that says whether a document with [id] is stored. */
+    fun existsHandler(id: Any, tenantId: String): QueryHandler<Boolean>
 }
 
 /**

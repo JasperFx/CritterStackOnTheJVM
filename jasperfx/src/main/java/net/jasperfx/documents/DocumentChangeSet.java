@@ -13,6 +13,8 @@ public interface DocumentChangeSet {
     /** Documents that were updated, or upserted. */
     List<Object> updated();
 
-    /** Documents that were deleted. */
-    List<Object> deleted();
+    /**
+     * The deletions, as descriptors and not as documents: a deletion by id never loaded a document to report.
+     */
+    List<DocumentDeletion> deleted();
 }

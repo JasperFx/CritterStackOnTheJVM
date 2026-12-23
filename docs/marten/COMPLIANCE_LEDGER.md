@@ -18,12 +18,12 @@ row then says what), so a node's count below is what it really has to port.
 | Node | Plan assigned | Ported | Adapted | Deferred | Out of scope | Owns |
 |---|---|---|---|---|---|---|
 | `event-append-complete` | 99 | 0 | 0 | 62 | 0 | 62 |
-| `event-reads` | 71 | 0 | 0 | 51 | 0 | 51 |
+| `event-reads` | 76 | 0 | 0 | 56 | 0 | 56 |
 | `aggregation-live-inline` | 48 | 0 | 0 | 52 | 0 | 52 |
 | `fetch-for-writing` | 70 | 0 | 0 | 82 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
-| `documents-core` | 91 | 0 | 0 | 78 | 0 | 78 |
+| `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 48 | 0 | 17 | 0 | 65 |
 | `documents-versioning-metadata` | 68 | 0 | 0 | 40 | 0 | 40 |
 | `query-where-order` | 100 | 0 | 0 | 142 | 0 | 142 |
 | `query-collections-select` | 72 | 0 | 0 | 72 | 0 | 72 |
@@ -31,6 +31,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-linq-queries` | 40 | 0 | 0 | 40 | 0 | 40 |
 | `document-indexes-search` | 10 | 0 | 0 | 10 | 0 | 10 |
 | `patching` | 63 | 0 | 0 | 63 | 0 | 63 |
+| `document-numeric-ids` | 0 | 0 | 0 | 3 | 0 | 3 |
 | `inline-projections` | 43 | 0 | 0 | 31 | 0 | 31 |
 | `daemon-core` | 93 | 0 | 0 | 113 | 0 | 113 |
 | `daemon-errors` | 58 | 0 | 0 | 55 | 0 | 55 |
@@ -42,10 +43,11 @@ row then says what), so a node's count below is what it really has to port.
 | `partitioning-tenancy` | 35 | 0 | 0 | 42 | 0 | 42 |
 | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) | 4 | 0 | 0 | 4 | 0 | 4 |
 | `diagnostics-explorer` | 132 | 0 | 0 | 118 | 0 | 118 |
+| `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | 0 | 0 | 0 | 5 | 0 | 5 |
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 0 | 0 | 1637 | 1 | 1638 |
+| **Total** | 1638 | 48 | 0 | 1589 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -61,7 +63,9 @@ row then says what), so a node's count below is what it really has to port.
 | `DocumentConjoinedTenancyCompliance.OrPredicates` | `documents-versioning-metadata` | 2 | `query-where-order` 2 |
 | `DocumentDeleteCompliance` | `documents-core` | 10 | `documents-core` 5, `query-where-order` 5 |
 | `DocumentHierarchyCompliance` | `documents-versioning-metadata` | 15 | `query-where-order` 8, `documents-versioning-metadata` 7 |
+| `DocumentIdentityAssignmentCompliance` | `documents-core` | 6 | `documents-core` 3, `document-numeric-ids` 3 |
 | `DocumentLoadAndStoreCompliance` | `documents-core` | 15 | `documents-core` 13, `query-where-order` 2 |
+| `DocumentWriteContractCompliance` | `documents-core` | 15 | `documents-core` 10, `session-exposes-connection` 5 |
 | `EventAppendCompliance` | `event-append-complete` | 11 | `event-append-complete` 10, `event-conjoined-tenancy` 1 |
 | `EventFailureCategoryCompliance` | `event-append-complete` | 6 | `event-append-complete` 5, `fetch-for-writing` 1 |
 | `EventProjectionRegistrationCompliance` | `inline-projections` | 9 | `inline-projections` 7, `subscriptions-side-effects` 2 |
@@ -350,17 +354,17 @@ Node: `event-conjoined-tenancy`. Its shared configuration also registers the asy
 
 ## DateOnlyIdDocumentCompliance
 
-Node: `documents-core`.
+Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_document_keyed_by_a_day_round_trips` | deferred | `documents-core` | gated by `SupportsDateOnlyIds` |
+| `a_document_keyed_by_a_day_round_trips` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds` |
 | `storing_the_same_day_again_updates_the_one_document` | deferred | `query-where-order` | gated by `SupportsDateOnlyIds`; uses the document query model |
-| `written_under_one_culture_and_read_under_another` | deferred | `documents-core` | gated by `SupportsDateOnlyIds` |
+| `written_under_one_culture_and_read_under_another` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds` |
 | `a_week_of_days_is_queried_by_range_in_date_order` | deferred | `query-where-order` | gated by `SupportsDateOnlyIds`; uses the document query model |
-| `a_document_keyed_by_a_day_is_deleted` | deferred | `documents-core` | gated by `SupportsDateOnlyIds` |
-| `a_document_keyed_by_a_strong_typed_day_round_trips` | deferred | `documents-core` | gated by `SupportsDateOnlyIds` |
-| `the_diagnostics_key_a_day_by_its_canonical_text` | deferred | `documents-core` | gated by `SupportsDateOnlyIds`, `SupportsDocumentDiagnostics` |
+| `a_document_keyed_by_a_day_is_deleted` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds` |
+| `a_document_keyed_by_a_strong_typed_day_round_trips` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds` |
+| `the_diagnostics_key_a_day_by_its_canonical_text` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsDateOnlyIds`, `SupportsDocumentDiagnostics` |
 
 ## DcbAppendConditionCompliance
 
@@ -612,20 +616,20 @@ Node: `daemon-errors`.
 
 ## DocumentCommitListenerCompliance
 
-Node: `documents-core`.
+Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_listener_fires_after_a_successful_commit` | deferred | `documents-core` |  |
-| `every_registered_listener_is_invoked` | deferred | `documents-core` |  |
-| `each_commit_raises_its_own_callback` | deferred | `documents-core` |  |
-| `the_change_set_carries_the_written_document` | deferred | `documents-core` |  |
-| `a_document_written_twice_is_reported_by_both_commits` | deferred | `documents-core` |  |
-| `a_deleted_document_is_reported_by_type_and_identity` | deferred | `documents-core` |  |
-| `the_listener_does_not_fire_for_work_that_was_never_committed` | deferred | `documents-core` |  |
-| `the_listener_fires_if_and_only_if_the_commit_succeeded` | deferred | `documents-core` |  |
-| `the_committing_session_is_handed_to_the_listener` | deferred | `documents-core` |  |
-| `the_change_set_survives_the_session_moving_on` | deferred | `documents-core` |  |
+| `a_listener_fires_after_a_successful_commit` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt |  |
+| `every_registered_listener_is_invoked` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt |  |
+| `each_commit_raises_its_own_callback` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt |  |
+| `the_change_set_carries_the_written_document` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt |  |
+| `a_document_written_twice_is_reported_by_both_commits` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt |  |
+| `a_deleted_document_is_reported_by_type_and_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt |  |
+| `the_listener_does_not_fire_for_work_that_was_never_committed` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt |  |
+| `the_listener_fires_if_and_only_if_the_commit_succeeded` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt | C# makes the save fail with an already-cancelled token. The JVM has no cancellation token, so the save is made to fail on the server (a statement in the same unit of work that divides by zero), which needs nothing from the driver; the biconditional is kept (#36) |
+| `the_committing_session_is_handed_to_the_listener` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt |  |
+| `the_change_set_survives_the_session_moving_on` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentCommitListenerCompliance.kt |  |
 
 ## DocumentConjoinedTenancyCompliance
 
@@ -658,15 +662,15 @@ Node: `documents-versioning-metadata`.
 
 ## DocumentDeleteCompliance
 
-Node: `documents-core`.
+Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `delete_by_entity` | deferred | `documents-core` |  |
-| `delete_by_guid_identity` | deferred | `documents-core` |  |
-| `delete_by_string_identity` | deferred | `documents-core` |  |
-| `deleting_a_missing_identity_is_a_no_op` | deferred | `documents-core` |  |
-| `delete_is_not_applied_until_save_changes` | deferred | `documents-core` |  |
+| `delete_by_entity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentDeleteCompliance.kt |  |
+| `delete_by_guid_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentDeleteCompliance.kt |  |
+| `delete_by_string_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentDeleteCompliance.kt |  |
+| `deleting_a_missing_identity_is_a_no_op` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentDeleteCompliance.kt |  |
+| `delete_is_not_applied_until_save_changes` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentDeleteCompliance.kt |  |
 | `delete_where_removes_only_the_matching_documents` | deferred | `query-where-order` | uses the document query model |
 | `delete_where_matches_documents_the_session_never_loaded` | deferred | `query-where-order` | uses the document query model |
 | `delete_where_is_not_applied_until_save_changes` | deferred | `query-where-order` | uses the document query model |
@@ -697,16 +701,16 @@ Node: `documents-versioning-metadata`.
 
 ## DocumentIdentityAssignmentCompliance
 
-Node: `documents-core`.
+Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `store_assigns_a_new_guid_when_the_id_is_empty` | deferred | `documents-core` |  |
-| `store_preserves_an_explicitly_set_guid` | deferred | `documents-core` |  |
-| `many_guids_assigned_in_one_session_are_distinct` | deferred | `documents-core` |  |
-| `an_int_identity_left_at_zero_is_assigned` | deferred | `documents-core` | gated by `SupportsNumericIdentityAssignment` |
-| `a_long_identity_left_at_zero_is_assigned` | deferred | `documents-core` | gated by `SupportsNumericIdentityAssignment` |
-| `sequential_ids_are_generated` | deferred | `documents-core` | gated by `SupportsNumericIdentityAssignment` |
+| `store_assigns_a_new_guid_when_the_id_is_empty` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentIdentityAssignmentCompliance.kt |  |
+| `store_preserves_an_explicitly_set_guid` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentIdentityAssignmentCompliance.kt |  |
+| `many_guids_assigned_in_one_session_are_distinct` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentIdentityAssignmentCompliance.kt |  |
+| `an_int_identity_left_at_zero_is_assigned` | deferred | `document-numeric-ids` | gated by `SupportsNumericIdentityAssignment`; Set by hand (#36). An `int` or `long` id assigned from a sequence: numeric ids are refused until that node |
+| `a_long_identity_left_at_zero_is_assigned` | deferred | `document-numeric-ids` | gated by `SupportsNumericIdentityAssignment`; Set by hand (#36). An `int` or `long` id assigned from a sequence: numeric ids are refused until that node |
+| `sequential_ids_are_generated` | deferred | `document-numeric-ids` | gated by `SupportsNumericIdentityAssignment`; Set by hand (#36). An `int` or `long` id assigned from a sequence: numeric ids are refused until that node |
 
 ## DocumentIndexUsageCompliance
 
@@ -727,25 +731,25 @@ Node: `document-indexes-search`.
 
 ## DocumentLoadAndStoreCompliance
 
-Node: `documents-core`.
+Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `store_and_load_by_guid_identity` | deferred | `documents-core` |  |
-| `store_and_load_by_string_identity` | deferred | `documents-core` |  |
-| `store_and_load_by_strong_typed_identity` | deferred | `documents-core` |  |
-| `load_returns_null_for_a_missing_strong_typed_identity` | deferred | `documents-core` |  |
-| `the_object_overload_resolves_canonical_identities_too` | deferred | `documents-core` |  |
-| `load_returns_null_for_a_missing_guid_identity` | deferred | `documents-core` |  |
-| `load_returns_null_for_a_missing_string_identity` | deferred | `documents-core` |  |
-| `load_many_by_guid_returns_the_documents_that_exist` | deferred | `documents-core` |  |
-| `load_many_by_string_returns_the_documents_that_exist` | deferred | `documents-core` |  |
-| `load_many_with_no_ids_returns_an_empty_list` | deferred | `documents-core` |  |
-| `load_many_is_not_bounded_by_a_query_parameter_ceiling` | deferred | `documents-core` |  |
+| `store_and_load_by_guid_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `store_and_load_by_string_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `store_and_load_by_strong_typed_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `load_returns_null_for_a_missing_strong_typed_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `the_object_overload_resolves_canonical_identities_too` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `load_returns_null_for_a_missing_guid_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `load_returns_null_for_a_missing_string_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `load_many_by_guid_returns_the_documents_that_exist` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `load_many_by_string_returns_the_documents_that_exist` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `load_many_with_no_ids_returns_an_empty_list` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `load_many_is_not_bounded_by_a_query_parameter_ceiling` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
 | `store_accepts_many_documents_in_one_call` | deferred | `query-where-order` | uses the document query model |
 | `storing_an_existing_identity_overwrites_it` | deferred | `query-where-order` | uses the document query model |
-| `storing_the_same_identity_twice_within_one_session_keeps_the_last_write` | deferred | `documents-core` |  |
-| `a_writable_session_can_read_as_well_as_write` | deferred | `documents-core` |  |
+| `storing_the_same_identity_twice_within_one_session_keeps_the_last_write` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
+| `a_writable_session_can_read_as_well_as_write` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentLoadAndStoreCompliance.kt |  |
 
 ## DocumentMetadataCompliance
 
@@ -807,29 +811,29 @@ Node: `vector-search`.
 
 ## DocumentSessionCompliance
 
-Node: `documents-core`.
+Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `lightweight_session_round_trips_a_document` | deferred | `documents-core` |  |
-| `changes_are_invisible_until_save_changes` | deferred | `documents-core` |  |
-| `abandoning_a_session_without_saving_discards_the_work` | deferred | `documents-core` |  |
-| `save_changes_with_no_pending_work_is_a_no_op` | deferred | `documents-core` |  |
-| `saving_twice_does_not_replay_the_first_batch` | deferred | `documents-core` |  |
-| `sessions_are_independent_units_of_work` | deferred | `documents-core` |  |
-| `a_query_session_can_read_every_document_type` | deferred | `documents-core` |  |
+| `lightweight_session_round_trips_a_document` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionCompliance.kt |  |
+| `changes_are_invisible_until_save_changes` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionCompliance.kt |  |
+| `abandoning_a_session_without_saving_discards_the_work` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionCompliance.kt |  |
+| `save_changes_with_no_pending_work_is_a_no_op` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionCompliance.kt |  |
+| `saving_twice_does_not_replay_the_first_batch` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionCompliance.kt |  |
+| `sessions_are_independent_units_of_work` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionCompliance.kt |  |
+| `a_query_session_can_read_every_document_type` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionCompliance.kt |  |
 
 ## DocumentSessionEventsCompliance
 
-Node: `documents-core`.
+Node: `event-reads`. Every fact goes through `session.events` (`startStream`, `fetchStreamState`, `fetchStream`), the event store's API on a session, so the suite belongs to the event work and not to `documents-core`, where the plan first had it (#36).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_writable_session_exposes_the_full_event_store_api` | deferred | `documents-core` |  |
-| `a_query_session_exposes_the_read_only_event_store_api` | deferred | `documents-core` |  |
-| `appending_through_the_accessor_rides_the_session_unit_of_work` | deferred | `documents-core` |  |
-| `documents_and_events_written_through_one_session_commit_together` | deferred | `documents-core` |  |
-| `the_accessor_reads_events_back_from_the_stream_it_appended` | deferred | `documents-core` |  |
+| `a_writable_session_exposes_the_full_event_store_api` | deferred | `event-reads` |  |
+| `a_query_session_exposes_the_read_only_event_store_api` | deferred | `event-reads` |  |
+| `appending_through_the_accessor_rides_the_session_unit_of_work` | deferred | `event-reads` |  |
+| `documents_and_events_written_through_one_session_commit_together` | deferred | `event-reads` | Set by hand (#36). The document half exists since `documents-core`; the fact waits for `session.events`, like the rest of its suite |
+| `the_accessor_reads_events_back_from_the_stream_it_appended` | deferred | `event-reads` |  |
 
 ## DocumentStoreDiagnosticsCompliance
 
@@ -924,25 +928,25 @@ Node: `diagnostics-explorer`.
 
 ## DocumentWriteContractCompliance
 
-Node: `documents-core`.
+Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `insert_stores_documents_that_do_not_exist_yet` | deferred | `documents-core` |  |
-| `insert_of_an_identity_that_exists_fails_and_keeps_the_stored_document` | deferred | `documents-core` |  |
-| `update_replaces_a_document_that_exists` | deferred | `documents-core` |  |
-| `update_of_a_document_that_does_not_exist_fails_and_stores_nothing` | deferred | `documents-core` |  |
-| `check_exists_finds_a_stored_document_by_each_identity_style` | deferred | `documents-core` |  |
-| `check_exists_is_false_for_a_document_that_was_never_stored` | deferred | `documents-core` |  |
-| `store_objects_stores_each_document_as_its_runtime_type` | deferred | `documents-core` |  |
-| `a_save_listener_brackets_the_commit` | deferred | `documents-core` | gated by `SupportsSharedSaveListeners` |
-| `a_save_listener_runs_on_every_save_of_the_session` | deferred | `documents-core` | gated by `SupportsSharedSaveListeners` |
-| `a_save_listener_is_not_told_about_a_commit_that_failed` | deferred | `documents-core` | gated by `SupportsSharedSaveListeners` |
-| `a_participant_runs_inside_the_commit_with_the_documents` | deferred | `documents-core` | gated by `SupportsSharedTransactionParticipants` |
-| `a_participant_that_throws_rolls_the_documents_back` | deferred | `documents-core` | gated by `SupportsSharedTransactionParticipants` |
-| `a_participant_runs_on_an_otherwise_empty_unit_of_work` | deferred | `documents-core` | gated by `SupportsSharedTransactionParticipants` |
-| `a_participant_is_released_when_its_commit_lands` | deferred | `documents-core` | gated by `SupportsSharedTransactionParticipants` |
-| `a_participant_enlisted_from_a_save_listener_joins_the_same_commit` | deferred | `documents-core` | gated by `SupportsSharedSaveListeners`, `SupportsSharedTransactionParticipants` |
+| `insert_stores_documents_that_do_not_exist_yet` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt |  |
+| `insert_of_an_identity_that_exists_fails_and_keeps_the_stored_document` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt |  |
+| `update_replaces_a_document_that_exists` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt |  |
+| `update_of_a_document_that_does_not_exist_fails_and_stores_nothing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt |  |
+| `check_exists_finds_a_stored_document_by_each_identity_style` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt |  |
+| `check_exists_is_false_for_a_document_that_was_never_stored` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt |  |
+| `store_objects_stores_each_document_as_its_runtime_type` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt |  |
+| `a_save_listener_brackets_the_commit` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt | gated by `SupportsSharedSaveListeners` |
+| `a_save_listener_runs_on_every_save_of_the_session` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt | gated by `SupportsSharedSaveListeners` |
+| `a_save_listener_is_not_told_about_a_commit_that_failed` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentWriteContractCompliance.kt | gated by `SupportsSharedSaveListeners` |
+| `a_participant_runs_inside_the_commit_with_the_documents` | deferred | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | gated by `SupportsSharedTransactionParticipants`; Set by hand (#36), on the owner's decision of 2026-12-23. C#'s participant is handed the session's connection and transaction. A JVM session will expose its connection, late and at low priority (issue #20), and the fact is ported as written then. Until then `queueOperation(StorageOperation)` is the JVM's own way to join the commit, tested as the JVM's own (`QueuedOperationTests`), which is not this fact |
+| `a_participant_that_throws_rolls_the_documents_back` | deferred | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | gated by `SupportsSharedTransactionParticipants`; Set by hand (#36), on the owner's decision of 2026-12-23. C#'s participant is handed the session's connection and transaction. A JVM session will expose its connection, late and at low priority (issue #20), and the fact is ported as written then. Until then `queueOperation(StorageOperation)` is the JVM's own way to join the commit, tested as the JVM's own (`QueuedOperationTests`), which is not this fact |
+| `a_participant_runs_on_an_otherwise_empty_unit_of_work` | deferred | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | gated by `SupportsSharedTransactionParticipants`; Set by hand (#36), on the owner's decision of 2026-12-23. C#'s participant is handed the session's connection and transaction. A JVM session will expose its connection, late and at low priority (issue #20), and the fact is ported as written then. Until then `queueOperation(StorageOperation)` is the JVM's own way to join the commit, tested as the JVM's own (`QueuedOperationTests`), which is not this fact |
+| `a_participant_is_released_when_its_commit_lands` | deferred | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | gated by `SupportsSharedTransactionParticipants`; Set by hand (#36), on the owner's decision of 2026-12-23. C#'s participant is handed the session's connection and transaction. A JVM session will expose its connection, late and at low priority (issue #20), and the fact is ported as written then. Until then `queueOperation(StorageOperation)` is the JVM's own way to join the commit, tested as the JVM's own (`QueuedOperationTests`), which is not this fact |
+| `a_participant_enlisted_from_a_save_listener_joins_the_same_commit` | deferred | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | gated by `SupportsSharedSaveListeners`, `SupportsSharedTransactionParticipants`; Set by hand (#36), on the owner's decision of 2026-12-23. C#'s participant is handed the session's connection and transaction. A JVM session will expose its connection, late and at low priority (issue #20), and the fact is ported as written then. Until then `queueOperation(StorageOperation)` is the JVM's own way to join the commit, tested as the JVM's own (`QueuedOperationTests`), which is not this fact |
 
 ## EventAppendCompliance
 
@@ -1968,7 +1972,7 @@ Node: `event-append-complete`.
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
 | `a_session_with_nothing_enlisted_has_no_pending_streams` | deferred | `event-append-complete` |  |
-| `enlisting_documents_alone_does_not_produce_a_pending_stream` | deferred | `documents-core` | uses a document written through the session |
+| `enlisting_documents_alone_does_not_produce_a_pending_stream` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | uses a document written through the session |
 | `a_started_stream_is_pending_before_the_commit` | deferred | `event-append-complete` |  |
 | `pending_streams_carry_every_event_enlisted_for_a_stream_in_order` | deferred | `event-append-complete` |  |
 | `several_streams_are_all_pending_together` | deferred | `event-append-complete` |  |
@@ -2457,26 +2461,26 @@ Node: `event-append-complete`. Its shared configuration also registers an inline
 
 ## StrongTypedDocumentIdCompliance
 
-Node: `documents-core`.
+Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `an_int_backed_identity_left_at_default_is_assigned` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `a_long_backed_identity_left_at_default_is_assigned` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `an_assigned_numeric_identity_is_kept` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `load_by_each_backing` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `load_of_a_missing_identity_returns_null` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `insert_with_each_backing` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `update_with_each_backing` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `delete_by_document_with_each_backing` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
-| `check_exists_with_each_backing` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `an_int_backed_identity_left_at_default_is_assigned` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `a_long_backed_identity_left_at_default_is_assigned` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `an_assigned_numeric_identity_is_kept` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `load_by_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `load_of_a_missing_identity_returns_null` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `insert_with_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `update_with_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `delete_by_document_with_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `check_exists_with_each_backing` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
 | `the_identity_in_a_where_clause` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
 | `an_int_backed_identity_in_a_captured_collection` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
 | `a_string_backed_identity_in_a_captured_collection` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
 | `the_identity_in_an_order_by` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
 | `the_identity_in_a_select` | deferred | `query-where-order` | gated by `SupportsStrongTypedNumericAndStringIds`; uses the document query model |
-| `loading_an_int_backed_document_by_the_wrong_type_is_refused` | deferred | `documents-core` | theory, 3 rows; gated by `SupportsStrongTypedNumericAndStringIds` |
-| `loading_by_a_guid_or_another_wrapper_is_refused` | deferred | `documents-core` | gated by `SupportsStrongTypedNumericAndStringIds` |
+| `loading_an_int_backed_document_by_the_wrong_type_is_refused` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | theory, 3 rows; gated by `SupportsStrongTypedNumericAndStringIds` |
+| `loading_by_a_guid_or_another_wrapper_is_refused` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | gated by `SupportsStrongTypedNumericAndStringIds` |
 
 ## StrongTypedIdentityCompliance
 

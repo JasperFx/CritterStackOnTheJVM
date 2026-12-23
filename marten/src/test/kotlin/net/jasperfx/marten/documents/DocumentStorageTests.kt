@@ -46,11 +46,12 @@ internal class Shadow { internal data class User(val id: UUID = UUID.randomUUID(
 class DocumentStorageTests : StoreContext<DocumentStorageFixture>(DocumentStorageFixture::class.java) {
     private val schema get() = fixture.schemaName
 
-    private fun DocumentSession.store(document: Any, revision: Long = 0L) = (this as SessionImpl).storeDocument(document, revision)
+    /** The internal store at a revision: the public calls that name a revision are the next document issue. */
+    private fun DocumentSession.storeAt(document: Any, revision: Long) = (this as SessionImpl).storeDocument(document, revision)
 
     private fun save(document: Any, tenant: String? = null, revision: Long = 0L) {
         val session = if (tenant == null) store.lightweightSession() else store.lightweightSession(tenant)
-        session.use { it.store(document, revision); it.saveChanges() }
+        session.use { it.storeAt(document, revision); it.saveChanges() }
     }
 
     private fun table(name: String) = DbObjectName(schema, name)
@@ -203,7 +204,7 @@ class DocumentStorageTests : StoreContext<DocumentStorageFixture>(DocumentStorag
         val bystander = User(userName = "must not be written")
         store.lightweightSession().use { session ->
             session.store(bystander)
-            session.store(ledger.copy(balance = 1), revision = 2)
+            session.storeAt(ledger.copy(balance = 1), 2)
             assertThrows(ConcurrencyException::class.java) { session.saveChanges() }
             assertTrue(session.pendingChanges.hasOutstandingWork(), "the work is still pending after a failed save")
         }
@@ -213,8 +214,8 @@ class DocumentStorageTests : StoreContext<DocumentStorageFixture>(DocumentStorag
     @Test
     fun a_revision_is_refused_for_a_type_without_numeric_revisions() {
         store.lightweightSession().use { session ->
-            assertThrows(IllegalArgumentException::class.java) { session.store(User(), revision = 2) }
-            assertThrows(IllegalArgumentException::class.java) { session.store(Ledger(), revision = -1) }
+            assertThrows(IllegalArgumentException::class.java) { session.storeAt(User(), 2) }
+            assertThrows(IllegalArgumentException::class.java) { session.storeAt(Ledger(), -1) }
         }
     }
 

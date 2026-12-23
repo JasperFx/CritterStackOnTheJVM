@@ -3,7 +3,6 @@ package net.jasperfx.marten.test
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.QuerySession
-import net.jasperfx.marten.testing.DocumentTesting
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -29,8 +28,8 @@ class MartenTestClearingTests {
         assertSame(fixture.store, store, "the class runs on the default shared store")
         assertEquals(DefaultStoreFixture.SCHEMA, store.options.databaseSchemaName)
 
-        DocumentTesting.store(session, Declared(declaredId, "emptied before the next test"))
-        DocumentTesting.store(session, LeftAlone(undeclaredId, "left alone"))
+        session.store(Declared(declaredId, "emptied before the next test"))
+        session.store(LeftAlone(undeclaredId, "left alone"))
         session.saveChanges()
         staleSession = session
 

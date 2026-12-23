@@ -54,7 +54,7 @@ class SessionTimeoutAndIsolationTests : StoreContext<TimeoutSessions>(TimeoutSes
     @Test
     fun a_slow_statement_in_a_save_is_cancelled_at_the_stores_command_timeout() {
         store.lightweightSession().use { session ->
-            session.storeDocument(Target(name = "rolled-back-with-the-rest"))
+            session.store(Target(name = "rolled-back-with-the-rest"))
             session.queueSqlCommand("select pg_sleep(?)", 5)
             var failure: Throwable? = null
             val ms = elapsedMillis { failure = assertThrows(Exception::class.java) { session.saveChanges() } }
@@ -123,7 +123,7 @@ class SessionTimeoutAndIsolationTests : StoreContext<TimeoutSessions>(TimeoutSes
             assertFalse(single.isCheckedOut)
             // a second session works while the first is open: nothing is held
             overOne.lightweightSession().use { second ->
-                second.storeDocument(target.copy(name = "changed"))
+                second.store(target.copy(name = "changed"))
                 second.saveChanges()
             }
             assertEquals("changed", first.load<Target>(target.id)!!.name, "and the first sees what was committed since")
@@ -160,7 +160,7 @@ class SessionTimeoutAndIsolationTests : StoreContext<TimeoutSessions>(TimeoutSes
 
         // and a save gives it back as well
         overOne.lightweightSession(options).use { writer ->
-            writer.storeDocument(target.copy(name = "written-at-serializable"))
+            writer.store(target.copy(name = "written-at-serializable"))
             writer.saveChanges()
             assertFalse(single.isCheckedOut)
         }
@@ -175,7 +175,7 @@ class SessionTimeoutAndIsolationTests : StoreContext<TimeoutSessions>(TimeoutSes
             val mine = session.load<Target>(target.id)!!
             fixture.seed(target.copy(name = "someone else's")) // commits after this session's snapshot
             mine.name = "decided on a stale read"
-            session.storeDocument(mine)
+            session.store(mine)
             val written = fixture.targets.upsertsWritten.get()
             // marten#5528: 40001 is never replayed, because the decision was made on a snapshot that is gone
             assertThrows(ConcurrentUpdateException::class.java) { session.saveChanges() }

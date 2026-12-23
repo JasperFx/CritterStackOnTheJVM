@@ -49,9 +49,9 @@ class SessionUnitOfWorkTests : StoreContext<UnitOfWorkSessions>(UnitOfWorkSessio
         val first = Target(name = "first"); val second = Target(name = "second"); val invoice = Invoice(total = 7)
         fixture.seed(Target(name = "warm-up")) // the store's first use checks its schema, on its own connections
         store.lightweightSession().use { session ->
-            session.storeDocument(first)
-            session.storeDocument(second)
-            session.storeDocument(invoice)
+            session.store(first)
+            session.store(second)
+            session.store(invoice)
             val rename = RenameTarget(first.id, "renamed")
             session.queueOperation(rename)
             session.queueSqlCommand("update sessions_uow.mt_doc_invoice set data = jsonb_set(data, '{total}', to_jsonb(?)) where id = ?", 99, invoice.id)
@@ -77,7 +77,7 @@ class SessionUnitOfWorkTests : StoreContext<UnitOfWorkSessions>(UnitOfWorkSessio
     @Test
     fun the_round_trips_do_not_grow_with_the_number_of_operations() {
         store.lightweightSession().use { session ->
-            repeat(40) { session.storeDocument(Target(name = "bulk-$it")) }
+            repeat(40) { session.store(Target(name = "bulk-$it")) }
             WireCounter().use { wire ->
                 session.saveChanges()
                 assertEquals(2, wire.roundTrips(), "forty operations, still one composite and the COMMIT")
@@ -195,7 +195,7 @@ class SessionUnitOfWorkTests : StoreContext<UnitOfWorkSessions>(UnitOfWorkSessio
     fun a_failed_save_commits_nothing_and_keeps_the_pending_work() {
         val kept = Target(name = "never-written")
         store.lightweightSession().use { session ->
-            session.storeDocument(kept)
+            session.store(kept)
             session.queueSqlCommand("select 1 / ?", 0)
             val failure = assertThrows(CommandException::class.java) { session.saveChanges() }
             assertTrue(failure.message!!.contains("division by zero"), failure.message)
@@ -212,12 +212,12 @@ class SessionUnitOfWorkTests : StoreContext<UnitOfWorkSessions>(UnitOfWorkSessio
 
         // or drop what failed and save the rest: the kept operation is written again from the document
         store.lightweightSession().use { session ->
-            session.storeDocument(kept)
+            session.store(kept)
             session.queueSqlCommand("select 1 / ?", 0)
             assertThrows(CommandException::class.java) { session.saveChanges() }
             kept.name = "written-on-the-second-save"
             session.ejectAllPendingChanges()
-            session.storeDocument(kept)
+            session.store(kept)
             session.saveChanges()
         }
         assertTrue(fixture.json(fixture.targetsTable, kept.id)!!.contains("written-on-the-second-save"))
@@ -228,8 +228,8 @@ class SessionUnitOfWorkTests : StoreContext<UnitOfWorkSessions>(UnitOfWorkSessio
         store.lightweightSession().use { session ->
             val target = Target(name = "pending"); val invoice = Invoice(total = 1)
             assertFalse(session.pendingChanges.hasOutstandingWork())
-            session.storeDocument(target)
-            session.storeDocument(invoice)
+            session.store(target)
+            session.store(invoice)
             session.queueSqlCommand("select 1")
             val pending = session.pendingChanges
             assertTrue(pending.hasOutstandingWork())
@@ -251,8 +251,8 @@ class SessionUnitOfWorkTests : StoreContext<UnitOfWorkSessions>(UnitOfWorkSessio
         val mine = TenantNote(text = "mine"); val theirs = TenantNote(text = "theirs")
         store.lightweightSession("alpha").use { session ->
             val other = session.forTenant("beta")
-            session.storeDocument(mine)
-            other.storeDocument(theirs)
+            session.store(mine)
+            other.store(theirs)
             assertEquals(2, session.pendingChanges.operations().size, "the tenant session shares its parent's unit of work")
             WireCounter().use { wire ->
                 other.saveChanges()

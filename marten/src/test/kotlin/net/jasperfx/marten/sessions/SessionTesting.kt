@@ -87,7 +87,7 @@ abstract class SessionsFixture protected constructor(schema: String) : StoreFixt
     /** Store [documents] and save, in a session of their own. */
     internal fun seed(vararg documents: Any) {
         store.lightweightSession().use { session ->
-            for (document in documents) session.storeDocument(document)
+            for (document in documents) session.store(document)
             session.saveChanges()
         }
     }
@@ -100,5 +100,3 @@ internal fun sessionStore(
     configure: (StoreOptions.Builder) -> Unit = {},
 ): DocumentStore = StoreOptions.builder(dataSource).databaseSchemaName(schema).also(::registerSessionDocuments).also(configure).buildStore()
 
-/** The internal `store` of a session: the public one arrives with document storage. */
-internal fun DocumentSession.storeDocument(document: Any) = (this as SessionImpl).storeDocument(document)

@@ -1,10 +1,8 @@
 package net.jasperfx.interop
 
 import net.jasperfx.marten.DocumentStore
-import net.jasperfx.marten.testing.DocumentTesting
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource
-import net.jasperfx.weasel.ConcurrencyException
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.SqlText
 import net.jasperfx.weasel.testing.Db
@@ -13,7 +11,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
@@ -56,10 +53,10 @@ class DocumentInteropTests {
             "tenantLedgers" to tenantLedgers.map { mapOf("tenant" to it.first, "id" to it.second.id.toString(), "owner" to it.second.owner, "balance" to it.second.balance) },
         )))
 
-    private fun jvmStores(document: Any, tenant: String? = null, revision: Long = 0) {
+    private fun jvmStores(document: Any, tenant: String? = null) {
         val session = if (tenant == null) store.lightweightSession() else store.lightweightSession(tenant)
         session.use {
-            DocumentTesting.store(it, document, revision)
+            it.store(document)
             it.saveChanges()
         }
     }
@@ -102,12 +99,9 @@ class DocumentInteropTests {
         assertEquals(40, read["document"]["Balance"].asInt())
         assertEquals(4L, read["revision"].asLong())
 
-        // a given revision is written as it is, and only over a lower one
-        jvmStores(InteropLedger(id, "ada", 50), revision = 9)
-        assertEquals(9L, dotnetReads(ledgers = listOf(id))["ledgers"][0]["revision"].asLong())
-        assertThrows(ConcurrencyException::class.java) { jvmStores(InteropLedger(id, "ada", 60), revision = 9) }
-        assertEquals(50, dotnetReads(ledgers = listOf(id))["ledgers"][0]["document"]["Balance"].asInt(), "the refused write changed nothing")
-        Results.line("interop-documents", "- numeric revisions: the JVM wrote revisions 1 and 2, .NET stored 3 over them, the JVM 4 over that, then 9 as given; a second write at 9 was refused.")
+        // EXTENSION POINT (issue #24): a write at a revision the caller names (written as given, and only over a
+        // lower one) is checked here again when the public calls that name a revision exist; #36's calls do not.
+        Results.line("interop-documents", "- numeric revisions: the JVM wrote revisions 1 and 2, .NET stored 3 over them, and the JVM 4 over that.")
     }
 
     @Test

@@ -74,7 +74,7 @@ class SessionIdentityMapTests : StoreContext<IdentityMapSessions>(IdentityMapSes
         store.identitySession().use { session ->
             val loaded = session.load<Target>(target.id)!!
             val copy = loaded.copy(name = "the copy")
-            session.storeDocument(copy)
+            session.store(copy)
             assertSame(copy, session.load<Target>(target.id), "the stored copy replaced the loaded instance")
             assertEquals(1, session.requestCount)
             session.saveChanges()
@@ -87,7 +87,7 @@ class SessionIdentityMapTests : StoreContext<IdentityMapSessions>(IdentityMapSes
     fun a_stored_document_is_in_the_map_before_it_is_saved() {
         store.identitySession().use { session ->
             val fresh = Target(name = "fresh")
-            session.storeDocument(fresh)
+            session.store(fresh)
             assertSame(fresh, session.load<Target>(fresh.id))
             assertEquals(0, session.requestCount)
         }
@@ -111,8 +111,8 @@ class SessionIdentityMapTests : StoreContext<IdentityMapSessions>(IdentityMapSes
             val loaded = session.load<Target>(target.id)!!
             loaded.name = "changed"
             val other = Target(name = "other")
-            session.storeDocument(loaded)
-            session.storeDocument(other)
+            session.store(loaded)
+            session.store(other)
             session.eject(loaded)
             assertEquals(listOf<Any>(other), session.pendingChanges.updated(), "only the ejected document's write is gone")
             session.saveChanges()
@@ -127,7 +127,7 @@ class SessionIdentityMapTests : StoreContext<IdentityMapSessions>(IdentityMapSes
     fun eject_in_a_lightweight_session_drops_the_pending_write() {
         store.lightweightSession().use { session ->
             val target = Target(name = "never"); val kept = Target(name = "kept")
-            session.storeDocument(target); session.storeDocument(kept)
+            session.store(target); session.store(kept)
             session.eject(target)
             session.saveChanges()
             assertNull(session.load<Target>(target.id))
@@ -141,8 +141,8 @@ class SessionIdentityMapTests : StoreContext<IdentityMapSessions>(IdentityMapSes
         store.identitySession().use { session ->
             val heldTarget = session.load<Target>(target.id)!!
             val heldInvoice = session.load<Invoice>(invoice.id)!!
-            session.storeDocument(Target(name = "pending-target"))
-            session.storeDocument(Invoice(total = 10))
+            session.store(Target(name = "pending-target"))
+            session.store(Invoice(total = 10))
             session.ejectAllOfType<Target>()
             assertEquals(1, session.pendingChanges.operations().size)
             assertTrue(session.pendingChanges.operationsFor(Target::class.java).isEmpty())
@@ -157,7 +157,7 @@ class SessionIdentityMapTests : StoreContext<IdentityMapSessions>(IdentityMapSes
         val before = fixture.rows(fixture.targetsTable)
         store.identitySession().use { session ->
             val held = session.load<Target>(target.id)!!
-            session.storeDocument(Target(name = "discarded"))
+            session.store(Target(name = "discarded"))
             session.queueSqlCommand("select 1")
             session.ejectAllPendingChanges()
             assertFalse(session.pendingChanges.hasOutstandingWork())
@@ -172,7 +172,7 @@ class SessionIdentityMapTests : StoreContext<IdentityMapSessions>(IdentityMapSes
     fun a_session_for_another_tenant_has_an_identity_map_of_its_own() {
         val note = TenantNote(text = "alpha's")
         store.identitySession("alpha").use { session ->
-            session.storeDocument(note)
+            session.store(note)
             session.saveChanges()
             assertSame(note, session.load<TenantNote>(note.id))
             val beta = session.forTenant("beta")
