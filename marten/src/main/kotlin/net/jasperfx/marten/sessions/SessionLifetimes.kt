@@ -47,6 +47,7 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
         val batch = BatchedQuery(store.ownedTransactions, store.readPolicy, store.compositeCache)
         batch.commandTimeoutMillis = timeoutMillis
         batch.sqlLogger = store.sqlLogger
+        batch.observer = store.options.observer
         return batch
     }
 
@@ -105,6 +106,7 @@ internal class HeldTransactionLifetime(
         val batch = BatchedQuery(store.ownedTransactions, store.readPolicy, store.compositeCache)
         batch.commandTimeoutMillis = timeoutMillis
         batch.sqlLogger = store.sqlLogger
+        batch.observer = store.options.observer
         return batch
     }
 
@@ -161,6 +163,7 @@ internal class BoundLifetime(
         val batch = BatchedQuery(store.ownedTransactions, store.readPolicy, store.compositeCache)
         batch.commandTimeoutMillis = timeoutMillis
         batch.sqlLogger = store.sqlLogger
+        batch.observer = store.options.observer
         return batch
     }
 
@@ -174,7 +177,7 @@ internal class BoundLifetime(
         for (i in 0 until unitOfWork.pageCount) {
             val page = unitOfWork.page(i)
             if (page.containsTransactionControl) context.sqlMayCommit = true
-            store.pageExecutor.executePage(connection, page, failures, timeoutMillis)
+            store.pageExecutor.executePage(connection, page, failures, timeoutMillis, context.observer)
         }
         if (failures.isNotEmpty()) throw if (failures.size == 1) failures[0] else AggregateFailureException(ArrayList(failures))
         context.observer.flushed(kind, unitOfWork.pageCount, unitOfWork.operations.size)

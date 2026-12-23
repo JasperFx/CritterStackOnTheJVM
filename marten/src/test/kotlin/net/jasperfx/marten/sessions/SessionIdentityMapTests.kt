@@ -5,13 +5,13 @@ import net.jasperfx.marten.ejectAllOfType
 import net.jasperfx.marten.load
 import net.jasperfx.marten.loadMany
 import net.jasperfx.marten.useIdentityMapFor
+import net.jasperfx.marten.test.StoreContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import java.util.UUID
@@ -22,11 +22,7 @@ import java.util.UUID
  * through the test-only storage.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class SessionIdentityMapTests {
-    private val fixture = SessionTestStore("sessions_identity")
-    private val store: DocumentStore get() = fixture.store
-
-    @BeforeAll fun schema() { fixture.reset() }
+class SessionIdentityMapTests : StoreContext<IdentityMapSessions>(IdentityMapSessions::class.java) {
 
     private fun seeded(name: String = "seeded") = Target(name = name).also { fixture.seed(it) }
 
@@ -232,7 +228,7 @@ class SessionIdentityMapTests {
             (session as SessionImpl).storeAggregateInIdentityMap(Target::class.java, id, aggregate)
             assertSame(aggregate, session.load<Target>(id), "in an identity session it is the identity map")
         }
-        val off = SessionTestStore("sessions_identity") { it.events { e -> e.useIdentityMapForAggregates(false) } }.store
+        val off = sessionStore("sessions_identity") { it.events { e -> e.useIdentityMapForAggregates(false) } }
         off.lightweightSession().use { session ->
             val impl = session as SessionImpl
             impl.storeAggregateInIdentityMap(Target::class.java, id, aggregate)
@@ -240,3 +236,6 @@ class SessionIdentityMapTests {
         }
     }
 }
+
+/** The shared store of [SessionIdentityMapTests]. */
+class IdentityMapSessions : SessionsFixture("sessions_identity")

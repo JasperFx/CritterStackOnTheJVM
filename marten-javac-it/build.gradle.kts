@@ -6,6 +6,8 @@ repositories { mavenCentral() }
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(25)) } }
 dependencies {
     implementation(project(":marten"))
+    // #35: an application's tests written with the test-support module, in plain Java
+    testImplementation(project(":marten-test"))
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

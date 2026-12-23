@@ -7,15 +7,15 @@ import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.StatementResult
 import net.jasperfx.weasel.StorageOperation
-import net.jasperfx.weasel.testing.WireCounter
-import org.junit.jupiter.api.AfterAll
+import net.jasperfx.marten.test.SingleConnectionDataSource
+import net.jasperfx.marten.test.StoreContext
+import net.jasperfx.marten.test.WireCounter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import java.util.UUID
@@ -31,13 +31,8 @@ import java.util.logging.Logger
  * between calls would fail the next call.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class SessionUnitOfWorkTests {
-    private val connection = SingleConnectionDataSource()
-    private val fixture = SessionTestStore("sessions_uow", connection)
-    private val store: DocumentStore get() = fixture.store
-
-    @BeforeAll fun schema() { fixture.reset() }
-    @AfterAll fun close() { connection.close() }
+class SessionUnitOfWorkTests : StoreContext<UnitOfWorkSessions>(UnitOfWorkSessions::class.java) {
+    private val connection get() = fixture.connection
 
     /** A custom operation, as an outbox would queue one: Marten's `QueueOperation`. */
     private inner class RenameTarget(val id: UUID, val name: String) : StorageOperation {
@@ -65,7 +60,7 @@ class SessionUnitOfWorkTests {
             WireCounter().use { wire ->
                 session.saveChanges()
                 // pgJDBC sends BEGIN with the composite, so the unit of work is ONE round trip; the COMMIT is the second
-                assertEquals(2, wire.syncs.get(), "the composite and the COMMIT:\n" + wire.lines.joinToString("\n"))
+                assertEquals(2, wire.roundTrips(), "the composite and the COMMIT:\n" + wire.messages().joinToString("\n"))
             }
             assertEquals(1L, rename.affected, "the operation saw its own statement's count")
             assertEquals(1, session.requestCount, "one request: commits are not counted")
@@ -85,7 +80,7 @@ class SessionUnitOfWorkTests {
             repeat(40) { session.storeDocument(Target(name = "bulk-$it")) }
             WireCounter().use { wire ->
                 session.saveChanges()
-                assertEquals(2, wire.syncs.get(), "forty operations, still one composite and the COMMIT")
+                assertEquals(2, wire.roundTrips(), "forty operations, still one composite and the COMMIT")
             }
         }
     }
@@ -93,12 +88,12 @@ class SessionUnitOfWorkTests {
     @Test
     fun saveChanges_with_nothing_pending_makes_no_round_trip() {
         store.lightweightSession().use { session ->
-            val before = connection.checkouts.get()
+            val before = connection.checkouts()
             WireCounter().use { wire ->
                 session.saveChanges()
-                assertEquals(0, wire.syncs.get())
+                assertEquals(0, wire.roundTrips())
             }
-            assertEquals(before, connection.checkouts.get(), "no connection was asked for")
+            assertEquals(before, connection.checkouts(), "no connection was asked for")
             assertEquals(0, session.requestCount)
         }
     }
@@ -120,7 +115,7 @@ class SessionUnitOfWorkTests {
 
             WireCounter().use { wire ->
                 batch.execute()
-                assertEquals(1, wire.syncs.get(), "four reads, one composite:\n" + wire.lines.joinToString("\n"))
+                assertEquals(1, wire.roundTrips(), "four reads, one composite:\n" + wire.messages().joinToString("\n"))
             }
             assertEquals("a", loadedA.get()!!.name)
             assertNull(missing.get())
@@ -147,7 +142,7 @@ class SessionUnitOfWorkTests {
             })
             WireCounter().use { wire ->
                 batch.execute()
-                assertEquals(1, wire.syncs.get())
+                assertEquals(1, wire.roundTrips())
             }
             assertEquals("seam", loaded.get()!!.name)
             assertTrue(count.get()!! >= 1)
@@ -160,13 +155,13 @@ class SessionUnitOfWorkTests {
         store.querySession().use { session ->
             WireCounter().use { wire ->
                 assertEquals("one", session.load<Target>(a.id)!!.name)
-                assertEquals(1, wire.syncs.get())
+                assertEquals(1, wire.roundTrips())
                 wire.reset()
                 assertEquals(2, session.loadMany<Target>(listOf(a.id, b.id)).size)
-                assertEquals(1, wire.syncs.get())
+                assertEquals(1, wire.roundTrips())
                 wire.reset()
                 assertTrue(session.loadMany<Target>(emptyList<UUID>()).isEmpty())
-                assertEquals(0, wire.syncs.get(), "nothing to ask for")
+                assertEquals(0, wire.roundTrips(), "nothing to ask for")
             }
             assertNull(session.load<Target>(UUID.randomUUID()))
             assertEquals(3, session.requestCount)
@@ -261,7 +256,7 @@ class SessionUnitOfWorkTests {
             assertEquals(2, session.pendingChanges.operations().size, "the tenant session shares its parent's unit of work")
             WireCounter().use { wire ->
                 other.saveChanges()
-                assertEquals(2, wire.syncs.get(), "one composite for both tenants, and the COMMIT")
+                assertEquals(2, wire.roundTrips(), "one composite for both tenants, and the COMMIT")
             }
             other.close() // closing a tenant session does nothing
             assertEquals("mine", session.load<TenantNote>(mine.id)!!.text)
@@ -293,5 +288,20 @@ class SessionUnitOfWorkTests {
         assertTrue(text.contains("select ?::text"), text)
         assertFalse(text.contains("a-secret-value"), "bound values are never logged")
         assertNotNull(records.firstOrNull { it.level == Level.FINE })
+    }
+}
+
+/**
+ * The shared store of [SessionUnitOfWorkTests], over ONE connection, so that what is counted on the wire is the
+ * session's own traffic.
+ */
+class UnitOfWorkSessions : SessionsFixture("sessions_uow") {
+    internal val connection = SingleConnectionDataSource()
+
+    override fun dataSource(): javax.sql.DataSource = connection
+
+    override fun close() {
+        super.close()
+        connection.close()
     }
 }

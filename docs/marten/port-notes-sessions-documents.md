@@ -1,0 +1,94 @@
+# Marten port, issues #33 and #34: notes for the next reader
+
+What [SESSIONS.md](SESSIONS.md) and [DOCUMENTS.md](DOCUMENTS.md) do not say: where the next document work plugs
+in, and what cost time. The Marten paths are relative to Marten's `src/Marten`.
+
+## Where things are
+
+| Kotlin (`marten/src/main/kotlin/net/jasperfx/marten`) | Marten |
+| --- | --- |
+| `DocumentMapping.kt` (`DocumentMapping`, its builder, `InvalidDocumentException`) | `Schema/DocumentMapping.cs` |
+| `storage/DocumentIdentity.kt` (`resolve`, `idOf`, `columnValue`) | JasperFx `DocumentIdentity.FindIdMember`, `ValueTypeIdGeneration` |
+| `storage/DocumentTables.kt` (`tableFor(mapping)`, the column names) | `Storage/DocumentTable.cs` |
+| `storage/MappedDocumentStorage.kt` (`DocumentFeature`, `loadSql`, `loadManySql`, `upsertSql`, the inner `Upsert`) | `Schema/DocumentSchema.cs`, `Internal/ClosedShape/DocumentStorageDescriptorBuilder.cs` |
+| `storage/DocumentStorage.kt` (the seam, `DocumentStorageRegistry`) | `Internal/Storage/IDocumentStorage.cs`, `Internal/ProviderGraph.cs` |
+| `storage/MartenDatabase.kt` (`addDocument`, `buildFeatureSchemas`) | `Storage/MartenDatabase.cs`, `StorageFeatures.cs` |
+| `sessions/SessionImpl.kt` (`storeDocument(document, revision)`, internal) | `Internal/Sessions/DocumentSessionBase.cs` |
+| `sessions/SessionLifetimes.kt` | `Internal/Sessions/*Lifetime.cs` |
+
+## For the public `store`, `insert`, `update` and `delete`
+
+- Marten 10's other writes are statements too (`BuildInsertSql`, `BuildUpdateSql`, `BuildOverwriteSql`):
+  - insert: `insert … on conflict (<key>) do nothing returning …`; no row back means the document exists;
+  - update: `update … set … where id = ? [and tenant_id = ?] [guard] returning …`; no row means missing or stale;
+  - overwrite: the upsert without the trailing revision filter.
+- **The upsert's bind order** is `[tenant_id,] id, data, mt_dotnet_type`, then `mt_version`: one UUID, or the
+  revision six times under numeric revisions (two in VALUES, two in SET, two in the guard). A new metadata column
+  goes into the column list, the VALUES and the SET in `buildUpsert()` and gets its bind at the same place in
+  `Upsert.configureCommand`.
+- **No statement returns rows today;** the affected-row count decides. Writing a revision back onto a document
+  needs `returning mt_version`: the operation then answers `returnsRows = true` and reads the row in `postprocess`.
+- **`load` selects `d.data` only.** Marten's select order is id, data, the document type where there is one, the
+  version, then the rest (`DocumentTable.SelectColumns`).
+- **Assigning an id** does not exist: `DocumentIdentity.idOf` refuses a null. Records are immutable, so how a
+  generated id reaches the document is the open design point.
+- `DocumentOperation` already reports inserted, updated and deleted documents to the change set and puts the stored
+  instance in the identity map before the save. `session.concurrencyChecks` is carried and read by nothing yet.
+- Listener callbacks for a document being loaded or added are not there yet.
+- A Kotlin `@JvmInline value class` id is erased to its underlying type in the document's field. If a session should
+  take the boxed value class, normalize the id before the identity map is asked.
+- The dead letter events' table is still `DocumentTables.guidIdTable`, not a mapping.
+- Inline aggregation can pass the stream's version as the revision through `upsert(document, tenantId, revision)`
+  until `UseVersionFromMatchingStream` exists.
+
+## For the event append
+
+- `QuickAppendEvents` (`Operations.kt`) calls the store's own `mt_quick_append_events` with the session's tenant
+  and metadata. It is still the spike's: Guid stream ids only, no stream type, no .NET type name, no tags, one
+  metadata value for the whole call, timestamps passed as epoch milliseconds and converted on the server.
+- MT003 and the two unique violations are mapped to `EventStreamUnexpectedMaxEventIdException`. Marten maps the
+  streams' primary-key collision to `ExistingStreamIdCollisionException`: a choice left for the maintainer.
+- `spike-schema.sql` serves weasel's own tests only. Deleting it means moving weasel's tests off it.
+- The aggregate identity map (`useIdentityMapForAggregates`) is on the session and tested there; fetch-for-writing
+  should use it.
+
+## The interop harness and documents
+
+- `Shapes.Baseline` (.NET) registers `InteropUser`, `InteropLedger` (numeric revisions), `InteropNote` (conjoined,
+  string id) and `InteropTenantLedger` (both) in every shape; `JvmStoreSchema.optionsFor` maps the same four types.
+  A new document shape goes in both places, or schema parity fails on every shape.
+- The console commands are `write-documents` and `read-documents`.
+- Marten 10.6.0's `MetadataForAsync` answers with another tenant's row for an id two conjoined tenants hold;
+  `LoadAsync` is right. Read revisions of such rows from the table. It is JasperFx/marten#6417, fixed in Marten
+  10.7.0; the harness pins 10.6.0, so the work-around stays until the pin moves (the core documents node).
+
+## Things that cost time
+
+- **The SQL gate reads tests too.** It flags a quoted template in an SQL-looking string, a string concatenated next
+  to one (a hand-built JSON literal beside an `insert`), and `.append(<non-literal>)`, including
+  `.append(if (a) "x" else "y")`. Write the if/else as two statements with literal appends, and build JSON with the
+  store's serializer.
+- `queueSqlCommand(sql, null)` binds a null without a type: write `?::text` (or the right type) in the SQL.
+- **Wire counts.** A wire-count test needs a DataSource that hands out one connection and does not ask the driver
+  for the isolation level on close (that sends `SHOW TRANSACTION ISOLATION LEVEL`, one more Sync). A store's first
+  command pays its startup and storage checks, so counts are taken after a warm-up command.
+- **A store built in a test's initializer must not touch the database.** `store.documents.find(type)` reads the
+  registry; `storageFor(type)` checks the schema.
+- `SpikeStore.reset()` must run in `@BeforeAll` of any class using the spike-era operations: weasel's
+  `Db.resetSchema()` puts the spike's six-argument `mt_quick_append_events` back in `public`, and the store's
+  shared-database check refuses a function of another form. The pre-push order (modules, the database layer, then
+  the PostgreSQL 15 legs) exercises both directions.
+- `DbObjectName.sql` is a field; `qualifiedName` concatenates on every read. Do not append it per command.
+- Marten's test fixtures reach the module's internals through `associateWith` in `marten/build.gradle.kts`.
+- JMH: `EndToEndBenchmark`'s hand-written floors bind the append's parameters by position. If the append's
+  parameter list changes, the floors change with it.
+- The allocation profile commands in `CLAUDE.md` need a path to async-profiler.
+
+## Since this note: test support (#35)
+
+The session and document-storage tests now run on `marten-test` (`TEST_SUPPORT.md`). `SessionTestStore` is gone:
+each session test class extends `StoreContext<ItsFixture>`, and the fixtures (`SessionsFixture` in
+`SessionTesting.kt`) drop and create their schema once per run, when the store is first used. `MartenExtension`
+builds a fixture's store before the class's first test, so a test may look at the database before it touches the
+store. `StoreTesting.dropSchema` is `TestSchemas.drop`, and the wire counter of these tests is
+`net.jasperfx.marten.test.WireCounter` (`roundTrips()`, `messages()`), not weasel's.

@@ -141,9 +141,16 @@ JVM store always includes it.
 | `fetchEventStoreStatistics()` | `FetchEventStoreStatistics` | Event count, stream count and the sequence's last value, in one round trip. All zero when the event tables are not there |
 | `clean.deleteAllEventData()` | `DeleteAllEventDataAsync` | Empties the events, streams and the daemon's progress, and restarts the sequence at 1 |
 | `clean.deleteSingleEventStream(id, tenantId?)` | `DeleteSingleEventStreamAsync` | A `UUID` or a `String`, matching the store's stream identity. Under conjoined tenancy with no tenant given, the stream is deleted in every tenant that has it |
+| `clean.deleteAllDocuments()` | `DeleteAllDocumentsAsync` | Empties every `mt_` table in the store's schemas except `mt_event_projection_floors` and `mt_event_range_marks`, in one statement. As in Marten that includes the event tables, and the event sequence is not restarted (#35) |
+| `clean.deleteDocumentsByType(type)` | `DeleteDocumentsByTypeAsync` | Maps the type and creates its table if need be, then empties it |
+| `clean.deleteDocumentsExcept(types…)` | `DeleteDocumentsExceptAsync` | Empties every other mapped type; a mapped type with no table yet is passed over |
+| `clean.completelyRemove(type)` | `CompletelyRemoveAsync` | Drops the type's table; its next use creates it again |
 | `clean.completelyRemoveAll()` | `CompletelyRemoveAllAsync` | Drops every `mt_` table, function and sequence in the store's schemas, and the application's registered objects. The next use creates them again |
 
 `store.options` is the read-only view of the settings (Marten's `IReadOnlyStoreOptions`).
+
+The helpers an application's tests build on these (fixtures, the JUnit extension, the SQL logger) are in
+`TEST_SUPPORT.md`.
 
 ## The two startup checks
 

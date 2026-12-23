@@ -92,6 +92,54 @@ class TransactionStrategyTests {
         assertEquals(1, rows(id))
     }
 
+    /** #35: what a test logger is built on. */
+    private class Statements : StoreObserver {
+        val sql = ArrayList<String>()
+        override fun executing(sql: String) { this.sql.add(sql) }
+    }
+
+    @Test
+    fun the_observer_is_given_each_composite_once_per_round_trip_and_never_a_bound_value() {
+        val observer = Statements()
+        val exec = BatchExecutor(ds).also { it.observer = observer }
+        val first = UUID.randomUUID(); val second = UUID.randomUUID()
+        exec.execute(UnitOfWork().add(insert(first)).add(insert(second)))
+
+        assertEquals(1, observer.sql.size, "two operations, one composite, one call")
+        val composite = observer.sql.single()
+        assertEquals(2, Regex("insert into tx_strategy.rows").findAll(composite).count(), composite)
+        assertTrue(composite.contains("?"), composite)
+        assertTrue(!composite.contains(first.toString()) && !composite.contains(second.toString()), "the values are bound, so they are not in the text")
+    }
+
+    @Test
+    fun the_observer_is_given_the_composite_again_on_every_attempt_and_for_a_failing_one() {
+        val observer = Statements()
+        val exec = BatchExecutor(ds).also { it.observer = observer }
+        val id = UUID.randomUUID()
+        exec.execute(UnitOfWork().add(insert(id)))
+        assertThrows(Exception::class.java) { exec.execute(UnitOfWork().add(insert(id))) } // the same key: refused by the server
+        assertEquals(2, observer.sql.size, "the refused composite was reported before it was sent")
+        assertEquals(observer.sql[0], observer.sql[1])
+    }
+
+    @Test
+    fun the_observer_is_given_a_batched_reads_composite() {
+        val observer = Statements()
+        val id = UUID.randomUUID()
+        val q = BatchedQuery(OwnedTransactions(ds)).also { it.observer = observer }
+        val handler = { which: UUID -> object : QueryHandler<Long> {
+            override fun configureCommand(builder: CommandBuilder) { builder.append("select count(*) from tx_strategy.rows where id = ").appendParameter(which) }
+            override fun handle(rs: ResultSet, index: Int): Long? { rs.next(); return rs.getLong(1) }
+        } }
+        q.add(handler(id)); q.add(handler(UUID.randomUUID()))
+        q.execute()
+
+        assertEquals(1, observer.sql.size, "two reads, one composite")
+        assertEquals(2, Regex("select count").findAll(observer.sql.single()).count())
+        assertTrue(!observer.sql.single().contains(id.toString()))
+    }
+
     @Test
     fun a_batched_read_goes_through_the_strategys_read_path_in_autocommit() {
         val id = UUID.randomUUID()

@@ -3,17 +3,17 @@ package net.jasperfx.marten.sessions
 import net.jasperfx.marten.IsolationLevel
 import net.jasperfx.marten.SessionOptions
 import net.jasperfx.marten.load
+import net.jasperfx.marten.test.SingleConnectionDataSource
+import net.jasperfx.marten.test.StoreContext
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.ConcurrentUpdateException
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.SqlStates
-import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import java.sql.ResultSet
@@ -26,17 +26,10 @@ import java.time.Duration
  * one holds nothing.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class SessionTimeoutAndIsolationTests {
-    // The store's own limit is short, so the default is what cancels in the first test.
-    private val fixture = SessionTestStore("sessions_timeout") { it.commandTimeout(Duration.ofMillis(400)) }
-    private val store get() = fixture.store
-
+class SessionTimeoutAndIsolationTests : StoreContext<TimeoutSessions>(TimeoutSessions::class.java) {
     // One connection: a session that keeps it between calls makes the next caller fail.
-    private val single = SingleConnectionDataSource()
-    private val overOne = SessionTestStore("sessions_timeout", single)
-
-    @BeforeAll fun schema() { fixture.reset() }
-    @AfterAll fun close() { single.close() }
+    private val single get() = fixture.single
+    private val overOne get() = fixture.overOne
 
     private fun sqlState(failure: Throwable): String? {
         var t: Throwable? = failure
@@ -125,11 +118,11 @@ class SessionTimeoutAndIsolationTests {
     @Test
     fun a_read_committed_session_holds_no_connection_between_calls() {
         val target = Target(name = "shared"); fixture.seed(target)
-        overOne.store.lightweightSession().use { first ->
+        overOne.lightweightSession().use { first ->
             assertEquals("shared", first.load<Target>(target.id)!!.name)
             assertFalse(single.isCheckedOut)
             // a second session works while the first is open: nothing is held
-            overOne.store.lightweightSession().use { second ->
+            overOne.lightweightSession().use { second ->
                 second.storeDocument(target.copy(name = "changed"))
                 second.saveChanges()
             }
@@ -157,7 +150,7 @@ class SessionTimeoutAndIsolationTests {
     fun a_held_session_takes_its_connection_at_the_first_read_and_returns_it_at_close() {
         val target = Target(name = "held"); fixture.seed(target)
         val options = SessionOptions.builder().isolationLevel(IsolationLevel.SERIALIZABLE).build()
-        val session = overOne.store.querySession(options)
+        val session = overOne.querySession(options)
         assertFalse(single.isCheckedOut, "opening takes nothing")
         assertEquals("held", session.load<Target>(target.id)!!.name)
         assertTrue(single.isCheckedOut, "the transaction is held from the first read")
@@ -166,7 +159,7 @@ class SessionTimeoutAndIsolationTests {
         assertFalse(single.isCheckedOut, "close rolls back and gives it back")
 
         // and a save gives it back as well
-        overOne.store.lightweightSession(options).use { writer ->
+        overOne.lightweightSession(options).use { writer ->
             writer.storeDocument(target.copy(name = "written-at-serializable"))
             writer.saveChanges()
             assertFalse(single.isCheckedOut)
@@ -190,5 +183,24 @@ class SessionTimeoutAndIsolationTests {
             assertTrue(session.pendingChanges.hasOutstandingWork())
         }
         assertTrue(fixture.json(fixture.targetsTable, target.id)!!.contains("someone else's"))
+    }
+}
+
+/**
+ * The shared store of [SessionTimeoutAndIsolationTests]. Its own limit is short, so the default is what cancels in
+ * the first test; [overOne] is a second store in the same schema over one connection.
+ */
+class TimeoutSessions : SessionsFixture("sessions_timeout") {
+    internal val single = SingleConnectionDataSource()
+    internal val overOne: net.jasperfx.marten.DocumentStore by lazy { sessionStore(schemaName, single) }
+
+    override fun configure(options: net.jasperfx.marten.StoreOptions.Builder) {
+        super.configure(options)
+        options.commandTimeout(Duration.ofMillis(400))
+    }
+
+    override fun close() {
+        super.close()
+        single.close()
     }
 }

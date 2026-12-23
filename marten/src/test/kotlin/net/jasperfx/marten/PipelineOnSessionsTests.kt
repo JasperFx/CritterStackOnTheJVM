@@ -1,6 +1,7 @@
 package net.jasperfx.marten
 
-import net.jasperfx.marten.sessions.SingleConnectionDataSource
+import net.jasperfx.marten.test.SingleConnectionDataSource
+import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.Accounts
 import net.jasperfx.marten.testing.SpikeStore
 import net.jasperfx.marten.testing.StoreTesting
@@ -131,7 +132,7 @@ class PipelineOnSessionsTests {
     @Test
     fun the_sessions_tenant_and_correlation_reach_the_events_it_appends() {
         val dataSource = TestDataSource()
-        StoreTesting.dropSchema(dataSource, METADATA_SCHEMA)
+        TestSchemas.drop(dataSource, METADATA_SCHEMA)
         val snapshots = net.jasperfx.weasel.tables.Table(DbObjectName(METADATA_SCHEMA, "mt_doc_target")).also {
             it.addColumn("id", "uuid").asPrimaryKey()
             it.addColumn("data", "jsonb").notNull()

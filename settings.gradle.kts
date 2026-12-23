@@ -8,6 +8,7 @@ rootProject.name = "jasperfx-jvm"
 include("jasperfx")      // the JasperFx / JasperFx.Events role (net.jasperfx.events, net.jasperfx.projections). Pure Java, no dependencies.
 include("weasel")        // Weasel (net.jasperfx.weasel): low-level JDBC (command building, batched execution, retries) and migrations.
 include("marten")        // Marten (net.jasperfx.marten): the event store and document database, built on weasel.
+include("marten-test")   // #35: test support (net.jasperfx.marten.test): the JUnit Jupiter extension, base contexts, SQL logger, wire counter.
 
 // Beside them:
 include("jasperfx-kotlin")     // Kotlin-only additions to jasperfx (suspend evolvers)

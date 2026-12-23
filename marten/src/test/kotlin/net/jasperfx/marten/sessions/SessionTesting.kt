@@ -4,24 +4,17 @@ import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.storage.DocumentStorage
+import net.jasperfx.marten.test.StoreFixture
+import net.jasperfx.marten.test.TestDatabase
+import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.StoreTesting
-import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.SqlText
 import net.jasperfx.weasel.StorageOperation
-import net.jasperfx.weasel.testing.Db
-import java.io.PrintWriter
-import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Proxy
-import java.sql.Connection
-import java.sql.DriverManager
-import java.sql.SQLException
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.logging.Logger
 import javax.sql.DataSource
 
 // The documents of the session tests, stored through the store's own document storage (#34): Target and Invoice with
@@ -48,39 +41,42 @@ internal class CountingStorage<T : Any>(private val inner: DocumentStorage<T>) :
     }
 }
 
-/** A store in a schema of its own with the three test documents registered, for one test class. */
-internal class SessionTestStore(
-    val schema: String,
-    val dataSource: DataSource = TestDataSource(),
-    configure: (StoreOptions.Builder) -> Unit = {},
-) {
-    val targetsTable = name("mt_doc_target")
-    val invoicesTable = name("mt_doc_invoice")
-    val notesTable = name("mt_doc_tenantnote")
-
-    val store: DocumentStore = StoreOptions.builder(dataSource).databaseSchemaName(schema)
-        .registerDocumentType(Target::class.java)
+/** The three documents of the session tests on [options]. */
+internal fun registerSessionDocuments(options: StoreOptions.Builder) {
+    options.registerDocumentType(Target::class.java)
         .registerDocumentType(Invoice::class.java)
         .document(TenantNote::class.java) { it.multiTenanted() }
-        .also(configure).buildStore()
-    val targets = CountingStorage(store.documents.find(Target::class.java)!!)
-    init {
+}
+
+/**
+ * The shared store of one session test class, in a schema of its own with the three test documents registered: a
+ * [StoreFixture] of the test-support module (#35), which a test class takes by extending
+ * `StoreContext<ItsFixture>`. The schema is dropped and created once per run, when the store is first used.
+ */
+abstract class SessionsFixture protected constructor(schema: String) : StoreFixture(schema) {
+    internal val targetsTable = name("mt_doc_target")
+    internal val invoicesTable = name("mt_doc_invoice")
+    internal val notesTable = name("mt_doc_tenantnote")
+
+    /** The storage of [Target], counting the upserts written. */
+    internal lateinit var targets: CountingStorage<Target>
+
+    override fun configure(options: StoreOptions.Builder) = registerSessionDocuments(options)
+
+    override fun initialize(store: DocumentStore) {
+        TestSchemas.drop(TestDatabase.current().dataSource(), schemaName)
+        store.storage.applyAllConfiguredChangesToDatabase()
+        targets = CountingStorage(store.documents.find(Target::class.java)!!)
         store.documents.register(targets)
     }
-    private fun name(table: String) = DbObjectName(Identifier.of(schema), Identifier.of(table))
 
-    /** Drop the schema and create everything the store is configured for. */
-    fun reset(): SessionTestStore {
-        StoreTesting.dropSchema(TestDataSource(), schema)
-        store.storage.applyAllConfiguredChangesToDatabase()
-        return this
-    }
+    private fun name(table: String) = DbObjectName(Identifier.of(schemaName), Identifier.of(table))
 
-    fun rows(table: DbObjectName): Long =
-        StoreTesting.scalarLong(TestDataSource(), SqlText().append("select count(*) from ").appendIdentifier(table).toString())
+    internal fun rows(table: DbObjectName): Long =
+        StoreTesting.scalarLong(TestDatabase.current().dataSource(), SqlText().append("select count(*) from ").appendIdentifier(table).toString())
 
     /** The stored JSON of the row with [id] in [table], or null. */
-    fun json(table: DbObjectName, id: UUID): String? = TestDataSource().connection.use { conn ->
+    internal fun json(table: DbObjectName, id: UUID): String? = TestDatabase.current().dataSource().connection.use { conn ->
         val sql = SqlText().append("select data::text from ").appendIdentifier(table).append(" where id = ?").toString()
         conn.prepareStatement(sql).use { ps -> // sql-gate: text written by SqlText from a DbObjectName and literals
             ps.setObject(1, id)
@@ -89,7 +85,7 @@ internal class SessionTestStore(
     }
 
     /** Store [documents] and save, in a session of their own. */
-    fun seed(vararg documents: Any) {
+    internal fun seed(vararg documents: Any) {
         store.lightweightSession().use { session ->
             for (document in documents) session.storeDocument(document)
             session.saveChanges()
@@ -97,62 +93,12 @@ internal class SessionTestStore(
     }
 }
 
+/** Another store in [schema] with the three test documents registered and [configure]'s settings. Nothing is dropped. */
+internal fun sessionStore(
+    schema: String,
+    dataSource: DataSource = TestDatabase.current().dataSource(),
+    configure: (StoreOptions.Builder) -> Unit = {},
+): DocumentStore = StoreOptions.builder(dataSource).databaseSchemaName(schema).also(::registerSessionDocuments).also(configure).buildStore()
+
 /** The internal `store` of a session: the public one arrives with document storage. */
 internal fun DocumentSession.storeDocument(document: Any) = (this as SessionImpl).storeDocument(document)
-
-/**
- * A [DataSource] over ONE physical connection, handed out to one caller at a time and never closed by them. It makes
- * two things measurable: what a session sends on the wire, with no pool traffic in between, and whether a session
- * holds a connection between calls (asking for the connection while it is out fails).
- */
-internal class SingleConnectionDataSource : DataSource, AutoCloseable {
-    private val physical: Connection = DriverManager.getConnection(Db.url(), Db.props(TestDataSource.WITH_SESSION_TIMEOUT))
-    private val inUse = AtomicBoolean()
-
-    /** How many times the connection was handed out. */
-    val checkouts = AtomicInteger()
-
-    val isCheckedOut: Boolean get() = inUse.get()
-
-    override fun getConnection(): Connection {
-        if (!inUse.compareAndSet(false, true)) throw SQLException("the single connection is already checked out: something holds it")
-        checkouts.incrementAndGet()
-        val closed = AtomicBoolean()
-        val isolationChanged = AtomicBoolean()
-        return Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Connection::class.java)) { _, method, args ->
-            when (method.name) {
-                "close" -> {
-                    if (closed.compareAndSet(false, true)) {
-                        // what a pool does with a returned connection. The isolation is tracked here and not asked of
-                        // the driver, which would send a statement of its own and spoil the wire counts.
-                        if (!physical.autoCommit) { physical.rollback(); physical.autoCommit = true }
-                        if (isolationChanged.get()) physical.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
-                        inUse.set(false)
-                    }
-                    null
-                }
-                "setTransactionIsolation" -> {
-                    isolationChanged.set(true)
-                    physical.transactionIsolation = args[0] as Int
-                    null
-                }
-                "isClosed" -> closed.get()
-                else -> try {
-                    method.invoke(physical, *(args ?: emptyArray()))
-                } catch (e: InvocationTargetException) {
-                    throw e.targetException
-                }
-            }
-        } as Connection
-    }
-
-    override fun close() = physical.close()
-    override fun getConnection(username: String?, password: String?): Connection = connection
-    override fun getLogWriter(): PrintWriter? = null
-    override fun setLogWriter(out: PrintWriter?) {}
-    override fun setLoginTimeout(seconds: Int) {}
-    override fun getLoginTimeout(): Int = 0
-    override fun getParentLogger(): Logger = Logger.getLogger("session-tests")
-    override fun <T : Any?> unwrap(iface: Class<T>): T = throw SQLException("not a wrapper")
-    override fun isWrapperFor(iface: Class<*>?): Boolean = false
-}

@@ -2,6 +2,7 @@ package net.jasperfx.marten
 
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
+import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.Identifier
@@ -59,8 +60,8 @@ class TwoStoresTests {
 
     @Test
     fun two_stores_over_two_schemas_of_one_database() {
-        StoreTesting.dropSchema(dataSource, "two_stores_orders")
-        StoreTesting.dropSchema(dataSource, "two_stores_billing")
+        TestSchemas.drop(dataSource, "two_stores_orders")
+        TestSchemas.drop(dataSource, "two_stores_billing")
         val observer = Recording(null)
 
         // Different in every way a store can differ: identity, tenancy, metadata, AutoCreate
@@ -107,8 +108,8 @@ class TwoStoresTests {
     @Test
     fun two_stores_over_two_databases() {
         val second = TestDataSource(database = secondDatabase)
-        StoreTesting.dropSchema(dataSource, "two_stores_shared_name")
-        StoreTesting.dropSchema(second, "two_stores_shared_name")
+        TestSchemas.drop(dataSource, "two_stores_shared_name")
+        TestSchemas.drop(second, "two_stores_shared_name")
 
         // The same schema name in both, and both with the default name: only the data source tells them apart
         val here = StoreOptions.builder(dataSource).databaseSchemaName("two_stores_shared_name").buildStore()
@@ -134,10 +135,10 @@ class TwoStoresTests {
 
     @Test
     fun a_store_remembers_only_its_own_schema_checks() {
-        StoreTesting.dropSchema(dataSource, "two_stores_checks")
+        TestSchemas.drop(dataSource, "two_stores_checks")
         val first = StoreOptions.builder(dataSource).databaseSchemaName("two_stores_checks").buildStore()
         first.storage.ensureEventStorageExists()
-        StoreTesting.dropSchema(dataSource, "two_stores_checks")
+        TestSchemas.drop(dataSource, "two_stores_checks")
 
         // A second store of the same settings has checked nothing yet, so it creates the schema again
         val second = StoreOptions.builder(dataSource).databaseSchemaName("two_stores_checks").buildStore()

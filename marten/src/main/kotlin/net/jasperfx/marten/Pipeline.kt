@@ -343,7 +343,7 @@ class CommandPipeline private constructor(b: Builder) {
         for (i in 0 until uow.pageCount) {
             val page = uow.page(i)
             if (page.containsTransactionControl) ctx.sqlMayCommit = true
-            store.pageExecutor.executePage(conn, page, failures, timeoutMillis)
+            store.pageExecutor.executePage(conn, page, failures, timeoutMillis, ctx.observer)
         }
         if (failures.isNotEmpty()) throw if (failures.size == 1) failures[0] else AggregateFailureException(ArrayList(failures))
         ctx.observer.flushed(CommandKind.Command, uow.pageCount, uow.operations.size)

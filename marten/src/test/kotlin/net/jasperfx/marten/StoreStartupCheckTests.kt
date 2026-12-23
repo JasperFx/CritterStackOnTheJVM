@@ -1,5 +1,6 @@
 package net.jasperfx.marten
 
+import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.NoDatabase
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource
@@ -30,7 +31,7 @@ class StoreStartupCheckTests {
     private val withoutTimeouts = TestDataSource(extra = TestDataSource.WITHOUT_TIMEOUTS)
 
     @BeforeEach
-    fun emptySchema() = StoreTesting.dropSchema(withTimeout, SCHEMA)
+    fun emptySchema() = TestSchemas.drop(withTimeout, SCHEMA)
 
     // ---------------------------------------------------------------- check 1: the session timeout
 

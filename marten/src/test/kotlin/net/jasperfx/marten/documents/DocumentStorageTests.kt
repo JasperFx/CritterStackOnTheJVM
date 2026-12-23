@@ -7,15 +7,17 @@ import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.load
 import net.jasperfx.marten.loadMany
 import net.jasperfx.marten.sessions.SessionImpl
-import net.jasperfx.marten.sessions.SingleConnectionDataSource
 import net.jasperfx.marten.testing.StoreTesting
+import net.jasperfx.marten.test.SingleConnectionDataSource
+import net.jasperfx.marten.test.StoreContext
+import net.jasperfx.marten.test.StoreFixture
+import net.jasperfx.marten.test.TestSchemas
+import net.jasperfx.marten.test.WireCounter
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.ConcurrencyException
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.SqlText
 import net.jasperfx.weasel.schema.AutoCreate
-import net.jasperfx.weasel.testing.WireCounter
-import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -25,9 +27,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.TestInstance
 import java.util.UUID
 
 internal data class Ledger(val id: UUID = UUID.randomUUID(), var owner: String = "", var balance: Int = 0)
@@ -43,29 +43,8 @@ internal class Shadow { internal data class User(val id: UUID = UUID.randomUUID(
  * sessions and in the batched query, with numeric revisions, conjoined tenancy, string ids and strong-typed ids.
  * Round trips are counted on the wire over one connection.
  */
-@TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class DocumentStorageTests {
-    private val schema = "documents_storage"
-    private val connection = SingleConnectionDataSource()
-    private lateinit var store: DocumentStore
-
-    private fun options(dataSource: javax.sql.DataSource = connection): StoreOptions.Builder = StoreOptions.builder(dataSource).databaseSchemaName(schema)
-        .registerDocumentType(User::class.java)
-        .document(Ledger::class.java) { it.useNumericRevisions(true) }
-        .document(Memo::class.java) { it.multiTenanted() }
-        .document(TenantLedger::class.java) { it.multiTenanted().useNumericRevisions(true) }
-        .registerDocumentType(Order::class.java)
-        .registerDocumentType(Customer::class.java)
-
-    @BeforeAll
-    fun createTheSchema() {
-        StoreTesting.dropSchema(TestDataSource(), schema)
-        store = options().buildStore()
-        store.storage.applyAllConfiguredChangesToDatabase()
-    }
-
-    @AfterAll
-    fun close() = connection.close()
+class DocumentStorageTests : StoreContext<DocumentStorageFixture>(DocumentStorageFixture::class.java) {
+    private val schema get() = fixture.schemaName
 
     private fun DocumentSession.store(document: Any, revision: Long = 0L) = (this as SessionImpl).storeDocument(document, revision)
 
@@ -114,7 +93,7 @@ class DocumentStorageTests {
 
     @Test
     fun a_store_that_may_not_change_the_schema_does_not_create_the_table() {
-        val readOnly = options(TestDataSource()).autoCreate(AutoCreate.NONE).buildStore()
+        val readOnly = fixture.options(TestDataSource()).autoCreate(AutoCreate.NONE).buildStore()
         val failure = assertThrows(Exception::class.java) { readOnly.querySession().use { it.load<LateArrival>(UUID.randomUUID()) } }
         assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { it.message?.contains("mt_doc_latearrival") == true }) { failure.toString() }
         assertFalse(StoreTesting.relationExists(TestDataSource(), schema, "mt_doc_latearrival"))
@@ -170,7 +149,7 @@ class DocumentStorageTests {
             session.queueSqlCommand("update documents_storage.mt_doc_user set data = jsonb_set(data, '{userName}', to_jsonb(?::text)) where id = ?", "renamed", user.id)
             WireCounter().use { wire ->
                 session.saveChanges()
-                assertEquals(2, wire.syncs.get(), "the composite and the COMMIT:\n" + wire.lines.joinToString("\n"))
+                assertEquals(2, wire.roundTrips(), "the composite and the COMMIT:\n" + wire.messages().joinToString("\n"))
             }
             assertEquals(1, session.requestCount)
         }
@@ -182,7 +161,7 @@ class DocumentStorageTests {
                 val memos = batch.load<Memo>(memo.id)
                 val orders = batch.load<Order>(order.id)
                 batch.execute()
-                assertEquals(1, wire.syncs.get(), "four reads of four tables, one composite")
+                assertEquals(1, wire.roundTrips(), "four reads of four tables, one composite")
                 assertEquals("renamed", users.get()!!.userName)
                 assertEquals(listOf(ledger), ledgers.get())
                 assertEquals(memo, memos.get())
@@ -296,7 +275,7 @@ class DocumentStorageTests {
             WireCounter().use { wire ->
                 assertSame(first, session.load<Order>(OrderId(order.id.value)), "an equal strong-typed id finds the tracked instance")
                 assertSame(first, session.loadMany<Order>(listOf(order.id)).single())
-                assertEquals(0, wire.syncs.get(), "and takes no round trip")
+                assertEquals(0, wire.roundTrips(), "and takes no round trip")
             }
             val stored = User(userName = "stored here")
             session.store(stored)
@@ -305,6 +284,39 @@ class DocumentStorageTests {
         store.lightweightSession().use { session ->
             assertNotSame(session.load<User>(user.id), session.load<User>(user.id))
         }
+    }
+}
+
+/**
+ * The shared store of [DocumentStorageTests], over ONE connection so that round trips are the session's own. The
+ * schema is dropped and created once per run, when the store is first used.
+ */
+class DocumentStorageFixture : StoreFixture("documents_storage") {
+    private val connection = SingleConnectionDataSource()
+
+    override fun dataSource(): javax.sql.DataSource = connection
+
+    /** The settings of the store on [dataSource], for a second store in the same schema. */
+    internal fun options(dataSource: javax.sql.DataSource): StoreOptions.Builder =
+        StoreOptions.builder(dataSource).databaseSchemaName(schemaName).also(::configure)
+
+    override fun configure(options: StoreOptions.Builder) {
+        options.registerDocumentType(User::class.java)
+            .document(Ledger::class.java) { it.useNumericRevisions(true) }
+            .document(Memo::class.java) { it.multiTenanted() }
+            .document(TenantLedger::class.java) { it.multiTenanted().useNumericRevisions(true) }
+            .registerDocumentType(Order::class.java)
+            .registerDocumentType(Customer::class.java)
+    }
+
+    override fun initialize(store: DocumentStore) {
+        TestSchemas.drop(TestDataSource(), schemaName)
+        store.storage.applyAllConfiguredChangesToDatabase()
+    }
+
+    override fun close() {
+        super.close()
+        connection.close()
     }
 }
 

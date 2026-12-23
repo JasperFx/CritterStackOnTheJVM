@@ -3,6 +3,8 @@ package net.jasperfx.marten
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.TenantIdStyle
+import net.jasperfx.marten.test.OneOffConfigurationsContext
+import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.DbObjectName
@@ -13,7 +15,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -25,16 +26,21 @@ import java.util.UUID
  * Events are appended through the store's own `mt_quick_append_events`, called as .NET Marten calls it: the store's
  * append operation is the node `event-append-complete`.
  */
-class StoreCleanerAndStatisticsTests {
+class StoreCleanerAndStatisticsTests : OneOffConfigurationsContext(SCHEMA) {
     private val dataSource = TestDataSource()
+    private var built = false
 
-    private fun store(configure: (StoreOptions.Builder) -> Unit = {}): DocumentStore =
-        StoreOptions.builder(dataSource).databaseSchemaName(SCHEMA).also(configure).buildStore()
+    /**
+     * A store of this test, under the store's default AutoCreate rule unless [configure] says otherwise. The first
+     * one of a test starts on an empty schema; a second one keeps what the first made.
+     */
+    private fun store(configure: (StoreOptions.Builder) -> Unit = {}): DocumentStore {
+        val first = !built
+        built = true
+        return storeOptions(first) { it.autoCreate(AutoCreate.CREATE_OR_UPDATE); configure(it) }
+    }
 
     private fun count(sql: String, vararg parameters: Any?) = StoreTesting.scalarLong(dataSource, sql, *parameters)
-
-    @BeforeEach
-    fun emptySchema() = StoreTesting.dropSchema(dataSource, SCHEMA)
 
     // ---------------------------------------------------------------- event_statistics
 
@@ -97,7 +103,7 @@ class StoreCleanerAndStatisticsTests {
         store().advanced.clean.deleteAllEventData()
         assertTrue(StoreTesting.relationExists(dataSource, SCHEMA, "mt_events"), "as Marten does: the storage is ensured, then emptied")
 
-        StoreTesting.dropSchema(dataSource, SCHEMA)
+        TestSchemas.drop(dataSource, SCHEMA)
         store { it.autoCreate(AutoCreate.NONE) }.advanced.clean.deleteAllEventData()
         assertFalse(StoreTesting.relationExists(dataSource, SCHEMA, "mt_events"), "with no tables there is nothing to delete, and that is not an error")
     }
@@ -122,7 +128,7 @@ class StoreCleanerAndStatisticsTests {
     @Test
     fun completely_remove_everything_covers_a_separate_events_schema_and_leaves_other_objects_alone() {
         val store = store { it.events { e -> e.databaseSchemaName("store_cleaning_events") } }
-        StoreTesting.dropSchema(dataSource, "store_cleaning_events")
+        TestSchemas.drop(dataSource, "store_cleaning_events")
         store.storage.applyAllConfiguredChangesToDatabase()
         dataSource.connection.use { conn -> conn.createStatement().use { it.execute("create table store_cleaning.not_martens (id int)") } }
 
@@ -131,7 +137,7 @@ class StoreCleanerAndStatisticsTests {
         assertEquals(emptyList<String>(), StoreTesting.martenObjects(dataSource, SCHEMA))
         assertEquals(emptyList<String>(), StoreTesting.martenObjects(dataSource, "store_cleaning_events"))
         assertTrue(StoreTesting.relationExists(dataSource, SCHEMA, "not_martens"), "only mt_ objects are removed")
-        StoreTesting.dropSchema(dataSource, "store_cleaning_events")
+        TestSchemas.drop(dataSource, "store_cleaning_events")
     }
 
     // ---------------------------------------------------------------- delete_single_event_stream
@@ -266,7 +272,7 @@ class StoreCleanerAndStatisticsTests {
         assertEquals(0, count("select count(*) from store_cleaning.mt_streams where id = ?", stream))
     }
 
-    private companion object {
+    companion object {
         const val SCHEMA = "store_cleaning"
     }
 }

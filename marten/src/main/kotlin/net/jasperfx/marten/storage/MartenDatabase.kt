@@ -63,6 +63,9 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
         documents.put(mapping.documentType, DocumentFeature(mapping, migrator))
     }
 
+    /** The mapping of every document type this database has a table for, registered or mapped at first use. */
+    fun documentMappings(): List<DocumentMapping<*>> = documents.values().map { it.mapping }
+
     /**
      * Marten's `AllActiveFeatures`: the system functions, the application's own objects (left out while nothing is
      * registered, marten StorageFeatures.HasRuntimeStorageFor), the documents by alias, then the event store.

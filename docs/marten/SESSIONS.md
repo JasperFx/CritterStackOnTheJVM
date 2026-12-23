@@ -107,7 +107,7 @@ save again. A kept operation writes its command again on the next save, from the
 
 ### One round trip, counted on the wire
 
-`SessionUnitOfWorkTests` counts pgJDBC's `Sync` messages with `WireCounter`, on a store over a single connection
+`SessionUnitOfWorkTests` counts pgJDBC's `Sync` messages with `WireCounter` (`marten-test`, `TEST_SUPPORT.md`), on a store over a single connection
 (so the counts hold the session's traffic and nothing else):
 
 | Call | Round trips (measured) |

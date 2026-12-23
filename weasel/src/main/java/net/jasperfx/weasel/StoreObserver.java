@@ -7,7 +7,8 @@ package net.jasperfx.weasel;
  *
  * <p>Mirrors Weasel's {@code IOperationBatchListener} (before, success and failure of each command, every member a
  * no-op default) and Marten's {@code IMartenSessionLogger} ({@code OnBeforeExecute}, {@code LogFailure},
- * {@code RecordSavedChanges}), reduced to values: no command text and no parameters.
+ * {@code RecordSavedChanges}), reduced to values: never a parameter, and the command text only in {@link #executing},
+ * where it is the string the driver is about to receive.
  *
  * <p>Order for one command: {@link #commandStarted}; per attempt {@link #phaseStarted} for each phase, then
  * {@link #flushed} once its writes were all sent, or {@link #attemptFailed}; finally exactly one of
@@ -39,6 +40,14 @@ public interface StoreObserver {
 
     /** An attempt entered {@code phase} (1-based {@code attempt}); reported by the {@link TransactionStrategy}. */
     default void phaseStarted(Phase phase, int attempt) { }
+
+    /**
+     * A composite statement is about to be sent: one call per round trip, for a read and a write alike, and again
+     * on every attempt. {@code sql} is the text the driver receives, with a {@code ?} for every value: it never holds
+     * a bound value (issue #1), so it can be written to a log or a test's output as it is. The string already
+     * exists, so the call allocates nothing. What a test logger is built on (#35).
+     */
+    default void executing(String sql) { }
 
     /** Every write of the attempt was sent and accepted: {@code pages} round trips carrying {@code operations}. */
     default void flushed(CommandKind kind, int pages, int operations) { }

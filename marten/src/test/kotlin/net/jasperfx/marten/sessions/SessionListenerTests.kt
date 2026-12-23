@@ -10,6 +10,7 @@ import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentSessionListener
 import net.jasperfx.marten.SessionOptions
 import net.jasperfx.marten.StoreOptions
+import net.jasperfx.marten.test.StoreContext
 import net.jasperfx.marten.testing.NoDatabase
 import net.jasperfx.weasel.CommandException
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -17,7 +18,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 
@@ -26,21 +26,11 @@ import org.junit.jupiter.api.TestInstance
  * the JVM has (before-save, after-commit), store-wide and per session, and JasperFx's `IDocumentCommitListener`.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class SessionListenerTests {
-    private val calls = ArrayList<String>()
+class SessionListenerTests : StoreContext<ListenerSessions>(ListenerSessions::class.java) {
+    private val calls get() = fixture.calls
+    private val storeWide get() = fixture.storeWide
 
-    private inner class Recording(val name: String) : DocumentSessionListener {
-        var lastSession: DocumentSession? = null
-        var lastCommit: ChangeSet? = null
-        override fun beforeSaveChanges(session: DocumentSession) { calls += "$name:before"; lastSession = session }
-        override fun afterCommit(session: DocumentSession, commit: ChangeSet) { calls += "$name:after"; lastSession = session; lastCommit = commit }
-    }
-
-    private val storeWide = Recording("store")
-    private val fixture = SessionTestStore("sessions_listeners") { it.listener(storeWide) }
-    private val store get() = fixture.store
-
-    @BeforeAll fun schema() { fixture.reset() }
+    private fun Recording(name: String) = RecordingListener(calls, name)
 
     @Test
     fun before_save_and_after_commit_run_once_each_store_listeners_first() {
@@ -142,7 +132,7 @@ class SessionListenerTests {
             override fun beforeSaveChanges(session: DocumentSessionOperations) { seen += "save:before" }
             override fun afterCommit(session: DocumentSessionOperations, commit: DocumentChangeSet) { seen += "save:after:${commit.updated().size}" }
         }
-        val agnostic = SessionTestStore("sessions_listeners") { it.commitListener(commitOnly).commitListener(saveToo) }.store
+        val agnostic = sessionStore("sessions_listeners") { it.commitListener(commitOnly).commitListener(saveToo) }
         agnostic.lightweightSession().use { session ->
             // and one registered on the session through the store-agnostic interface
             (session as DocumentSessionOperations).addSaveListener(object : DocumentSaveListener {
@@ -183,5 +173,24 @@ class SessionListenerTests {
             override fun correlationId(): String = "only-this"
         }).buildStore()
         half.lightweightSession().use { assertEquals("only-this", it.correlationId); assertNull(it.causationId) }
+    }
+}
+
+/** A listener that writes what it was told to a list the test reads. */
+internal class RecordingListener(private val calls: MutableList<String>, val name: String) : DocumentSessionListener {
+    var lastSession: DocumentSession? = null
+    var lastCommit: ChangeSet? = null
+    override fun beforeSaveChanges(session: DocumentSession) { calls += "$name:before"; lastSession = session }
+    override fun afterCommit(session: DocumentSession, commit: ChangeSet) { calls += "$name:after"; lastSession = session; lastCommit = commit }
+}
+
+/** The shared store of [SessionListenerTests], with one store-wide listener. */
+class ListenerSessions : SessionsFixture("sessions_listeners") {
+    internal val calls = ArrayList<String>()
+    internal val storeWide = RecordingListener(calls, "store")
+
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.listener(storeWide)
     }
 }

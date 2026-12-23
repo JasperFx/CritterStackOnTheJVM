@@ -96,7 +96,9 @@ behaviour and cuts the number of schemas:
   class whose fixture sets the axis, in a schema with the axis's suffix (`_quick`, `_part`), as in C#.
 
 The fixture does not exist yet: the first node that ports a suite builds it to these rules, on the store that
-`store-options-and-schema` and `sessions-unit-of-work` provide.
+`store-options-and-schema` and `sessions-unit-of-work` provide. The test-support module (#35, `TEST_SUPPORT.md`) has
+what it is built from: `StoreFixture` for a store kept for the whole test run, `TestDatabase` for the lane database,
+and the store's cleaners (`deleteAllDocuments()`, `deleteAllEventData()`) for an empty store before each fact.
 
 ## Keeping the ledger current
 

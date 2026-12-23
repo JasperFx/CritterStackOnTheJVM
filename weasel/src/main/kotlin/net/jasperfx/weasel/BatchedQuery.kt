@@ -54,6 +54,9 @@ class BatchedQuery(
     /** Where the composite's SQL is written at debug level, without its bound values; null for nowhere. */
     @JvmField var sqlLogger: System.Logger? = null
 
+    /** Told the composite's SQL before each round trip ([StoreObserver.executing]). [StoreObserver.NONE] by default. */
+    @JvmField var observer: StoreObserver = StoreObserver.NONE
+
     /** How many handlers are enlisted. */
     val size: Int get() = handlers.size
 
@@ -133,6 +136,7 @@ class BatchedQuery(
     }
 
     private fun open(c: Connection, sql: String) {
+        observer.executing(sql)
         val log = sqlLogger
         if (log != null && log.isLoggable(System.Logger.Level.DEBUG)) log.log(System.Logger.Level.DEBUG, sql)
         val ps = c.prepareStatement(sql)

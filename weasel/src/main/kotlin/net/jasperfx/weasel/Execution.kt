@@ -306,7 +306,12 @@ class BatchExecutor(
         executePage(conn, page, failures, commandTimeoutMillis)
 
     /** [executePage] with a limit of its own, for a caller that shares this executor (the command pipeline). */
-    fun executePage(conn: Connection, page: OperationPage, failures: MutableList<Throwable>, commandTimeoutMillis: Long) {
+    fun executePage(conn: Connection, page: OperationPage, failures: MutableList<Throwable>, commandTimeoutMillis: Long) =
+        executePage(conn, page, failures, commandTimeoutMillis, observer)
+
+    /** [executePage] reporting the composite's SQL to [observer], for a caller whose observer is not this executor's. */
+    fun executePage(conn: Connection, page: OperationPage, failures: MutableList<Throwable>, commandTimeoutMillis: Long, observer: StoreObserver) {
+        observer.executing(page.sql)
         val log = sqlLogger
         if (log != null && log.isLoggable(System.Logger.Level.DEBUG)) log.log(System.Logger.Level.DEBUG, page.sql)
         conn.prepareStatement(page.sql).use { ps ->

@@ -1,5 +1,6 @@
 package net.jasperfx.marten
 
+import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.DbObjectName
@@ -39,7 +40,7 @@ class DocumentStoreStorageTests {
     private fun exists(name: String) = StoreTesting.relationExists(dataSource, SCHEMA, name)
 
     @BeforeEach
-    fun emptySchema() = StoreTesting.dropSchema(dataSource, SCHEMA)
+    fun emptySchema() = TestSchemas.drop(dataSource, SCHEMA)
 
     // ---------------------------------------------------------------- apply, assert, create-migration
 

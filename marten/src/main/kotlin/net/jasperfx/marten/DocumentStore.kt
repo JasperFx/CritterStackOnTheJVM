@@ -56,7 +56,7 @@ class DocumentStore private constructor(
     val storage: StoreStorage = StoreStorage(database)
 
     /** Cleaning and diagnostics. Marten's `store.Advanced`. */
-    val advanced: AdvancedOperations = AdvancedOperations(database)
+    val advanced: AdvancedOperations = AdvancedOperations(database) { documents }
 
     /**
      * This store's JSON serializer, built from [StoreOptions.serialization] and owned by the store: Marten's
@@ -245,9 +245,9 @@ class EventStoreStatistics(
 }
 
 /** Marten's `store.Advanced`. */
-class AdvancedOperations internal constructor(private val database: MartenDatabase) {
+class AdvancedOperations internal constructor(private val database: MartenDatabase, documents: () -> DocumentStorageRegistry) {
     /** Deleting data and schema objects. Marten's `store.Advanced.Clean`. */
-    val clean: StoreCleaner = StoreCleaner(database)
+    val clean: StoreCleaner = StoreCleaner(database, documents)
 
     /**
      * Event, stream and sequence numbers in one round trip: Marten's `FetchEventStoreStatistics`. All zero when the
@@ -287,11 +287,73 @@ class AdvancedOperations internal constructor(private val database: MartenDataba
 }
 
 /**
- * Marten's `IDocumentCleaner`, the calls the event store's tests need. The document calls arrive with document
- * storage.
+ * Marten's `IDocumentCleaner`: deleting documents, events and schema objects. For tests and for resetting a
+ * development database; nothing here is for a running application.
  */
-class StoreCleaner internal constructor(private val database: MartenDatabase) {
+class StoreCleaner internal constructor(private val database: MartenDatabase, private val documents: () -> DocumentStorageRegistry) {
     private val options: StoreOptions get() = database.options
+
+    /**
+     * Empty every `mt_` table in the store's schemas: Marten's `DeleteAllDocumentsAsync`. As in Marten that is every
+     * document table whoever made it, and the event tables with them; the projection floors and range marks stay,
+     * because they are configuration. The event sequence is not restarted: [deleteAllEventData] does that.
+     *
+     * The names are read and the tables truncated by the server, in one `DO` block: nothing read from the catalog is
+     * spliced into SQL on this side (issue #1).
+     */
+    fun deleteAllDocuments() {
+        val sql = SqlText()
+        sql.append("DO \$\$ DECLARE r record; BEGIN\n")
+        sql.append("FOR r IN SELECT format('%I.%I', n.nspname, c.relname) AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace ")
+            .append("WHERE c.relkind IN ('r', 'p') AND c.relname LIKE 'mt\\_%' AND c.relname NOT IN (")
+            .appendEscapedLiteral(EventTables.PROJECTION_FLOORS).append(", ").appendEscapedLiteral(EventTables.RANGE_MARKS)
+            .append(") AND n.nspname = ANY(")
+        schemaArray(sql)
+        sql.append(") LOOP EXECUTE 'TRUNCATE TABLE ' || r.name || ' CASCADE'; END LOOP;\n")
+        sql.append("END; \$\$;")
+        inTransaction { conn -> execute(conn, sql) }
+    }
+
+    /**
+     * Delete every document of [documentType]: Marten's `DeleteDocumentsByTypeAsync`. The type's storage is ensured
+     * first, as in Marten, so a type the store has not seen yet is mapped and, where the store may, its table created.
+     */
+    fun deleteDocumentsByType(documentType: Class<*>) {
+        val registry = documents()
+        registry.storageFor(documentType)
+        val sql = SqlText()
+        sql.append("TRUNCATE TABLE ").appendIdentifier(registry.mappingFor(documentType).tableName).append(" CASCADE")
+        inTransaction { conn -> execute(conn, sql) }
+    }
+
+    /**
+     * Delete the documents of every type the store has a mapping for, except [documentTypes]: Marten's
+     * `DeleteDocumentsExceptAsync`. A mapped type whose table does not exist yet has nothing to delete.
+     */
+    fun deleteDocumentsExcept(vararg documentTypes: Class<*>) {
+        val kept = documentTypes.toSet()
+        val tables = database.documentMappings().filter { it.documentType !in kept }.map { it.tableName }
+        if (tables.isEmpty()) return
+        val sql = SqlText()
+        sql.append("DO \$\$ BEGIN\n")
+        for (table in tables) {
+            ifTableExists(sql, table.schema.value, table.name.value)
+            sql.append("TRUNCATE TABLE ").appendIdentifier(table).append(" CASCADE; END IF;\n")
+        }
+        sql.append("END; \$\$;")
+        inTransaction { conn -> execute(conn, sql) }
+    }
+
+    /**
+     * Drop the table of [documentType]: Marten's `CompletelyRemoveAsync`. The next use of the type creates it again,
+     * where the store may.
+     */
+    fun completelyRemove(documentType: Class<*>) {
+        val sql = SqlText()
+        sql.append("DROP TABLE IF EXISTS ").appendIdentifier(documents().mappingFor(documentType).tableName).append(" CASCADE")
+        inTransaction { conn -> execute(conn, sql) }
+        database.resetSchemaExistenceChecks()
+    }
 
     /**
      * Delete every event and stream, the daemon's progress with them, and restart the event sequence at 1: Marten's

@@ -2,10 +2,10 @@ package net.jasperfx.marten.testing
 
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.StoreOptions
+import net.jasperfx.marten.test.TestDatabase
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.SqlText
-import net.jasperfx.weasel.schema.SchemaObjects
 import net.jasperfx.weasel.testing.Db
 import java.io.PrintWriter
 import java.sql.Connection
@@ -54,6 +54,15 @@ class TestDataSource @JvmOverloads constructor(
     }
 }
 
+/**
+ * The test database of this repository's own tests, for the helpers of `marten-test` (#35): the Compose database, or
+ * the lane's own where `SPIKE_DATABASE` names one, on PostgreSQL latest or 15 as `-Dspike.pg` says. Found through
+ * `META-INF/services/net.jasperfx.marten.test.TestDatabase` in these fixtures.
+ */
+class LaneTestDatabase : TestDatabase {
+    override fun dataSource(): DataSource = TestDataSource()
+}
+
 /** A [DataSource] that refuses to connect: for what a store must do without a database. */
 object NoDatabase : DataSource {
     override fun getConnection(): Connection = throw SQLException("this test's store must not open a connection")
@@ -69,12 +78,6 @@ object NoDatabase : DataSource {
 
 /** Database plumbing for store tests (#32). */
 object StoreTesting {
-    /** Drop [schema] with everything in it. */
-    @JvmStatic
-    fun dropSchema(dataSource: DataSource, schema: String) {
-        dataSource.connection.use { conn -> SchemaObjects.dropSchema(conn, schema) }
-    }
-
     /** True when the table or sequence [name] exists in [schema]. */
     @JvmStatic
     fun relationExists(dataSource: DataSource, schema: String, name: String): Boolean = dataSource.connection.use { conn ->
