@@ -163,7 +163,7 @@ class PlainJavaStoreTests {
             assertEquals(EnumStorage.AS_STRING, serializer.getEnumStorage());
 
             String json = serializer.toJson(ORDER);
-            assertEquals("{\"order_id\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"customer_name\":\"Ada\",\"priority\":\"High\","
+            assertEquals("{\"order_id\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"customer_name\":\"Ada\",\"priority\":\"HIGH\","
                 + "\"placed_at\":\"2026-03-04T05:06:07Z\",\"lines\":[{\"sku\":\"SKU-1\",\"quantity\":2,\"unit_price\":9.90}],\"po_number\":\"PO-7\"}", json);
             assertEquals(ORDER, serializer.fromJson(json, OrderPlaced.class));
             assertEquals(ORDER, serializer.fromJson(serializer.toJsonBytes(ORDER), OrderPlaced.class));
@@ -181,15 +181,15 @@ class PlainJavaStoreTests {
             names.put("lines", "lines");
             names.put("purchaseOrder", "po_number");
             assertEquals(names, serializer.jsonNames(OrderPlaced.class));
-            assertEquals("High", serializer.storedEnumValue(Priority.HIGH));
+            assertEquals("HIGH", serializer.storedEnumValue(Priority.HIGH));
         }
     }
 
     @Test
-    void the_default_store_writes_what_a_default_marten_store_writes() {
+    void the_default_store_writes_member_names_as_declared_and_enums_as_integers() {
         StoreSerializer serializer = DocumentStore.forDataSource(dataSource()).getSerializer();
-        assertEquals("{\"OrderId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"CustomerName\":\"Ada\",\"Priority\":2,"
-            + "\"PlacedAt\":\"2026-03-04T05:06:07Z\",\"Lines\":[{\"Sku\":\"SKU-1\",\"Quantity\":2,\"UnitPrice\":9.90}],\"po_number\":\"PO-7\"}",
+        assertEquals("{\"orderId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"customerName\":\"Ada\",\"priority\":2,"
+            + "\"placedAt\":\"2026-03-04T05:06:07Z\",\"lines\":[{\"sku\":\"SKU-1\",\"quantity\":2,\"unitPrice\":9.90}],\"po_number\":\"PO-7\"}",
             serializer.toJson(ORDER));
         assertEquals(2, serializer.storedEnumValue(Priority.HIGH));
         assertEquals(ORDER, serializer.fromJson(serializer.toJson(ORDER), OrderPlaced.class));

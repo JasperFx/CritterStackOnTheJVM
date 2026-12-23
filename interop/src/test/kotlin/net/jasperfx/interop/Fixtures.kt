@@ -1,5 +1,6 @@
 package net.jasperfx.interop
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.StoreSerializer
@@ -18,48 +19,57 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 // The JVM twins of the console's fixtures (interop/dotnet/MartenInterop/Fixtures.cs): same simple names, so the alias
-// the JVM computes for each can be compared with the one .NET Marten stored, and the same members with a lower-case
-// first letter, so the store's serializer (#31) writes and reads Marten's JSON for them. The fixture of every
-// supported member type is separate: marten's test fixtures, `net.jasperfx.marten.testing.membertypes`.
-data class TaskDetails(val notes: String, val counts: Map<String, Int>)
+// the JVM computes for each can be compared with the one .NET Marten stored.
+//
+// These fixtures run against .NET stores on Marten's DEFAULT casing, which stores a member under its .NET name
+// (`TaskId`). The JVM store's default is the JVM name (`taskId`) and it has no setting for .NET's, so every member
+// here says its stored name with @JsonProperty: what a JVM application sharing a database with a default .NET store
+// has to write. The fixture of every supported member type is separate, and runs against .NET stores on camel and
+// snake case with no annotation on its members: marten's test fixtures, `net.jasperfx.marten.testing.membertypes`.
+data class TaskDetails(@JsonProperty("Notes") val notes: String, @JsonProperty("Counts") val counts: Map<String, Int>)
 
 data class TaskStarted(
-    val taskId: UUID,
-    val title: String,
-    val priority: TaskPriority,
-    val escalation: TaskPriority?,
-    val startedAt: OffsetDateTime,
-    val estimate: BigDecimal,
-    val weight: Double,
-    val budget: Long,
-    val assigneeNumber: Int?,
-    val labels: List<String>,
-    val details: TaskDetails,
+    @JsonProperty("TaskId") val taskId: UUID,
+    @JsonProperty("Title") val title: String,
+    @JsonProperty("Priority") val priority: TaskPriority,
+    @JsonProperty("Escalation") val escalation: TaskPriority?,
+    @JsonProperty("StartedAt") val startedAt: OffsetDateTime,
+    @JsonProperty("Estimate") val estimate: BigDecimal,
+    @JsonProperty("Weight") val weight: Double,
+    @JsonProperty("Budget") val budget: Long,
+    @JsonProperty("AssigneeNumber") val assigneeNumber: Int?,
+    @JsonProperty("Labels") val labels: List<String>,
+    @JsonProperty("Details") val details: TaskDetails,
 )
 
-data class TaskNoted(val note: String, val number: Int)
+data class TaskNoted(@JsonProperty("Note") val note: String, @JsonProperty("Number") val number: Int)
 
-data class TaskCompleted(val taskId: UUID, val completedOn: LocalDate, val elapsed: Duration, val onTime: Boolean)
+data class TaskCompleted(
+    @JsonProperty("TaskId") val taskId: UUID,
+    @JsonProperty("CompletedOn") val completedOn: LocalDate,
+    @JsonProperty("Elapsed") val elapsed: Duration,
+    @JsonProperty("OnTime") val onTime: Boolean,
+)
 
 class HTTPRequestLogged
 class Shipment { class Dispatched }
 
-data class Address(val street: String, val city: String)
+data class Address(@JsonProperty("Street") val street: String, @JsonProperty("City") val city: String)
 
 data class InteropUser(
-    val id: UUID,
-    val userName: String,
-    val age: Int,
-    val priority: TaskPriority,
-    val joined: OffsetDateTime,
-    val tags: List<String>,
-    val address: Address?,
+    @JsonProperty("Id") val id: UUID,
+    @JsonProperty("UserName") val userName: String,
+    @JsonProperty("Age") val age: Int,
+    @JsonProperty("Priority") val priority: TaskPriority,
+    @JsonProperty("Joined") val joined: OffsetDateTime,
+    @JsonProperty("Tags") val tags: List<String>,
+    @JsonProperty("Address") val address: Address?,
 )
 
 /** The console's `FixtureData`, value for value. */
 object FixtureData {
     fun started(): TaskStarted = TaskStarted(
-        UUID.fromString(StoredForm.TASK_ID), "Port the event store", TaskPriority.HIGH, null,
+        UUID.fromString(StoredForm.TASK_ID), "Port the event store", TaskPriority.High, null,
         OffsetDateTime.of(2026, 3, 4, 5, 6, 7, 123_000_000, ZoneOffset.ofHours(2)), BigDecimal("12.50"), 0.75, 9_007_199_254_740_993L,
         null, listOf("jvm", "interop"), TaskDetails("first \"quoted\" note", linkedMapOf("open" to 3, "closed" to 1)),
     )
@@ -71,13 +81,13 @@ object FixtureData {
     )
 
     fun user(id: UUID): InteropUser = InteropUser(
-        id, "ada", 36, TaskPriority.NORMAL, OffsetDateTime.of(2025, 12, 31, 23, 59, 58, 0, ZoneOffset.UTC), listOf("admin", "ops"), Address("1 Main St", "Austin"),
+        id, "ada", 36, TaskPriority.Normal, OffsetDateTime.of(2025, 12, 31, 23, 59, 58, 0, ZoneOffset.UTC), listOf("admin", "ops"), Address("1 Main St", "Austin"),
     )
 }
 
 /**
- * The fixtures as the JVM store writes them: the store's serializer (#31), with Marten's default settings, over the
- * JVM twins. What the JVM sends to the database in these tests comes from here; [StoredForm] is what Marten wrote,
+ * The fixtures as the JVM store writes them: the store's serializer (#31), with its default settings, over the JVM
+ * twins, whose members carry their .NET names. What the JVM sends to the database in these tests comes from here; [StoredForm] is what Marten wrote,
  * measured, and `DotnetWritesJvmReadsTests` holds the two against each other.
  */
 object WrittenForm {
@@ -96,7 +106,7 @@ object WrittenForm {
  * The stored JSON of the console's fixtures, as Marten 10 wrote it (measured, and pinned here).
  *
  * The store's serializer (#31) writes these for the same values ([WrittenForm]) and reads them back into the JVM
- * twins: `DotnetWritesJvmReadsTests` checks both.
+ * twins, whose members are named with `@JsonProperty`: `DotnetWritesJvmReadsTests` checks both.
  */
 object StoredForm {
     const val TASK_ID = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9"

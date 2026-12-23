@@ -92,12 +92,16 @@ pipeline. Batch replay and stale-snapshot replay stay test-only controls and are
 
 | Setting | Default | Notes |
 |---|---|---|
-| `serialization { enumStorage }` | `AS_INTEGER` | Marten's `EnumStorage`. `AS_STRING` stores the name of the .NET twin (`InProgress`) |
-| `serialization { casing }` | `DEFAULT` | Marten's `Casing`: `DEFAULT` stores `TaskId`, `CAMEL_CASE` `taskId`, `SNAKE_CASE` `task_id` |
+| `serialization { enumStorage }` | `AS_INTEGER` | Marten's `EnumStorage`. `AS_STRING` stores the constant's name as declared (`IN_PROGRESS`) |
+| `serialization { casing }` | `DEFAULT` | Marten's `Casing`, starting from the JVM name: `DEFAULT` stores `taskId` as declared, `SNAKE_CASE` `task_id`; `CAMEL_CASE` changes only a name that starts in upper case |
 | `serialization { addModule }` | none | A Jackson module for a type the application does not own. It must not change naming |
 
 JSON is not pluggable: the store builds its serializer from these (`store.serializer`) and uses no mapper of the
-application's. The whole configuration, and why Jackson 3, is in [JSON.md](JSON.md) (#31).
+application's. Values are written in Marten's forms; names are the JVM's own, by the owner's decision, so **a .NET
+store sharing the database sets `Casing.CamelCase`** (or both sides set snake case), and a JVM application joining a
+.NET store on its default casing names its members with `@JsonProperty("TaskId")`. Enums stored as strings, and
+dictionaries keyed by an enum, match a .NET store only when the constant carries the .NET name. The whole
+configuration, the pairs of settings that were measured, and why Jackson 3, are in [JSON.md](JSON.md) (#31).
 
 ## Schema operations: `store.storage`
 

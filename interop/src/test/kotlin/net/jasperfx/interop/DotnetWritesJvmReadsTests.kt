@@ -27,8 +27,10 @@ import java.util.UUID
  * `StreamVersion` and `LoadJson`, unchanged) and holds them against what it expects: the event type aliases the JVM's
  * `EventRegistry` computes, the metadata columns, the JSON shapes and the enum storage.
  *
- * JSON is compared as trees, and bound to the JVM twins of the fixtures with the store's serializer (#31). The
- * fixture of every supported member type, under four serializer settings, is `MemberTypeRoundTripTests`.
+ * JSON is compared as trees, and bound to the JVM twins of the fixtures with the store's serializer (#31). The .NET
+ * store here is on Marten's default casing (`TaskId`), which no JVM setting stores, so the twins name every member
+ * with `@JsonProperty`. The fixture of every supported member type, under pairs of settings that need no annotation
+ * on a member, is `MemberTypeRoundTripTests`.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DotnetWritesJvmReadsTests {

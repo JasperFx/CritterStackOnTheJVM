@@ -26,7 +26,8 @@ import java.util.UUID
  * `UpsertDocument`, in one composite; Marten 10 then reads the stream, builds its aggregate live, and loads the
  * document through its own session.
  *
- * The JVM's bodies are written by the store's serializer (#31) from the JVM twins of the fixtures ([WrittenForm]).
+ * The JVM's bodies are written by the store's serializer (#31) from the JVM twins of the fixtures ([WrittenForm]),
+ * whose members carry their .NET names with `@JsonProperty`: the .NET store reading them is on its default casing.
  * The append and the upsert are still the harness's stand-ins; the store's own operations, on later nodes, replace
  * them here.
  */

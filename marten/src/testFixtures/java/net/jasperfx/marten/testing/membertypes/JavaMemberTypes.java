@@ -31,11 +31,26 @@ import java.util.UUID;
 public final class JavaMemberTypes {
     private JavaMemberTypes() {}
 
-    /** .NET's {@code TaskPriority { Low, Normal, High }}. */
-    public enum Priority { LOW, NORMAL, HIGH }
+    /**
+     * .NET's {@code TaskPriority { Low, Normal, High }}, in Java's spelling. A constant is stored by the name it is
+     * declared with, so each one is given its .NET name: that is what a .NET store holds for an enum stored as a
+     * string and for a dictionary key. The Kotlin twin declares the constants in .NET's spelling instead.
+     */
+    public enum Priority {
+        @JsonProperty("Low") LOW,
+        @JsonProperty("Normal") NORMAL,
+        @JsonProperty("High") HIGH,
+    }
 
     /** .NET's {@code OrderStatus { New, InProgress, OnHold }}. */
-    public enum Status { NEW, IN_PROGRESS, ON_HOLD }
+    public enum Status {
+        @JsonProperty("New") NEW,
+        @JsonProperty("InProgress") IN_PROGRESS,
+        @JsonProperty("OnHold") ON_HOLD,
+    }
+
+    /** Component names that are not plain camel case: each is stored as declared. Not part of the .NET fixture. */
+    public record OddNames(int xCoordinate, int aBTest, boolean isOpen) {}
 
     public record Money(BigDecimal amount, String currency) {}
 

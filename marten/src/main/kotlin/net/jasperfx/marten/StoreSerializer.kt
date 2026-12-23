@@ -5,8 +5,10 @@ import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Type
 
 /**
- * A store's JSON serializer (#31, docs/marten/JSON.md): Marten's `ISerializer`, with one implementation. It writes
- * the JSON a Marten 10 store with the same two settings writes, and reads what that store writes.
+ * A store's JSON serializer (#31, docs/marten/JSON.md): Marten's `ISerializer`, with one implementation. Every value
+ * is written in the form a Marten 10 store writes it in (numbers, dates, times, offsets, durations, nulls,
+ * collections). Names are the JVM's: a member and an enum constant are stored as declared, unless the casing or an
+ * annotation says otherwise, so a .NET store shares the data when both sides are set to give the same names.
  *
  * The store builds it from its [SerializationOptions] and owns the mapper inside. The mapper is not handed out, and
  * no mapper of the application's is ever used. Safe for any number of threads.
@@ -53,8 +55,8 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
     }
 
     /**
-     * What is stored for [value] as a member's value: its ordinal (an `Int`) or its name in Marten's spelling (a
-     * `String`), by [enumStorage]. An enum that declares its own form (`@JsonValue`, `@JsonProperty` on a constant)
+     * What is stored for [value] as a member's value: its ordinal (an `Int`) or its name as declared (a `String`),
+     * by [enumStorage]. An enum that declares its own form (`@JsonValue`, `@JsonProperty` on a constant)
      * reports that form.
      */
     fun storedEnumValue(value: Enum<*>): Any {

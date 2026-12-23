@@ -98,7 +98,7 @@ class StoreSerializerTests {
     @Test
     fun string_reads_use_marten_deserialization_options() {
         // an untyped value is read the same way from a string and from bytes
-        val json = """{"Id":"${UUID.randomUUID()}","Name":"x","Number":1}"""
+        val json = """{"id":"${UUID.randomUUID()}","name":"x","number":1}"""
         val type = object : TypeReference<Map<String, Any?>>() {}.type
         assertEquals(default.fromJson(json, type), default.fromJson(json.toByteArray(), type))
     }
@@ -127,7 +127,7 @@ class StoreSerializerTests {
         )
 
         val json = default.toJson(original)
-        assertEquals("""{"Offset":"2026-03-15T08:30:00+05:00","Utc":"2026-03-15T08:30:00.1234567Z","Unspecified":"2026-03-15T08:30:00.7654321"}""", json)
+        assertEquals("""{"offset":"2026-03-15T08:30:00+05:00","utc":"2026-03-15T08:30:00.1234567Z","unspecified":"2026-03-15T08:30:00.7654321"}""", json)
         val roundTripped = default.fromJson(json, Holder::class.java)
 
         assertEquals(original.utc, roundTripped.utc)
@@ -153,15 +153,15 @@ class StoreSerializerTests {
         assertEquals(Zorgvorm.APOTHEEK, strings.fromJson(json, Aanlevering::class.java).zorgvorm)
         // what a query against the stored JSON compares with
         assertEquals("apotheek-houdend", strings.storedEnumValue(Zorgvorm.APOTHEEK))
-        assertEquals("Huisarts", strings.storedEnumValue(Zorgvorm.HUISARTS))
+        assertEquals("HUISARTS", strings.storedEnumValue(Zorgvorm.HUISARTS))
     }
 
     @Test
     fun the_declared_name_no_longer_matches_a_renamed_member() {
         val thrown = assertThrows(JacksonException::class.java) {
-            strings.fromJson("""{"Id":"${UUID.randomUUID()}","Zorgvorm":"Apotheek"}""", Aanlevering::class.java)
+            strings.fromJson("""{"id":"${UUID.randomUUID()}","zorgvorm":"APOTHEEK"}""", Aanlevering::class.java)
         }
-        assertTrue(thrown.message!!.contains("Apotheek"), thrown.message)
+        assertTrue(thrown.message!!.contains("APOTHEEK"), thrown.message)
     }
 
     // ---------------------------------------------------------------- casing
@@ -169,21 +169,57 @@ class StoreSerializerTests {
     private val order = Order(UUID.fromString("0f8fad5b-d9cb-469f-a165-70867728950e"), "Ada", 2, Colour.DARK_BLUE, true)
 
     @Test
-    fun the_default_casing_stores_the_names_a_default_Marten_store_stores() {
+    fun the_default_casing_stores_the_names_as_declared() {
         assertEquals(
-            """{"OrderId":"0f8fad5b-d9cb-469f-a165-70867728950e","CustomerName":"Ada","LineCount":2,"Colour":1,"IsRush":true}""",
+            """{"orderId":"0f8fad5b-d9cb-469f-a165-70867728950e","customerName":"Ada","lineCount":2,"colour":1,"isRush":true}""",
             default.toJson(order),
         )
         assertEquals(order, default.fromJson(default.toJson(order), Order::class.java))
     }
 
     @Test
-    fun camel_case_stores_the_jvm_names() {
-        assertEquals(
-            """{"orderId":"0f8fad5b-d9cb-469f-a165-70867728950e","customerName":"Ada","lineCount":2,"colour":1,"isRush":true}""",
-            camel.toJson(order),
-        )
+    fun camel_case_stores_what_the_default_stores_for_idiomatic_names() {
+        // System.Text.Json's camel case changes only a name that starts in upper case, and JVM members do not
+        assertEquals(default.toJson(order), camel.toJson(order))
         assertEquals(order, camel.fromJson(camel.toJson(order), Order::class.java))
+    }
+
+    /** Names a JVM type can declare that are not plain camel case. */
+    class OddNames(val xCoordinate: Int, val aBTest: Int, val url2Path: Int, val isOpen: Boolean, val hasItems: Boolean, val URL: Int)
+
+    @Test
+    fun a_member_is_stored_under_the_name_it_is_declared_with_whatever_its_letters() {
+        // no bean-property mangling: not xcoordinate, not abtest, not open
+        assertEquals(
+            listOf("xCoordinate", "aBTest", "url2Path", "isOpen", "hasItems", "URL"),
+            default.jsonNames(OddNames::class.java).values.toList(),
+        )
+        assertEquals(
+            """{"xCoordinate":1,"aBTest":2,"url2Path":3,"isOpen":true,"hasItems":false,"URL":5}""",
+            default.toJson(OddNames(1, 2, 3, true, false, 5)),
+        )
+        val read = default.fromJson("""{"xCoordinate":1,"aBTest":2,"url2Path":3,"isOpen":true,"hasItems":false,"URL":5}""", OddNames::class.java)
+        assertEquals(listOf(1, 2, 3, 5), listOf(read.xCoordinate, read.aBTest, read.url2Path, read.URL))
+        assertTrue(read.isOpen)
+
+        // the policies work on those declared names
+        assertEquals(listOf("xCoordinate", "aBTest", "url2Path", "isOpen", "hasItems", "url"), camel.jsonNames(OddNames::class.java).values.toList())
+        assertEquals(listOf("x_coordinate", "a_b_test", "url2_path", "is_open", "has_items", "url"), snake.jsonNames(OddNames::class.java).values.toList())
+
+        // a Java record's components, the same
+        assertEquals(listOf("xCoordinate", "aBTest", "isOpen"), default.jsonNames(JavaMemberTypes.OddNames::class.java).values.toList())
+        assertEquals("""{"xCoordinate":1,"aBTest":2,"isOpen":true}""", default.toJson(JavaMemberTypes.OddNames(1, 2, true)))
+        assertEquals(JavaMemberTypes.OddNames(1, 2, true), default.fromJson("""{"xCoordinate":1,"aBTest":2,"isOpen":true}""", JavaMemberTypes.OddNames::class.java))
+    }
+
+    class Underscored(val _dropped: Int, @JsonProperty("_kept") val _kept: Int, val plain: Int)
+
+    @Test
+    fun a_kotlin_property_that_starts_with_an_underscore_is_not_written_unless_it_is_named() {
+        // Jackson does not take get_dropped() for a property's getter, so the member is left out without an error.
+        // Kotlin keeps that spelling for private backing properties; a public one needs @JsonProperty.
+        assertEquals("""{"_kept":2,"plain":3}""", default.toJson(Underscored(1, 2, 3)))
+        assertEquals(linkedMapOf("_kept" to "_kept", "plain" to "plain"), default.jsonNames(Underscored::class.java))
     }
 
     @Test
@@ -199,8 +235,8 @@ class StoreSerializerTests {
     fun member_names_are_matched_exactly() {
         // System.Text.Json matches a name exactly, and so does a query against the stored JSON: a member in another
         // case is another member, which is skipped, and the one that is missing is null
-        val read = default.fromJson("""{"orderId":"0f8fad5b-d9cb-469f-a165-70867728950e","customername":"Ada","LineCount":2,"Colour":1,"IsRush":true}""", Lenient::class.java)
-        assertNull(read.orderId)
+        val read = default.fromJson("""{"OrderId":"0f8fad5b-d9cb-469f-a165-70867728950e","customername":"Ada","lineCount":2,"colour":1,"isRush":true}""", Lenient::class.java)
+        assertNull(read.orderId, "OrderId, as a default .NET store has it, is not orderId")
         assertNull(read.customerName)
         assertEquals(2, read.lineCount)
     }
@@ -212,7 +248,7 @@ class StoreSerializerTests {
     @Test
     fun a_name_given_with_JsonProperty_is_kept_under_every_casing() {
         val value = Renamed("a", "b", "never stored")
-        assertEquals("""{"explicit_name":"a","PlainName":"b"}""", default.toJson(value))
+        assertEquals("""{"explicit_name":"a","plainName":"b"}""", default.toJson(value))
         assertEquals("""{"explicit_name":"a","plainName":"b"}""", camel.toJson(value))
         assertEquals("""{"explicit_name":"a","plain_name":"b"}""", snake.toJson(value))
         for (s in listOf(default, camel, snake)) {
@@ -232,19 +268,19 @@ class StoreSerializerTests {
     @Test
     fun the_json_names_of_a_type_are_what_a_query_has_to_use() {
         assertEquals(
-            linkedMapOf("orderId" to "OrderId", "customerName" to "CustomerName", "lineCount" to "LineCount", "colour" to "Colour", "isRush" to "IsRush"),
+            linkedMapOf("orderId" to "orderId", "customerName" to "customerName", "lineCount" to "lineCount", "colour" to "colour", "isRush" to "isRush"),
             default.jsonNames(Order::class.java),
         )
         assertEquals(listOf("order_id", "customer_name", "line_count", "colour", "is_rush"), snake.jsonNames(Order::class.java).values.toList())
         assertEquals(listOf("orderId", "customerName", "lineCount", "colour", "isRush"), camel.jsonNames(Order::class.java).values.toList())
 
         // @JsonProperty names are reported as given, and an ignored member is not reported
-        assertEquals(linkedMapOf("renamed" to "explicit_name", "plainName" to "PlainName"), default.jsonNames(Renamed::class.java))
+        assertEquals(linkedMapOf("renamed" to "explicit_name", "plainName" to "plainName"), default.jsonNames(Renamed::class.java))
         assertEquals(linkedMapOf("renamed" to "explicit_name", "plainName" to "plain_name"), snake.jsonNames(Renamed::class.java))
 
         // a Java record
-        assertEquals(linkedMapOf("amount" to "Amount", "currency" to "Currency"), default.jsonNames(JavaMemberTypes.Money::class.java))
-        assertEquals(linkedMapOf("sku" to "sku", "quantity" to "quantity", "price" to "price", "status" to "status"), camel.jsonNames(JavaMemberTypes.LineItem::class.java))
+        assertEquals(linkedMapOf("amount" to "amount", "currency" to "currency"), default.jsonNames(JavaMemberTypes.Money::class.java))
+        assertEquals(linkedMapOf("sku" to "sku", "quantity" to "quantity", "price" to "price", "status" to "status"), snake.jsonNames(JavaMemberTypes.LineItem::class.java))
     }
 
     // ---------------------------------------------------------------- enums
@@ -255,20 +291,56 @@ class StoreSerializerTests {
 
     @Test
     fun an_enum_is_stored_as_its_ordinal_by_default() {
-        assertEquals("""{"Colour":1,"Maybe":null,"All":[0,2],"Counts":{"Green":2,"DarkBlue":1}}""", default.toJson(paint))
+        assertEquals("""{"colour":1,"maybe":null,"all":[0,2],"counts":{"GREEN":2,"DARK_BLUE":1}}""", default.toJson(paint))
         assertEquals(1, default.storedEnumValue(Colour.DARK_BLUE))
     }
 
     @Test
-    fun an_enum_stored_as_a_string_takes_the_name_of_its_dotnet_twin() {
-        assertEquals("""{"Colour":"DarkBlue","Maybe":null,"All":["Red","Green"],"Counts":{"Green":2,"DarkBlue":1}}""", strings.toJson(paint))
-        assertEquals("DarkBlue", strings.storedEnumValue(Colour.DARK_BLUE))
+    fun an_enum_stored_as_a_string_is_the_constant_as_declared() {
+        assertEquals("""{"colour":"DARK_BLUE","maybe":null,"all":["RED","GREEN"],"counts":{"GREEN":2,"DARK_BLUE":1}}""", strings.toJson(paint))
+        assertEquals("DARK_BLUE", strings.storedEnumValue(Colour.DARK_BLUE))
+        val read = strings.fromJson(strings.toJson(paint), Paint::class.java)
+        assertEquals(Colour.DARK_BLUE, read.colour)
+        assertEquals(paint.all, read.all)
+        assertEquals(paint.counts, read.counts)
+    }
+
+    /** Kotlin's conventions allow constants in this spelling too; it is stored as it is declared. */
+    enum class Shade { Light, DarkGrey }
+
+    @Test
+    fun a_constant_declared_in_another_spelling_is_stored_in_that_spelling() {
+        assertEquals("""["DarkGrey","Light"]""", strings.toJson(listOf(Shade.DarkGrey, Shade.Light)))
+        assertEquals("""{"DarkGrey":1}""", default.toJson(mapOf(Shade.DarkGrey to 1)))
+        assertEquals("DarkGrey", strings.storedEnumValue(Shade.DarkGrey))
+    }
+
+    /** The twin of a .NET `enum Stage { Draft, InReview }` that keeps Java's spelling: each constant is given its .NET name. */
+    enum class Stage {
+        @JsonProperty("Draft") DRAFT,
+        @JsonProperty("InReview") IN_REVIEW,
+    }
+
+    class Review(val stage: Stage, val byStage: Map<Stage, Int>)
+
+    @Test
+    fun a_constant_named_with_JsonProperty_is_stored_by_that_name_as_a_value_and_as_a_key() {
+        val review = Review(Stage.IN_REVIEW, linkedMapOf(Stage.DRAFT to 1, Stage.IN_REVIEW to 2))
+        assertEquals("""{"stage":"InReview","byStage":{"Draft":1,"InReview":2}}""", strings.toJson(review))
+        // the integer is the ordinal whatever the name; the key is the name in both modes
+        assertEquals("""{"stage":1,"byStage":{"Draft":1,"InReview":2}}""", default.toJson(review))
+        for (s in listOf(default, strings)) {
+            val read = s.fromJson(s.toJson(review), Review::class.java)
+            assertEquals(Stage.IN_REVIEW, read.stage)
+            assertEquals(review.byStage, read.byStage)
+        }
+        assertEquals("InReview", strings.storedEnumValue(Stage.IN_REVIEW))
     }
 
     @Test
     fun a_dictionary_key_is_the_enums_name_in_both_modes() {
         for (s in listOf(default, strings)) {
-            val read = s.fromJson("""{"Colour":0,"Maybe":null,"All":[],"Counts":{"Green":2,"DarkBlue":1}}""", Paint::class.java)
+            val read = s.fromJson("""{"colour":0,"maybe":null,"all":[],"counts":{"GREEN":2,"DARK_BLUE":1}}""", Paint::class.java)
             assertEquals(mapOf(Colour.GREEN to 2, Colour.DARK_BLUE to 1), read.counts)
         }
     }
@@ -277,8 +349,8 @@ class StoreSerializerTests {
     fun either_stored_form_is_read_in_either_mode() {
         for (s in listOf(default, strings)) {
             for (json in listOf(
-                """{"Colour":1,"Maybe":2,"All":[0,"Green"],"Counts":{}}""",
-                """{"Colour":"DarkBlue","Maybe":"Green","All":["Red",2],"Counts":{}}""",
+                """{"colour":1,"maybe":2,"all":[0,"GREEN"],"counts":{}}""",
+                """{"colour":"DARK_BLUE","maybe":"GREEN","all":["RED",2],"counts":{}}""",
             )) {
                 val read = s.fromJson(json, Paint::class.java)
                 assertEquals(Colour.DARK_BLUE, read.colour, json)
@@ -290,14 +362,15 @@ class StoreSerializerTests {
 
     @Test
     fun an_enum_name_is_read_in_any_letter_case() {
-        for (text in listOf("DarkBlue", "darkblue", "DARKBLUE", "darkBlue")) {
+        for (text in listOf("DARK_BLUE", "dark_blue", "Dark_Blue")) {
             assertEquals(Colour.DARK_BLUE, strings.fromJson("\"$text\"", Colour::class.java), text)
         }
     }
 
     @Test
     fun an_unknown_enum_value_is_an_error_not_a_null() {
-        for (json in listOf("\"Purple\"", "\"DARK_BLUE\"", "7", "-1")) {
+        // DarkBlue is what a .NET store holds for its own DarkBlue: it is not the JVM's DARK_BLUE without @JsonProperty
+        for (json in listOf("\"PURPLE\"", "\"DarkBlue\"", "7", "-1")) {
             assertThrows(JacksonException::class.java, { strings.fromJson(json, Colour::class.java) }, json)
         }
     }
@@ -318,13 +391,13 @@ class StoreSerializerTests {
 
     @Test
     fun nulls_are_written() {
-        assertEquals("""{"Name":null,"Count":null,"Tags":null,"Nested":null}""", default.toJson(Optional(null, null, null, null)))
+        assertEquals("""{"name":null,"count":null,"tags":null,"nested":null}""", default.toJson(Optional(null, null, null, null)))
         assertEquals("null", default.toJson(null))
     }
 
     @Test
     fun a_null_and_a_missing_member_are_read_as_null() {
-        assertEquals(Optional(null, null, null, null), default.fromJson("""{"Name":null,"Count":null,"Tags":null,"Nested":null}""", Optional::class.java))
+        assertEquals(Optional(null, null, null, null), default.fromJson("""{"name":null,"count":null,"tags":null,"nested":null}""", Optional::class.java))
         assertEquals(Optional(null, null, null, null), default.fromJson("{}", Optional::class.java))
     }
 
@@ -333,10 +406,10 @@ class StoreSerializerTests {
     @Test
     fun a_missing_member_takes_a_kotlin_default_and_a_null_does_not() {
         assertEquals(WithDefaults(), default.fromJson("{}", WithDefaults::class.java))
-        assertEquals(WithDefaults(name = "x"), default.fromJson("""{"Name":"x"}""", WithDefaults::class.java))
+        assertEquals(WithDefaults(name = "x"), default.fromJson("""{"name":"x"}""", WithDefaults::class.java))
         // a stored null is a null: for a member that cannot be null it is an error, never the default
-        assertThrows(JacksonException::class.java) { default.fromJson("""{"Name":null}""", WithDefaults::class.java) }
-        assertThrows(JacksonException::class.java) { default.fromJson("""{"Tags":null}""", WithDefaults::class.java) }
+        assertThrows(JacksonException::class.java) { default.fromJson("""{"name":null}""", WithDefaults::class.java) }
+        assertThrows(JacksonException::class.java) { default.fromJson("""{"tags":null}""", WithDefaults::class.java) }
     }
 
     class Strict(val name: String, val count: Int, val note: String?)
@@ -344,11 +417,11 @@ class StoreSerializerTests {
     @Test
     fun a_missing_member_without_a_default() {
         // Kotlin: a nullable member is null and a number is zero; any other member that cannot be null is an error
-        val read = default.fromJson("""{"Name":"x"}""", Strict::class.java)
+        val read = default.fromJson("""{"name":"x"}""", Strict::class.java)
         assertNull(read.note)
         assertEquals(0, read.count)
-        val thrown = assertThrows(JacksonException::class.java) { default.fromJson("""{"Count":1}""", Strict::class.java) }
-        assertTrue(thrown.message!!.contains("Name"), thrown.message)
+        val thrown = assertThrows(JacksonException::class.java) { default.fromJson("""{"count":1}""", Strict::class.java) }
+        assertTrue(thrown.message!!.contains("name"), thrown.message)
 
         // a Java record has no nullability to enforce: null, and zero
         val item = default.fromJson("{}", JavaMemberTypes.LineItem::class.java)
@@ -359,20 +432,20 @@ class StoreSerializerTests {
     @Test
     fun a_null_for_a_primitive_is_read_as_zero() {
         // Jackson cannot tell a missing primitive from a null one, and a missing one has to be zero (above); System.Text.Json refuses the null
-        assertEquals(0, default.fromJson("""{"Sku":"s","Quantity":null,"Price":null,"Status":0}""", JavaMemberTypes.LineItem::class.java).quantity())
-        assertEquals(0, default.fromJson("""{"Id":"${UUID.randomUUID()}","Name":"x","Number":null}""", Target::class.java).number)
+        assertEquals(0, default.fromJson("""{"sku":"s","quantity":null,"price":null,"status":0}""", JavaMemberTypes.LineItem::class.java).quantity())
+        assertEquals(0, default.fromJson("""{"id":"${UUID.randomUUID()}","name":"x","number":null}""", Target::class.java).number)
     }
 
     @Test
     fun a_member_the_class_does_not_have_is_skipped() {
-        val read = default.fromJson("""{"Id":"0f8fad5b-d9cb-469f-a165-70867728950e","Name":"x","Number":1,"AddedLater":{"Deep":[1,2]},"Another":null}""", Target::class.java)
+        val read = default.fromJson("""{"id":"0f8fad5b-d9cb-469f-a165-70867728950e","name":"x","number":1,"addedLater":{"deep":[1,2]},"another":null}""", Target::class.java)
         assertEquals("x", read.name)
     }
 
     @Test
     fun only_strict_json_is_read() {
-        for (json in listOf("""{"Name":"x",}""", """{'Name':'x'}""", """{Name:"x"}""", """{"Name":"x"} trailing""", """// c
-            {"Name":"x"}""", """{"Count":NaN}""")) {
+        for (json in listOf("""{"name":"x",}""", """{'name':'x'}""", """{name:"x"}""", """{"name":"x"} trailing""", """// c
+            {"name":"x"}""", """{"count":NaN}""")) {
             assertThrows(JacksonException::class.java, { default.fromJson(json, Optional::class.java) }, json)
         }
     }
@@ -394,9 +467,9 @@ class StoreSerializerTests {
     @Test
     fun a_java_record_is_stored_like_a_kotlin_data_class() {
         val item = JavaMemberTypes.LineItem("SKU-1", 2, JavaMemberTypes.Money(BigDecimal("9.90"), "EUR"), JavaMemberTypes.Status.ON_HOLD)
-        assertEquals("""{"Sku":"SKU-1","Quantity":2,"Price":{"Amount":9.90,"Currency":"EUR"},"Status":2}""", default.toJson(item))
-        assertEquals("""{"sku":"SKU-1","quantity":2,"price":{"amount":9.90,"currency":"EUR"},"status":"OnHold"}""",
-            serializer { it.casing(Casing.CAMEL_CASE).enumStorage(EnumStorage.AS_STRING) }.toJson(item))
+        assertEquals("""{"sku":"SKU-1","quantity":2,"price":{"amount":9.90,"currency":"EUR"},"status":2}""", default.toJson(item))
+        // the fixture's Java enum names its constants for its .NET twin: @JsonProperty("OnHold") ON_HOLD
+        assertEquals("""{"sku":"SKU-1","quantity":2,"price":{"amount":9.90,"currency":"EUR"},"status":"OnHold"}""", strings.toJson(item))
         for (s in listOf(default, strings, camel, snake)) assertEquals(item, s.fromJson(s.toJson(item), JavaMemberTypes.LineItem::class.java))
     }
 
@@ -419,8 +492,8 @@ class StoreSerializerTests {
         val value = Numbers(3.0, 2.0f, BigDecimal("12.50"), 9_007_199_254_740_993L, BigInteger("123456789012345678901234567890"),
             doubleArrayOf(1.0, 0.00001), floatArrayOf(1f, 1e9f), listOf(2.0, 1e17), linkedMapOf("d" to 4.0, "f" to 5.0f, "list" to listOf(6.0), "i" to 7))
         assertEquals(
-            """{"Whole":3,"Ratio":2,"Price":12.50,"Big":9007199254740993,"Huge":123456789012345678901234567890,""" +
-                """"Doubles":[1,1E-05],"Floats":[1,1E+09],"Boxed":[2,1E+17],"Any":{"d":4,"f":5,"list":[6],"i":7}}""",
+            """{"whole":3,"ratio":2,"price":12.50,"big":9007199254740993,"huge":123456789012345678901234567890,""" +
+                """"doubles":[1,1E-05],"floats":[1,1E+09],"boxed":[2,1E+17],"any":{"d":4,"f":5,"list":[6],"i":7}}""",
             default.toJson(value),
         )
     }
@@ -487,8 +560,8 @@ class StoreSerializerTests {
         )
         val json = default.toJson(times)
         assertEquals(
-            """{"Instant":"2026-03-04T05:06:07.12Z","Offset":"2026-03-04T05:06:07+00:00","Zoned":"2026-07-01T12:00:00+02:00",""" +
-                """"Local":"2026-03-04T05:06:00","Day":"2026-03-09","Time":"13:14:15.0160000","Elapsed":"01:30:00"}""",
+            """{"instant":"2026-03-04T05:06:07.12Z","offset":"2026-03-04T05:06:07+00:00","zoned":"2026-07-01T12:00:00+02:00",""" +
+                """"local":"2026-03-04T05:06:00","day":"2026-03-09","time":"13:14:15.0160000","elapsed":"01:30:00"}""",
             json,
         )
         val read = default.fromJson(json, Times::class.java)
@@ -524,7 +597,7 @@ class StoreSerializerTests {
         val value = Scalars(UUID.fromString("0F8FAD5B-D9CB-469F-A165-70867728950E"), 'x', byteArrayOf(0, 1, 2, -3, -2, -1), URI("https://example.com/a?b=c#d"), "Zażółć 日本語 🎉 <tag> & \"q\"")
         val json = default.toJson(value)
         assertEquals(
-            """{"Id":"0f8fad5b-d9cb-469f-a165-70867728950e","Letter":"x","Payload":"AAEC/f7/","Link":"https://example.com/a?b=c#d","Text":"Zażółć 日本語 🎉 <tag> & \"q\""}""",
+            """{"id":"0f8fad5b-d9cb-469f-a165-70867728950e","letter":"x","payload":"AAEC/f7/","link":"https://example.com/a?b=c#d","text":"Zażółć 日本語 🎉 <tag> & \"q\""}""",
             json,
         )
         val read = default.fromJson(json, Scalars::class.java)
@@ -554,8 +627,8 @@ class StoreSerializerTests {
 
     @Test
     fun a_discriminator_is_read_wherever_jsonb_put_it() {
-        // jsonb sorts an object's members by length and then by name: "$type" comes after "Width"
-        assertEquals(Rectangle(2.0, 3.5), default.fromJson("""{"Width":2,"${'$'}type":"rectangle","Height":3.5}""", Figure::class.java))
+        // jsonb sorts an object's members by length and then by name: "$type" comes after "width"
+        assertEquals(Rectangle(2.0, 3.5), default.fromJson("""{"width":2,"${'$'}type":"rectangle","height":3.5}""", Figure::class.java))
     }
 
     // ---------------------------------------------------------------- modules
@@ -585,7 +658,7 @@ class StoreSerializerTests {
         assertEquals(4, withModule.fromJson(json, Pin::class.java).at.y)
 
         // and a store without the module is not affected: a mapper is one store's
-        assertEquals("""{"Label":"here","At":{"X":3,"Y":4},"Colour":2}""", default.toJson(Pin("here", Point(3, 4), Colour.GREEN)))
+        assertEquals("""{"label":"here","at":{"x":3,"y":4},"colour":2}""", default.toJson(Pin("here", Point(3, 4), Colour.GREEN)))
     }
 
     @Test
@@ -603,7 +676,7 @@ class StoreSerializerTests {
         val store = DocumentStore.forOptions(StoreOptions.builder(NoDatabase).serialization { it.enumStorage(EnumStorage.AS_STRING) }.build())
         assertSame(store.serializer, store.serializer)
         assertEquals(EnumStorage.AS_STRING, store.serializer.enumStorage)
-        assertEquals("\"DarkBlue\"", store.serializer.toJson(Colour.DARK_BLUE))
+        assertEquals("\"DARK_BLUE\"", store.serializer.toJson(Colour.DARK_BLUE))
     }
 
     @Test
@@ -611,8 +684,8 @@ class StoreSerializerTests {
         val first = DocumentStore.forOptions(StoreOptions.builder(NoDatabase).storeName("first").serialization { it.casing(Casing.SNAKE_CASE).enumStorage(EnumStorage.AS_STRING) }.build())
         val second = DocumentStore.forOptions(StoreOptions.builder(NoDatabase).storeName("second").build())
 
-        assertEquals("""{"order_id":"0f8fad5b-d9cb-469f-a165-70867728950e","customer_name":"Ada","line_count":2,"colour":"DarkBlue","is_rush":true}""", first.serializer.toJson(order))
-        assertEquals("""{"OrderId":"0f8fad5b-d9cb-469f-a165-70867728950e","CustomerName":"Ada","LineCount":2,"Colour":1,"IsRush":true}""", second.serializer.toJson(order))
+        assertEquals("""{"order_id":"0f8fad5b-d9cb-469f-a165-70867728950e","customer_name":"Ada","line_count":2,"colour":"DARK_BLUE","is_rush":true}""", first.serializer.toJson(order))
+        assertEquals("""{"orderId":"0f8fad5b-d9cb-469f-a165-70867728950e","customerName":"Ada","lineCount":2,"colour":1,"isRush":true}""", second.serializer.toJson(order))
         assertFalse(first.serializer === second.serializer)
     }
 

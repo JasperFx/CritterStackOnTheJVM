@@ -1,7 +1,11 @@
 # JSON: one fixed Jackson configuration (issue #31)
 
-The store writes the JSON a .NET Marten 10 store writes, and reads what that store writes. JSON is not pluggable:
-there is one serializer, built by the store from two settings, and no way to hand the store a mapper.
+The store writes every value in the form a .NET Marten 10 store writes it in: numbers, dates, times, offsets,
+durations, UUIDs, nulls and collections. Names are the JVM's own: a member and an enum constant are stored under the
+name they are declared with (`taskId`, `IN_PROGRESS`), where a default .NET store holds `TaskId` and `InProgress`.
+A .NET store shares the data when the two sides are set, or annotated, to give the same names
+([below](#sharing-a-database-with-a-net-store)). JSON is not pluggable: there is one serializer, built by the store
+from two settings, and no way to hand the store a mapper.
 
 ```java
 DocumentStore store = StoreOptions.builder(dataSource)
@@ -21,10 +25,19 @@ Everything here marked **measured** was compared with released Marten 10.6.0 thr
 
 ## What the done condition measured
 
-`MemberTypeRoundTripTests` (interop) runs a fixture of every supported member type, as one event and one document,
-under four settings: Marten's defaults, enums as strings, camel case, and snake case with enums as strings. The
-fixture exists three times with the same values: `MemberTypes.cs` in .NET, a Kotlin class and a Java record on the
-JVM (`marten/src/testFixtures`, `net.jasperfx.marten.testing.membertypes`). For each setting, **measured**:
+`MemberTypeRoundTripTests` (interop) runs a fixture of every supported member type, as one event and one document.
+The fixture exists three times with the same values: `MemberTypes.cs` in .NET, a Kotlin class and a Java record on
+the JVM (`marten/src/testFixtures`, `net.jasperfx.marten.testing.membertypes`). It runs under four pairs of settings
+that give both sides the same names:
+
+| Pair | The JVM store | The .NET store |
+|---|---|---|
+| `jvm-default` | the defaults | `Casing.CamelCase` |
+| `jvm-default-string-enums` | `AS_STRING` | `EnumStorage.AsString`, `Casing.CamelCase` |
+| `jvm-camel` | `CAMEL_CASE` | `Casing.CamelCase` |
+| `jvm-snake-string-enums` | `AS_STRING`, `SNAKE_CASE` | `EnumStorage.AsString`, `Casing.SnakeCase` |
+
+For each pair, **measured**:
 
 1. The raw JSON the JVM serializer writes is, token for token, the raw JSON Marten's serializer writes: the same
    members, every number in the same digits, every string the same value.
@@ -33,9 +46,24 @@ JVM (`marten/src/testFixtures`, `net.jasperfx.marten.testing.membertypes`). For 
 4. `data::text` of the `mt_events` row and of the `mt_doc_*` row the JVM wrote **equals, byte for byte**, that of the
    rows .NET wrote.
 
+What the fixture's twins carry for it:
+
+- **Members: no annotation.** The JVM names are the names a camel-case .NET store stores.
+- **Enums: the .NET names.** The fixture stores enums as strings in two pairs and has a dictionary keyed by an enum
+  in all four, and .NET stores `InProgress` and `High` there. The Kotlin twin declares its constants in that spelling
+  (`enum class OrderStatus { New, InProgress, OnHold }`); the Java twin keeps `IN_PROGRESS` and names each constant
+  with `@JsonProperty("InProgress")`. **Without one or the other, a string enum and an enum dictionary key do not
+  match a .NET store** (`IN_PROGRESS` against `InProgress`); enums stored as integers match with nothing added.
+
 `MemberTypeMatrixTests` (`:marten:test`) repeats 1 and 2 against Marten's answers kept as files
 (`marten/src/testFixtures/resources/marten-10-json/`), so the shape is checked where there is no .NET SDK. The
 harness fails when a kept answer is no longer what Marten answers.
+
+**A .NET store on its default casing** (`TaskId`) is not one of the four pairs: no JVM setting stores those names.
+It is covered by the harness's smaller fixtures (four events and a document, enums as integers), whose JVM twins
+name every member with `@JsonProperty("TaskId")`: `DotnetWritesJvmReadsTests` and `JvmWritesDotnetReadsTests` read
+and write them against a default .NET store in both directions, and compare the JSON token for token (**measured**;
+not as `data::text` bytes).
 
 The JVM rows are written by the harness's stand-ins for the append and the upsert, with JSON from the store's
 serializer. The store's own operations are later nodes (`event-append-complete`, `documents-core`,
@@ -43,52 +71,78 @@ serializer. The store's own operations are later nodes (`event-append-complete`,
 
 ## The two settings
 
-Each value stores what Marten stores under the value of the same name. A JVM type and its .NET twin differ in the
-case of a member's first letter (`taskId`, `TaskId`) and in how an enum constant is spelled (`IN_PROGRESS`,
-`InProgress`); the store bridges both, so a JVM store and a .NET store with the same settings share events and
-documents with no annotations.
+The settings are Marten's two, with Marten's names. What differs from Marten is the starting point: the names are
+the JVM type's own.
 
-> **To confirm.** Whether the default should store .NET's names or the JVM's was put to the owner (an open question
-> on the plan node `json-serialization`) and was not answered when this was built. What is built is the
-> recommendation: Marten's names. The alternative, JVM names as declared (`taskId`, `HIGH`), is a change to
-> `MartenNaming` alone; it is cheap until data is written.
+> **Decided by the owner, 2026-12-23**: "Switch to JVM names", and "Let's use idiomatic naming and casing for Java
+> or Kotlin types if that conflicts with Marten naming". The first delivery of this node stored Marten's names by
+> default (`taskId` as `TaskId`, `IN_PROGRESS` as `InProgress`); that was reversed. The rule is general: where an
+> idiomatic Java or Kotlin name or casing conflicts with Marten's, the JVM form is the default. The value forms
+> (numbers, dates, times and the rest) stay Marten's.
 
 ### `casing`: Marten's `Casing`
 
 | Value | `taskId` is stored as | Rule |
 |---|---|---|
-| `DEFAULT` | `TaskId` | The .NET member name as declared: the JVM name with its first letter in upper case. Marten's default (`PropertyNamingPolicy = null`) |
-| `CAMEL_CASE` | `taskId` | `JsonNamingPolicy.CamelCase`, applied to the .NET name |
-| `SNAKE_CASE` | `task_id` | `JsonNamingPolicy.SnakeCaseLower`, applied to the .NET name |
+| `DEFAULT` | `taskId` | The member name as declared. (Marten's default also stores the name as declared, which in .NET is `TaskId`) |
+| `CAMEL_CASE` | `taskId` | `JsonNamingPolicy.CamelCase`, applied to the declared name. It changes only a name that starts with an upper-case letter, so for idiomatic JVM names it stores what `DEFAULT` stores |
+| `SNAKE_CASE` | `task_id` | `JsonNamingPolicy.SnakeCaseLower`, applied to the declared name |
 
-- The two policies are System.Text.Json's own algorithms, ported, and checked against .NET for 42 names
+- The two policies are System.Text.Json's own algorithms, ported, and checked against .NET for 50 names
   (**measured**: `MartenNamingTests`, and the harness checks the kept answers): `URLValue` becomes `urlValue` and
-  `url_value`, `Sha512Hash` becomes `sha512Hash` and `sha512_hash`.
-- All three work from the .NET twin's name. It matters only for a JVM name whose second letter is upper case:
-  `aBTest` has the twin `ABTest`, stored as `ABTest`, `abTest` and `ab_test`.
+  `url_value`, `sha512Hash` becomes `sha512_hash`.
+- **A member is stored under the name it is declared with, whatever its letters**: `xCoordinate`, `aBTest`,
+  `isOpen`, `URL`, in a Kotlin class and in a Java record (unit-tested; no bean-property mangling).
 - **Names are matched exactly** on read, as in System.Text.Json and as a query against the stored JSON does. A
-  member in another letter case is another member.
+  member in another letter case is another member: `TaskId` in a row is not `taskId`.
 - A **dictionary key** is never renamed. **Measured** in Marten too.
 - A name given with **`@JsonProperty("…")`** is kept under every casing, as `[JsonPropertyName]` is. **Measured.**
-- A Kotlin property `isActive` and a record component `isActive` are stored as `IsActive`, like a .NET `IsActive`.
-  A Java bean getter `isActive()` is the property `active` to Jackson, stored as `Active`: name it with
-  `@JsonProperty` if its .NET twin is `IsActive`.
+- Two Jackson behaviours to know. A Kotlin property whose name starts with an underscore (`_count`) is not written
+  unless it is named with `@JsonProperty` (unit-tested). A Java bean getter `isActive()` is the property `active`
+  to Jackson *(inferred)*; a Kotlin property and a record component `isActive` are `isActive` (**measured**).
 
 ### `enumStorage`: Marten's `EnumStorage`
 
 | Value | `Status.IN_PROGRESS` is stored as | |
 |---|---|---|
 | `AS_INTEGER` | `1` | The ordinal. Marten's default. The JVM enum and its .NET twin must declare their members in the same order |
-| `AS_STRING` | `"InProgress"` | The name of the .NET twin: `IN_PROGRESS` becomes `InProgress`, `HIGH` becomes `High`. A constant not written in upper case with underscores keeps its letters, the first in upper case |
+| `AS_STRING` | `"IN_PROGRESS"` | The constant's name as declared. A constant declared `InProgress` (Kotlin's conventions allow it) is stored as `InProgress` |
 
-- A **dictionary key** that is an enum is its name (`"High"`) in both modes. **Measured**: Marten does this.
+- A **dictionary key** that is an enum is its name in both modes (`"IN_PROGRESS"`). **Measured**: Marten does this
+  too, with its own declared name.
 - **Either form is read in either mode**, so a store can change the setting and still read what it wrote. A name is
-  read in any letter case (`inprogress`), as Marten's `JsonStringEnumConverter` reads it. The JVM spelling
-  (`IN_PROGRESS`) is not read.
-- An unknown name or an ordinal out of range is an error, never a null.
-- A constant named with `@JsonProperty("…")` is stored by that name (Marten's `[JsonStringEnumMemberName]`), and an
-  enum with a `@JsonValue` member is stored by that value: the JVM twin of a .NET enum with explicit values.
+  read in any letter case (`in_progress`), as Marten's `JsonStringEnumConverter` reads it.
+- An unknown name or an ordinal out of range is an error, never a null. `InProgress` is unknown to a constant
+  declared `IN_PROGRESS`.
+- A constant named with `@JsonProperty("…")` is stored by that name, as a value and as a dictionary key (Marten's
+  `[JsonStringEnumMemberName]`), and an enum with a `@JsonValue` member is stored by that value: the JVM twin of a
+  .NET enum with explicit values.
 - `serializer.storedEnumValue(constant)` is what is stored for a constant, for the query model.
+
+## Sharing a database with a .NET store
+
+The values need nothing: every pair below stores the same numbers, dates and times. The names need the two stores to
+agree.
+
+| The .NET store's casing | The JVM store | Members | Proven |
+|---|---|---|---|
+| `Casing.CamelCase` | `DEFAULT` (or `CAMEL_CASE`) | match with no annotation | **measured**, the whole fixture, byte for byte |
+| `Casing.SnakeCase` | `SNAKE_CASE` | match with no annotation | **measured** with enums as strings, the whole fixture, byte for byte; with enums as integers *(inferred)* |
+| `Casing.Default` (`TaskId`) | any | `@JsonProperty("TaskId")` on every member | **measured** on the harness's smaller fixtures, both directions, token for token |
+
+- **Recommended for a new shared database: the .NET store sets `Casing.CamelCase`**
+  (`opts.UseSystemTextJsonForSerialization(casing: Casing.CamelCase)`) and the JVM store keeps its defaults.
+- **A .NET store that already holds data on its default casing cannot simply switch**: its stored rows keep
+  `TaskId` *(inferred)*. A JVM application joining that database names its members with `@JsonProperty`. There is no
+  JVM setting that stores .NET's names; whether to offer one is an open question for the owner.
+- **Enums stored as strings, and dictionaries keyed by an enum**, hold the declared name on each side:
+  `IN_PROGRESS` here, `InProgress` there. They match only when the JVM constant carries the .NET name, by
+  `@JsonProperty("InProgress")` or by being declared `InProgress` (**measured** both ways). Enums stored as
+  integers, the default on both sides, match as they are.
+- **A name whose second letter is upper case** does not survive the policies the same way on both sides: .NET's
+  `ABTest` is `abTest` and `ab_test`, the JVM's `aBTest` is `aBTest` and `a_b_test` (**measured** for the policy,
+  unit-tested for the store). Name such a member with `@JsonProperty`.
+- `@JsonProperty("…")` here and `[JsonPropertyName("…")]` there always agree, under every casing.
 
 ## Member types
 
@@ -105,7 +159,7 @@ Every row is in the fixture and **measured** in both directions, unless it says 
 | `float`, `double` | `float`, `double` | .NET's digits, below |
 | `BigDecimal` | `decimal` | a number with its scale, never an exponent: `12.50`, `0.000` |
 | `UUID` | `Guid` | lower case with dashes |
-| an enum | an enum | by `enumStorage` |
+| an enum | an enum | by `enumStorage`: its ordinal, or its name as declared |
 | `Instant` | `DateTime` (UTC) | `2026-03-04T05:06:07.12Z` |
 | `OffsetDateTime`, `ZonedDateTime` | `DateTimeOffset` | `2026-03-04T05:06:07.123+02:00`; UTC is `+00:00`, never `Z`. A `ZonedDateTime` keeps its offset and loses its zone's name (`ZonedDateTime` is not in the fixture: unit-tested only) |
 | `LocalDateTime` | `DateTime` (unspecified) | `2026-03-04T05:06:00` |
@@ -175,11 +229,13 @@ infinities are refused** with a message: they are not JSON numbers, and System.T
 
 - **Annotations on its own types work**: Jackson's own, which the store does not filter. Tested here:
   `@JsonProperty` on a member and on an enum constant, `@JsonIgnore`, `@JsonValue`, and `@JsonTypeInfo` with
-  `@JsonSubTypes`. An annotation changes what is stored, so a .NET twin needs the matching attribute. `serializer.jsonNames(type)` reports the stored name of every
-  member, `@JsonProperty` names included: that is what the query model reads.
+  `@JsonSubTypes`. An annotation changes what is stored, so a .NET twin needs the matching attribute.
+  `serializer.jsonNames(type)` reports the stored name of every member, `@JsonProperty` names included: that is
+  what the query model reads.
 - **Modules, for types it does not own**: `serialization(json -> json.addModule(module))`.
   **A module must not change how members or enums are named, and must not replace the store's forms for numbers,
-  dates, times and durations.** Those are what a .NET store reads and what queries are written against. Jackson 3
+  dates, times and durations.** Those are what queries are written against and what a .NET store sharing the
+  database reads. Jackson 3
   gives a module no way to replace the naming strategy, but a module can still rename through an annotation
   introspector, a mix-in or a serializer modifier, and it is registered after the store's own module, so its
   serializer for a type the store handles would win. Nothing can check that for every module: the check is the
@@ -220,7 +276,8 @@ Jackson and its Kotlin module was added.
 | A date-time without an offset | read as UTC | read in the machine's local zone *(inferred)* |
 | `decimal` | `BigDecimal` has no limit | 28 to 29 significant digits; a longer number is refused on read *(inferred)* |
 | An enum's integer | the ordinal | the declared value. The same for an enum without explicit values; otherwise `@JsonValue` |
-| A string enum's name | `IN_PROGRESS` is `InProgress` | the declared name |
+| A member's name | as declared: `taskId` | as declared: `TaskId` |
+| A string enum's name, an enum dictionary key | as declared: `IN_PROGRESS` | as declared: `InProgress` |
 | Characters outside ASCII, and `"`, `<`, `>`, `&`, `'` | written as they are | written as `\u…` escapes. The same value once in `jsonb` (**measured**) |
 | A `Map<String, Object>` value | `Long`, `Double`, `String`, `Boolean`, `List`, `Map` | `JsonElement` |
 | Order of an object's members | declaration order | declaration order. `jsonb` re-orders both |
@@ -231,6 +288,9 @@ Jackson and its Kotlin module was added.
   and the query model were not touched here.
 - **The query model** reads names from `serializer.jsonNames(type)` and enum values from
   `serializer.storedEnumValue(constant)`.
+- **A setting for .NET's names** (`taskId` as `TaskId`, `IN_PROGRESS` as `InProgress`) was the first delivery's
+  default and was removed with the owner's decision. Whether to offer it as an opt-in is the owner's to decide; it
+  is not built.
 - **Binary serialization** is a later phase.
 - **No benchmark was run** for this node, on the owner's instruction. The serializer's cost per event is not
   measured: the number generator decorates every generator, and a `double` goes through `BigDecimal` to find .NET's
@@ -245,7 +305,7 @@ Jackson and its Kotlin module was added.
 | `marten/…/Serialization.kt` | `EnumStorage`, `Casing`, `SerializationOptions` and its builder |
 | `marten/…/StoreSerializer.kt` | the public serializer: `toJson`, `fromJson`, `jsonNames`, `storedEnumValue` |
 | `marten/…/json/StoreMapper.kt` | the one mapper configuration, every feature pinned; the store's module |
-| `marten/…/json/MartenNaming.kt` | member and enum names |
+| `marten/…/json/MartenNaming.kt` | member names under each casing: System.Text.Json's two policies |
 | `marten/…/json/DotNetNumbers.kt`, `DotNetTime.kt` | .NET's number and time forms |
 | `marten/src/test/…` | `StoreSerializerTests`, `MemberTypeMatrixTests`, `MartenNamingTests`, `DotNetNumbersTests`, `DotNetTimeTests` |
 | `interop/…/MemberTypeRoundTripTests.kt` | the done condition, against released Marten |

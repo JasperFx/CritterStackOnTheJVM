@@ -16,15 +16,20 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 // The JVM twins, in Kotlin, of the .NET fixture of every supported member type (#31:
-// interop/dotnet/MartenInterop/MemberTypes.cs). A member here has the name of its .NET twin with a lower-case first
-// letter and the JVM type that stores the same JSON; the values in [MemberTypeData] are the .NET fixture's values.
-// The Java twins are the records in JavaMemberTypes. Change the three together.
+// interop/dotnet/MartenInterop/MemberTypes.cs). A member here has the name its .NET twin is stored under on a
+// camel-case .NET store (the .NET name with a lower-case first letter) and the JVM type that stores the same JSON;
+// the values in [MemberTypeData] are the .NET fixture's values. The Java twins are the records in JavaMemberTypes.
+// Change the three together.
 
-/** .NET's `TaskPriority { Low, Normal, High }`: the same order, so the same integers. */
-enum class TaskPriority { LOW, NORMAL, HIGH }
+/**
+ * .NET's `TaskPriority { Low, Normal, High }`: the same order, so the same integers, and the same names, so the same
+ * strings and dictionary keys. Kotlin's conventions allow constants in this spelling; the Java twin keeps Java's
+ * (`HIGH`) and names each constant with `@JsonProperty`.
+ */
+enum class TaskPriority { Low, Normal, High }
 
 /** .NET's `OrderStatus { New, InProgress, OnHold }`. */
-enum class OrderStatus { NEW, IN_PROGRESS, ON_HOLD }
+enum class OrderStatus { New, InProgress, OnHold }
 
 data class Money(val amount: BigDecimal, val currency: String)
 
@@ -170,11 +175,11 @@ object MemberTypeData {
         emptyIdentifier = UUID(0L, 0L),
         noIdentifier = null,
 
-        priority = TaskPriority.HIGH,
-        status = OrderStatus.IN_PROGRESS,
+        priority = TaskPriority.High,
+        status = OrderStatus.InProgress,
         noPriority = null,
-        maybeStatus = OrderStatus.ON_HOLD,
-        statuses = listOf(OrderStatus.NEW, OrderStatus.IN_PROGRESS),
+        maybeStatus = OrderStatus.OnHold,
+        statuses = listOf(OrderStatus.New, OrderStatus.InProgress),
 
         offsetMoment = OffsetDateTime.of(2026, 3, 4, 5, 6, 7, 123_000_000, ZoneOffset.ofHours(2)),
         utcOffsetMoment = OffsetDateTime.of(2025, 12, 31, 23, 59, 58, 123_456_700, ZoneOffset.UTC),
@@ -197,8 +202,8 @@ object MemberTypeData {
         labels = listOf("jvm", "interop"),
         numbers = listOf(3, 1, 2),
         items = listOf(
-            LineItem("SKU-1", 2, Money(BigDecimal("9.99"), "EUR"), OrderStatus.NEW),
-            LineItem("SKU-2", 1, Money(BigDecimal("100"), "USD"), OrderStatus.ON_HOLD),
+            LineItem("SKU-1", 2, Money(BigDecimal("9.99"), "EUR"), OrderStatus.New),
+            LineItem("SKU-2", 1, Money(BigDecimal("100"), "USD"), OrderStatus.OnHold),
         ),
         tags = linkedSetOf("a", "b"),
         grid = listOf(listOf(1, 2), listOf(3)),
@@ -209,7 +214,7 @@ object MemberTypeData {
         counts = linkedMapOf("open" to 3, "closed" to 1),
         prices = linkedMapOf("list" to Money(BigDecimal("20.00"), "EUR"), "sale" to Money(BigDecimal("15.5"), "EUR")),
         byId = mapOf(identifier to "matrix"),
-        byPriority = linkedMapOf(TaskPriority.HIGH to 1, TaskPriority.LOW to 2),
+        byPriority = linkedMapOf(TaskPriority.High to 1, TaskPriority.Low to 2),
         byNumber = linkedMapOf(7 to "seven", -1 to "minus one"),
         extra = linkedMapOf(
             "s" to "text",

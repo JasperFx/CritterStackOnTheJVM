@@ -2,8 +2,6 @@ package net.jasperfx.interop
 
 import com.zaxxer.hikari.HikariDataSource
 import net.jasperfx.events.EventRegistry
-import net.jasperfx.marten.Casing
-import net.jasperfx.marten.EnumStorage
 import net.jasperfx.marten.LoadJson
 import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.marten.UpsertDocument
@@ -37,10 +35,17 @@ import java.util.UUID
  *
  * The fixture is `MemberTypesRecorded` (an event) and `MemberTypesDocument` (a document holding the same members):
  * interop/dotnet/MartenInterop/MemberTypes.cs in .NET, and on the JVM a Kotlin class and a Java record with the same
- * values (marten's test fixtures, `net.jasperfx.marten.testing.membertypes`). It runs under four serializer settings,
- * the `json-*` shapes: Marten's defaults, enums as strings, camel case, and snake case with enums as strings.
+ * values (marten's test fixtures, `net.jasperfx.marten.testing.membertypes`).
  *
- * For each setting, .NET Marten writes the event and the document through its session, and the JVM writes the same
+ * The JVM store's names are the JVM's own (`taskId`, where a default .NET store holds `TaskId`), so the comparison
+ * runs under four PAIRS of settings that give both sides the same names ([MemberTypeShapes]): a default JVM store
+ * and a .NET store on camel case, with enums as integers and as strings; both on camel case; both on snake case with
+ * enums as strings. The members carry no annotation for it. The enums do: .NET stores `InProgress` for a string enum
+ * and for a dictionary key, so the Kotlin twin declares its constants in that spelling and the Java twin names each
+ * constant with `@JsonProperty`. No pair has a .NET store on its default casing; `DotnetWritesJvmReadsTests` and
+ * `JvmWritesDotnetReadsTests` cover that, with `@JsonProperty` on every member of a smaller fixture.
+ *
+ * For each pair, .NET Marten writes the event and the document through its session, and the JVM writes the same
  * values from both twins with the store's serializer ([StoreSerializer]) through Marten's real
  * `mt_quick_append_events` ([MartenQuickAppend]) and the spike's `UpsertDocument`. Then:
  *
@@ -54,7 +59,9 @@ import java.util.UUID
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MemberTypeRoundTripTests {
+    /** One pair of settings: [shape] names the pair (its JVM side), [dotnetShape] the console's shape for its .NET side. */
     private class Round(val shape: String) {
+        val dotnetShape: String = MemberTypeShapes.dotnetShape(shape)
         val schema: String = InteropShapes.schemaFor(shape)
         val serializer: StoreSerializer = MemberTypeShapes.serializer(shape)
         var pool: HikariDataSource? = null
@@ -85,11 +92,11 @@ class MemberTypeRoundTripTests {
         val commit = OffsetDateTime.of(2026, 5, 6, 7, 8, 9, 0, ZoneOffset.UTC)
         for (shape in MemberTypeShapes.all) {
             val round = Round(shape)
-            DotnetHarness.run("create-schema", shape, round.schema)
+            DotnetHarness.run("create-schema", round.dotnetShape, round.schema)
             round.pool = dataSourceIn(round.schema)
             rounds[shape] = round
 
-            DotnetHarness.run("write-matrix", shape, round.schema,
+            DotnetHarness.run("write-matrix", round.dotnetShape, round.schema,
                 json.writeValueAsString(mapOf("stream" to round.dotnetStream.toString(), "document" to round.dotnetDocument.toString())))
 
             // the JVM: two streams and two documents in one unit of work, one composite, one commit
@@ -137,10 +144,10 @@ class MemberTypeRoundTripTests {
     @MethodSource("shapes")
     fun `the raw JSON the JVM writes is the raw JSON Marten writes`(shape: String) {
         val round = round(shape)
-        val marten = DotnetHarness.run("serialize-matrix", shape, round.schema)
-        // the JVM settings for the shape are the settings Marten reports for it
-        assertEquals(mapOf(EnumStorage.AS_INTEGER to "AsInteger", EnumStorage.AS_STRING to "AsString")[round.serializer.enumStorage], marten["enumStorage"].asString())
-        assertEquals(mapOf(Casing.DEFAULT to "Default", Casing.CAMEL_CASE to "CamelCase", Casing.SNAKE_CASE to "SnakeCase")[round.serializer.casing], marten["casing"].asString())
+        val marten = DotnetHarness.run("serialize-matrix", round.dotnetShape, round.schema)
+        // the two sides of the pair: the JVM store's settings, and the settings Marten reports for the .NET store
+        assertEquals(MemberTypeShapes.enumStorage(shape) to MemberTypeShapes.casing(shape), round.serializer.enumStorage to round.serializer.casing)
+        assertEquals(MemberTypeShapes.dotnetSettings(shape), marten["enumStorage"].asString() to marten["casing"].asString())
 
         val event = marten["event"].asString()
         assertSameJson(event, round.serializer.toJson(MemberTypeData.matrix()), "the Kotlin class")
@@ -157,7 +164,7 @@ class MemberTypeRoundTripTests {
         // marten's MemberTypeMatrixTests holds the JVM's JSON against these kept answers, where there is no .NET SDK.
         // When this fails the console's fixture or Marten changed: copy the new answers over the kept ones
         // (marten/src/testFixtures/resources/marten-10-json), as interop/README.md says.
-        val marten = DotnetHarness.run("serialize-matrix", shape, round(shape).schema)
+        val marten = DotnetHarness.run("serialize-matrix", round(shape).dotnetShape, round(shape).schema)
         val kept = MemberTypeShapes.kept(shape)
         assertEquals(kept["event"].asString(), marten["event"].asString())
         assertEquals(kept["document"].asString(), marten["document"].asString())
@@ -213,7 +220,7 @@ class MemberTypeRoundTripTests {
 
     // ---------------------------------------------------------------- the JVM writes, .NET reads
 
-    private fun dotnetReads(round: Round): JsonNode = DotnetHarness.run("read-matrix", round.shape, round.schema, json.writeValueAsString(mapOf(
+    private fun dotnetReads(round: Round): JsonNode = DotnetHarness.run("read-matrix", round.dotnetShape, round.schema, json.writeValueAsString(mapOf(
         "streams" to listOf(round.kotlinStream, round.javaStream, round.dotnetStream).map { it.toString() },
         "documents" to listOf(round.kotlinDocument, round.javaDocument, round.dotnetDocument).map { it.toString() },
     )))
@@ -292,7 +299,7 @@ class MemberTypeRoundTripTests {
     // ---------------------------------------------------------------- values only the JVM can hold
 
     private fun dotnetDeserializes(event: String): JsonNode =
-        DotnetHarness.run("deserialize-matrix", MemberTypeShapes.DEFAULT, round(MemberTypeShapes.DEFAULT).schema, json.writeValueAsString(mapOf("event" to event)))
+        DotnetHarness.run("deserialize-matrix", round(MemberTypeShapes.DEFAULT).dotnetShape, round(MemberTypeShapes.DEFAULT).schema, json.writeValueAsString(mapOf("event" to event)))
 
     @Test
     fun `what Marten makes of the JVM's nanoseconds`() {
@@ -307,8 +314,8 @@ class MemberTypeRoundTripTests {
         val read = dotnetDeserializes(nanos)
         assertTrue(read["ok"].asBoolean(), "Marten refused nine fraction digits: ${read["message"]}")
         val rewritten = json.readTree(read["written"].asString())
-        assertEquals("2026-03-04T05:06:07.1234567Z", rewritten["UtcMoment"].asString(), "the last two digits are dropped, not rounded")
-        assertEquals("2026-03-04T05:06:07.1234567+02:00", rewritten["OffsetMoment"].asString())
+        assertEquals("2026-03-04T05:06:07.1234567Z", rewritten["utcMoment"].asString(), "the last two digits are dropped, not rounded")
+        assertEquals("2026-03-04T05:06:07.1234567+02:00", rewritten["offsetMoment"].asString())
     }
 
     @Test
@@ -319,7 +326,7 @@ class MemberTypeRoundTripTests {
         assertTrue(written.contains("\"nested\":{\"k\":\"v\"}"), written)
         fun nested(levels: Int): String = written.replace("\"nested\":{\"k\":\"v\"}", "\"nested\":" + "{\"k\":".repeat(levels) + "\"v\"" + "}".repeat(levels))
 
-        // the event is level 1 and Extra level 2: 61 more objects end at level 63, 70 more pass 64
+        // the event is level 1 and `extra` level 2: 61 more objects end at level 63, 70 more pass 64
         assertTrue(dotnetDeserializes(nested(61))["ok"].asBoolean(), "63 levels are read")
         val deep = dotnetDeserializes(nested(70))
         assertFalse(deep["ok"].asBoolean(), "72 levels were read: ${deep["written"]}")

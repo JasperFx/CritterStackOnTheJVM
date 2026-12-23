@@ -1,7 +1,6 @@
 package net.jasperfx.marten.json
 
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.annotation.JsonValue
 import net.jasperfx.marten.EnumStorage
 import net.jasperfx.marten.SerializationOptions
 import tools.jackson.core.JsonGenerator
@@ -10,7 +9,6 @@ import tools.jackson.core.JsonToken
 import tools.jackson.core.StreamReadConstraints
 import tools.jackson.core.StreamWriteFeature
 import tools.jackson.core.TokenStreamFactory
-import tools.jackson.core.Version
 import tools.jackson.core.json.JsonFactory
 import tools.jackson.core.json.JsonReadFeature
 import tools.jackson.core.json.JsonWriteFeature
@@ -18,16 +16,12 @@ import tools.jackson.core.util.JsonGeneratorDecorator
 import tools.jackson.core.util.JsonGeneratorDelegate
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
-import tools.jackson.databind.JacksonModule
 import tools.jackson.databind.MapperFeature
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.SerializationFeature
 import tools.jackson.databind.cfg.DateTimeFeature
 import tools.jackson.databind.cfg.EnumFeature
-import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.deser.std.StdDeserializer
-import tools.jackson.databind.introspect.AnnotatedClass
-import tools.jackson.databind.introspect.NopAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.ser.std.StdSerializer
@@ -73,8 +67,7 @@ internal object StoreMapper {
         val builder = JsonMapper.builder(factory)
             // --- names -------------------------------------------------------------------------------------------
             .propertyNamingStrategy(MartenNaming.strategyFor(options.casing))
-            // enum names: the store's module names them (EnumNames below), not a mapper-wide strategy, which would
-            // also take over an enum that declares its own values with @JsonValue
+            // an enum constant is stored by the name it is declared with: no enum naming strategy, here or in a module
             // @JsonProperty("name") wins over the casing, as [JsonPropertyName] does
             .disable(MapperFeature.ALLOW_EXPLICIT_PROPERTY_RENAMING)
             // System.Text.Json matches member names exactly; so does a query against the stored JSON
@@ -99,7 +92,7 @@ internal object StoreMapper {
             .disable(JsonWriteFeature.ESCAPE_NON_ASCII)
             // --- enums ---------------------------------------------------------------------------------------------
             .configure(EnumFeature.WRITE_ENUMS_USING_INDEX, options.enumStorage == EnumStorage.AS_INTEGER)
-            // a dictionary key is the enum's name in both modes, as in Marten
+            // a dictionary key is the enum's name in both modes, as in Marten (the name as declared)
             .disable(EnumFeature.WRITE_ENUM_KEYS_USING_INDEX)
             .disable(EnumFeature.READ_ENUM_KEYS_USING_INDEX)
             // the name, never toString()
@@ -168,7 +161,7 @@ internal object StoreMapper {
         return builder.build()
     }
 
-    private fun storeModule(): SimpleModule = StoreModule()
+    private fun storeModule(): SimpleModule = SimpleModule(MODULE_NAME)
         .addSerializer(Instant::class.java, text(Instant::class.java, DotNetTime::instant))
         .addSerializer(OffsetDateTime::class.java, text(OffsetDateTime::class.java, DotNetTime::offsetDateTime))
         .addSerializer(ZonedDateTime::class.java, text(ZonedDateTime::class.java) { DotNetTime.offsetDateTime(it.toOffsetDateTime()) })
@@ -184,29 +177,6 @@ internal object StoreMapper {
     private fun <T : Any> text(type: Class<T>, write: (T) -> String): StdSerializer<T> = TextSerializer(type, write)
 
     private fun <T : Any> parsed(type: Class<T>, read: (String) -> T): StdDeserializer<T> = TextDeserializer(type, read)
-}
-
-private class StoreModule : SimpleModule(StoreMapper.MODULE_NAME) {
-    override fun setupModule(context: JacksonModule.SetupContext) {
-        super.setupModule(context)
-        // appended, so an annotation on the application's own enum (@EnumNaming) is asked first
-        context.appendAnnotationIntrospector(EnumNames())
-    }
-}
-
-/**
- * Names every enum's constants as their .NET twins ([DotNetEnumNames]), for values stored as strings and for
- * dictionary keys. An enum that declares its own values with `@JsonValue` is left alone: a naming strategy would win
- * over those values on read. A constant named with `@JsonProperty` keeps that name; Jackson sees to that.
- */
-internal class EnumNames : NopAnnotationIntrospector() {
-    override fun version(): Version = Version.unknownVersion()
-
-    override fun findEnumNamingStrategy(config: MapperConfig<*>?, ac: AnnotatedClass): Any? {
-        for (method in ac.memberMethods()) if (method.hasAnnotation(JsonValue::class.java)) return null
-        for (field in ac.fields()) if (field.hasAnnotation(JsonValue::class.java)) return null
-        return DotNetEnumNames::class.java
-    }
 }
 
 /** A value written as one JSON string in the store's form. */

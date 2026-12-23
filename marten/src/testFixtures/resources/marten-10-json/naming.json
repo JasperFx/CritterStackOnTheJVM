@@ -209,6 +209,46 @@
       "name": "MyIO",
       "camelCase": "myIO",
       "snakeCase": "my_io"
+    },
+    {
+      "name": "aBTest",
+      "camelCase": "aBTest",
+      "snakeCase": "a_b_test"
+    },
+    {
+      "name": "ABTest",
+      "camelCase": "abTest",
+      "snakeCase": "ab_test"
+    },
+    {
+      "name": "xCoordinate",
+      "camelCase": "xCoordinate",
+      "snakeCase": "x_coordinate"
+    },
+    {
+      "name": "XCoordinate",
+      "camelCase": "xCoordinate",
+      "snakeCase": "x_coordinate"
+    },
+    {
+      "name": "url2Path",
+      "camelCase": "url2Path",
+      "snakeCase": "url2_path"
+    },
+    {
+      "name": "isOpen",
+      "camelCase": "isOpen",
+      "snakeCase": "is_open"
+    },
+    {
+      "name": "hasItems",
+      "camelCase": "hasItems",
+      "snakeCase": "has_items"
+    },
+    {
+      "name": "_hidden",
+      "camelCase": "_hidden",
+      "snakeCase": "_hidden"
     }
   ]
 }

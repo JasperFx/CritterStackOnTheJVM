@@ -19,9 +19,10 @@ import java.time.ZoneOffset
 
 /**
  * The fixture of every supported member type (#31) against what Marten 10 wrote for it: the interop console's
- * `serialize-matrix` answers, kept under `marten-10-json/`, for the four settings in [MemberTypeShapes]. No database
- * and no .NET SDK: the interop harness (`MemberTypeRoundTripTests`) checks that the kept answers are current, and
- * runs the same comparison through the database in both directions.
+ * `serialize-matrix` answers, kept under `marten-10-json/`, for the four pairs of settings in [MemberTypeShapes] (a
+ * JVM store's settings, and the .NET store's that give the same names). No database and no .NET SDK: the interop
+ * harness (`MemberTypeRoundTripTests`) checks that the kept answers are current, and runs the same comparison through
+ * the database in both directions.
  *
  * The comparison is token for token ([JsonShape]): a member more or less, a `3.0` for a `3`, a `Z` for a `+00:00`
  * or an enum's name for its ordinal is a difference.
@@ -45,19 +46,16 @@ class MemberTypeMatrixTests {
     private fun assertSameJsonButForNegativeZero(expected: String, actual: String) {
         val differences = JsonShape.differences(expected, actual)
         assertEquals(1, differences.size, differences.toString())
-        assertTrue(Regex(""".*\.[Dd]oubles\[1]: expected -0 but was 0""").matches(differences.single()), differences.toString())
+        assertTrue(Regex(""".*\.doubles\[1]: expected -0 but was 0""").matches(differences.single()), differences.toString())
     }
 
     @ParameterizedTest
     @MethodSource("shapes")
-    fun the_kept_answers_are_for_these_settings(shape: String) {
+    fun the_kept_answers_are_for_the_dotnet_side_of_the_pair(shape: String) {
         val kept = MemberTypeShapes.kept(shape)
-        assertEquals(shape, kept["shape"].asString())
+        assertEquals(MemberTypeShapes.dotnetShape(shape), kept["shape"].asString())
         assertTrue(kept["martenVersion"].asString().startsWith("10."), kept["martenVersion"].asString())
-        val enumStorage = mapOf("AsInteger" to EnumStorage.AS_INTEGER, "AsString" to EnumStorage.AS_STRING)
-        val casing = mapOf("Default" to Casing.DEFAULT, "CamelCase" to Casing.CAMEL_CASE, "SnakeCase" to Casing.SNAKE_CASE)
-        assertEquals(MemberTypeShapes.enumStorage(shape), enumStorage[kept["enumStorage"].asString()])
-        assertEquals(MemberTypeShapes.casing(shape), casing[kept["casing"].asString()])
+        assertEquals(MemberTypeShapes.dotnetSettings(shape), kept["enumStorage"].asString() to kept["casing"].asString())
     }
 
     @ParameterizedTest
@@ -118,10 +116,10 @@ class MemberTypeMatrixTests {
         // the negative zero is read as zero (see assertSameJsonButForNegativeZero)
         assertArrayEquals(expected.doubles.also { it[1] = 0.0 }, read.doubles)
         assertEquals(expected.decimals, read.decimals)
-        assertEquals(TaskPriority.HIGH, read.priority)
-        assertEquals(OrderStatus.IN_PROGRESS, read.status)
+        assertEquals(TaskPriority.High, read.priority)
+        assertEquals(OrderStatus.InProgress, read.status)
         assertNull(read.noPriority)
-        assertEquals(OrderStatus.ON_HOLD, read.maybeStatus)
+        assertEquals(OrderStatus.OnHold, read.maybeStatus)
         assertEquals(expected.statuses, read.statuses)
         assertEquals(expected.offsetMoment, read.offsetMoment)
         assertEquals(ZoneOffset.ofHours(2), read.offsetMoment.offset)

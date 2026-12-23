@@ -16,32 +16,38 @@ enum class EnumStorage {
     AS_INTEGER,
 
     /**
-     * The constant's name in Marten's spelling, as a JSON string: `IN_PROGRESS` is stored as `InProgress`, the name
-     * of its .NET twin. A constant that is not written in upper case with underscores keeps its name, with its first
-     * letter in upper case.
+     * The constant's name as declared, as a JSON string: `IN_PROGRESS` is stored as `IN_PROGRESS`. A name is read
+     * back in any letter case.
+     *
+     * A .NET store stores its own declared name (`InProgress`). To share string enums, or dictionaries keyed by an
+     * enum, with a .NET store, give the constant that name: `@JsonProperty("InProgress")`, or declare it so (Kotlin's
+     * conventions allow `InProgress`).
      */
     AS_STRING,
 }
 
 /**
- * How member names are written in JSON: Marten's `Casing` (in .NET it lives in Weasel.Core). Each value stores what
- * Marten stores under the value of the same name, for a JVM type and its .NET twin whose members differ only in the
- * case of their first letter (`taskId` and `TaskId`).
+ * How member names are written in JSON: Marten's `Casing` (in .NET it lives in Weasel.Core).
+ *
+ * The default is the JVM's own name, not .NET's: a member is stored under the name it is declared with (`taskId`),
+ * where a default .NET store holds `TaskId`. A .NET store that shares the database sets `Casing.CamelCase` (and the
+ * JVM store keeps [DEFAULT]) or both set snake case; against a .NET store on its default casing, each member needs
+ * `@JsonProperty("TaskId")`.
  *
  * A member named with `@JsonProperty("…")` keeps that name under every casing, as `[JsonPropertyName]` does in .NET.
  * Dictionary keys are never changed.
  */
 enum class Casing {
-    /**
-     * Marten's default: the .NET member name as declared, which is the JVM member name with its first letter in upper
-     * case. `taskId` is stored as `TaskId`.
-     */
+    /** The member name as declared: `taskId` is stored as `taskId`. */
     DEFAULT,
 
-    /** `taskId`, by System.Text.Json's camel-case rule (`URLValue` becomes `urlValue`). */
+    /**
+     * System.Text.Json's camel-case rule, applied to the declared name. It changes only a name that starts with an
+     * upper-case letter (`URLValue` becomes `urlValue`), so for idiomatic JVM names it stores what [DEFAULT] stores.
+     */
     CAMEL_CASE,
 
-    /** `task_id`, by System.Text.Json's lower snake-case rule (`sha512Hash` becomes `sha512_hash`). */
+    /** `task_id`, by System.Text.Json's lower snake-case rule applied to the declared name (`sha512Hash` becomes `sha512_hash`). */
     SNAKE_CASE,
 }
 
@@ -57,7 +63,7 @@ class SerializationOptions private constructor(b: Builder) {
     /** Integer by default, as in Marten. */
     val enumStorage: EnumStorage = b.enumStorage
 
-    /** [Casing.DEFAULT] by default, as in Marten. */
+    /** [Casing.DEFAULT] by default: member names as declared. */
     val casing: Casing = b.casing
 
     /** The application's modules, in the order they were added. See [Builder.addModule]. */

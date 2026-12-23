@@ -71,21 +71,21 @@ public static class Shapes
             o.Events.EnableEventTypeIndex = true;
         }),
 
-        // The serializer's two settings (#31), each with the member-type matrix registered. The default serializer
-        // is System.Text.Json with EnumStorage.AsInteger and Casing.Default. These are not schema-parity shapes: the
-        // matrix document's table is the harness's, not the JVM store's.
-        new("json-default", "The default serializer (System.Text.Json, enums as integers, member names as declared), with the member-type matrix.",
-            MemberTypes),
-        new("json-string-enums", "UseSystemTextJsonForSerialization(EnumStorage.AsString), with the member-type matrix.", o =>
-        {
-            o.UseSystemTextJsonForSerialization(EnumStorage.AsString);
-            MemberTypes(o);
-        }),
+        // The serializer settings a .NET store shares JSON with a JVM store under (#31), each with the member-type
+        // matrix registered. The JVM store's default names are the JVM's own (taskId), which is what Casing.CamelCase
+        // stores here; no JVM setting stores Casing.Default's names (TaskId), so no shape has them. These are not
+        // schema-parity shapes: the matrix document's table is the harness's, not the JVM store's.
         new("json-camel", "UseSystemTextJsonForSerialization(casing: Casing.CamelCase), with the member-type matrix.", o =>
         {
             o.UseSystemTextJsonForSerialization(casing: Casing.CamelCase);
             MemberTypes(o);
         }),
+        new("json-camel-string-enums",
+            "UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.CamelCase), with the member-type matrix.", o =>
+            {
+                o.UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.CamelCase);
+                MemberTypes(o);
+            }),
         new("json-snake-string-enums",
             "UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.SnakeCase), with the member-type matrix.", o =>
             {
