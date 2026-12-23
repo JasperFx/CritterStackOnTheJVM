@@ -41,6 +41,7 @@ store.getStorage().applyAllConfiguredChangesToDatabase();
 | `nameDataLength` | 64 | PostgreSQL's `NAMEDATALEN`. An object name of that many characters or more is refused before anything is created |
 | `applyChangesLockId` | 4004, or derived | The advisory lock a full apply holds. See "Several stores" |
 | `applyChangesLockTimeout` | 10 seconds | How long an apply waits for that lock: tried every 50 ms at first, doubling to 250 ms |
+| `registerDocumentType(type)`, `document(type, configure)` | none | A document type and its mapping (alias, schema, id member, numeric revisions, tenancy): Marten's `RegisterDocumentType<T>()` and `Schema.For<T>()`. Its table is created and migrated with the store's objects; a type that is not registered is mapped with the defaults at its first use. See [DOCUMENTS.md](DOCUMENTS.md) (#34) |
 | `addSchemaObject(object)` | none | A table, function or sequence of the application's own, created and migrated with the store's: Marten's `Storage.ExtendedSchemaObjects`. Write a function's body the way `pg_get_functiondef` prints it (`… RETURNS text LANGUAGE sql IMMUTABLE AS $function$ … $function$;`, as Marten's own sources are): weasel compares the two texts after a light canonicalization, and another spelling of the same function reads as a difference on every assert |
 | `migrationLogger` | weasel's default | Sees each migration's DDL |
 
@@ -218,7 +219,9 @@ stay a list. Function sources are read from the classpath when a store is built 
 
 - The store's append operation: `event-append-complete`. Sessions and the pipeline's use of the store are #33
   ([SESSIONS.md](SESSIONS.md)); the spike's `QuickAppendEvents` calls the store's `mt_quick_append_events` meanwhile.
-- Document tables: `documents-core`. The harness registers `mt_doc_interopuser` as an application object meanwhile.
+- Document tables are the store's own since #34 ([DOCUMENTS.md](DOCUMENTS.md)): one feature per document type,
+  between the application's own objects and the event store. The dead letter events' table is still built apart
+  from a mapping.
 - Tenant-bound sessions and snapshot documents under conjoined tenancy: with sessions and documents.
 - Marten's `EventSequenceOwnershipRelease` (a one-time fix for sequences an older Marten created as owned by
   `mt_events`) is not ported: a JVM store never created such a sequence.

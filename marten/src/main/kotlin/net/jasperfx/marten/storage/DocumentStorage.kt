@@ -1,13 +1,14 @@
 package net.jasperfx.marten.storage
 
 import net.jasperfx.internal.ClassLookup
+import net.jasperfx.marten.DocumentMapping
+import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.StorageOperation
 
 /**
  * What a session needs from the storage of one document type: Marten's `IDocumentStorage<T>`, cut down to what
- * sessions use today (#33). The thin document mapping (`snapshot-documents`) implements it; until then a store has no
- * storage of its own, and the session tests register one for a test table.
+ * sessions use today (#33). [MappedDocumentStorage] implements it for a mapped type (#34).
  *
  * Rules for an implementation:
  * - It belongs to one store: it holds that store's schema-qualified names and serializer, and nothing static.
@@ -38,32 +39,67 @@ internal interface DocumentStorage<T : Any> {
 
     /** The operation that inserts or replaces [document]. */
     fun upsert(document: T, tenantId: String): StorageOperation
+
+    /**
+     * [upsert] at a numeric [revision]: 0 writes the next revision, anything else is written as given and only over
+     * a lower stored one (the way a projected snapshot is written at its stream's version). A storage without
+     * numeric revisions takes 0 only.
+     */
+    fun upsert(document: T, tenantId: String, revision: Long): StorageOperation {
+        require(revision == 0L) { "${documentType.name} is not stored with numeric revisions" }
+        return upsert(document, tenantId)
+    }
 }
 
 /**
  * The document storages of one store, by document type: Marten's `StorageFeatures` / `ProviderGraph`, read on every
  * load and written once per type, so a [ClassLookup] (#27). Owned by the store.
+ *
+ * A type the application registered has its storage from the start. Any other type gets the default mapping the
+ * first time it is used, as in Marten; nothing is found by scanning. Two types may not share a table.
  */
-internal class DocumentStorageRegistry(private val database: MartenDatabase) {
+internal class DocumentStorageRegistry(private val database: MartenDatabase, private val serializer: StoreSerializer) {
     private val storages = ClassLookup<DocumentStorage<*>>()
+    private val creation = Any()
 
-    /** Register [storage] for its document type, replacing any earlier one. */
+    init {
+        for (mapping in database.options.documentMappings) add(mapping)
+    }
+
+    /** Register [storage] for its document type, replacing any earlier one. For a storage that is not a mapping's. */
     fun register(storage: DocumentStorage<*>) {
         storages.put(storage.documentType, storage)
     }
 
-    /** The storage for [type], or null when the store has none. */
+    /** The storage for [type], or null when nothing has asked for it yet. */
     @Suppress("UNCHECKED_CAST")
     fun <T : Any> find(type: Class<T>): DocumentStorage<T>? = storages.get(type) as DocumentStorage<T>?
 
+    /** The mapping [type] is stored with: the registered one, or the default, made on first use. */
+    fun <T : Any> mappingFor(type: Class<T>): DocumentMapping<T> {
+        val storage = find(type) ?: create(type)
+        return (storage as? MappedDocumentStorage<T>)?.mapping
+            ?: throw IllegalArgumentException("${type.name} is stored by ${storage.javaClass.name}, which has no document mapping")
+    }
+
     /**
-     * The storage for [type], with its schema objects checked (Marten's `EnsureStorageExists` on first use). Throws
-     * when the store has no storage for the type.
+     * The storage for [type], with its table checked (Marten's `EnsureStorageExists` on first use, under the store's
+     * AutoCreate rule).
      */
     fun <T : Any> storageFor(type: Class<T>): DocumentStorage<T> {
-        val storage = find(type) ?: throw IllegalArgumentException(
-            "This store has no document storage for ${type.name}. Document mapping is not part of the store yet.")
+        val storage = find(type) ?: create(type)
         storage.featureType?.let(database::ensureStorage)
+        return storage
+    }
+
+    private fun <T : Any> create(type: Class<T>): DocumentStorage<T> = synchronized(creation) {
+        find(type) ?: add(DocumentMapping.defaultFor(type, database.options.databaseSchemaName))
+    }
+
+    private fun <T : Any> add(mapping: DocumentMapping<T>): DocumentStorage<T> {
+        database.addDocument(mapping)
+        val storage = MappedDocumentStorage(mapping, serializer)
+        storages.put(mapping.documentType, storage)
         return storage
     }
 }

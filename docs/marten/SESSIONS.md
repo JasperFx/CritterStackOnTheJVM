@@ -310,17 +310,16 @@ the pipeline run on `SpikeStore` (marten's test fixtures): a store with every de
 
 ### The document storage seam
 
-`load`, `loadMany` and the identity map need a stored document, and document mapping is the next node
-(`snapshot-documents`). Sessions are built against the internal `DocumentStorage<T>`: the document type, the key for
-checking its schema objects, `identity(document)`, a load handler, a load-many handler and an upsert operation, each
-taking the session's tenant id. A store finds a type's storage in its `DocumentStorageRegistry` (a `ClassLookup`,
-#27).
+Sessions are built against the internal `DocumentStorage<T>`: the document type, the key for checking its schema
+objects, `identity(document)`, a load handler, a load-many handler and an upsert operation (with a numeric revision
+where the type has them), each taking the session's tenant id. A store finds a type's storage in its
+`DocumentStorageRegistry` (a `ClassLookup`, #27).
 
-Today a store has no storage of its own. The session tests register a test-only one (`TestDocumentStorage`, a table
-of `tenant_id`, `id`, `data`) and store through the session's internal `storeDocument`. What is left for document
-storage:
+Since #34 the store implements it for every mapped type (`MappedDocumentStorage`, `docs/marten/DOCUMENTS.md`): a
+registered type has its storage from the start, and any other type gets the default mapping the first time a
+session uses it. The session tests run on it; the test-only storage they used is gone. Tests still store through the
+session's internal `storeDocument`. What is left for document storage:
 
-- implement `DocumentStorage<T>` for a mapped type and build it on first use in `DocumentStorageRegistry`;
 - the public `store`, `insert`, `update` and `delete` on `DocumentSession`, on top of `storeDocument` and
   `DocumentOperation` (which already reports inserted, updated and deleted documents to the change set);
 - the versioned operations that read `session.concurrencyChecks`.

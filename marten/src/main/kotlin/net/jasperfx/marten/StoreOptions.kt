@@ -95,6 +95,13 @@ class StoreOptions private constructor(b: Builder) {
      */
     val extendedSchemaObjects: List<SchemaObject> = java.util.List.copyOf(b.extended)
 
+    /**
+     * The document types the application registered, each with its mapping, in registration order: Marten's
+     * `Schema.For<T>()` and `RegisterDocumentType<T>()`. A type that is not here is mapped with the defaults the
+     * first time a session uses it ([DocumentStore.mappingFor]).
+     */
+    val documentMappings: List<DocumentMapping<*>> = java.util.List.copyOf(b.documents.values.map { it.build(b.databaseSchemaName) })
+
     /** Told about every command, bound to [storeName] ([StoreObserver.forStore]). */
     val observer: StoreObserver = b.observer.forStore(b.storeName)
 
@@ -137,6 +144,7 @@ class StoreOptions private constructor(b: Builder) {
         builder.resilience = resilience.toBuilder()
         builder.serialization = serialization.toBuilder()
         builder.extended.addAll(extendedSchemaObjects)
+        for (mapping in documentMappings) builder.documents[mapping.documentType] = mapping.toBuilder()
         builder.listeners.addAll(listeners)
         builder.correlationSource = correlationSource
         return builder
@@ -166,6 +174,7 @@ class StoreOptions private constructor(b: Builder) {
         internal var resilience: ResilienceOptions.Builder = ResilienceOptions.Builder()
         internal var serialization: SerializationOptions.Builder = SerializationOptions.Builder()
         internal val extended: MutableList<SchemaObject> = ArrayList()
+        internal val documents: MutableMap<Class<*>, DocumentMapping.Builder<*>> = LinkedHashMap()
         internal var observer: StoreObserver = StoreObserver.NONE
         internal var migrationLogger: MigrationLogger = MigrationLogger.DEFAULT
         internal val listeners: MutableList<DocumentSessionListener> = ArrayList()
@@ -227,6 +236,26 @@ class StoreOptions private constructor(b: Builder) {
          * Marten's `Storage.ExtendedSchemaObjects.Add`.
          */
         fun addSchemaObject(value: SchemaObject): Builder { extended += value; return this }
+
+        /**
+         * Register [type] as a document with the default mapping, so that its table is created with the store's
+         * other objects and not at its first use: Marten's `RegisterDocumentType<T>()`.
+         */
+        fun registerDocumentType(type: Class<*>): Builder {
+            documents.getOrPut(type) { DocumentMapping.Builder(type.asSubclass(Any::class.java)) }
+            return this
+        }
+
+        /**
+         * Register [type] and change its mapping: `document(Invoice.class, m -> m.useNumericRevisions(true))`.
+         * Marten's `Schema.For<T>()`. Calling it again for the same type goes on from the earlier call.
+         */
+        fun <T : Any> document(type: Class<T>, configure: Consumer<DocumentMapping.Builder<T>>): Builder {
+            @Suppress("UNCHECKED_CAST")
+            val mapping = documents.getOrPut(type) { DocumentMapping.Builder(type) } as DocumentMapping.Builder<T>
+            configure.accept(mapping)
+            return this
+        }
 
         fun observer(value: StoreObserver): Builder { observer = value; return this }
 

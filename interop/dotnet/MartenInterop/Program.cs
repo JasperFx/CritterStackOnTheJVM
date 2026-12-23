@@ -51,6 +51,8 @@ public static class Program
                 "write-fixtures" => await WriteFixtures(options),
                 "read" => await Read(options),
                 "append" => await Append(options),
+                "write-documents" => await WriteDocuments(options),
+                "read-documents" => await ReadDocuments(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -292,6 +294,140 @@ public static class Program
         }
 
         return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], streams, users };
+    }
+
+    /// <summary>
+    /// Store the #34 documents through Marten, one commit per entry, and report the revision or version Marten then
+    /// reads. --in: { "ledgers": [{ "id", "owner", "balance" }], "notes": [{ "tenant", "id", "text" }],
+    /// "tenantLedgers": [{ "tenant", "id", "owner", "balance" }] }. An entry Marten cannot store is reported, not thrown.
+    /// </summary>
+    private static async Task<object> WriteDocuments(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var ledgers = new List<object>();
+        foreach (var node in request["ledgers"]?.AsArray() ?? [])
+        {
+            var id = node!["id"]!.GetValue<Guid>();
+            try
+            {
+                await using var session = store.LightweightSession();
+                var ledger = new InteropLedger { Id = id, Owner = node["owner"]!.GetValue<string>(), Balance = node["balance"]!.GetValue<int>() };
+                session.Store(ledger);
+                await session.SaveChangesAsync();
+                ledgers.Add(new { id, revision = (await session.MetadataForAsync(ledger))?.CurrentRevision });
+            }
+            catch (Exception e)
+            {
+                ledgers.Add(new { id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        var notes = new List<object>();
+        foreach (var node in request["notes"]?.AsArray() ?? [])
+        {
+            var tenant = node!["tenant"]!.GetValue<string>();
+            var id = node["id"]!.GetValue<string>();
+            try
+            {
+                await using var session = store.LightweightSession(tenant);
+                var note = new InteropNote { Id = id, Text = node["text"]!.GetValue<string>() };
+                session.Store(note);
+                await session.SaveChangesAsync();
+                notes.Add(new { tenant, id, version = (await session.MetadataForAsync(note))?.CurrentVersion });
+            }
+            catch (Exception e)
+            {
+                notes.Add(new { tenant, id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        var tenantLedgers = new List<object>();
+        foreach (var node in request["tenantLedgers"]?.AsArray() ?? [])
+        {
+            var tenant = node!["tenant"]!.GetValue<string>();
+            var id = node["id"]!.GetValue<Guid>();
+            try
+            {
+                await using var session = store.LightweightSession(tenant);
+                var ledger = new InteropTenantLedger { Id = id, Owner = node["owner"]!.GetValue<string>(), Balance = node["balance"]!.GetValue<int>() };
+                session.Store(ledger);
+                await session.SaveChangesAsync();
+                tenantLedgers.Add(new { tenant, id, revision = (await session.MetadataForAsync(ledger))?.CurrentRevision });
+            }
+            catch (Exception e)
+            {
+                tenantLedgers.Add(new { tenant, id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], ledgers, notes, tenantLedgers };
+    }
+
+    /// <summary>
+    /// Load the #34 documents through Marten, whoever wrote them, with Marten's metadata for each.
+    /// --in: { "ledgers": [guid], "notes": [{ "tenant", "id" }], "tenantLedgers": [{ "tenant", "id" }] }.
+    /// </summary>
+    private static async Task<object> ReadDocuments(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var ledgers = new List<object>();
+        foreach (var node in request["ledgers"]?.AsArray() ?? [])
+        {
+            var id = node!.GetValue<Guid>();
+            try
+            {
+                await using var session = store.QuerySession();
+                var ledger = await session.LoadAsync<InteropLedger>(id);
+                var metadata = ledger == null ? null : await session.MetadataForAsync(ledger);
+                ledgers.Add(new { id, found = ledger != null, document = ledger, revision = metadata?.CurrentRevision, dotNetType = metadata?.DotNetType });
+            }
+            catch (Exception e)
+            {
+                ledgers.Add(new { id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        var notes = new List<object>();
+        foreach (var node in request["notes"]?.AsArray() ?? [])
+        {
+            var tenant = node!["tenant"]!.GetValue<string>();
+            var id = node["id"]!.GetValue<string>();
+            try
+            {
+                await using var session = store.QuerySession(tenant);
+                var note = await session.LoadAsync<InteropNote>(id);
+                var metadata = note == null ? null : await session.MetadataForAsync(note);
+                notes.Add(new { tenant, id, found = note != null, document = note, version = metadata?.CurrentVersion, tenantId = metadata?.TenantId });
+            }
+            catch (Exception e)
+            {
+                notes.Add(new { tenant, id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        var tenantLedgers = new List<object>();
+        foreach (var node in request["tenantLedgers"]?.AsArray() ?? [])
+        {
+            var tenant = node!["tenant"]!.GetValue<string>();
+            var id = node["id"]!.GetValue<Guid>();
+            try
+            {
+                await using var session = store.QuerySession(tenant);
+                var ledger = await session.LoadAsync<InteropTenantLedger>(id);
+                var metadata = ledger == null ? null : await session.MetadataForAsync(ledger);
+                tenantLedgers.Add(new { tenant, id, found = ledger != null, document = ledger, revision = metadata?.CurrentRevision, tenantId = metadata?.TenantId });
+            }
+            catch (Exception e)
+            {
+                tenantLedgers.Add(new { tenant, id, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], ledgers, notes, tenantLedgers };
     }
 
     /// <summary>

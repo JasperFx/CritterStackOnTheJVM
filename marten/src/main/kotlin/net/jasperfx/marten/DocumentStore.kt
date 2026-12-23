@@ -66,9 +66,16 @@ class DocumentStore private constructor(
 
     val storeName: String get() = options.storeName
 
+    /**
+     * How [type] is stored: the mapping the application registered, or the default one, which a type gets the first
+     * time it is asked for. Marten's `Options.Storage.MappingFor`. Throws [InvalidDocumentException] for a type that
+     * cannot be a document (no id member, an id type the store has no column for).
+     */
+    fun <T : Any> mappingFor(type: Class<T>): DocumentMapping<T> = documents.mappingFor(type)
+
     // What every session of this store shares. Each is safe to share between threads, and none is static: a second
     // store has its own.
-    internal val documents = DocumentStorageRegistry(database)
+    internal val documents = DocumentStorageRegistry(database, serializer)
     internal val compositeCache = CompositeCache()
     internal val readPolicy: RetryPolicy = options.resilience.readRetryPolicy()
     internal val writePolicy: RetryPolicy = options.resilience.writeRetryPolicy()

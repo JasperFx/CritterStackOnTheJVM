@@ -3,27 +3,20 @@ package net.jasperfx.marten.sessions
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
-import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.marten.storage.DocumentStorage
-import net.jasperfx.marten.storage.ExtendedObjectsFeature
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.CommandBuilder
-import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
-import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.SqlText
-import net.jasperfx.weasel.StatementResult
 import net.jasperfx.weasel.StorageOperation
-import net.jasperfx.weasel.tables.Table
 import net.jasperfx.weasel.testing.Db
 import java.io.PrintWriter
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.sql.Connection
 import java.sql.DriverManager
-import java.sql.ResultSet
 import java.sql.SQLException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,74 +24,26 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
 import javax.sql.DataSource
 
-// The documents of the session tests. Document mapping is the next node's (`snapshot-documents`); these are stored
-// through TestDocumentStorage, the test-only implementation of the seam sessions are built against.
+// The documents of the session tests, stored through the store's own document storage (#34): Target and Invoice with
+// the default mapping, TenantNote with conjoined tenancy.
 internal data class Target(val id: UUID = UUID.randomUUID(), var name: String = "", var number: Int = 0)
 internal data class Invoice(val id: UUID = UUID.randomUUID(), var total: Int = 0)
 internal data class TenantNote(val id: UUID = UUID.randomUUID(), var text: String = "")
 
 /**
- * A test-only [DocumentStorage]: a table of (`tenant_id`, `id`, `data`), JSON through the store's serializer, the
- * tenant in the key when [conjoined]. Its table is registered on the store as an extra schema object.
+ * The store's storage for a type, counting how many upsert commands were written: one per save attempt of a stored
+ * document. Registered in place of the storage it wraps.
  */
-internal class TestDocumentStorage<T : Any>(
-    override val documentType: Class<T>,
-    val table: DbObjectName,
-    private val serializer: StoreSerializer,
-    private val conjoined: Boolean,
-    private val idOf: (T) -> UUID,
-) : DocumentStorage<T> {
-    override val featureType: Class<*> get() = ExtendedObjectsFeature::class.java
-
-    /** How many upsert commands were written: one per save attempt of a stored document. */
+internal class CountingStorage<T : Any>(private val inner: DocumentStorage<T>) : DocumentStorage<T> by inner {
     val upsertsWritten = AtomicInteger()
 
-    override fun identity(document: T): Any = idOf(document)
+    override fun upsert(document: T, tenantId: String): StorageOperation = counted(inner.upsert(document, tenantId))
+    override fun upsert(document: T, tenantId: String, revision: Long): StorageOperation = counted(inner.upsert(document, tenantId, revision))
 
-    override fun loadHandler(id: Any, tenantId: String): QueryHandler<T> = object : QueryHandler<T> {
-        override fun configureCommand(builder: CommandBuilder) {
-            builder.append("select data::text from ").appendIdentifier(table).append(" where id = ").appendParameter(id as UUID)
-            if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenantId)
-        }
-
-        override fun handle(rs: ResultSet, index: Int): T? = if (rs.next()) serializer.fromJson(rs.getString(1), documentType) else null
-    }
-
-    override fun loadManyHandler(ids: Collection<Any>, tenantId: String): QueryHandler<List<T>> = object : QueryHandler<List<T>> {
-        override fun configureCommand(builder: CommandBuilder) {
-            val values: Array<String?> = ids.map { it.toString() }.toTypedArray()
-            builder.append("select data::text from ").appendIdentifier(table).append(" where id = any(").appendParameter(values).append("::uuid[])")
-            if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenantId)
-        }
-
-        override fun handle(rs: ResultSet, index: Int): List<T> {
-            val documents = ArrayList<T>()
-            while (rs.next()) documents.add(serializer.fromJson(rs.getString(1), documentType))
-            return documents
-        }
-    }
-
-    override fun upsert(document: T, tenantId: String): StorageOperation = object : StorageOperation {
+    private fun counted(operation: StorageOperation): StorageOperation = object : StorageOperation by operation {
         override fun configureCommand(builder: CommandBuilder) {
             upsertsWritten.incrementAndGet()
-            builder.append("insert into ").appendIdentifier(table).append(" (tenant_id, id, data) values (")
-                .appendParameter(tenantId).append(", ").appendParameter(idOf(document)).append(", ").appendJsonb(serializer.toJson(document))
-            if (conjoined) builder.append(") on conflict (tenant_id, id)") else builder.append(") on conflict (id)")
-            builder.append(" do update set data = excluded.data")
-        }
-
-        override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
-            if (result.updateCount != 1L) failures.add(CommandException("upsert into $table affected ${result.updateCount} rows", null))
-        }
-    }
-
-    companion object {
-        fun table(name: DbObjectName, conjoined: Boolean): Table {
-            val table = Table(name)
-            if (conjoined) table.addColumn("tenant_id", "varchar").asPrimaryKey() else table.addColumn("tenant_id", "varchar").notNull()
-            table.addColumn("id", "uuid").asPrimaryKey()
-            table.addColumn("data", "jsonb").notNull()
-            return table
+            operation.configureCommand(builder)
         }
     }
 }
@@ -114,21 +59,14 @@ internal class SessionTestStore(
     val notesTable = name("mt_doc_tenantnote")
 
     val store: DocumentStore = StoreOptions.builder(dataSource).databaseSchemaName(schema)
-        .addSchemaObject(TestDocumentStorage.table(targetsTable, false))
-        .addSchemaObject(TestDocumentStorage.table(invoicesTable, false))
-        .addSchemaObject(TestDocumentStorage.table(notesTable, true))
+        .registerDocumentType(Target::class.java)
+        .registerDocumentType(Invoice::class.java)
+        .document(TenantNote::class.java) { it.multiTenanted() }
         .also(configure).buildStore()
-
-    val targets = TestDocumentStorage(Target::class.java, targetsTable, store.serializer, false) { it.id }
-    val invoices = TestDocumentStorage(Invoice::class.java, invoicesTable, store.serializer, false) { it.id }
-    val notes = TestDocumentStorage(TenantNote::class.java, notesTable, store.serializer, true) { it.id }
-
+    val targets = CountingStorage(store.documents.find(Target::class.java)!!)
     init {
         store.documents.register(targets)
-        store.documents.register(invoices)
-        store.documents.register(notes)
     }
-
     private fun name(table: String) = DbObjectName(Identifier.of(schema), Identifier.of(table))
 
     /** Drop the schema and create everything the store is configured for. */

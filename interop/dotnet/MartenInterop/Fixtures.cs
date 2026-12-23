@@ -78,6 +78,32 @@ public class InteropUser
     public Address? Address { get; set; }
 }
 
+// The document shapes of the JVM store's first step of document storage (#34), beside InteropUser's default mapping.
+// Registered in Shapes.Baseline with the settings named here, so every shape's schema holds their tables.
+
+/// <summary>Numeric revisions (UseNumericRevisions), a Guid id.</summary>
+public class InteropLedger
+{
+    public Guid Id { get; set; }
+    public string Owner { get; set; } = "";
+    public int Balance { get; set; }
+}
+
+/// <summary>Conjoined tenancy (MultiTenanted), a string id, the default Guid version.</summary>
+public class InteropNote
+{
+    public string Id { get; set; } = "";
+    public string Text { get; set; } = "";
+}
+
+/// <summary>Conjoined tenancy and numeric revisions, a Guid id.</summary>
+public class InteropTenantLedger
+{
+    public Guid Id { get; set; }
+    public string Owner { get; set; } = "";
+    public int Balance { get; set; }
+}
+
 public static class FixtureData
 {
     public static readonly Guid TaskId = Guid.Parse("0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9");

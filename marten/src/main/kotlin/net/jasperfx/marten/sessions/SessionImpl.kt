@@ -313,11 +313,11 @@ internal open class SessionImpl(
      * Queue an upsert of [document] and, where the session keeps an identity map for its type, make it the map's
      * instance for its id. The seam the public `store` of document storage builds on.
      */
-    fun <T : Any> storeDocument(document: T) {
+    fun <T : Any> storeDocument(document: T, revision: Long = 0L) {
         assertWritable()
         val type = document.javaClass
         val storage = core.store.documents.storageFor(type)
-        core.unitOfWork.add(DocumentOperation(type, document, ChangeKind.UPDATED, storage.upsert(document, tenantId)))
+        core.unitOfWork.add(DocumentOperation(type, document, ChangeKind.UPDATED, storage.upsert(document, tenantId, revision)))
         trackedDocuments(type)?.put(storage.identity(document), document)
     }
 

@@ -114,5 +114,9 @@ public static class Shapes
         options.Events.AddEventType<HTTPRequestLogged>();
         options.Events.AddEventType<Shipment.Dispatched>();
         options.RegisterDocumentType<InteropUser>();
+        // #34: numeric revisions, conjoined tenancy, and both at once
+        options.Schema.For<InteropLedger>().UseNumericRevisions(true);
+        options.Schema.For<InteropNote>().MultiTenanted();
+        options.Schema.For<InteropTenantLedger>().MultiTenanted().UseNumericRevisions(true);
     }
 }

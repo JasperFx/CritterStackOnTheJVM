@@ -5,10 +5,7 @@ import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.testing.TestDataSource
-import net.jasperfx.weasel.DbObjectName
-import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.schema.SchemaObject
-import net.jasperfx.weasel.tables.Table
 import javax.sql.DataSource
 
 /**
@@ -66,14 +63,18 @@ object JvmStoreSchema {
     private val defaultDataSource: DataSource = TestDataSource()
 
     /**
-     * The store's options for [shape] in [schema]. The .NET shapes all register the fixture document `InteropUser`,
-     * so its table is registered here as one of the application's own objects (the store has no document storage yet):
-     * it rides the same path as `Storage.ExtendedSchemaObjects` in Marten.
+     * The store's options for [shape] in [schema]. The .NET shapes all register the fixture documents
+     * (`Shapes.Baseline`), so they are registered here with the same mappings (#34): `InteropUser` with the defaults,
+     * `InteropLedger` with numeric revisions, `InteropNote` with conjoined tenancy and a string id, and
+     * `InteropTenantLedger` with both.
      */
     fun optionsFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource): StoreOptions =
         StoreOptions.builder(dataSource)
             .databaseSchemaName(schema)
-            .addSchemaObject(interopUserTable(schema))
+            .registerDocumentType(InteropUser::class.java)
+            .document(InteropLedger::class.java) { it.useNumericRevisions(true) }
+            .document(InteropNote::class.java) { it.multiTenanted() }
+            .document(InteropTenantLedger::class.java) { it.multiTenanted().useNumericRevisions(true) }
             .events { events ->
                 when (shape) {
                     InteropShapes.DEFAULT -> {}
@@ -93,15 +94,4 @@ object JvmStoreSchema {
         DocumentStore.forOptions(optionsFor(shape, schema, dataSource))
 
     fun objectsFor(shape: String, schema: String): List<SchemaObject> = storeFor(shape, schema).storage.allObjects()
-
-    /** `mt_doc_interopuser` as Marten lays out a document with a Guid id and the default metadata. */
-    private fun interopUserTable(schema: String): Table {
-        val table = Table(DbObjectName(Identifier.of(schema), Identifier.of("mt_doc_interopuser")))
-        table.addColumn("id", "uuid").asPrimaryKey()
-        table.addColumn("data", "jsonb").notNull()
-        table.addColumn("mt_last_modified", "timestamp with time zone").defaultValueByExpression("(transaction_timestamp())")
-        table.addColumn("mt_version", "uuid").notNull().defaultValueByExpression("(md5(random()::text || clock_timestamp()::text)::uuid)")
-        table.addColumn("mt_dotnet_type", "varchar").allowNulls()
-        return table
-    }
 }

@@ -1,9 +1,14 @@
 package net.jasperfx.marten.storage
 
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.internal.ClassLookup
+import net.jasperfx.internal.KeyLookup
+import net.jasperfx.marten.DocumentMapping
+import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.marten.StartupChecks
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.events.schema.EventStoreFeature
+import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.locks.AdvisoryLocks
 import net.jasperfx.weasel.migrations.AttainLockResult
@@ -40,26 +45,52 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
     val eventStore = EventStoreFeature(Identifier.of(options.events.databaseSchemaName), options.events, migrator)
     private val extended = ExtendedObjectsFeature(options.extendedSchemaObjects, migrator)
 
-    // Built once: the options never change after the store is built. Marten leaves the Extended feature out while
-    // nothing is registered (marten StorageFeatures.HasRuntimeStorageFor).
-    private val features: List<FeatureSchema> =
-        if (options.extendedSchemaObjects.isEmpty()) listOf(systemFunctions, deadLetterEvents, eventStore)
-        else listOf(systemFunctions, extended, deadLetterEvents, eventStore)
+    // The document tables, by document type. Written once per type: at the store's start for a registered type, and
+    // at its first use for any other (#34). Read on every schema operation and every first use, so a ClassLookup (#27).
+    private val documents = ClassLookup<DocumentFeature>()
+    private val documentTables = KeyLookup<DbObjectName, Class<*>>()
+
+    /**
+     * Give [mapping]'s table to the database: Marten's `StorageFeatures.MappingFor`. Refuses a second type on a table
+     * another type has, which Marten reports as ambiguous aliases.
+     */
+    @Synchronized
+    fun addDocument(mapping: DocumentMapping<*>) {
+        val other = documentTables.get(mapping.tableName)
+        if (other != null && other != mapping.documentType) throw InvalidDocumentException(
+            "${mapping.documentType.name} and ${other.name} would both be stored in ${mapping.tableName.qualifiedName}: give one of them another alias")
+        documentTables.put(mapping.tableName, mapping.documentType)
+        documents.put(mapping.documentType, DocumentFeature(mapping, migrator))
+    }
+
+    /**
+     * Marten's `AllActiveFeatures`: the system functions, the application's own objects (left out while nothing is
+     * registered, marten StorageFeatures.HasRuntimeStorageFor), the documents by alias, then the event store.
+     */
+    override fun buildFeatureSchemas(): List<FeatureSchema> {
+        val features = ArrayList<FeatureSchema>()
+        features.add(systemFunctions)
+        if (options.extendedSchemaObjects.isNotEmpty()) features.add(extended)
+        features.addAll(documents.values().sortedBy { it.mapping.alias })
+        features.add(deadLetterEvents)
+        features.add(eventStore)
+        return features
+    }
 
     private val applyLock = ApplyChangesLock(options.applyChangesLockId, options.applyChangesLockTimeout)
 
     /** True once the startup checks passed on this store. A failed check is made again on the next use. */
     @Volatile private var startupChecked = false
 
-    override fun buildFeatureSchemas(): List<FeatureSchema> = features
-
     /**
      * The feature for [featureType]: a feature's own class, or [EventEnvelope] for the event store, as Marten keys it
-     * by `IEvent`. A handful of fixed features, looked up once per type: [ensureStorageExists] remembers the answer.
-     * Document types join this with document storage, through a `ClassLookup`.
+     * by `IEvent`, or a document type for its table. Looked up once per type: [ensureStorageExists] remembers the
+     * answer.
      */
-    override fun findFeature(featureType: Class<*>): FeatureSchema? =
-        if (featureType == EventEnvelope::class.java) eventStore else features.firstOrNull { it.storageType == featureType }
+    override fun findFeature(featureType: Class<*>): FeatureSchema? {
+        if (featureType == EventEnvelope::class.java) return eventStore
+        return documents.get(featureType) ?: buildFeatureSchemas().firstOrNull { it.storageType == featureType }
+    }
 
     /**
      * Apply every configured change under the store's advisory lock ([StoreOptions.applyChangesLockId], waited for up

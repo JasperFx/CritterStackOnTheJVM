@@ -66,6 +66,15 @@ data class InteropUser(
     @JsonProperty("Address") val address: Address?,
 )
 
+// The document shapes of the first step of document storage (#34): the console's InteropLedger, InteropNote and
+// InteropTenantLedger, mapped in JvmStoreSchema.optionsFor as Shapes.Baseline maps them.
+
+data class InteropLedger(@JsonProperty("Id") val id: UUID, @JsonProperty("Owner") val owner: String, @JsonProperty("Balance") val balance: Int)
+
+data class InteropNote(@JsonProperty("Id") val id: String, @JsonProperty("Text") val text: String)
+
+data class InteropTenantLedger(@JsonProperty("Id") val id: UUID, @JsonProperty("Owner") val owner: String, @JsonProperty("Balance") val balance: Int)
+
 /** The console's `FixtureData`, value for value. */
 object FixtureData {
     fun started(): TaskStarted = TaskStarted(
