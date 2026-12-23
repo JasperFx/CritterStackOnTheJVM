@@ -30,7 +30,8 @@ class UpsertDocument(val table: Identifier, val id: UUID, val json: String, val 
     override fun couldHaveRaised(sem: ServerErrorMessage) = sem.table == table.value
     override fun identifies(sem: ServerErrorMessage) = sem.detail?.contains(id.toString()) == true
 
-    // Read by every upsert, written once per table (#27)
+    // Read by every upsert, written once per table (#27). The spike's operation: document storage keeps its SQL on the store.
+    // shared-state: the text is derived from the table name alone, so it is the same for every store
     companion object { private val SQL_CACHE = net.jasperfx.internal.KeyLookup<Identifier, String>() }
 }
 

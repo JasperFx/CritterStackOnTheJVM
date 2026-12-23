@@ -1,0 +1,132 @@
+package net.jasperfx.marten.events.schema
+
+import net.jasperfx.events.TenancyStyle
+import net.jasperfx.marten.EventStoreOptions
+import net.jasperfx.marten.storage.DeadLetterEventFeature
+import net.jasperfx.marten.storage.SqlHoles
+import net.jasperfx.marten.storage.SqlResources
+import net.jasperfx.marten.storage.SystemFunction
+import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.Identifier
+import net.jasperfx.weasel.Sequence
+import net.jasperfx.weasel.functions.Function
+import net.jasperfx.weasel.migrations.FeatureSchemaBase
+import net.jasperfx.weasel.schema.Migrator
+import net.jasperfx.weasel.schema.SchemaObject
+
+/**
+ * The event store's functions whose text depends on the store's settings: Marten's `QuickAppendEventFunction` and
+ * `ArchiveStreamFunction`, from the templates of Marten 10.6.0 with the holes filled as Marten fills them for the
+ * settings the JVM store has. Three of Marten's settings are fixed here, and a .NET store sharing the database must
+ * have them too (see [QuickAppendSignature]):
+ * - the append mode is `QuickWithServerTimestamps`: the function takes a `timestamps` array;
+ * - `EnableBigIntEvents` is on: `expected_version bigint`, returning `bigint[]`;
+ * - the stream row is locked `for no key update` (`UseExclusiveLockOnConcurrentAppends` off).
+ */
+internal object EventFunctions {
+    const val QUICK_APPEND: String = "mt_quick_append_events"
+    const val ARCHIVE_STREAM: String = "mt_archive_stream"
+    const val UNARCHIVE_STREAM: String = "mt_unarchive_stream"
+    const val MARK_PROGRESSION: String = "mt_mark_event_progression"
+    const val MARK_PROGRESSION_WITH_SKIP: String = "mt_mark_progression_with_skip"
+
+    /** Marten's `QuickAppendEventFunction`. */
+    fun quickAppend(schema: Identifier, events: EventStoreOptions): Function {
+        val conjoined = events.tenancyStyle == TenancyStyle.CONJOINED
+        val metadata = events.metadata
+        val columns = StringBuilder()
+        val parameters = StringBuilder()
+        val values = StringBuilder()
+        // The argument types, for the drop statement: a default (`expected_version … DEFAULT NULL`) cannot be parsed
+        // back out of the body
+        val types = StringBuilder(EventTables.streamIdType(events)).append(", varchar, varchar, uuid[], varchar[], varchar[], jsonb[], bytea[]")
+        // Marten's order: causation, correlation, headers, user name
+        if (metadata.causationIdEnabled) {
+            columns.append(", causation_id"); parameters.append(", causation_ids varchar[]"); values.append(", causation_ids[index]")
+            types.append(", varchar[]")
+        }
+        if (metadata.correlationIdEnabled) {
+            columns.append(", correlation_id"); parameters.append(", correlation_ids varchar[]"); values.append(", correlation_ids[index]")
+            types.append(", varchar[]")
+        }
+        if (metadata.headersEnabled) {
+            columns.append(", headers"); parameters.append(", headers jsonb[]"); values.append(", headers[index]")
+            types.append(", jsonb[]")
+        }
+        if (metadata.userNameEnabled) {
+            columns.append(", user_name"); parameters.append(", user_names varchar[]"); values.append(", user_names[index]")
+            types.append(", varchar[]")
+        }
+        parameters.append(", timestamps timestamp with time zone[]")
+        types.append(", timestamp with time zone[], bigint")
+
+        val holes = SqlHoles()
+        val sequence = holes.nameLiteral(EventTables.name(schema, EventTables.EVENT_SEQUENCE))
+        holes.identifier("databaseSchema", schema)
+            .code("streamIdType", EventTables.streamIdType(events))
+            .code("metadataParameters", parameters.toString())
+            .code("metadataColumns", columns.toString())
+            .code("metadataValues", values.toString())
+            .code("timestampValue", "timestamps[index]")
+            .code("intType", "bigint")
+            .code("returnType", "bigint[]")
+            .code("expectedVersionParameter", ", expected_version bigint DEFAULT NULL::bigint")
+            .code("streamLock", "for no key update")
+            .code("streamsWhere", if (conjoined) "id = stream AND tenant_id = tenantid" else "id = stream")
+            .code("sequencePickPerEvent", "        seq := nextval($sequence);") // sql-gate: the sequence's name, escaped as a literal by SqlHoles.nameLiteral
+            // Not ported yet: per-tenant sequences, strict stream identity, DCB tags
+            .code("sequenceDecl", "").code("sequenceResolveUpFront", "").code("identityClaim", "")
+            .code("tagParameters", "").code("tagInserts", "").code("tagColumn", "").code("tagValue", "")
+        val body = SqlResources.render(SqlResources.load(QUICK_APPEND), holes)
+        val identifier = DbObjectName(schema, Identifier.of(QUICK_APPEND))
+        return Function(identifier, body, listOf(SystemFunction.dropStatement(identifier, types.toString())))
+    }
+
+    /** Marten's `ArchiveStreamFunction`, without archived-stream partitioning: `mt_archive_stream`, or its reverse. */
+    fun archiveStream(schema: Identifier, events: EventStoreOptions, unarchive: Boolean): Function {
+        val conjoined = events.tenancyStyle == TenancyStyle.CONJOINED
+        val streamId = "streamid " + EventTables.streamIdType(events)
+        val holes = SqlHoles().identifier("databaseSchema", schema)
+            .code("argList", if (conjoined) "$streamId, tenantid varchar" else streamId)
+            .code("tenantWhere", if (conjoined) " and tenant_id = tenantid" else "")
+        val identifier = DbObjectName(schema, Identifier.of(if (unarchive) UNARCHIVE_STREAM else ARCHIVE_STREAM))
+        val types = if (conjoined) EventTables.streamIdType(events) + ", varchar" else EventTables.streamIdType(events)
+        val body = SqlResources.render(SqlResources.load(identifier.name.value), holes)
+        return Function(identifier, body, listOf(SystemFunction.dropStatement(identifier, types)))
+    }
+}
+
+/**
+ * Marten's `EventGraph` as a feature (`eventstore`): every object a Marten 10 store creates for an event store, in
+ * Marten's order. The daemon's tables and the progression functions are always created, as in Marten, so two stores
+ * over one schema never disagree about them (marten#5309, #5765), whether or not this store runs a daemon.
+ *
+ * Marten's `EventSequenceOwnershipRelease` is not here: it releases an `mt_events_sequence` an older Marten made
+ * `OWNED BY mt_events.seq_id`, which a store on the JVM never did.
+ */
+internal class EventStoreFeature(schema: Identifier, events: EventStoreOptions, migrator: Migrator) : FeatureSchemaBase("eventstore", migrator) {
+    private val all: List<SchemaObject> = listOf(
+        EventTables.streams(schema, events),
+        EventTables.events(schema, events),
+        // Deliberately not OWNED BY mt_events.seq_id (marten#5812): a rebuild of mt_events would drop it
+        Sequence(EventTables.name(schema, EventTables.EVENT_SEQUENCE)),
+        EventTables.progression(schema),
+        EventTables.projectionFloors(schema),
+        EventTables.rangeMarks(schema),
+        EventTables.rebuildPlan(schema),
+        EventTables.rebuildQueue(schema),
+        EventTables.parkedIdentities(schema),
+        SystemFunction.of(schema, EventFunctions.MARK_PROGRESSION, "varchar, bigint"),
+        EventFunctions.archiveStream(schema, events, unarchive = false),
+        EventFunctions.archiveStream(schema, events, unarchive = true),
+        EventFunctions.quickAppend(schema, events),
+        EventTables.highWaterSkips(schema),
+        EventTables.lateEvents(schema),
+        SystemFunction.of(schema, EventFunctions.MARK_PROGRESSION_WITH_SKIP, "varchar, bigint, bigint"),
+    )
+
+    override fun schemaObjects(): Iterable<SchemaObject> = all
+
+    /** Marten's `EventGraph.DependentTypes`: the dead letter event's table comes first. */
+    override fun dependentTypes(): List<Class<*>> = listOf(DeadLetterEventFeature::class.java)
+}

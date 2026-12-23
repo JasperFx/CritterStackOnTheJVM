@@ -75,20 +75,26 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `rich`, `quick` | `Events.AppendMode` |
 | `no-bigint-events`, `no-advanced-async-tracking`, `no-extended-progression-tracking`, `no-event-skipping`, `no-inline-side-effects` | The default with one default-on event feature turned off |
 | `metadata` | `Events.MetadataConfig.EnableAll()` |
-| `string-streams` | `Events.StreamIdentity = AsString`. Today only the schema diff's control; its fixtures are a later node's |
+| `string-streams` | `Events.StreamIdentity = AsString`. Schema parity only; its fixtures are a later node's |
+| `conjoined`, `string-streams-conjoined` | `Events.TenancyStyle = Conjoined` (#32), with Guid and with string stream ids. Schema parity only |
+| `string-conjoined-metadata` | String stream ids, conjoined tenancy and `Events.MetadataConfig.EnableAll()` at once |
+| `event-indexes` | `Events.EnableUniqueIndexOnEventId` and `Events.EnableEventTypeIndex` |
 
 Every shape also registers the fixture event types and the `InteropUser` document.
 
-## The three checks, and what is live
+## The checks, and what is live
 
 | Check | Test class | Status |
 |---|---|---|
-| **Schema parity, .NET to JVM**: weasel's diff of the JVM's schema objects against a schema .NET Marten created is empty | `SchemaParityTests` | **Plumbing live, on a stand-in.** The JVM store has no schema objects yet, so the objects compared are weasel's own model of that schema, read back by introspection: 12 tables, 26 functions and a sequence in the `default` shape (39 objects). The same test on the store's own objects is written and **skipped, waiting on the node `store-options-and-schema`** |
-| **Schema parity, JVM to .NET**: .NET Marten's migration finds nothing to change in a schema the JVM created | `SchemaParityTests` | **Plumbing live, on the same stand-in**: weasel writes that model out as its own DDL into a second schema, and Marten's migration against it is empty. On the store's own objects: **skipped, waiting on `store-options-and-schema`** |
+| **Schema parity, .NET to JVM**: weasel's diff of the JVM store's schema objects against a schema .NET Marten created is empty, and .NET created nothing the store does not define | `SchemaParityTests` | **Live** (#32), on the store's own objects (`DocumentStore.storage.allObjects()`), for seven shapes: `default`, `metadata`, `string-streams`, `conjoined`, `string-streams-conjoined`, `string-conjoined-metadata`, `event-indexes`. The store's own `assertDatabaseMatchesConfiguration()` runs against the same schemas. The stand-in (weasel's model of the schema, read back by introspection) still runs beside it, as the check on weasel's introspection |
+| **Schema parity, JVM to .NET**: .NET Marten's migration finds nothing to change in a schema the JVM created | `SchemaParityTests` | **Live**, twice per shape: the store's objects written with weasel's DDL, and a schema the store applies itself (`applyAllConfiguredChangesToDatabase()`, under its advisory lock) |
+| **The shared-database check**: a .NET store whose event settings differ from the JVM store's is refused, naming the setting | `SharedDatabaseCheckTests` | **Live** (#32): the JVM store with default settings against schemas .NET created as `rich`, `quick`, `no-bigint-events`, `metadata` and `string-streams`; and it passes against `default` |
 | **.NET writes, the JVM reads**: event type aliases, metadata, JSON shapes, enum storage | `DotnetWritesJvmReadsTests` | **Live** at the row level: read through weasel's batched query and the spike's `StreamVersion` and `LoadJson`, JSON compared as trees. Binding the JSON to JVM classes **waits on `json-serialization`** |
 | **The JVM writes, .NET reads** | `JvmWritesDotnetReadsTests` | **Live**: the JVM appends through Marten's real `mt_quick_append_events` and upserts a document in one composite; Marten reads the stream, builds its aggregate, loads the document, and appends on from there. The append is a harness-side operation (`MartenQuickAppend`) and the bodies are hand-written in Marten's stored form; the store's own append operation and its serializer **replace them in later nodes** |
 
-Issue #24 stays open until the two skipped schema checks run on the JVM store's own objects.
+The fixture document's table, `mt_doc_interopuser`, is not the store's yet (document storage is the node
+`documents-core`). `JvmStoreSchema` registers it on the store as an application object, with Marten's layout, so that
+the "nothing .NET created is unknown" half of the check holds for every table.
 
 ## Extension points for later nodes
 
@@ -96,8 +102,8 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
 
 - **A feature's shape**: add it to `Shapes.All` in `Shapes.cs`, add its name to `InteropShapes` (and to
   `InteropShapes.parity` so the schema checks cover it), and add its fixtures to `Fixtures.cs`.
-- **The JVM store's schema objects** (`store-options-and-schema`): `JvmStoreSchema.objectsFor(shape, schema)` returns
-  `null` today. Returning the store's objects turns the two skipped checks on; nothing else changes.
+- **The JVM store's settings for a shape**: `JvmStoreSchema.optionsFor(shape, schema)` maps a shape's name to the
+  store's `StoreOptions`. A node that adds a store setting adds its shape there.
 - **The store's append operation**: `MartenQuickAppend` is the harness's stand-in, for the `default` shape only. The
   `metadata` shape's function takes four more arrays, which nothing sends yet.
 - **The store's serializer** (`json-serialization`): `StoredForm` holds Marten's stored JSON for the fixtures, measured.

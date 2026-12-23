@@ -16,6 +16,12 @@ A runtime value reaches SQL in one of three ways, and no others:
 `append(String)` takes **SQL text written in this codebase**, never a runtime value. `SqlText` is the same API for text
 built once and kept: cached statement text, and DDL from #5 on.
 
+**SQL kept as a resource** (#32). Marten's function sources are classpath files under
+`marten/src/main/resources/net/jasperfx/marten/schema/sql/`, with `{name}` holes where Marten's C# interpolates. A hole
+is filled only through `SqlHoles`: a name as an `Identifier` (written quoted), a qualified name inside a string
+literal (escaped like `quote_literal`), or a fragment of SQL written in this codebase. No runtime or stored value has
+a way into a hole.
+
 **Stored values are untrusted.** A tenant id, stream key or partition suffix read back from the database is as
 dangerous as request input. Marten's identifier-class hole fired second-order, from a stored tenant id, during a
 later schema apply.
@@ -63,6 +69,9 @@ concatenation, appends, and the prose, JSON and `StringBuilder` cases that must 
 - A constant (`InsertUser.SQL`).
 - Test-written SQL in the test fixtures `RawStatement` and `TwoStatementHandler`.
 - Two test schema names.
+- The store (#32): `StoreCleaner`'s `DO` blocks, built by `SqlText` from `Identifier`s and escaped literals (the names
+  to drop are read and formatted with `%I` by the server, never on this side); the one line of
+  `mt_quick_append_events` that names the sequence inside `nextval('…')`; and test DDL written from literals.
 - Spike 1's `executeBatchLiterals` JMH comparator, which measures literal-SQL batching on purpose, with generated
   UUIDs and constant JSON.
 

@@ -1,4 +1,5 @@
 using JasperFx.Events;
+using JasperFx.MultiTenancy;
 using Marten;
 
 namespace MartenInterop;
@@ -45,6 +46,29 @@ public static class Shapes
         // String stream ids. Today it is the schema diff's control (a setting that changes tables); the fixtures
         // are Guid-keyed, so do not write fixtures in this shape until a later node gives it string-keyed ones.
         new("string-streams", "Events.StreamIdentity = AsString.", o => o.Events.StreamIdentity = StreamIdentity.AsString),
+
+        // Conjoined tenancy for events (#32): tenant_id leads the key of mt_streams, and the stream functions take a
+        // tenant. The fixture document stays single-tenanted. No fixtures are written in these shapes yet.
+        new("conjoined", "Events.TenancyStyle = Conjoined.", o => o.Events.TenancyStyle = TenancyStyle.Conjoined),
+        new("string-streams-conjoined", "Events.StreamIdentity = AsString and Events.TenancyStyle = Conjoined.", o =>
+        {
+            o.Events.StreamIdentity = StreamIdentity.AsString;
+            o.Events.TenancyStyle = TenancyStyle.Conjoined;
+        }),
+        new("string-conjoined-metadata",
+            "Events.StreamIdentity = AsString, Events.TenancyStyle = Conjoined and Events.MetadataConfig.EnableAll().", o =>
+            {
+                o.Events.StreamIdentity = StreamIdentity.AsString;
+                o.Events.TenancyStyle = TenancyStyle.Conjoined;
+                o.Events.MetadataConfig.EnableAll();
+            }),
+
+        // The two optional indexes on mt_events (#32).
+        new("event-indexes", "Events.EnableUniqueIndexOnEventId and Events.EnableEventTypeIndex.", o =>
+        {
+            o.Events.EnableUniqueIndexOnEventId = true;
+            o.Events.EnableEventTypeIndex = true;
+        }),
     ];
 
     public static Shape Find(string name) =>

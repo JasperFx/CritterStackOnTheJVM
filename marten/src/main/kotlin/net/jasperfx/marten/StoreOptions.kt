@@ -1,0 +1,416 @@
+package net.jasperfx.marten
+
+import net.jasperfx.events.DefaultTenantUsageDisabledException
+import net.jasperfx.events.EventAppendMode
+import net.jasperfx.events.StreamIdentity
+import net.jasperfx.events.TenancyStyle
+import net.jasperfx.events.TenantIdStyle
+import net.jasperfx.weasel.Identifier
+import net.jasperfx.weasel.RetryPolicy
+import net.jasperfx.weasel.StoreObserver
+import net.jasperfx.weasel.WriteRetryRules
+import net.jasperfx.weasel.schema.AutoCreate
+import net.jasperfx.weasel.schema.MigrationLogger
+import net.jasperfx.weasel.schema.SchemaObject
+import java.time.Duration
+import java.util.function.Consumer
+import javax.sql.DataSource
+
+/**
+ * The configuration of one [DocumentStore]: Marten's `StoreOptions`. Immutable; built with [builder], from Java and
+ * Kotlin alike, so the options a store hands out ([DocumentStore.options]) are read-only by construction (Marten's
+ * `IReadOnlyStoreOptions`).
+ *
+ * Binary compatibility (#10): a new setting is a new [Builder] member and a new property here, never a new
+ * constructor or method parameter.
+ *
+ * What is deliberately not a setting:
+ * - **a connection string**: the store takes a [DataSource] and never closes it;
+ * - **a page size**: a page is 255 statements and under 65,535 parameters (spike 1);
+ * - **`restoreV8Defaults` / `restoreV9Defaults` and the flags behind them**: the store always has Marten 10's
+ *   behaviour (bigint events, advanced async tracking, extended progression tracking, event skipping, side effects
+ *   on inline projections, the event and fetch-for-writing metrics);
+ * - **the append mode**: quick append with the application's timestamps ([EventStoreOptions.appendMode]).
+ */
+class StoreOptions private constructor(b: Builder) {
+    /** Where every connection comes from. The store never closes it. */
+    val dataSource: DataSource = b.dataSource
+
+    /**
+     * The store's name: Marten's `StoreName`, `Marten` by default. Carried to the [observer] ([StoreObserver.forStore])
+     * and so on every metric, and the source of the default [applyChangesLockId]. Give every store of an application
+     * its own name.
+     */
+    val storeName: String = b.storeName
+
+    /** The schema of documents and of Marten's system functions, lower-cased: Marten's `DatabaseSchemaName`. */
+    val databaseSchemaName: String = b.databaseSchemaName
+
+    /** What the store may change in the database on its own: Marten's `AutoCreateSchemaObjects`. */
+    val autoCreate: AutoCreate = b.autoCreate
+
+    /**
+     * The limit on one command, 5 seconds as in Marten. Applied to the store's own calls here; how a session enforces
+     * it (the driver's query timeout or a server `statement_timeout`) is settled with sessions.
+     */
+    val commandTimeout: Duration = b.commandTimeout
+
+    /** PostgreSQL's `NAMEDATALEN`, 64 unless the server was built with another: Marten's `NameDataLength`. */
+    val nameDataLength: Int = b.nameDataLength
+
+    /**
+     * The advisory lock a full apply of the schema holds: Marten's `ApplyChangesLockId`. 4004 (Marten's) for the
+     * default [storeName], so a JVM store and a .NET store migrating one schema wait for each other; a named store
+     * gets an id derived from its name ([AdvisoryLockIds.forStoreName]), the same in every process, so two stores
+     * sharing a database do not wait on each other's migrations while every replica of one store does.
+     */
+    val applyChangesLockId: Int = b.applyChangesLockId ?: AdvisoryLockIds.forStoreName(b.storeName)
+
+    /** How long a full apply waits for [applyChangesLockId] before it fails: Marten's `ApplyChangesLockTimeout`. */
+    val applyChangesLockTimeout: Duration = b.applyChangesLockTimeout
+
+    /** How a tenant id is corrected wherever one enters the store: Marten's `TenantIdStyle`. */
+    val tenantIdStyle: TenantIdStyle = b.tenantIdStyle
+
+    /** Whether the default tenant may be used: Marten's `Advanced.DefaultTenantUsageEnabled`. */
+    val defaultTenantUsageEnabled: Boolean = b.defaultTenantUsageEnabled
+
+    /** The event store's settings: Marten's `Events`. */
+    val events: EventStoreOptions = b.events.build(b.databaseSchemaName)
+
+    /** Retries and re-runs. */
+    val resilience: ResilienceOptions = b.resilience.build()
+
+    /**
+     * Tables, functions and sequences of the application's own, migrated with the store: Marten's
+     * `Storage.ExtendedSchemaObjects`.
+     */
+    val extendedSchemaObjects: List<SchemaObject> = java.util.List.copyOf(b.extended)
+
+    /** Told about every command, bound to [storeName] ([StoreObserver.forStore]). */
+    val observer: StoreObserver = b.observer.forStore(b.storeName)
+
+    /** Told about every DDL statement a migration runs. */
+    val migrationLogger: MigrationLogger = b.migrationLogger
+
+    /**
+     * [tenantId] as the store keeps it: Marten's `MaybeCorrectTenantId`. Null, empty and the default tenant all
+     * become the default tenant; anything else follows [tenantIdStyle].
+     */
+    fun maybeCorrectTenantId(tenantId: String?): String = tenantIdStyle.correct(tenantId)
+
+    /**
+     * [maybeCorrectTenantId], refusing the default tenant when [defaultTenantUsageEnabled] is off. Every call that
+     * takes a tenant id goes through this.
+     */
+    fun resolveTenantId(tenantId: String?): String {
+        val corrected = tenantIdStyle.correct(tenantId)
+        if (!defaultTenantUsageEnabled && TenantIdStyle.isDefaultTenant(corrected)) throw DefaultTenantUsageDisabledException()
+        return corrected
+    }
+
+    /** A builder holding these settings, for a second store that differs in a few of them. */
+    fun toBuilder(): Builder {
+        val builder = Builder(dataSource)
+            .storeName(storeName).databaseSchemaName(databaseSchemaName).autoCreate(autoCreate).commandTimeout(commandTimeout)
+            .nameDataLength(nameDataLength).applyChangesLockTimeout(applyChangesLockTimeout).tenantIdStyle(tenantIdStyle)
+            .defaultTenantUsageEnabled(defaultTenantUsageEnabled).observer(unboundObserver).migrationLogger(migrationLogger)
+        builder.applyChangesLockId = explicitLockId
+        builder.events = events.toBuilder(databaseSchemaName)
+        builder.resilience = resilience.toBuilder()
+        builder.extended.addAll(extendedSchemaObjects)
+        return builder
+    }
+
+    // Kept apart from applyChangesLockId so that toBuilder().storeName(other) still derives the other store's id
+    private val explicitLockId: Int? = b.applyChangesLockId
+
+    // The observer as it was given, so that a copy under another name binds it again
+    private val unboundObserver: StoreObserver = b.observer
+
+    override fun toString(): String =
+        "StoreOptions(storeName=$storeName, databaseSchemaName=$databaseSchemaName, autoCreate=$autoCreate, events=$events)"
+
+    /** Every setting starts at Marten 10's default; [build] may be called more than once. */
+    class Builder internal constructor(internal val dataSource: DataSource) {
+        internal var storeName: String = DEFAULT_STORE_NAME
+        internal var databaseSchemaName: String = DEFAULT_SCHEMA
+        internal var autoCreate: AutoCreate = AutoCreate.CREATE_OR_UPDATE
+        internal var commandTimeout: Duration = Duration.ofSeconds(5)
+        internal var nameDataLength: Int = 64
+        internal var applyChangesLockId: Int? = null
+        internal var applyChangesLockTimeout: Duration = Duration.ofSeconds(10)
+        internal var tenantIdStyle: TenantIdStyle = TenantIdStyle.CASE_SENSITIVE
+        internal var defaultTenantUsageEnabled: Boolean = true
+        internal var events: EventStoreOptions.Builder = EventStoreOptions.Builder()
+        internal var resilience: ResilienceOptions.Builder = ResilienceOptions.Builder()
+        internal val extended: MutableList<SchemaObject> = ArrayList()
+        internal var observer: StoreObserver = StoreObserver.NONE
+        internal var migrationLogger: MigrationLogger = MigrationLogger.DEFAULT
+
+        fun storeName(value: String): Builder {
+            require(value.isNotBlank()) { "storeName must not be blank" }
+            storeName = value
+            return this
+        }
+
+        /** The schema of documents and system functions. Lower-cased, as Marten does; any legal schema name. */
+        fun databaseSchemaName(value: String): Builder {
+            databaseSchemaName = schemaName(value)
+            return this
+        }
+
+        fun autoCreate(value: AutoCreate): Builder { autoCreate = value; return this }
+
+        fun commandTimeout(value: Duration): Builder {
+            require(!value.isNegative && !value.isZero) { "commandTimeout must be positive" }
+            commandTimeout = value
+            return this
+        }
+
+        fun nameDataLength(value: Int): Builder {
+            require(value in 2..Identifier.MAX_BYTES + 1) { "nameDataLength must be between 2 and ${Identifier.MAX_BYTES + 1}" }
+            nameDataLength = value
+            return this
+        }
+
+        /** An explicit lock id, for a store that must share (or avoid) another store's. */
+        fun applyChangesLockId(value: Int): Builder { applyChangesLockId = value; return this }
+
+        fun applyChangesLockTimeout(value: Duration): Builder {
+            require(!value.isNegative) { "applyChangesLockTimeout must not be negative" }
+            applyChangesLockTimeout = value
+            return this
+        }
+
+        fun tenantIdStyle(value: TenantIdStyle): Builder { tenantIdStyle = value; return this }
+
+        fun defaultTenantUsageEnabled(value: Boolean): Builder { defaultTenantUsageEnabled = value; return this }
+
+        /** Change the event store's settings: `events(e -> e.streamIdentity(StreamIdentity.AS_STRING))`. */
+        fun events(configure: Consumer<EventStoreOptions.Builder>): Builder { configure.accept(events); return this }
+
+        /** Change the retry settings: `resilience(r -> r.writeRetryRules(WriteRetryRuleSet.MARTEN_PARITY))`. */
+        fun resilience(configure: Consumer<ResilienceOptions.Builder>): Builder { configure.accept(resilience); return this }
+
+        /**
+         * A table, function or sequence of the application's own, created and migrated with the store's objects:
+         * Marten's `Storage.ExtendedSchemaObjects.Add`.
+         */
+        fun addSchemaObject(value: SchemaObject): Builder { extended += value; return this }
+
+        fun observer(value: StoreObserver): Builder { observer = value; return this }
+
+        fun migrationLogger(value: MigrationLogger): Builder { migrationLogger = value; return this }
+
+        fun build(): StoreOptions = StoreOptions(this)
+
+        /** [build], then [DocumentStore.forOptions]. */
+        fun buildStore(): DocumentStore = DocumentStore.forOptions(build())
+    }
+
+    companion object {
+        /** Marten's `StoreOptions.DefaultDatabaseSchemaName`. */
+        const val DEFAULT_SCHEMA: String = "public"
+
+        /** Marten's default `StoreName`. */
+        const val DEFAULT_STORE_NAME: String = "Marten"
+
+        /** Options over [dataSource], every other setting at its default. */
+        @JvmStatic fun builder(dataSource: DataSource): Builder = Builder(dataSource)
+
+        /** Marten lower-cases a schema name; [Identifier] refuses what PostgreSQL would not take. */
+        internal fun schemaName(value: String): String {
+            val lowered = value.trim().lowercase()
+            Identifier.of(lowered)
+            return lowered
+        }
+    }
+}
+
+/**
+ * The event store's settings: Marten's `Events` (`EventGraph`). Immutable; changed through
+ * [StoreOptions.Builder.events].
+ */
+class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
+    /** The schema of the event store's tables and functions; the store's own unless set: Marten's `Events.DatabaseSchemaName`. */
+    val databaseSchemaName: String = b.databaseSchemaName ?: storeSchema
+
+    /** Guid or string stream ids: Marten's `Events.StreamIdentity`. */
+    val streamIdentity: StreamIdentity = b.streamIdentity
+
+    /** Single, or conjoined (a `tenant_id` in every stream's key): Marten's `Events.TenancyStyle`. */
+    val tenancyStyle: TenancyStyle = b.tenancyStyle
+
+    /** The opt-in event metadata, all off as in Marten 10: Marten's `Events.MetadataConfig`. */
+    val metadata: EventMetadataOptions = EventMetadataOptions(b.correlationId, b.causationId, b.headers, b.userName)
+
+    /** A unique index on `mt_events.id`: Marten's `Events.EnableUniqueIndexOnEventId`. */
+    val enableUniqueIndexOnEventId: Boolean = b.enableUniqueIndexOnEventId
+
+    /** An index on `mt_events (type, seq_id)`: Marten's `Events.EnableEventTypeIndex`. */
+    val enableEventTypeIndex: Boolean = b.enableEventTypeIndex
+
+    /**
+     * Always quick append with the application's timestamps (Marten's `QuickWithServerTimestamps`). Not a setting:
+     * there is no rich append on the JVM, and a .NET store sharing the database must use this mode too.
+     */
+    val appendMode: EventAppendMode get() = EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS
+
+    private val explicitSchema: String? = b.databaseSchemaName
+
+    internal fun toBuilder(storeSchema: String): Builder {
+        val builder = Builder().streamIdentity(streamIdentity).tenancyStyle(tenancyStyle)
+            .correlationIdEnabled(metadata.correlationIdEnabled).causationIdEnabled(metadata.causationIdEnabled)
+            .headersEnabled(metadata.headersEnabled).userNameEnabled(metadata.userNameEnabled)
+            .enableUniqueIndexOnEventId(enableUniqueIndexOnEventId).enableEventTypeIndex(enableEventTypeIndex)
+        builder.databaseSchemaName = explicitSchema
+        return builder
+    }
+
+    override fun toString(): String =
+        "EventStoreOptions(databaseSchemaName=$databaseSchemaName, streamIdentity=$streamIdentity, tenancyStyle=$tenancyStyle, metadata=$metadata)"
+
+    class Builder internal constructor() {
+        internal var databaseSchemaName: String? = null
+        internal var streamIdentity: StreamIdentity = StreamIdentity.AS_GUID
+        internal var tenancyStyle: TenancyStyle = TenancyStyle.SINGLE
+        internal var correlationId: Boolean = false
+        internal var causationId: Boolean = false
+        internal var headers: Boolean = false
+        internal var userName: Boolean = false
+        internal var enableUniqueIndexOnEventId: Boolean = false
+        internal var enableEventTypeIndex: Boolean = false
+
+        /** A schema for the event store apart from the documents'. Lower-cased, as Marten does. */
+        fun databaseSchemaName(value: String): Builder { databaseSchemaName = StoreOptions.schemaName(value); return this }
+        fun streamIdentity(value: StreamIdentity): Builder { streamIdentity = value; return this }
+        fun tenancyStyle(value: TenancyStyle): Builder { tenancyStyle = value; return this }
+        /** Marten's `MetadataConfig.CorrelationIdEnabled`. */
+        fun correlationIdEnabled(value: Boolean): Builder { correlationId = value; return this }
+        /** Marten's `MetadataConfig.CausationIdEnabled`. */
+        fun causationIdEnabled(value: Boolean): Builder { causationId = value; return this }
+        /** Marten's `MetadataConfig.HeadersEnabled`. */
+        fun headersEnabled(value: Boolean): Builder { headers = value; return this }
+        /** Marten's `MetadataConfig.UserNameEnabled`. */
+        fun userNameEnabled(value: Boolean): Builder { userName = value; return this }
+        /** Marten's `MetadataConfig.EnableAll()`. */
+        fun enableAllMetadata(): Builder { correlationId = true; causationId = true; headers = true; userName = true; return this }
+        fun enableUniqueIndexOnEventId(value: Boolean): Builder { enableUniqueIndexOnEventId = value; return this }
+        fun enableEventTypeIndex(value: Boolean): Builder { enableEventTypeIndex = value; return this }
+
+        internal fun build(storeSchema: String): EventStoreOptions = EventStoreOptions(this, storeSchema)
+    }
+}
+
+/**
+ * Which optional metadata an event carries: Marten's `MetadataConfig`. The columns exist in `mt_events` either way;
+ * a flag decides whether the append writes them, and so the parameters of `mt_quick_append_events`.
+ */
+class EventMetadataOptions internal constructor(
+    val correlationIdEnabled: Boolean,
+    val causationIdEnabled: Boolean,
+    val headersEnabled: Boolean,
+    val userNameEnabled: Boolean,
+) {
+    override fun toString(): String =
+        "EventMetadataOptions(correlationId=$correlationIdEnabled, causationId=$causationIdEnabled, headers=$headersEnabled, userName=$userNameEnabled)"
+}
+
+/** The named write retry rule sets. There is no user-supplied classifier or predicate. */
+enum class WriteRetryRuleSet(internal val rules: WriteRetryRules) {
+    /**
+     * Retry wherever the JVM can prove an attempt left nothing behind: also a connection that could not be acquired,
+     * and one that died before the commit was sent. The default. It needs the server to end an abandoned session
+     * (see [StartupChecks]).
+     */
+    BEYOND_MARTEN(WriteRetryRules.BeyondMarten),
+
+    /** Exactly what Marten on .NET retries. */
+    MARTEN_PARITY(WriteRetryRules.MartenParity),
+}
+
+/**
+ * Retries and re-runs: numbers and a named rule set, nothing else. No Polly-style pipeline, no Resilience4j or Spring
+ * Retry hook. Batch replay and stale-snapshot replay are test-only controls and have no setting here.
+ */
+class ResilienceOptions private constructor(b: Builder) {
+    /** Attempts at opening a read, the first included: Marten's 3 retries. A timeout is never retried. */
+    val readMaxAttempts: Int = b.readMaxAttempts
+
+    /** The delay before the first read retry, doubled for each one after: Marten's 50 ms. */
+    val readRetryBaseDelay: Duration = b.readRetryBaseDelay
+
+    /** Attempts at a write, the first included. */
+    val writeMaxAttempts: Int = b.writeMaxAttempts
+
+    /** The delay before the first write retry, doubled for each one after. */
+    val writeRetryBaseDelay: Duration = b.writeRetryBaseDelay
+
+    /** Which failed writes are retried. A session on a Spring-managed transaction always uses [WriteRetryRuleSet.MARTEN_PARITY]. */
+    val writeRetryRules: WriteRetryRuleSet = b.writeRetryRules
+
+    /** Re-run a command handler from a fresh read after an optimistic version conflict. On by default. */
+    val conflictRerunEnabled: Boolean = b.conflictRerunEnabled
+
+    /** Attempts at a command, the first included, when conflicts are re-run. */
+    val conflictRerunMaxAttempts: Int = b.conflictRerunMaxAttempts
+
+    /** The back-off base between conflict re-runs: uniform random up to this, doubled per attempt, capped at 50 ms. */
+    val conflictRerunBaseDelay: Duration = b.conflictRerunBaseDelay
+
+    /** The policy of the read retry loop. */
+    fun readRetryPolicy(): RetryPolicy = RetryPolicy(readMaxAttempts, readRetryBaseDelay.toMillis(), writeRetryRules.rules)
+
+    /** The policy of the write retry loop. */
+    fun writeRetryPolicy(): RetryPolicy = RetryPolicy(writeMaxAttempts, writeRetryBaseDelay.toMillis(), writeRetryRules.rules)
+
+    /** The command pipeline's settings: conflict re-runs with their attempts and back-off, or [writeMaxAttempts] without them. */
+    fun pipelineOptions(): PipelineOptions = PipelineOptions.builder()
+        .rerunOnConflict(conflictRerunEnabled)
+        .maxAttempts(if (conflictRerunEnabled) conflictRerunMaxAttempts else writeMaxAttempts)
+        .conflictBaseDelayMs(conflictRerunBaseDelay.toMillis())
+        .build()
+
+    internal fun toBuilder(): Builder = Builder()
+        .readMaxAttempts(readMaxAttempts).readRetryBaseDelay(readRetryBaseDelay)
+        .writeMaxAttempts(writeMaxAttempts).writeRetryBaseDelay(writeRetryBaseDelay).writeRetryRules(writeRetryRules)
+        .conflictRerunEnabled(conflictRerunEnabled).conflictRerunMaxAttempts(conflictRerunMaxAttempts)
+        .conflictRerunBaseDelay(conflictRerunBaseDelay)
+
+    override fun toString(): String =
+        "ResilienceOptions(readMaxAttempts=$readMaxAttempts, writeMaxAttempts=$writeMaxAttempts, writeRetryRules=$writeRetryRules, " +
+            "conflictRerunEnabled=$conflictRerunEnabled, conflictRerunMaxAttempts=$conflictRerunMaxAttempts)"
+
+    class Builder internal constructor() {
+        internal var readMaxAttempts: Int = 4
+        internal var readRetryBaseDelay: Duration = Duration.ofMillis(50)
+        internal var writeMaxAttempts: Int = 4
+        internal var writeRetryBaseDelay: Duration = Duration.ofMillis(50)
+        internal var writeRetryRules: WriteRetryRuleSet = WriteRetryRuleSet.BEYOND_MARTEN
+        internal var conflictRerunEnabled: Boolean = true
+        internal var conflictRerunMaxAttempts: Int = 12
+        internal var conflictRerunBaseDelay: Duration = Duration.ofMillis(2)
+
+        fun readMaxAttempts(value: Int): Builder { readMaxAttempts = attempts(value, "readMaxAttempts"); return this }
+        fun readRetryBaseDelay(value: Duration): Builder { readRetryBaseDelay = delay(value, "readRetryBaseDelay"); return this }
+        fun writeMaxAttempts(value: Int): Builder { writeMaxAttempts = attempts(value, "writeMaxAttempts"); return this }
+        fun writeRetryBaseDelay(value: Duration): Builder { writeRetryBaseDelay = delay(value, "writeRetryBaseDelay"); return this }
+        fun writeRetryRules(value: WriteRetryRuleSet): Builder { writeRetryRules = value; return this }
+        fun conflictRerunEnabled(value: Boolean): Builder { conflictRerunEnabled = value; return this }
+        fun conflictRerunMaxAttempts(value: Int): Builder { conflictRerunMaxAttempts = attempts(value, "conflictRerunMaxAttempts"); return this }
+        fun conflictRerunBaseDelay(value: Duration): Builder { conflictRerunBaseDelay = delay(value, "conflictRerunBaseDelay"); return this }
+
+        internal fun build(): ResilienceOptions = ResilienceOptions(this)
+
+        private fun attempts(value: Int, name: String): Int {
+            require(value >= 1) { "$name must be at least 1" }
+            return value
+        }
+
+        private fun delay(value: Duration, name: String): Duration {
+            require(!value.isNegative) { "$name must not be negative" }
+            return value
+        }
+    }
+}

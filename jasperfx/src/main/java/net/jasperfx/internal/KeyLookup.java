@@ -24,6 +24,7 @@ import java.util.function.Function;
  * rule are in {@code docs/core/INTERNAL_LOOKUPS.md}.
  */
 public final class KeyLookup<K, V> {
+    // shared-state: the empty table every lookup starts from; never written (a write copies it)
     private static final Object[] EMPTY = new Object[4];
     private static final VarHandle TABLE;
 

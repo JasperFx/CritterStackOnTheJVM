@@ -14,6 +14,7 @@ public final class Evolvers {
 
     // Process-wide and derived from the class alone, so a ClassValue (#27): the value lives and dies with its class,
     // where a static map would pin every aggregate's class loader. A type with no evolver throws and caches nothing.
+    // shared-state: derived from the aggregate class alone, so the same for every store; a ClassValue is collected with its class
     private static final ClassValue<Evolver<?>> CACHE = new ClassValue<>() {
         @Override
         protected Evolver<?> computeValue(Class<?> type) {

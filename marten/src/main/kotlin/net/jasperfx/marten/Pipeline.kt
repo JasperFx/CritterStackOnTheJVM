@@ -70,16 +70,19 @@ class PipelineOptions private constructor(b: Builder) {
     val maxAttempts: Int = b.maxAttempts
     /** Back-off for conflicts: uniform random in [0, conflictBaseDelayMs * 2^(attempt-1)], capped at 50 ms. */
     val conflictBaseDelayMs: Long = b.conflictBaseDelayMs
+    /** Re-run the handler after an optimistic version conflict (#32). On by default; off, a conflict fails the command. */
+    val rerunOnConflict: Boolean = b.rerunOnConflict
 
     /** A builder holding this object's settings. */
     fun toBuilder(): Builder = Builder()
         .isolation(isolation).exclusive(exclusive).optimistic(optimistic).stateFromSnapshot(stateFromSnapshot)
         .rerun(rerun).allowAmbientTransaction(allowAmbientTransaction).maxAttempts(maxAttempts)
-        .conflictBaseDelayMs(conflictBaseDelayMs)
+        .conflictBaseDelayMs(conflictBaseDelayMs).rerunOnConflict(rerunOnConflict)
 
     override fun toString(): String =
         "PipelineOptions(isolation=$isolation, exclusive=$exclusive, optimistic=$optimistic, stateFromSnapshot=$stateFromSnapshot, " +
-            "rerun=$rerun, allowAmbientTransaction=$allowAmbientTransaction, maxAttempts=$maxAttempts, conflictBaseDelayMs=$conflictBaseDelayMs)"
+            "rerun=$rerun, allowAmbientTransaction=$allowAmbientTransaction, maxAttempts=$maxAttempts, conflictBaseDelayMs=$conflictBaseDelayMs, " +
+            "rerunOnConflict=$rerunOnConflict)"
 
     /** Every setting starts at its default; [build] may be called more than once. */
     class Builder {
@@ -91,6 +94,7 @@ class PipelineOptions private constructor(b: Builder) {
         internal var allowAmbientTransaction: Boolean = false
         internal var maxAttempts: Int = 12
         internal var conflictBaseDelayMs: Long = 2
+        internal var rerunOnConflict: Boolean = true
 
         fun isolation(value: Int): Builder { isolation = value; return this }
         fun exclusive(value: Boolean): Builder { exclusive = value; return this }
@@ -100,6 +104,7 @@ class PipelineOptions private constructor(b: Builder) {
         fun allowAmbientTransaction(value: Boolean): Builder { allowAmbientTransaction = value; return this }
         fun maxAttempts(value: Int): Builder { require(value >= 1) { "maxAttempts must be at least 1" }; maxAttempts = value; return this }
         fun conflictBaseDelayMs(value: Long): Builder { require(value >= 0) { "conflictBaseDelayMs must not be negative" }; conflictBaseDelayMs = value; return this }
+        fun rerunOnConflict(value: Boolean): Builder { rerunOnConflict = value; return this }
         fun build(): PipelineOptions = PipelineOptions(this)
     }
 
@@ -298,7 +303,8 @@ class CommandPipeline private constructor(b: Builder) {
         if (attempt >= options.maxAttempts) return false
         if (o == Outcome.DiedUncommitted && ctx.timeoutReplays > rules.maxTimeoutReplays) return false
         return when (o) {
-            Outcome.Conflict, Outcome.NotStarted, Outcome.RolledBack, Outcome.DiedUncommitted -> true
+            Outcome.Conflict -> options.rerunOnConflict
+            Outcome.NotStarted, Outcome.RolledBack, Outcome.DiedUncommitted -> true
             Outcome.StaleSnapshot -> options.rerun == RerunMode.BatchReplay && unsafeReplay
             else -> false
         }

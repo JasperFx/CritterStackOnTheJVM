@@ -24,6 +24,16 @@ public interface StoreObserver {
     /** Observes nothing. The default everywhere. */
     StoreObserver NONE = new StoreObserver() { };
 
+    /**
+     * The observer for the store named {@code storeName}, asked once when a store is built (#32). Several stores in
+     * one application each get their own name, and an observer that reports per store (a metric tag, a log field)
+     * returns one bound to it here; every callback of that store then goes to the bound observer, so the name is
+     * carried without a parameter, or an allocation, on each call. By default the same observer serves every store.
+     */
+    default StoreObserver forStore(String storeName) {
+        return this;
+    }
+
     /** A command or unit of work is about to make its first attempt. */
     default void commandStarted(CommandKind kind) { }
 
