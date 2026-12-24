@@ -55,6 +55,7 @@ public static class Program
                 "read-documents" => await ReadDocuments(options),
                 "document-calls" => await DocumentCalls(options),
                 "read-calls" => await ReadCalls(options),
+                "feature-calls" => await FeatureCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -546,6 +547,240 @@ public static class Program
         }
 
         return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], coupons, days };
+    }
+
+    /// <summary>
+    /// The calls of #37 through Marten, each in a session and a commit of its own, in the order given: versions and
+    /// revisions, soft delete, metadata, a hierarchy, and soft delete per tenant.
+    /// --in: { "calls": [{ "kind", "op", "id", and what the kind takes }] }. "tenant" opens the session for a tenant;
+    /// "correlationId", "causationId", "user", "headerKey" and "headerValue" are set on the session first. Every call
+    /// answers with the document as Marten then has it; a call Marten refuses is reported with the exception's type.
+    /// </summary>
+    private static async Task<object> FeatureCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var calls = new List<object>();
+        foreach (var node in request["calls"]?.AsArray() ?? [])
+        {
+            var kind = node!["kind"]!.GetValue<string>();
+            var op = node["op"]!.GetValue<string>();
+            var id = node["id"]!.GetValue<Guid>();
+            var tenant = node["tenant"]?.GetValue<string>();
+            try
+            {
+                await using var session = tenant == null ? store.LightweightSession() : store.LightweightSession(tenant);
+                if (node["correlationId"] != null) session.CorrelationId = node["correlationId"]!.GetValue<string>();
+                if (node["causationId"] != null) session.CausationId = node["causationId"]!.GetValue<string>();
+                if (node["user"] != null) session.LastModifiedBy = node["user"]!.GetValue<string>();
+                if (node["headerKey"] != null) session.SetHeader(node["headerKey"]!.GetValue<string>(), node["headerValue"]!.GetValue<string>());
+
+                var result = kind switch
+                {
+                    "contract" => await ContractCall(session, op, id, node),
+                    "meter" => await MeterCall(session, op, id, node),
+                    "ledger" => await LedgerCall(session, op, id, node),
+                    "archive" => await ArchiveCall(session, op, id, node),
+                    "tenant-archive" => await TenantArchiveCall(session, op, id, node),
+                    "audit" => await AuditCall(session, op, id, node),
+                    "vehicle" => await VehicleCall(session, op, id, node),
+                    _ => throw new ArgumentException($"Unknown kind '{kind}'")
+                };
+                calls.Add(new { kind, op, id, tenant, result });
+            }
+            catch (Exception e)
+            {
+                calls.Add(new { kind, op, id, tenant, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls };
+    }
+
+    /// <summary>Marten's metadata of a stored document, or null: what MetadataForAsync answers.</summary>
+    private static async Task<object?> Metadata<T>(IDocumentSession session, T? document) where T : class
+    {
+        if (document == null) return null;
+        var m = await session.MetadataForAsync(document);
+        if (m == null) return null;
+        return new
+        {
+            version = m.CurrentVersion, revision = m.CurrentRevision, lastModified = m.LastModified, createdAt = m.CreatedAt,
+            dotNetType = m.DotNetType, documentType = m.DocumentType, deleted = m.Deleted, deletedAt = m.DeletedAt, tenantId = m.TenantId,
+            correlationId = m.CorrelationId, causationId = m.CausationId, lastModifiedBy = m.LastModifiedBy, headers = m.Headers
+        };
+    }
+
+    private static async Task<object> ContractCall(IDocumentSession session, string op, Guid id, JsonNode node)
+    {
+        if (op == "load")
+        {
+            var loaded = await session.LoadAsync<InteropContract>(id);
+            return new { found = loaded != null, terms = loaded?.Terms, version = loaded?.Version, metadata = await Metadata(session, loaded) };
+        }
+
+        var contract = new InteropContract { Id = id, Terms = node["terms"]?.GetValue<string>() ?? "", Version = node["version"]?.GetValue<Guid>() ?? Guid.Empty };
+        switch (op)
+        {
+            case "store": session.Store(contract); break;
+            case "update-expected-version": session.UpdateExpectedVersion(contract, node["expected"]!.GetValue<Guid>()); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+        await session.SaveChangesAsync();
+        return new { version = contract.Version };
+    }
+
+    private static async Task<object> MeterCall(IDocumentSession session, string op, Guid id, JsonNode node)
+    {
+        if (op == "load")
+        {
+            var loaded = await session.LoadAsync<InteropMeter>(id);
+            return new { found = loaded != null, reading = loaded?.Reading, version = loaded?.Version, metadata = await Metadata(session, loaded) };
+        }
+
+        var meter = new InteropMeter { Id = id, Reading = node["reading"]?.GetValue<int>() ?? 0, Version = node["version"]?.GetValue<int>() ?? 0 };
+        switch (op)
+        {
+            case "store": session.Store(meter); break;
+            case "update-revision": session.UpdateRevision(meter, node["revision"]!.GetValue<int>()); break;
+            case "try-update-revision": session.TryUpdateRevision(meter, node["revision"]!.GetValue<int>()); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+        await session.SaveChangesAsync();
+        return new { version = meter.Version };
+    }
+
+    /// <summary>The #34 ledger, whose bigint revision has no member: a write at the revision the caller names.</summary>
+    private static async Task<object> LedgerCall(IDocumentSession session, string op, Guid id, JsonNode node)
+    {
+        if (op == "load")
+        {
+            var loaded = await session.LoadAsync<InteropLedger>(id);
+            return new { found = loaded != null, owner = loaded?.Owner, balance = loaded?.Balance, metadata = await Metadata(session, loaded) };
+        }
+
+        var ledger = new InteropLedger { Id = id, Owner = node["owner"]?.GetValue<string>() ?? "", Balance = node["balance"]?.GetValue<int>() ?? 0 };
+        switch (op)
+        {
+            case "store": session.Store(ledger); break;
+            case "update-revision": session.UpdateRevision(ledger, node["revision"]!.GetValue<int>()); break;
+            case "try-update-revision": session.TryUpdateRevision(ledger, node["revision"]!.GetValue<int>()); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+        await session.SaveChangesAsync();
+        return new { };
+    }
+
+    private static async Task<object> ArchiveCall(IDocumentSession session, string op, Guid id, JsonNode node)
+    {
+        if (op == "load")
+        {
+            var loaded = await session.LoadAsync<InteropArchive>(id);
+            return new
+            {
+                found = loaded != null, exists = await session.CheckExistsAsync<InteropArchive>(id), title = loaded?.Title, deleted = loaded?.Deleted,
+                deletedAt = loaded?.DeletedAt, metadata = await Metadata(session, loaded)
+            };
+        }
+
+        var archive = new InteropArchive { Id = id, Title = node["title"]?.GetValue<string>() ?? "" };
+        switch (op)
+        {
+            case "store": session.Store(archive); break;
+            case "delete": session.Delete(archive); break;
+            case "delete-by-id": session.Delete<InteropArchive>(id); break;
+            case "hard-delete": session.HardDelete(archive); break;
+            case "hard-delete-by-id": session.HardDelete<InteropArchive>(id); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+        await session.SaveChangesAsync();
+        return new { deleted = archive.Deleted, deletedAt = archive.DeletedAt };
+    }
+
+    private static async Task<object> TenantArchiveCall(IDocumentSession session, string op, Guid id, JsonNode node)
+    {
+        if (op == "load")
+        {
+            var loaded = await session.LoadAsync<InteropTenantArchive>(id);
+            return new { found = loaded != null, title = loaded?.Title, tenantId = loaded?.TenantId, deleted = loaded?.Deleted, metadata = await Metadata(session, loaded) };
+        }
+
+        var archive = new InteropTenantArchive { Id = id, Title = node["title"]?.GetValue<string>() ?? "" };
+        switch (op)
+        {
+            case "store": session.Store(archive); break;
+            case "delete": session.Delete(archive); break;
+            case "hard-delete-by-id": session.HardDelete<InteropTenantArchive>(id); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+        await session.SaveChangesAsync();
+        return new { };
+    }
+
+    private static async Task<object> AuditCall(IDocumentSession session, string op, Guid id, JsonNode node)
+    {
+        if (op == "load")
+        {
+            var loaded = await session.LoadAsync<InteropAudit>(id);
+            return new
+            {
+                found = loaded != null, text = loaded?.Text, correlationId = loaded?.CorrelationId, causationId = loaded?.CausationId,
+                lastModifiedBy = loaded?.LastModifiedBy, lastModified = loaded?.LastModified, createdAt = loaded?.CreatedAt,
+                metadata = await Metadata(session, loaded)
+            };
+        }
+
+        var audit = new InteropAudit { Id = id, Text = node["text"]?.GetValue<string>() ?? "", CorrelationId = "on the document", LastModifiedBy = "on the document" };
+        switch (op)
+        {
+            case "store": session.Store(audit); break;
+            case "insert": session.Insert(audit); break;
+            case "update": session.Update(audit); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+        await session.SaveChangesAsync();
+        return new { correlationId = audit.CorrelationId, causationId = audit.CausationId, lastModifiedBy = audit.LastModifiedBy };
+    }
+
+    private static async Task<object> VehicleCall(IDocumentSession session, string op, Guid id, JsonNode node)
+    {
+        var type = node["type"]?.GetValue<string>() ?? "vehicle";
+        if (op == "load")
+        {
+            InteropVehicle? loaded = type switch
+            {
+                "vehicle" => await session.LoadAsync<InteropVehicle>(id),
+                "truck" => await session.LoadAsync<InteropTruck>(id),
+                "bus" => await session.LoadAsync<InteropBus>(id),
+                "trailer" => await session.LoadAsync<InteropDepot.Trailer>(id),
+                _ => throw new ArgumentException($"Unknown type '{type}'")
+            };
+            var number = loaded switch
+            {
+                InteropTruck truck => truck.Axles, InteropBus bus => bus.Seats, InteropDepot.Trailer trailer => trailer.Length, _ => (int?)null
+            };
+            return new { found = loaded != null, loadedAs = loaded?.GetType().Name, make = loaded?.Make, number, metadata = await Metadata(session, loaded) };
+        }
+
+        var make = node["make"]?.GetValue<string>() ?? "";
+        var value = node["number"]?.GetValue<int>() ?? 0;
+        InteropVehicle vehicle = type switch
+        {
+            "vehicle" => new InteropVehicle { Id = id, Make = make },
+            "truck" => new InteropTruck { Id = id, Make = make, Axles = value },
+            "bus" => new InteropBus { Id = id, Make = make, Seats = value },
+            "trailer" => new InteropDepot.Trailer { Id = id, Make = make, Length = value },
+            _ => throw new ArgumentException($"Unknown type '{type}'")
+        };
+        switch (op)
+        {
+            case "store": session.Store(vehicle); break;
+            case "delete": session.Delete(vehicle); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+        await session.SaveChangesAsync();
+        return new { };
     }
 
     /// <summary>

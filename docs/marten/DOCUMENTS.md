@@ -532,8 +532,10 @@ alias of the class each row was stored as, and `BASE` for the hierarchy's own ty
   refused with a message naming the root. A class registered both as a document and as a sub-class, or as a sub-class
   of two hierarchies, is refused when the options are built.
 - **The alias** of a sub-class is Marten's (`GetTypeMartenAlias`): the simple name with its camel case split by
-  underscores, in lower case (`BigDog` is `big_dog`), or the one given to `addSubClass`. It is what a .NET store
-  sharing the table must call the same class. Two sub-classes with one alias, and the alias `BASE`, are refused.
+  underscores, in lower case (`BigDog` is `big_dog`), or the one given to `addSubClass`. A nested class's is built
+  from both names and has three underscores between them (`Depot.Trailer` is `depot___trailer`), which is what
+  Marten's rule gives (measured against .NET Marten 10.7.0 by the interop harness: `interop_depot___trailer`). It is
+  what a .NET store sharing the table must call the same class. Two sub-classes with one alias, and the alias `BASE`, are refused.
 - **Nothing is scanned.** `addSubClassHierarchy()` takes what a sealed type permits (`permittedSubclasses`, and what
   those permit); Marten's finds the sub-classes in the type's assembly. A type that is not sealed names its
   sub-classes. An abstract class or an interface is a hierarchy before any sub-class is named, as in Marten.
@@ -567,8 +569,9 @@ alias of the class each row was stored as, and `BASE` for the hierarchy's own ty
 
 | Check | Where | |
 |---|---|---|
-| Schema parity both ways, on seven shapes, PostgreSQL latest and 15 | `interop`, `SchemaParityTests` | every shape's .NET schema holds six document tables (default, numeric revisions, conjoined with a string id, conjoined with numeric revisions, and since #36 a strong-typed id around a Guid and a day id in a `date` column), and the JVM store maps the same six types: weasel's diff is empty in both directions, .NET created nothing the store does not define, and .NET's own migration finds nothing to change in a schema the JVM created |
+| Schema parity both ways, on seven shapes, PostgreSQL latest and 15 | `interop`, `SchemaParityTests` | every shape's .NET schema holds fourteen document tables (default, numeric revisions, conjoined with a string id, conjoined with numeric revisions, since #36 a strong-typed id around a Guid and a day id in a `date` column, and since #37 a Guid version in a member, an `integer` revision in a member, soft delete with the index on `mt_deleted_at`, the tracking metadata with headers and `mt_created_at`, a hierarchy with a nested sub-class, soft delete under conjoined tenancy, a table with no informational column, and one table with every feature that adds a column), and the JVM store maps the same fourteen types: weasel's diff is empty in both directions, .NET created nothing the store does not define, and .NET's own migration finds nothing to change in a schema the JVM created |
 | Documents both ways | `interop`, `DocumentInteropTests` | .NET Marten 10.7.0 loads what the JVM stored and the JVM loads what .NET stored, for all four shapes; each side writes over the other's numeric revision (JVM 1 and 2, .NET 3, JVM 4); a conjoined document is seen in its tenant only |
+| The features of #37 both ways | `interop`, `DocumentFeaturesInteropTests` | against .NET Marten 10.7.0, on PostgreSQL latest and 15, in one schema .NET created: a Guid version (each side reads the other's into its member and updates at it; a stale one is `ConcurrencyException` on both); numeric revisions in an `int` member and with none (`updateRevision` / `UpdateRevision` by one side is the revision the other reads, one that is not higher is refused on both, the `try` form changes nothing); soft delete (each side loads the row the other marked, a store by either brings it back, a hard delete removes it); the metadata columns (the session's correlation id, causation id, user name and headers, and both timestamps, read by the other side into members and `metadataFor` / `MetadataForAsync`; the four tracking columns equal as text whichever side wrote); a hierarchy (a truck, a bus, a nested trailer and the root stored by one side are loaded as their own class by the other, with the same `mt_doc_type`); the same id under two tenants, deleted one tenant at a time |
 | The public calls both ways (#36) | `interop`, `DocumentCallsInteropTests` | by a strong-typed id and by a day: .NET reads what the JVM's `insert`, `update` and `delete` left and the JVM what .NET's did; an insert of a stored id and an update of a missing one are refused on both sides (.NET's `JasperFx.DocumentAlreadyExistsException` and `Marten.Exceptions.NonExistentDocumentException`); `data` is equal as jsonb text whichever side stored the row |
 | The storage on a real table | `:marten:test`, `DocumentStorageTests` | AutoCreate on first use and its refusal under `NONE`, the upsert, revisions, tenancy, string and strong-typed ids, the identity map; a save of four document types and an SQL command is one composite and the COMMIT, and four loads of four tables are one round trip, counted on the wire |
 | Sessions on the real storage | `:marten:test`, `net.jasperfx.marten.sessions` | #33's 49 session tests (`load`, `loadMany`, the identity map rules, the batched query, listeners, isolation) now run on mapped types; the test-only storage is deleted |
@@ -600,8 +603,8 @@ the first tenant's row; JasperFx/marten#6417) and is fixed in 10.7.0, which the 
 
 They store through the public calls. `DocumentTesting` in marten's test fixtures, which reached the module's
 internals for #34, is deleted (#36), and with it the fixtures' access to those internals. A write at a revision the
-caller names has no public call yet, so marten's own tests reach the internal one and the interop harness leaves
-that row out until the versioned calls exist.
+caller names is `updateRevision` (#37), and the interop harness runs that row both ways
+(`DocumentFeaturesInteropTests`).
 
 ## Left for the next document issues
 

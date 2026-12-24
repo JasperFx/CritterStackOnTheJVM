@@ -213,8 +213,11 @@ class DocumentInteropTests {
         store.storage.assertDatabaseMatchesConfiguration()
         Db.connect().use { conn ->
             val tables = SchemaSnapshot.read(conn, schema).names.filter { it.startsWith("table mt_doc_interop") }
-            assertEquals(listOf("table mt_doc_interopcoupon", "table mt_doc_interopdailytotal", "table mt_doc_interopledger", "table mt_doc_interopnote",
-                "table mt_doc_interoptenantledger", "table mt_doc_interopuser"), tables.sorted())
+            // #34's four, #36's two and #37's eight; a sub-class has no table of its own
+            assertEquals(listOf("table mt_doc_interoparchive", "table mt_doc_interopaudit", "table mt_doc_interopbare", "table mt_doc_interopcontract",
+                "table mt_doc_interopcoupon", "table mt_doc_interopdailytotal", "table mt_doc_interopeverything", "table mt_doc_interopledger",
+                "table mt_doc_interopmeter", "table mt_doc_interopnote", "table mt_doc_interoptenantarchive", "table mt_doc_interoptenantledger",
+                "table mt_doc_interopuser", "table mt_doc_interopvehicle"), tables.sorted())
         }
     }
 }

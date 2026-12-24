@@ -121,5 +121,25 @@ public static class Shapes
         // #36: a strong-typed id and a day id, with the default mapping
         options.RegisterDocumentType<InteropCoupon>();
         options.RegisterDocumentType<InteropDailyTotal>();
+        // #37: a Guid version and an int revision in a member (Marten's policies read IVersioned and IRevisioned),
+        // soft delete with its index, the tracking metadata with the headers column, a hierarchy, soft delete under
+        // conjoined tenancy, a table with no informational column, and one table with every feature that adds a column
+        options.RegisterDocumentType<InteropContract>();
+        options.RegisterDocumentType<InteropMeter>();
+        options.Schema.For<InteropArchive>().SoftDeletedWithIndex();
+        options.Schema.For<InteropAudit>().Metadata(m => m.Headers.Enabled = true);
+        options.Schema.For<InteropVehicle>().AddSubClass<InteropTruck>().AddSubClass<InteropBus>().AddSubClass<InteropDepot.Trailer>();
+        options.Schema.For<InteropTenantArchive>().MultiTenanted().SoftDeleted();
+        options.Schema.For<InteropBare>().Metadata(m => m.DisableInformationalFields());
+        options.Schema.For<InteropEverything>().MultiTenanted().SoftDeletedWithIndex().UseNumericRevisions(true)
+            .AddSubClass<InteropEverythingChild>()
+            .Metadata(m =>
+            {
+                m.CreatedAt.Enabled = true;
+                m.CorrelationId.Enabled = true;
+                m.CausationId.Enabled = true;
+                m.LastModifiedBy.Enabled = true;
+                m.Headers.Enabled = true;
+            });
     }
 }

@@ -1,9 +1,18 @@
 package net.jasperfx.interop
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import net.jasperfx.marten.CausationIdMetadata
+import net.jasperfx.marten.CorrelationIdMetadata
+import net.jasperfx.marten.CreatedAtMetadata
 import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.LastModifiedByMetadata
+import net.jasperfx.marten.LastModifiedMetadata
+import net.jasperfx.marten.SoftDeletedAtMetadata
+import net.jasperfx.marten.SoftDeletedMetadata
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.StoreSerializer
+import net.jasperfx.marten.TenantIdMetadata
+import net.jasperfx.marten.Version
 import net.jasperfx.marten.testing.NoDatabase
 import net.jasperfx.marten.testing.membertypes.TaskPriority
 import net.jasperfx.weasel.CommandBuilder
@@ -88,6 +97,90 @@ data class InteropCoupon(
 )
 
 data class InteropDailyTotal(@JsonProperty("Id") val id: LocalDate, @JsonProperty("Orders") val orders: Int)
+
+// The documents of #37: the console's twins, mapped in JvmStoreSchema.optionsFor as Shapes.Baseline maps them. Where
+// .NET reads a marker interface (IVersioned, IRevisioned, ISoftDeleted, ITracked), the JVM twin carries the member
+// annotation, since the JVM has no marker interfaces.
+
+private val NO_ID = UUID(0L, 0L)
+
+/** `DateTimeOffset.MinValue`: what a .NET `DateTimeOffset` member holds before anything set it. A .NET member that is not nullable cannot read a null. */
+val DOTNET_MIN_TIME: OffsetDateTime = OffsetDateTime.of(1, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC)
+
+/** Optimistic concurrency on a Guid version held in a member: .NET's `IVersioned`. */
+class InteropContract(
+    @JsonProperty("Id") var id: UUID = NO_ID,
+    @JsonProperty("Terms") var terms: String = "",
+    @Version @JsonProperty("Version") var version: UUID = NO_ID,
+)
+
+/** Numeric revisions in an `int` member, on an immutable type: .NET's `IRevisioned`, and an `integer` column. */
+data class InteropMeter(
+    @JsonProperty("Id") val id: UUID,
+    @JsonProperty("Reading") val reading: Int,
+    @Version @JsonProperty("Version") val version: Int = 0,
+)
+
+/** Soft-deleted, carrying its deletion: .NET's `ISoftDeleted`. */
+class InteropArchive(
+    @JsonProperty("Id") var id: UUID = NO_ID,
+    @JsonProperty("Title") var title: String = "",
+    @SoftDeletedMetadata @JsonProperty("Deleted") var deleted: Boolean = false,
+    @SoftDeletedAtMetadata @JsonProperty("DeletedAt") var deletedAt: OffsetDateTime? = null,
+)
+
+/** The session's tracking metadata (.NET's `ITracked`) and both timestamps in members. */
+class InteropAudit(
+    @JsonProperty("Id") var id: UUID = NO_ID,
+    @JsonProperty("Text") var text: String = "",
+    @CorrelationIdMetadata @JsonProperty("CorrelationId") var correlationId: String? = null,
+    @CausationIdMetadata @JsonProperty("CausationId") var causationId: String? = null,
+    @LastModifiedByMetadata @JsonProperty("LastModifiedBy") var lastModifiedBy: String? = null,
+    @LastModifiedMetadata @JsonProperty("LastModified") var lastModified: OffsetDateTime = DOTNET_MIN_TIME,
+    @CreatedAtMetadata @JsonProperty("CreatedAt") var createdAt: OffsetDateTime = DOTNET_MIN_TIME,
+)
+
+/** The root of a hierarchy of three sub-classes in one table, one of them nested. */
+open class InteropVehicle {
+    @JsonProperty("Id") var id: UUID = NO_ID
+    @JsonProperty("Make") var make: String = ""
+}
+
+class InteropTruck : InteropVehicle() {
+    @JsonProperty("Axles") var axles: Int = 0
+}
+
+class InteropBus : InteropVehicle() {
+    @JsonProperty("Seats") var seats: Int = 0
+}
+
+/** Holds a nested sub-class, whose default alias comes from both names. */
+class InteropDepot {
+    class Trailer : InteropVehicle() {
+        @JsonProperty("Length") var length: Int = 0
+    }
+}
+
+/** Soft-deleted under conjoined tenancy, with the tenant id and the deletion in members. */
+class InteropTenantArchive(
+    @JsonProperty("Id") var id: UUID = NO_ID,
+    @JsonProperty("Title") var title: String = "",
+    @TenantIdMetadata @JsonProperty("TenantId") var tenantId: String? = null,
+    @SoftDeletedMetadata @JsonProperty("Deleted") var deleted: Boolean = false,
+)
+
+/** No informational column: the table is the id and the data. */
+class InteropBare(@JsonProperty("Id") var id: UUID = NO_ID, @JsonProperty("Text") var text: String = "")
+
+/** Every document feature that adds a column, on one table: for the schema parity checks. */
+open class InteropEverything {
+    @JsonProperty("Id") var id: UUID = NO_ID
+    @JsonProperty("Text") var text: String = ""
+}
+
+class InteropEverythingChild : InteropEverything() {
+    @JsonProperty("Number") var number: Int = 0
+}
 
 /** The console's `FixtureData`, value for value. */
 object FixtureData {

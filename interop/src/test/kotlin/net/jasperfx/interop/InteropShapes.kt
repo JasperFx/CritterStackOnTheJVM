@@ -67,7 +67,10 @@ object JvmStoreSchema {
      * (`Shapes.Baseline`), so they are registered here with the same mappings (#34): `InteropUser` with the defaults,
      * `InteropLedger` with numeric revisions, `InteropNote` with conjoined tenancy and a string id,
      * `InteropTenantLedger` with both, and (#36) `InteropCoupon` with its strong-typed id and `InteropDailyTotal`
-     * with its day id, on the defaults.
+     * with its day id, on the defaults. #37 adds eight more: a Guid version and an `int` revision in a member, soft
+     * delete with its index, the tracking metadata with the headers column, a hierarchy of three sub-classes (one
+     * nested), soft delete under conjoined tenancy, a table with no informational column, and `InteropEverything`,
+     * one table with every feature that adds a column.
      */
     fun optionsFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource): StoreOptions =
         StoreOptions.builder(dataSource)
@@ -78,6 +81,26 @@ object JvmStoreSchema {
             .document(InteropTenantLedger::class.java) { it.multiTenanted().useNumericRevisions(true) }
             .registerDocumentType(InteropCoupon::class.java)
             .registerDocumentType(InteropDailyTotal::class.java)
+            // #37, as Shapes.Baseline: the version and the revision come from the annotated members
+            .registerDocumentType(InteropContract::class.java)
+            .registerDocumentType(InteropMeter::class.java)
+            .document(InteropArchive::class.java) { it.softDeletedWithIndex() }
+            .document(InteropAudit::class.java) { it.metadata { m -> m.headers().enabled(true) } }
+            .document(InteropVehicle::class.java) {
+                it.addSubClass(InteropTruck::class.java).addSubClass(InteropBus::class.java).addSubClass(InteropDepot.Trailer::class.java)
+            }
+            .document(InteropTenantArchive::class.java) { it.multiTenanted().softDeleted() }
+            .document(InteropBare::class.java) { it.metadata { m -> m.disableInformationalFields() } }
+            .document(InteropEverything::class.java) {
+                it.multiTenanted().softDeletedWithIndex().useNumericRevisions(true).addSubClass(InteropEverythingChild::class.java)
+                    .metadata { m ->
+                        m.createdAt().enabled(true)
+                        m.correlationId().enabled(true)
+                        m.causationId().enabled(true)
+                        m.lastModifiedBy().enabled(true)
+                        m.headers().enabled(true)
+                    }
+            }
             .events { events ->
                 when (shape) {
                     InteropShapes.DEFAULT -> {}

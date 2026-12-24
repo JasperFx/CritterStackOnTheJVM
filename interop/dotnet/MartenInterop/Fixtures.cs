@@ -1,3 +1,7 @@
+using JasperFx;
+using JasperFx.Metadata;
+using Marten.Schema;
+// #37: the marker interfaces and the member attributes of the metadata documents
 namespace MartenInterop;
 
 // The fixture events and documents. The JVM side mirrors each event as a class of the same simple name
@@ -122,6 +126,100 @@ public class InteropDailyTotal
 {
     public DateOnly Id { get; set; }
     public int Orders { get; set; }
+}
+
+// The documents of #37, registered in Shapes.Baseline like the six above: a Guid version, a numeric revision in a
+// member, soft delete, the tracking metadata and the timestamps, a hierarchy, and soft delete under conjoined tenancy.
+
+/// <summary>Optimistic concurrency on a Guid version held in a member (IVersioned).</summary>
+public class InteropContract : IVersioned
+{
+    public Guid Id { get; set; }
+    public string Terms { get; set; } = "";
+    public Guid Version { get; set; }
+}
+
+/// <summary>Numeric revisions held in an int member (IRevisioned): an integer mt_version column.</summary>
+public class InteropMeter : IRevisioned
+{
+    public Guid Id { get; set; }
+    public int Reading { get; set; }
+    public int Version { get; set; }
+}
+
+/// <summary>Soft-deleted, carrying its deletion (ISoftDeleted), with the index on mt_deleted_at.</summary>
+public class InteropArchive : ISoftDeleted
+{
+    public Guid Id { get; set; }
+    public string Title { get; set; } = "";
+    public bool Deleted { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+/// <summary>The session's tracking metadata (ITracked) and both timestamps in members; the headers in their column only.</summary>
+public class InteropAudit : ITracked
+{
+    public Guid Id { get; set; }
+    public string Text { get; set; } = "";
+    public string CorrelationId { get; set; } = "";
+    public string CausationId { get; set; } = "";
+    public string LastModifiedBy { get; set; } = "";
+    [LastModifiedMetadata] public DateTimeOffset LastModified { get; set; }
+    [CreatedAtMetadata] public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>The root of a hierarchy: three sub-classes share its table, one of them nested.</summary>
+public class InteropVehicle
+{
+    public Guid Id { get; set; }
+    public string Make { get; set; } = "";
+}
+
+public class InteropTruck : InteropVehicle
+{
+    public int Axles { get; set; }
+}
+
+public class InteropBus : InteropVehicle
+{
+    public int Seats { get; set; }
+}
+
+/// <summary>Holds a nested sub-class, whose default alias Marten derives from both names.</summary>
+public class InteropDepot
+{
+    public class Trailer : InteropVehicle
+    {
+        public int Length { get; set; }
+    }
+}
+
+/// <summary>Soft-deleted under conjoined tenancy, with the tenant id and the deletion in members.</summary>
+public class InteropTenantArchive
+{
+    public Guid Id { get; set; }
+    public string Title { get; set; } = "";
+    [TenantIdMetadata] public string? TenantId { get; set; }
+    [SoftDeletedMetadata] public bool Deleted { get; set; }
+}
+
+/// <summary>No informational column: the table is the id and the data.</summary>
+public class InteropBare
+{
+    public Guid Id { get; set; }
+    public string Text { get; set; } = "";
+}
+
+/// <summary>Every document feature that adds a column, on one table: for the schema parity checks.</summary>
+public class InteropEverything
+{
+    public Guid Id { get; set; }
+    public string Text { get; set; } = "";
+}
+
+public class InteropEverythingChild : InteropEverything
+{
+    public int Number { get; set; }
 }
 
 public static class FixtureData
