@@ -59,6 +59,7 @@ public static class Program
                 "feature-calls" => await FeatureCalls(options),
                 "numeric-ids" => await NumericIds(options),
                 "patch-calls" => await PatchCalls(options),
+                "bulk-calls" => await BulkCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -1022,6 +1023,172 @@ public static class Program
         }
         await session.SaveChangesAsync();
         return new { };
+    }
+
+    /// <summary>
+    /// Marten's bulk insert (#40), each call a bulk insert of its own, in the order given, on one store.
+    /// --in: { "calls": [{ "kind", "mode", "tenant", "batchSize", "documents": [{ "id", "text", "number", "version", "kind", "correlationId" }] }],
+    ///         "read": [{ "kind", "id", "tenant" }] }.
+    /// "kind" names the document type the call is made for (BulkInsertAsync&lt;T&gt;); a document may name a kind of
+    /// its own, a sub-class of the call's. Kind "mixed" goes through BulkInsertDocumentsAsync, every document naming
+    /// its kind. "mode" is a Weasel.Core.BulkInsertMode by name. A document with no "id" keeps the type's empty id, so
+    /// the answer shows what Marten assigned. Every call answers with its documents as they are after it (id and
+    /// version member); a call Marten refuses adds the exception's type and the SQLSTATE under it. "documents" answers
+    /// each entry of "read" with the document as Marten loads it and its metadata, or found = false.
+    /// </summary>
+    private static async Task<object> BulkCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var calls = new List<object>();
+        foreach (var node in request["calls"]?.AsArray() ?? [])
+        {
+            var kind = node!["kind"]!.GetValue<string>();
+            var mode = Enum.Parse<Weasel.Core.BulkInsertMode>(node["mode"]!.GetValue<string>());
+            var tenant = node["tenant"]?.GetValue<string>();
+            var batchSize = node["batchSize"]?.GetValue<int>() ?? 1000;
+            var documents = node["documents"]!.AsArray().Select(d => BulkDocument(d!["kind"]?.GetValue<string>() ?? kind, d)).ToList();
+            try
+            {
+                switch (kind)
+                {
+                    case "patched": await Bulk(store, tenant, documents.Cast<InteropPatched>().ToList(), mode, batchSize); break;
+                    case "bare": await Bulk(store, tenant, documents.Cast<InteropBare>().ToList(), mode, batchSize); break;
+                    case "note": await Bulk(store, tenant, documents.Cast<InteropNote>().ToList(), mode, batchSize); break;
+                    case "ledger": await Bulk(store, tenant, documents.Cast<InteropLedger>().ToList(), mode, batchSize); break;
+                    case "contract": await Bulk(store, tenant, documents.Cast<InteropContract>().ToList(), mode, batchSize); break;
+                    case "meter": await Bulk(store, tenant, documents.Cast<InteropMeter>().ToList(), mode, batchSize); break;
+                    case "archive": await Bulk(store, tenant, documents.Cast<InteropArchive>().ToList(), mode, batchSize); break;
+                    case "tenant-archive": await Bulk(store, tenant, documents.Cast<InteropTenantArchive>().ToList(), mode, batchSize); break;
+                    case "audit": await Bulk(store, tenant, documents.Cast<InteropAudit>().ToList(), mode, batchSize); break;
+                    case "vehicle": await Bulk(store, tenant, documents.Cast<InteropVehicle>().ToList(), mode, batchSize); break;
+                    case "truck": await Bulk(store, tenant, documents.Cast<InteropTruck>().ToList(), mode, batchSize); break;
+                    case "counter": await Bulk(store, tenant, documents.Cast<InteropCounter>().ToList(), mode, batchSize); break;
+                    case "mixed":
+                        if (tenant == null) await store.BulkInsertDocumentsAsync(documents, mode, batchSize);
+                        else await store.BulkInsertDocumentsAsync(tenant, documents, mode, batchSize);
+                        break;
+                    default: throw new ArgumentException($"Unknown kind '{kind}'");
+                }
+
+                calls.Add(new { kind, mode = mode.ToString(), tenant, documents = documents.Select(BulkAfter).ToList() });
+            }
+            catch (Exception e)
+            {
+                calls.Add(new
+                {
+                    kind, mode = mode.ToString(), tenant, error = e.GetType().FullName, message = e.Message, sqlState = SqlStateOf(e),
+                    documents = documents.Select(BulkAfter).ToList()
+                });
+            }
+        }
+
+        var read = new List<object>();
+        foreach (var node in request["read"]?.AsArray() ?? [])
+        {
+            var kind = node!["kind"]!.GetValue<string>();
+            var id = node["id"]!.GetValue<string>();
+            var tenant = node["tenant"]?.GetValue<string>();
+            try
+            {
+                await using var session = tenant == null ? store.LightweightSession() : store.LightweightSession(tenant);
+                read.Add(kind switch
+                {
+                    "patched" => await BulkRead<InteropPatched>(session, kind, id, Guid.Parse(id), x => x.Name, x => x.Count),
+                    "bare" => await BulkRead<InteropBare>(session, kind, id, Guid.Parse(id), x => x.Text, _ => 0),
+                    "note" => await BulkRead<InteropNote>(session, kind, id, id, x => x.Text, _ => 0),
+                    "ledger" => await BulkRead<InteropLedger>(session, kind, id, Guid.Parse(id), x => x.Owner, x => x.Balance),
+                    "contract" => await BulkRead<InteropContract>(session, kind, id, Guid.Parse(id), x => x.Terms, _ => 0),
+                    "meter" => await BulkRead<InteropMeter>(session, kind, id, Guid.Parse(id), _ => "", x => x.Reading),
+                    "archive" => await BulkRead<InteropArchive>(session, kind, id, Guid.Parse(id), x => x.Title, _ => 0),
+                    "tenant-archive" => await BulkRead<InteropTenantArchive>(session, kind, id, Guid.Parse(id), x => x.Title, _ => 0),
+                    "audit" => await BulkRead<InteropAudit>(session, kind, id, Guid.Parse(id), x => x.Text, _ => 0),
+                    "vehicle" => await BulkRead<InteropVehicle>(session, kind, id, Guid.Parse(id), x => x.Make,
+                        x => x is InteropTruck truck ? truck.Axles : x is InteropBus bus ? bus.Seats : 0),
+                    "counter" => await BulkRead<InteropCounter>(session, kind, id, int.Parse(id), x => x.Name, _ => 0),
+                    _ => throw new ArgumentException($"Unknown kind '{kind}'")
+                });
+            }
+            catch (Exception e)
+            {
+                read.Add(new { kind, id, tenant, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls, documents = read };
+    }
+
+    private static Task Bulk<T>(IDocumentStore store, string? tenant, IReadOnlyCollection<T> documents, Weasel.Core.BulkInsertMode mode, int batchSize)
+        where T : notnull =>
+        tenant == null ? store.BulkInsertAsync(documents, mode, batchSize) : store.BulkInsertAsync(tenant, documents, mode, batchSize);
+
+    /// <summary>A document of <paramref name="kind"/> from its description: no "id" leaves the type's empty id.</summary>
+    private static object BulkDocument(string kind, JsonNode d)
+    {
+        var id = d["id"]?.GetValue<string>();
+        var guid = id == null ? Guid.Empty : Guid.TryParse(id, out var parsed) ? parsed : Guid.Empty;
+        var text = d["text"]?.GetValue<string>() ?? "";
+        var number = d["number"]?.GetValue<int>() ?? 0;
+        var version = d["version"]?.GetValue<string>();
+        return kind switch
+        {
+            "patched" => new InteropPatched { Id = guid, Name = text, Count = number },
+            "bare" => new InteropBare { Id = guid, Text = text },
+            "note" => new InteropNote { Id = id ?? "", Text = text },
+            "ledger" => new InteropLedger { Id = guid, Owner = text, Balance = number },
+            "contract" => new InteropContract { Id = guid, Terms = text, Version = version == null ? Guid.Empty : Guid.Parse(version) },
+            "meter" => new InteropMeter { Id = guid, Reading = number, Version = version == null ? 0 : int.Parse(version) },
+            "archive" => new InteropArchive { Id = guid, Title = text },
+            "tenant-archive" => new InteropTenantArchive { Id = guid, Title = text },
+            "audit" => new InteropAudit { Id = guid, Text = text, CorrelationId = d["correlationId"]?.GetValue<string>() ?? "" },
+            "vehicle" => new InteropVehicle { Id = guid, Make = text },
+            "truck" => new InteropTruck { Id = guid, Make = text, Axles = number },
+            "bus" => new InteropBus { Id = guid, Make = text, Seats = number },
+            "counter" => new InteropCounter { Id = id == null ? 0 : int.Parse(id), Name = text },
+            _ => throw new ArgumentException($"Unknown kind '{kind}'")
+        };
+    }
+
+    /// <summary>A document after a bulk insert: the id and the version member it then holds.</summary>
+    private static object BulkAfter(object document) => new
+    {
+        type = document.GetType().Name,
+        id = document switch
+        {
+            InteropPatched x => x.Id.ToString(),
+            InteropBare x => x.Id.ToString(),
+            InteropNote x => x.Id,
+            InteropLedger x => x.Id.ToString(),
+            InteropContract x => x.Id.ToString(),
+            InteropMeter x => x.Id.ToString(),
+            InteropArchive x => x.Id.ToString(),
+            InteropTenantArchive x => x.Id.ToString(),
+            InteropAudit x => x.Id.ToString(),
+            InteropVehicle x => x.Id.ToString(),
+            InteropCounter x => x.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _ => null
+        },
+        version = BulkVersionOf(document)
+    };
+
+    private static string? BulkVersionOf(object document) => document switch
+    {
+        InteropContract x => x.Version.ToString(),
+        InteropMeter x => x.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        _ => null
+    };
+
+    private static async Task<object> BulkRead<T>(IDocumentSession session, string kind, string id, object key, Func<T, string?> text, Func<T, int> number)
+        where T : class
+    {
+        var loaded = await session.LoadAsync<T>(key);
+        return new
+        {
+            kind, id, found = loaded != null, type = loaded?.GetType().Name, text = loaded == null ? null : text(loaded),
+            number = loaded == null ? 0 : number(loaded), version = loaded == null ? null : BulkVersionOf(loaded),
+            metadata = await Metadata(session, loaded)
+        };
     }
 
     /// <summary>

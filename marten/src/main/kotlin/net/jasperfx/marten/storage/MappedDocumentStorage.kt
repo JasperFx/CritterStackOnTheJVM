@@ -224,8 +224,13 @@ internal class MappedDocumentStorage<T : Any>(
 
     private class SubClassPatch(val sql: String, val aliases: Array<String>)
 
+    /** The `COPY` statements of this table and its row (#40). */
+    private val bulkLoader = DocumentBulkLoader(mapping, serializer, ::emptySessionMembers)
+
     override val documentType: Class<T> get() = mapping.documentType
     override val featureType: Class<*> get() = mapping.documentType
+
+    override fun bulkLoader(): DocumentBulkLoader<*> = bulkLoader
 
     override fun identity(document: T): Any = identity.idOf(document)
 
@@ -374,6 +379,18 @@ internal class MappedDocumentStorage<T : Any>(
             headersSetter?.invoke(document, HashMap(session.headers))
         }
         return serializer.toJson(document)
+    }
+
+    /**
+     * What [json] does to [document] for a write no session takes part in (a bulk insert, #40): the members a
+     * session fills are emptied, so the JSON says what the columns say.
+     */
+    internal fun emptySessionMembers(document: T) {
+        if (!stamps) return
+        stamp(correlationIdSetter, document, null, MetadataColumn.CORRELATION_ID)
+        stamp(causationIdSetter, document, null, MetadataColumn.CAUSATION_ID)
+        stamp(lastModifiedBySetter, document, null, MetadataColumn.LAST_MODIFIED_BY)
+        headersSetter?.invoke(document, HashMap<String, Any?>())
     }
 
     /**

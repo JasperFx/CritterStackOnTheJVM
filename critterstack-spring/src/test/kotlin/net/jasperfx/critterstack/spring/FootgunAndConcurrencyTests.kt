@@ -38,6 +38,31 @@ class FootgunAndConcurrencyTests {
     private fun newStream(): UUID = UUID.randomUUID().also { SpikeStore.pipeline(direct).handle(Accounts, Accounts.Open(it)) }
     private fun deposits(stream: UUID) = Db.scalarLong("select count(*) from mt_events where stream_id = ? and type = 'deposited'", stream)
 
+    // ---------------- #40: a bulk insert is owned mode too ----------------
+
+    @Test
+    fun a_bulk_insert_inside_an_active_transaction_on_the_same_data_source_is_refused() {
+        Db.exec("drop schema if exists documents_bulk_insert_spring cascade")
+        fun storeOver(dataSource: DataSource) = StoreOptions.builder(dataSource).databaseSchemaName("documents_bulk_insert_spring")
+            .resilience { it.writeRetryRules(WriteRetryRuleSet.MARTEN_PARITY) }
+            .registerDocumentType(BulkGuarded::class.java).buildStore()
+        val store = storeOver(ds)
+        store.storage.applyAllConfiguredChangesToDatabase()
+        fun stored() = Db.scalarLong("select count(*) from documents_bulk_insert_spring.mt_doc_bulkguarded")
+        val document = BulkGuarded(UUID.randomUUID(), "inside the caller's transaction")
+
+        // the copy would commit on a second connection whatever the caller's transaction does: refused, as a
+        // session's save in owned mode is, before a connection is taken
+        val e = assertThrows(AmbientTransactionException::class.java) { svc.inTransaction { store.bulkInsert(listOf(document)) } }
+        assertTrue(e.message!!.contains("mode C") && e.message!!.contains("mode B"))
+        assertEquals(0, stored())
+
+        // outside the transaction it goes through, and so does a store on another data source inside it
+        store.bulkInsert(listOf(document))
+        svc.inTransaction { storeOver(direct).bulkInsert(listOf(BulkGuarded(UUID.randomUUID(), "another data source"))) }
+        assertEquals(2, stored())
+    }
+
     // ---------------- Q6 ----------------
 
     @Test
@@ -93,3 +118,6 @@ class FootgunAndConcurrencyTests {
         assertEquals(0, hits)
     }
 }
+
+/** #40: the document of the bulk insert guard test. */
+class BulkGuarded(var id: UUID = UUID(0L, 0L), var name: String = "")

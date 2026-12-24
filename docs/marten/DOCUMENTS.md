@@ -868,6 +868,11 @@ internals for #34, is deleted (#36), and with it the fixtures' access to those i
 caller names is `updateRevision` (#37), and the interop harness runs that row both ways
 (`DocumentFeaturesInteropTests`).
 
+## Bulk insert (#40)
+
+`store.bulkInsert(documents[, mode[, batchSize]])` loads many documents through `COPY`, outside any session, with
+the rows `store` writes: [BULK_INSERT.md](BULK_INSERT.md).
+
 ## Left for the next document issues
 
 Queries, and with them the soft-delete filters, delete and undo-delete by a predicate, a query narrowed to a

@@ -189,6 +189,13 @@ internal interface DocumentStorage<T : Any> {
     fun <S : T> patchAs(type: Class<S>, id: Any, session: StorageSession): DocumentPatch<S> =
         throw UnsupportedOperationException("${documentType.name} is stored by ${javaClass.name}, which does not patch documents")
 
+    /**
+     * What loads this type's documents through `COPY` (#40): Marten's `BulkLoader`. A sub-class answers its
+     * hierarchy's, since they share a table.
+     */
+    fun bulkLoader(): DocumentBulkLoader<*> =
+        throw UnsupportedOperationException("${documentType.name} is stored by ${javaClass.name}, which has no bulk insert")
+
     /** One statement that says whether a document with [id] is stored. */
     fun existsHandler(id: Any, session: StorageSession): QueryHandler<Boolean>
 
@@ -245,6 +252,7 @@ internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType
     override fun hardDelete(id: Any, session: StorageSession): StorageOperation = root.hardDelete(id, session)
     override fun deleting(document: T) = root.deleting(document)
     override fun existsHandler(id: Any, session: StorageSession): QueryHandler<Boolean> = root.existsHandler(id, session)
+    override fun bulkLoader(): DocumentBulkLoader<*> = root.bulkLoader()
     override fun <S : T> patchAs(type: Class<S>, id: Any, session: StorageSession): DocumentPatch<S> = root.patchAs(type, id, session)
     override fun metadataHandler(id: Any, session: StorageSession): QueryHandler<DocumentMetadata> = root.metadataHandler(id, session)
 }

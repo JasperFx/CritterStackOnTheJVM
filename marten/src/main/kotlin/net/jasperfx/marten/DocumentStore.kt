@@ -11,6 +11,7 @@ import net.jasperfx.marten.sessions.IdentityMap
 import net.jasperfx.marten.sessions.ReadOnlySession
 import net.jasperfx.marten.sessions.SessionCore
 import net.jasperfx.marten.sessions.SessionImpl
+import net.jasperfx.marten.storage.BulkInsertion
 import net.jasperfx.marten.storage.DocumentStorageRegistry
 import net.jasperfx.marten.storage.MartenDatabase
 import net.jasperfx.weasel.AttemptContext
@@ -90,6 +91,8 @@ class DocumentStore private constructor(
      */
     internal val sqlLogger: System.Logger = System.getLogger(SQL_LOGGER_NAME)
 
+    private val bulkInsertion = BulkInsertion(options, documents, sqlLogger)
+
     // ---- sessions: Marten's LightweightSession, IdentitySession, QuerySession and OpenSession ----
 
     /** A session that tracks nothing, for the default tenant: Marten's `LightweightSession()`. The default kind. */
@@ -156,6 +159,38 @@ class DocumentStore private constructor(
         return SessionImpl(SessionCore(this, sessionOptions, sessionOptions.tracking, lifetime), tenantFor(sessionOptions), IdentityMap(), null)
     }
 
+    // ---- bulk insert: Marten's BulkInsertAsync and BulkInsertDocumentsAsync ----
+
+    /**
+     * Load [documents] into their tables through PostgreSQL's `COPY`, for the default tenant: Marten's
+     * `BulkInsertAsync` and its `BulkInsertDocumentsAsync`, which are one call here (`docs/marten/BULK_INSERT.md`).
+     * The documents may be of any mix of types: the class of each picks its table, as in `store`, and a null among
+     * them is skipped.
+     *
+     * - **[mode]** says what happens to a document whose id is already stored; the default, [BulkInsertMode.INSERTS_ONLY],
+     *   fails the call.
+     * - **[batchSize]** is how many documents one `COPY` carries, 1,000 by default as in Marten.
+     * - **Ids.** A settable id that is not set gets one first, by the rule of `store`, in every mode; an immutable
+     *   document with no id is refused ([DocumentIdRequiredException]). The documents keep their ids when the call fails.
+     * - **One transaction.** The call runs on a connection of its own in one transaction, and a failure leaves
+     *   nothing in the database. It is attempted once. Inside a Spring-managed transaction on the same data source
+     *   it is refused, like every write that commits by itself.
+     * - **No session.** No listener is called, nothing reaches an identity map, and the columns a session fills are
+     *   left empty. The store's observer is handed each statement (`executing`).
+     * - **Versions.** Every row gets a new Guid version, or revision 1; after the commit a settable version member
+     *   holds it.
+     *
+     * The store's command timeout bounds the statements around the copies, and not a copy itself.
+     */
+    @JvmOverloads
+    fun bulkInsert(documents: Collection<*>, mode: BulkInsertMode = BulkInsertMode.INSERTS_ONLY, batchSize: Int = DEFAULT_BULK_INSERT_BATCH_SIZE) =
+        bulkInsertion.insert(tenantFor(SessionOptions.DEFAULTS), documents, mode, batchSize)
+
+    /** [bulkInsert] for [tenantId], which a table with conjoined tenancy stores with each row and any other table ignores. */
+    @JvmOverloads
+    fun bulkInsert(tenantId: String, documents: Collection<*>, mode: BulkInsertMode = BulkInsertMode.INSERTS_ONLY, batchSize: Int = DEFAULT_BULK_INSERT_BATCH_SIZE) =
+        bulkInsertion.insert(tenantFor(SessionOptions.forTenant(tenantId)), documents, mode, batchSize)
+
     /**
      * Ends the store's background work, which is the prefetch of HiLo blocks (#38). No prefetch starts from now on.
      * The ones in flight are waited for, for at most the command timeout; one still running then is interrupted and
@@ -171,6 +206,9 @@ class DocumentStore private constructor(
     companion object {
         /** The name of the `System.Logger` the sessions' SQL is written to at debug level. */
         const val SQL_LOGGER_NAME: String = "net.jasperfx.marten.sql"
+
+        /** How many documents one `COPY` of a bulk insert carries unless the call says otherwise: Marten's 1,000. */
+        const val DEFAULT_BULK_INSERT_BATCH_SIZE: Int = 1000
 
         /** The store for [options]: Marten's `DocumentStore.For`. */
         @JvmStatic fun forOptions(options: StoreOptions): DocumentStore = DocumentStore(options)
