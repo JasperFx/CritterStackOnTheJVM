@@ -2,11 +2,18 @@ package net.jasperfx.marten.storage
 
 import net.jasperfx.events.StorageConstants
 import net.jasperfx.events.TenancyStyle
+import net.jasperfx.marten.ComputedIndex
 import net.jasperfx.marten.DeleteStyle
+import net.jasperfx.marten.DocumentIndex
 import net.jasperfx.marten.DocumentMapping
+import net.jasperfx.marten.IndexDeclaration
+import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.marten.MetadataColumn
 import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.SqlText
 import net.jasperfx.weasel.schema.PostgresqlIdentifier
+import net.jasperfx.weasel.tables.IndexDefinition
+import net.jasperfx.weasel.tables.IndexMethod
 import net.jasperfx.weasel.tables.Table
 
 /**
@@ -29,7 +36,8 @@ import net.jasperfx.weasel.tables.Table
  * | `mt_deleted` | `boolean`, default `FALSE` | a soft-deleted type only, with the index `mt_doc_<alias>_idx_mt_deleted` (#37) |
  * | `mt_deleted_at` | `timestamp with time zone` | a soft-deleted type only; `softDeletedWithIndex()` adds `mt_doc_<alias>_idx_mt_deleted_at`, over the deleted rows |
  *
- * The order is Marten's (`DocumentTable`). The key is named `pkey_mt_doc_<alias>_<columns>`, which is weasel's default.
+ * The order is Marten's (`DocumentTable`). The key is named `pkey_mt_doc_<alias>_<columns>`, weasel's default, and a
+ * name over 63 characters ends in a hash of the whole name, as Marten's does (`PostgresqlIdentifier.Shorten`).
  */
 internal object DocumentTables {
     const val ID = "id"
@@ -47,7 +55,31 @@ internal object DocumentTables {
     const val DELETED = "mt_deleted"
     const val DELETED_AT = "mt_deleted_at"
 
-    fun tableFor(mapping: DocumentMapping<*>): Table {
+    /**
+     * The table of [mapping] with its indexes (#42). The members an index is declared over are found through
+     * [members], the store's: a path that names no member, or a member whose type cannot be indexed, fails here with
+     * an [InvalidDocumentException], which is when the store is built for a registered type.
+     */
+    fun tableFor(mapping: DocumentMapping<*>, members: StoredMembers): Table {
+        val table = columnsOf(mapping)
+        for (index in indexesFor(mapping, members)) {
+            val name = index.name.value
+            if (table.hasIndex(name)) throw InvalidDocumentException(
+                "${mapping.documentType.name} has two indexes named '$name'. Declare the index once, or give the second a name of its own") // sql-gate: an exception's message, not SQL
+            table.indexes.add(index)
+        }
+        for (ignored in mapping.ignoredIndexes) table.ignoreIndex(ignored)
+        return table
+    }
+
+    /** The name of the primary key of [mapping]'s table: `pkey_mt_doc_<alias>_<columns>`, shortened as Marten shortens it. */
+    fun primaryKeyName(mapping: DocumentMapping<*>): String = columnsOf(mapping).primaryKeyName
+
+    /**
+     * The table's columns and key, with the indexes that come with a column: the hierarchy's and the soft delete's.
+     * For a mapping that declares no index it is the whole table.
+     */
+    fun columnsOf(mapping: DocumentMapping<*>): Table {
         val table = Table(mapping.tableName)
         if (mapping.tenancyStyle == TenancyStyle.CONJOINED) {
             table.addColumn(TENANT_ID, "varchar").defaultValueByString(StorageConstants.DEFAULT_TENANT_ID).asPrimaryKey()
@@ -81,10 +113,94 @@ internal object DocumentTables {
             table.addIndex(indexName(mapping, DELETED), DELETED)
             table.addColumn(DELETED_AT, "timestamp with time zone").allowNulls()
             // Marten's AddDeletedAtIndex: the deleted rows by when they were deleted
-            if (mapping.deletedAtIndexed) table.addIndex(indexName(mapping, DELETED_AT), DELETED_AT).predicate = DELETED
+            if (mapping.deletedAtIndexed) {
+                val index = DocumentIndex(mapping.tableName.name.value, listOf(DELETED_AT))
+                index.predicate = DELETED
+                mapping.deletedAtIndex?.accept(index)
+                table.indexes.add(index)
+            }
         }
+        // Marten's DocumentTable: PostgreSQL would clip a longer name, and two types whose names agree that far would
+        // then ask for one key name in one schema
+        table.primaryKeyName = PostgresqlIdentifier.shorten("pkey_" + mapping.tableName.name.value + "_" + table.primaryKeyColumns.joinToString("_"))
         return table
     }
+
+    /**
+     * The indexes declared on [mapping], in the order declared: what Marten's `DocumentMapping.Indexes` holds once
+     * its attributes and its `Schema.For<T>()` calls have run, with Marten's rules for a second declaration.
+     */
+    private fun indexesFor(mapping: DocumentMapping<*>, members: StoredMembers): List<IndexDefinition> {
+        val type = mapping.documentType
+        val table = mapping.tableName.name.value
+        val out = ArrayList<IndexDefinition>()
+        for (declaration in mapping.indexDeclarations) {
+            when (declaration) {
+                is IndexDeclaration.Computed -> {
+                    val index = ComputedIndex(table, declaration.memberPaths.map { members.find(type, it, "an index") }, mapping.startIndexesByTenantId)
+                    declaration.configure?.accept(index)
+                    index.derivedNameTooLong()?.let { throw InvalidDocumentException("${type.name}: $it") }
+                    // marten#6019: a second index of the same name is refused where it is declared, not in a migration
+                    val name = index.name.value
+                    if (out.any { it.name.value.equals(name, ignoreCase = true) }) throw InvalidDocumentException(
+                        "Document type ${type.name} already has an index named '$name', so index() over ${index.memberPaths.joinToString(", ")} " + // sql-gate: an exception's message, not SQL
+                            "cannot add another one with the same name. Declare the index once, or give a genuinely second index its own name " +
+                            "with index(member, i -> i.named(\"...\"))")
+                    out.add(index)
+                }
+                is IndexDeclaration.Unique -> {
+                    val index = ComputedIndex(table, declaration.memberPaths.map { members.find(type, it, "a unique index") }, mapping.startIndexesByTenantId)
+                    index.method = declaration.method
+                    declaration.indexName?.let(index::named)
+                    index.isUnique = true
+                    index.tenancyScope = declaration.tenancyScope
+                    index.derivedNameTooLong()?.let { throw InvalidDocumentException("${type.name}: $it") }
+                    // Marten's AddUniqueIndex: a unique index of that name is there already, and stays as it is
+                    val name = index.name.value
+                    if (out.none { it is ComputedIndex && it.name.value == name }) out.add(index)
+                }
+                is IndexDeclaration.GinData -> {
+                    // marten#6017: only the index on the whole document is taken up again, never one on a member of it
+                    var index = out.firstOrNull { it is DocumentIndex && it.own == WHOLE_DOCUMENT && (it.mask.isNullOrEmpty() || it.mask == "? jsonb_path_ops") } as DocumentIndex?
+                    if (index == null) {
+                        index = DocumentIndex(table, WHOLE_DOCUMENT)
+                        out.add(index)
+                    }
+                    index.toGinWithJsonbPathOps()
+                    declaration.configure?.accept(index)
+                }
+                is IndexDeclaration.GinMember -> {
+                    val stored = members.storedNames(type, declaration.memberPath, "a GIN index")
+                    val index = DocumentIndex(table, WHOLE_DOCUMENT)
+                    index.method = IndexMethod.GIN
+                    // the stored names are the document class's, written as escaped literals; `?` stands for the column
+                    val mask = SqlText().append("(?")
+                    for (name in stored) mask.append(" -> ").appendEscapedLiteral(name)
+                    index.mask = mask.append(") jsonb_path_ops").toString()
+                    index.named(table + "_idx_" + stored.joinToString("_").lowercase() + "_gin")
+                    declaration.configure?.accept(index)
+                    out.add(index)
+                }
+                is IndexDeclaration.OnColumn -> {
+                    val column = when (declaration.column) {
+                        MetadataColumn.LAST_MODIFIED -> LAST_MODIFIED
+                        MetadataColumn.CREATED_AT -> CREATED_AT
+                        // Marten's AddTenantIdIndex: no index for a type that has no tenant_id
+                        MetadataColumn.TENANT_ID -> if (mapping.tenancyStyle == TenancyStyle.CONJOINED) TENANT_ID else continue
+                        else -> throw IllegalStateException("No index is declared on " + declaration.column)
+                    }
+                    val index = DocumentIndex(table, listOf(column))
+                    declaration.configure?.accept(index)
+                    // declared again (an annotation, then the mapping): the later declaration is the index
+                    val earlier = out.indexOfFirst { it is DocumentIndex && it.own == index.own && it.name.value == index.name.value }
+                    if (earlier >= 0) out[earlier] = index else out.add(index)
+                }
+            }
+        }
+        return out
+    }
+
+    private val WHOLE_DOCUMENT: List<String> = java.util.List.of(DATA)
 
     /** Marten's `DocumentIndex` name: `<table>_idx_<column>`. */
     private fun indexName(mapping: DocumentMapping<*>, column: String): String =

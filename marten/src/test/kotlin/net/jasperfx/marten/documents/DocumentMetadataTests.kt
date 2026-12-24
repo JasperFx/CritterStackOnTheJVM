@@ -99,7 +99,7 @@ class DocumentMetadataTests : StoreContext<DocumentMetadataFixture>(DocumentMeta
         return options.documentMappings.firstOrNull { it.documentType == type } ?: options.mappingForUnregistered(type)
     }
 
-    private fun columns(mapping: DocumentMapping<*>): List<String> = DocumentTables.tableFor(mapping).columns.map { it.name }
+    private fun columns(mapping: DocumentMapping<*>): List<String> = DocumentTables.columnsOf(mapping).columns.map { it.name }
 
     private fun cell(table: String, column: String, id: UUID): String? = TestDataSource().connection.use { conn ->
         val sql = SqlText().append("select ").appendIdentifier(Identifier.of(column)).append("::text from ")

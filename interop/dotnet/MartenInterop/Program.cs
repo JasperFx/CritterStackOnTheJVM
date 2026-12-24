@@ -61,6 +61,7 @@ public static class Program
                 "patch-calls" => await PatchCalls(options),
                 "bulk-calls" => await BulkCalls(options),
                 "sql-calls" => await SqlCalls(options),
+                "index-calls" => await IndexCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -617,6 +618,71 @@ public static class Program
     /// Load the #36 documents through Marten, whoever wrote them, with CheckExistsAsync for each.
     /// --in: { "coupons": [guid], "days": ["yyyy-MM-dd"] }.
     /// </summary>
+    // #42: writes against the index shapes' documents. Each call is one session and one commit, of one document or
+    // of several, in a tenant or in the default one; the answer names the exception a unique index raises.
+    private static async Task<object> IndexCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var calls = new List<object>();
+        foreach (var node in request["calls"]?.AsArray() ?? [])
+        {
+            var op = node!["op"]!.GetValue<string>();
+            var tenant = node["tenant"]?.GetValue<string>();
+            try
+            {
+                await using var session = tenant == null ? store.LightweightSession() : store.LightweightSession(tenant);
+                foreach (var d in node["documents"]!.AsArray())
+                {
+                    var kind = d!["kind"]!.GetValue<string>();
+                    var id = Guid.Parse(d["id"]!.GetValue<string>());
+                    string Text(string name) => d[name]?.GetValue<string>() ?? "";
+                    int Number(string name) => d[name]?.GetValue<int>() ?? 0;
+                    switch (kind)
+                    {
+                        case "indexed":
+                            IndexWrite(session, op, new InteropIndexed
+                            {
+                                Id = id, Name = Text("name"), Email = Text("email"), Number = Number("number"),
+                                OwnerId = d["ownerId"] == null ? Guid.Empty : Guid.Parse(Text("ownerId")),
+                                Day = d["day"] == null ? default : DateOnly.ParseExact(Text("day"), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                            });
+                            break;
+                        case "tenant-indexed":
+                            IndexWrite(session, op, new InteropTenantIndexed { Id = id, Code = Text("code"), Serial = Text("serial"), Number = Number("number") });
+                            break;
+                        case "annotated":
+                            IndexWrite(session, op, new InteropAnnotatedIndexed { Id = id, Number = Text("number"), Origin = Text("origin"), Destination = Text("destination") });
+                            break;
+                        default: throw new ArgumentException($"Unknown kind '{kind}'");
+                    }
+                }
+
+                await session.SaveChangesAsync();
+                calls.Add(new { op });
+            }
+            catch (Exception e)
+            {
+                var postgres = e as PostgresException ?? e.InnerException as PostgresException;
+                calls.Add(new { op, error = e.GetType().FullName, message = e.Message, sqlState = postgres?.SqlState, constraint = postgres?.ConstraintName });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls };
+    }
+
+    private static void IndexWrite<T>(IDocumentSession session, string op, T document) where T : notnull
+    {
+        switch (op)
+        {
+            case "store": session.Store(document); break;
+            case "insert": session.Insert(document); break;
+            case "update": session.Update(document); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+    }
+
     private static async Task<object> ReadCalls(Dictionary<string, string> o)
     {
         var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;

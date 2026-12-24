@@ -1,0 +1,196 @@
+package plainjava;
+
+import net.jasperfx.marten.ComputedIndex;
+import net.jasperfx.marten.DocumentSession;
+import net.jasperfx.marten.DocumentStore;
+import net.jasperfx.marten.GinIndexed;
+import net.jasperfx.marten.IndexedCreatedAt;
+import net.jasperfx.marten.IndexedLastModified;
+import net.jasperfx.marten.IndexedTenantId;
+import net.jasperfx.marten.MultiTenanted;
+import net.jasperfx.marten.StoreOptions;
+import net.jasperfx.marten.TenancyScope;
+import net.jasperfx.marten.UniqueIndex;
+import net.jasperfx.weasel.DocumentAlreadyExistsException;
+import net.jasperfx.weasel.tables.IndexMethod;
+import net.jasperfx.weasel.tables.SortOrder;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.postgresql.ds.PGSimpleDataSource;
+
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeSet;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * #42, the Java path: plain Java (javac, no Kotlin compiler) declares indexes on a document type. Every form is a
+ * method of the mapping builder taking member names as strings, or an annotation; an index is configured through its
+ * setters and {@code named}; a bean and a record are indexed alike.
+ */
+class PlainJavaIndexTests {
+    private static final String SCHEMA = "plain_java_indexes";
+    private static DocumentStore store;
+
+    public enum Grade { STANDARD, PREMIUM }
+
+    public static class Depot {
+        public String city;
+        public int docks;
+        public Depot() { }
+        public Depot(String city, int docks) { this.city = city; this.docks = docks; }
+    }
+
+    /** A bean, indexed from the mapping. */
+    public static class Crate {
+        private UUID id;
+        private String label;
+        private int weight;
+        private Grade grade;
+        private Instant packedAt;
+        private Depot depot;
+        private List<String> tags = new ArrayList<>();
+        public Crate() { }
+        public Crate(UUID id, String label, int weight) { this.id = id; this.label = label; this.weight = weight; }
+        public UUID getId() { return id; }
+        public void setId(UUID id) { this.id = id; }
+        public String getLabel() { return label; }
+        public void setLabel(String label) { this.label = label; }
+        public int getWeight() { return weight; }
+        public void setWeight(int weight) { this.weight = weight; }
+        public Grade getGrade() { return grade; }
+        public void setGrade(Grade grade) { this.grade = grade; }
+        public Instant getPackedAt() { return packedAt; }
+        public void setPackedAt(Instant packedAt) { this.packedAt = packedAt; }
+        public Depot getDepot() { return depot; }
+        public void setDepot(Depot depot) { this.depot = depot; }
+        public List<String> getTags() { return tags; }
+        public void setTags(List<String> tags) { this.tags = tags; }
+    }
+
+    /** A record, indexed by annotations on its components. */
+    @GinIndexed
+    @IndexedLastModified
+    @IndexedCreatedAt
+    public record Waybill(UUID id, @UniqueIndex String number, @UniqueIndex(indexName = "route") String origin, @UniqueIndex(indexName = "route") String destination) { }
+
+    /** A bean of a tenant, indexed by annotations on its fields. */
+    @MultiTenanted
+    @IndexedTenantId
+    public static class Badge {
+        public UUID id;
+        @UniqueIndex(tenancyScope = TenancyScope.PER_TENANT, indexMethod = IndexMethod.BTREE)
+        public String code;
+        public Badge() { }
+        public Badge(UUID id, String code) { this.id = id; this.code = code; }
+    }
+
+    private static PGSimpleDataSource dataSource() {
+        boolean pg15 = "15".equals(System.getProperty("spike.pg"));
+        String database = System.getenv("SPIKE_DATABASE") == null || System.getenv("SPIKE_DATABASE").isBlank() ? "spike" : System.getenv("SPIKE_DATABASE");
+        PGSimpleDataSource ds = new PGSimpleDataSource();
+        ds.setUrl("jdbc:postgresql://localhost:" + (pg15 ? 15433 : 15432) + "/" + database);
+        ds.setUser("postgres");
+        ds.setPassword("postgres");
+        ds.setOptions("-c idle_in_transaction_session_timeout=60000");
+        return ds;
+    }
+
+    @BeforeAll
+    static void buildTheStore() throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists " + SCHEMA + " cascade"); // sql-gate: a constant
+        }
+        store = StoreOptions.builder(dataSource())
+            .databaseSchemaName(SCHEMA)
+            .document(Crate.class, mapping -> mapping
+                .index("label")
+                .index("weight", index -> {
+                    index.named("crates_by_weight");
+                    index.setSortOrder(SortOrder.DESC);
+                    index.setPredicate("(data ->> 'weight')::integer > 10");
+                })
+                .index(List.of("grade", "packedAt"))
+                .index(List.of("depot.city", "depot.docks"), index -> index.setCasing(ComputedIndex.Casings.LOWER))
+                .index("tags", index -> index.setMethod(IndexMethod.GIN))
+                .uniqueIndexNamed("one_label_per_depot", "label", "depot.city")
+                .ginIndexJsonData()
+                .ginIndexJsonDataMember("depot", index -> index.named("crates_depot_gin"))
+                .indexLastModified(index -> index.setSortOrder(SortOrder.DESC))
+                .indexCreatedAt()
+                .softDeletedWithIndex(index -> index.named("crates_deleted_at"))
+                .ignoreIndex("made_by_the_dba"))
+            .registerDocumentType(Waybill.class)
+            .registerDocumentType(Badge.class)
+            .buildStore();
+        store.getStorage().applyAllConfiguredChangesToDatabase();
+    }
+
+    private static TreeSet<String> indexesOf(String table) throws SQLException {
+        TreeSet<String> names = new TreeSet<>();
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement();
+             ResultSet rs = statement.executeQuery("select indexname from pg_indexes where schemaname = '" + SCHEMA + "' and tablename = '" + table + "'")) { // sql-gate: constants of this test
+            while (rs.next()) names.add(rs.getString(1));
+        }
+        return names;
+    }
+
+    @Test
+    void the_indexes_declared_in_java_are_the_tables_indexes() throws SQLException {
+        assertEquals(new TreeSet<>(List.of(
+                "crates_by_weight", "crates_deleted_at", "crates_depot_gin", "mt_doc_plainjavaindextests_crate_idx_data",
+                "mt_doc_plainjavaindextests_crate_idx_depot_citydepot_docks", "mt_doc_plainjavaindextests_crate_idx_gradepacked_at",
+                "mt_doc_plainjavaindextests_crate_idx_label", "mt_doc_plainjavaindextests_crate_idx_mt_created_at",
+                "mt_doc_plainjavaindextests_crate_idx_mt_deleted", "mt_doc_plainjavaindextests_crate_idx_mt_last_modified",
+                "mt_doc_plainjavaindextests_crate_idx_tags", "one_label_per_depot", "pkey_mt_doc_plainjavaindextests_crate_id")),
+            indexesOf("mt_doc_plainjavaindextests_crate"));
+        store.getStorage().assertDatabaseMatchesConfiguration();
+    }
+
+    @Test
+    void annotations_on_a_record_and_on_fields_declare_indexes() throws SQLException {
+        assertEquals(new TreeSet<>(List.of(
+                "mt_doc_plainjavaindextests_waybill_idx_data", "mt_doc_plainjavaindextests_waybill_idx_mt_created_at",
+                "mt_doc_plainjavaindextests_waybill_idx_mt_last_modified", "mt_doc_plainjavaindextests_waybill_uidx_number",
+                "pkey_mt_doc_plainjavaindextests_waybill_id", "route")),
+            indexesOf("mt_doc_plainjavaindextests_waybill"));
+        assertEquals(new TreeSet<>(List.of(
+                "mt_doc_plainjavaindextests_badge_idx_tenant_id", "mt_doc_plainjavaindextests_badge_uidx_code",
+                "pkey_mt_doc_plainjavaindextests_badge_tenant_id_id")),
+            indexesOf("mt_doc_plainjavaindextests_badge"));
+    }
+
+    @Test
+    void a_unique_index_refuses_a_second_document_with_a_named_exception() {
+        try (DocumentSession session = store.lightweightSession()) {
+            session.store(new Waybill(UUID.randomUUID(), "W-1", "Lyon", "Turin"));
+            session.saveChanges();
+        }
+        Waybill sameRoute = new Waybill(UUID.randomUUID(), "W-2", "Lyon", "Turin");
+        try (DocumentSession session = store.lightweightSession()) {
+            session.store(sameRoute);
+            DocumentAlreadyExistsException refused = assertThrows(DocumentAlreadyExistsException.class, session::saveChanges);
+            assertEquals(Waybill.class, refused.getDocumentType());
+            assertEquals(sameRoute.id(), refused.getId());
+        }
+
+        // unique within a tenant: the same code under two tenants, never twice under one
+        try (DocumentSession north = store.lightweightSession("north"); DocumentSession south = store.lightweightSession("south")) {
+            north.store(new Badge(UUID.randomUUID(), "B-7"));
+            north.saveChanges();
+            south.store(new Badge(UUID.randomUUID(), "B-7"));
+            south.saveChanges();
+            south.store(new Badge(UUID.randomUUID(), "B-7"));
+            assertTrue(assertThrows(DocumentAlreadyExistsException.class, south::saveChanges).getMessage().contains("Badge"));
+        }
+    }
+}

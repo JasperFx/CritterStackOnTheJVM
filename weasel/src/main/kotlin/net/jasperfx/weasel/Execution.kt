@@ -396,6 +396,9 @@ object Translation {
         if (e is PSQLException && idx >= 0) {
             val op = page.operations[page.ownerOf(idx)]
             op.transform(e)?.let { return it }
+        } else if (e is PSQLException) {
+            // several operations could have raised it and the error names none: what any of them would say (#42)
+            Attribution.sharedTransform(page, e)?.let { return it }
         }
         return builtIns(page, e, idx)
     }
@@ -420,6 +423,19 @@ object Attribution {
         if (byTable != AMBIGUOUS || !useValues) return if (byTable < 0) -1 else page.firstStatementOf(byTable)
         val byValue = unique(page, sem) { op -> op.identifies(sem) }
         return if (byValue < 0) -1 else page.firstStatementOf(byValue)
+    }
+
+    /**
+     * What the operations of [page] that could have raised [e] say of it together, when the error singles none of
+     * them out: the first answer of [StorageOperation.transformShared], in the order the operations were queued.
+     */
+    fun sharedTransform(page: OperationPage, e: PSQLException): Throwable? {
+        val sem = e.serverErrorMessage ?: return null
+        val ops = page.operations
+        for (k in ops.indices) {
+            if (ops[k].couldHaveRaised(sem)) ops[k].transformShared(e)?.let { return it }
+        }
+        return null
     }
 
     private const val NONE = -1

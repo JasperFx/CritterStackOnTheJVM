@@ -129,6 +129,62 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
         return MemberPath(stored.toString(), kindOf(current), current?.rawClass?.simpleName ?: "Object")
     }
 
+    /**
+     * The members [path] names in a document of [type], one for each part (#42): where an index, a duplicated field
+     * or a foreign key reads its value. Each part, separated by a `.`, is a member's name as the class declares it.
+     * A member written as a scalar (a Kotlin value class, a type with `@JsonValue`, an `Optional`) is reported with
+     * the type of what is written.
+     *
+     * Refused with an [IllegalArgumentException]: a part that names no member, a path that goes on through a list,
+     * a map or a member that has no members of its own, an empty part.
+     */
+    internal fun memberSteps(type: Class<*>, path: String): List<MemberStep> {
+        if (path.isBlank()) throw IllegalArgumentException("A member path of ${type.name} is empty")
+        val parts = path.split('.')
+        val steps = ArrayList<MemberStep>(parts.size)
+        var at: JavaType = mapper.constructType(type)
+        for (i in parts.indices) {
+            val part = parts[i]
+            if (part.isEmpty()) throw IllegalArgumentException("'$path' is not a member path of ${type.name}: it has an empty part")
+            if (i > 0) {
+                val before = parts[i - 1]
+                when {
+                    at.isMapLikeType -> throw IllegalArgumentException(
+                        "'$path' is not a member path of ${type.name}: '$before' is a map, and this path cannot go into a map")
+                    at.isCollectionLikeType || at.isArrayType -> throw IllegalArgumentException(
+                        "'$path' is not a member path of ${type.name}: '$before' is a list, and a path cannot go through a list element")
+                }
+            }
+            val member = membersOf(at)[part] ?: throw IllegalArgumentException(unknownMember(type, path, part, at, false))
+            at = written(member.type)
+            steps.add(MemberStep(part, member.storedName, at, member.type))
+        }
+        return steps
+    }
+
+    /**
+     * The type of what is written for a member declared as [type]: [type] itself, or the value inside an `Optional`,
+     * a Kotlin value class or a class that names its JSON form with `@JsonValue`.
+     */
+    internal fun written(type: JavaType): JavaType {
+        var current = type
+        // a wrapper of a wrapper is followed to its end; the bound stops a type that names itself
+        for (depth in 0 until 8) {
+            val next = when {
+                current.isReferenceType -> current.referencedType
+                current.isEnumType || current.isPrimitive || current.isContainerType -> null
+                // the JDK's and Kotlin's own types are written as what they are
+                current.rawClass.name.startsWith("java.") || current.rawClass.name.startsWith("kotlin.") -> null
+                current.rawClass.isAnnotationPresent(JvmInline::class.java) ->
+                    current.rawClass.declaredFields.firstOrNull { !java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                        ?.let { mapper.typeFactory.constructType(it.genericType) }
+                else -> mapper._serializationContext().introspectBeanDescription(current).findJsonValueAccessor()?.type
+            } ?: return current
+            current = next
+        }
+        return current
+    }
+
     private fun unknownMember(type: Class<*>, path: String, part: String, at: JavaType, afterKey: Boolean): String {
         val members = membersOf(at).keys.sorted()
         val owner = at.rawClass.name
@@ -201,6 +257,12 @@ internal enum class MemberKind {
 
     OTHER,
 }
+
+/**
+ * One part of a member path resolved by [StoreSerializer.memberSteps]: a member, the name it is stored under, the
+ * type of what is written for it ([type]) and the type the class declares it with ([declared]).
+ */
+internal class MemberStep(val name: String, val storedName: String, val type: JavaType, val declared: JavaType)
 
 /** A member path resolved against a document type by [StoreSerializer.memberPath]. */
 internal class MemberPath(

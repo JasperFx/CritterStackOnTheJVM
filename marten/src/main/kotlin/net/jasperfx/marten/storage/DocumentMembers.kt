@@ -47,6 +47,22 @@ internal object DocumentMembers {
         return instanceFields(type).firstOrNull { it.isAnnotationPresent(annotation) }?.let { preferGetter(it, getters) }
     }
 
+    /**
+     * Every member annotated with [annotation], by name, with its annotation: the record components in their order,
+     * then the fields in theirs (the type's own before its superclasses'), then the getters by name. A member
+     * annotated in two places is reported once, for the first.
+     */
+    fun <A : Annotation> allAnnotated(type: Class<*>, annotation: Class<A>): List<Pair<String, A>> {
+        val found = LinkedHashMap<String, A>()
+        for (component in components(type)) {
+            (component.getAnnotation(annotation) ?: component.accessor.getAnnotation(annotation))?.let { found.putIfAbsent(component.name, it) }
+        }
+        // fields before getters here: a class's fields are in the order declared, its methods in no order at all
+        for (field in instanceFields(type)) field.getAnnotation(annotation)?.let { found.putIfAbsent(field.name, it) }
+        for (getter in getters(type).sortedBy { it.name }) getter.getAnnotation(annotation)?.let { found.putIfAbsent(propertyName(getter), it) }
+        return found.map { it.key to it.value }
+    }
+
     /** The member called [name] whatever its case: how the id is found when nothing names it. */
     fun called(type: Class<*>, name: String): DocumentMember? {
         components(type).firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { return ofMethod(it.name, it.accessor) }

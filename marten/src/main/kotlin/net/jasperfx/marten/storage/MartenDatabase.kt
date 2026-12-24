@@ -59,12 +59,14 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
      * another type has, which Marten reports as ambiguous aliases.
      */
     @Synchronized
-    fun addDocument(mapping: DocumentMapping<*>) {
+    fun addDocument(mapping: DocumentMapping<*>, members: StoredMembers) {
         val other = documentTables.get(mapping.tableName)
         if (other != null && other != mapping.documentType) throw InvalidDocumentException(
             "${mapping.documentType.name} and ${other.name} would both be stored in ${mapping.tableName.qualifiedName}: give one of them another alias")
+        // built before anything is recorded: a mapping whose indexes name a member it does not have leaves nothing behind
+        val feature = DocumentFeature(mapping, migrator, members)
         documentTables.put(mapping.tableName, mapping.documentType)
-        documents.put(mapping.documentType, DocumentFeature(mapping, migrator))
+        documents.put(mapping.documentType, feature)
     }
 
     /** The mapping of every document type this database has a table for, registered or mapped at first use. */

@@ -31,6 +31,14 @@ interface StorageOperation {
     /** The operation's own exception transform (#5682: operation, then application, then built-ins). */
     fun transform(e: PSQLException): Throwable? = null
 
+    /**
+     * [transform] for an error that several operations of the unit of work could have raised and that names none of
+     * them: a unique index refusing one of several rows written to one table. Asked of each such operation in the
+     * order they were queued, until one answers. The answer speaks for any of them, so it carries nothing that is
+     * this operation's own (its key).
+     */
+    fun transformShared(e: PSQLException): Throwable? = null
+
     /** Public-API attribution (Q2): could this operation's statement have raised [sem]? */
     fun couldHaveRaised(sem: ServerErrorMessage): Boolean = false
 

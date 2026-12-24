@@ -3,6 +3,7 @@ package net.jasperfx.interop
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.EnumStorage
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.schema.SchemaObject
@@ -42,6 +43,15 @@ object InteropShapes {
      */
     const val NUMERIC_IDS_OUTSIDE_THE_SCHEMA = "numeric-ids-outside-the-schema"
 
+    /**
+     * Indexes (#42): one index for each kind of member the JVM can index, on a plain table, two conjoined tables (one
+     * starting its indexes by tenant id), a hierarchy and two types indexed by annotations alone. The documents and
+     * their indexes are in `IndexFixtures.kt`, the twins of `IndexFixtures.cs`.
+     */
+    const val INDEXES = "indexes"
+    /** [INDEXES] with enums stored as their names, which changes how an enum member is indexed. */
+    const val INDEXES_STRING_ENUMS = "indexes-string-enums"
+
     /** Marten 10's default-on event features, each turned off on its own: shape name to the option it turns off. */
     val defaultOnFeaturesOff: Map<String, String> = linkedMapOf(
         "no-bigint-events" to "Events.EnableBigIntEvents",
@@ -53,7 +63,8 @@ object InteropShapes {
 
     /** The shapes the schema parity checks run on. */
     val parity: List<String> =
-        listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS)
+        listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
+            INDEXES, INDEXES_STRING_ENUMS)
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix
@@ -92,6 +103,12 @@ object JvmStoreSchema {
                         .registerDocumentType(InteropBill::class.java)
                     InteropShapes.NUMERIC_IDS_OUTSIDE_THE_SCHEMA -> options.registerDocumentType(InteropStub::class.java)
                         .registerDocumentType(InteropParcel::class.java)
+                    // #42: the index documents, as IndexShapes.Configure in IndexFixtures.cs
+                    InteropShapes.INDEXES -> IndexShapes.configure(options)
+                    InteropShapes.INDEXES_STRING_ENUMS -> {
+                        options.serialization { it.enumStorage(EnumStorage.AS_STRING) }
+                        IndexShapes.configure(options)
+                    }
                 }
             }
             .registerDocumentType(InteropUser::class.java)
@@ -124,7 +141,8 @@ object JvmStoreSchema {
             }
             .events { events ->
                 when (shape) {
-                    InteropShapes.DEFAULT, InteropShapes.NUMERIC_IDS, InteropShapes.NUMERIC_IDS_OUTSIDE_THE_SCHEMA -> {}
+                    InteropShapes.DEFAULT, InteropShapes.NUMERIC_IDS, InteropShapes.NUMERIC_IDS_OUTSIDE_THE_SCHEMA,
+                    InteropShapes.INDEXES, InteropShapes.INDEXES_STRING_ENUMS -> {}
                     InteropShapes.METADATA -> events.enableAllMetadata()
                     InteropShapes.STRING_STREAMS -> events.streamIdentity(StreamIdentity.AS_STRING)
                     InteropShapes.CONJOINED -> events.tenancyStyle(TenancyStyle.CONJOINED)

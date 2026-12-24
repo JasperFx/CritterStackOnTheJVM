@@ -88,7 +88,7 @@ class DocumentNumericIdTests : StoreContext<DocumentNumericIdFixture>(DocumentNu
     private fun mapping(type: Class<*>, configure: (StoreOptions.Builder) -> Unit = { it.registerDocumentType(type) }): DocumentMapping<*> =
         options(configure).documentMappings.first { it.documentType == type }
 
-    private fun idColumn(type: Class<*>): String = DocumentTables.tableFor(mapping(type)).columns.first().let { it.name + " " + it.type }
+    private fun idColumn(type: Class<*>): String = DocumentTables.columnsOf(mapping(type)).columns.first().let { it.name + " " + it.type }
 
     private fun objectNames(store: DocumentStore): List<String> = store.storage.allObjects().map { it.identifier.name.value }
 

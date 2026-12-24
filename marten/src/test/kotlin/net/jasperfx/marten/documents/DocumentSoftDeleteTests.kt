@@ -109,7 +109,7 @@ class DocumentSoftDeleteTests : StoreContext<DocumentSoftDeleteFixture>(Document
         val folder = mapping(Folder::class.java) { it.document(Folder::class.java) { m -> m.softDeleted() } }
 
         assertEquals(DeleteStyle.SOFT_DELETE, folder.deleteStyle)
-        val table = DocumentTables.tableFor(folder)
+        val table = DocumentTables.columnsOf(folder)
         assertEquals(listOf("id", "data", "mt_last_modified", "mt_version", "mt_dotnet_type", "mt_deleted", "mt_deleted_at"), table.columns.map { it.name })
         assertEquals(listOf("mt_doc_folder_idx_mt_deleted"), table.indexes.map { it.name.value })
         assertEquals("deleted", folder.metadataMember(MetadataColumn.SOFT_DELETED))
@@ -121,7 +121,7 @@ class DocumentSoftDeleteTests : StoreContext<DocumentSoftDeleteFixture>(Document
         val crate = mapping(Crate::class.java)
         assertEquals(DeleteStyle.SOFT_DELETE, crate.deleteStyle)
         assertTrue(crate.deletedAtIndexed)
-        val indexes = DocumentTables.tableFor(crate).indexes
+        val indexes = DocumentTables.columnsOf(crate).indexes
         assertEquals(listOf("mt_doc_crate_idx_mt_deleted", "mt_doc_crate_idx_mt_deleted_at"), indexes.map { it.name.value })
         assertEquals("mt_deleted", (indexes[1] as IndexDefinition).predicate, "Marten's index on the deleted rows only")
 
@@ -144,7 +144,7 @@ class DocumentSoftDeleteTests : StoreContext<DocumentSoftDeleteFixture>(Document
 
         assertEquals(DeleteStyle.REMOVE, crate.deleteStyle)
         assertFalse(crate.deletedAtIndexed)
-        assertTrue(DocumentTables.tableFor(crate).indexes.isEmpty())
+        assertTrue(DocumentTables.columnsOf(crate).indexes.isEmpty())
     }
 
     // ---------------------------------------------------------------- the table

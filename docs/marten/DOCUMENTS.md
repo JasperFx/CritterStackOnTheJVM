@@ -168,8 +168,10 @@ component, a getter or a field, inherited ones included.
 A class carrying both tenancy annotations is refused (`InvalidDocumentException`). The id member's annotation is
 `@Identity`, below, and the version member's `@Version`, under "Versions and optimistic concurrency"; the metadata
 members are under "Metadata". There are no marker interfaces (`ISoftDeleted`, `ITracked`, `ITenanted`, `IVersioned`):
-an annotation on the member says what an interface says in .NET. The annotations of an index and of a duplicated
-field wait for the work that builds what they configure.
+an annotation on the member says what an interface says in .NET. The annotations of an index (`@GinIndexed`,
+`@IndexedLastModified`, `@IndexedCreatedAt`, `@IndexedTenantId`, `@UniqueIndex`) and the mapping's index
+declarations are in [INDEXES.md](INDEXES.md) (#42); those of a duplicated field and a foreign key come with the
+work that builds what they configure.
 
 ### Policies (#36)
 
@@ -279,7 +281,8 @@ follows the compiled class:
 | `mt_deleted_at` | `timestamp with time zone` | soft delete (#37); with `softDeletedWithIndex()`, the index `mt_doc_<alias>_idx_mt_deleted_at` over the deleted rows (`where mt_deleted`) |
 
 The primary key is `pkey_mt_doc_<alias>_id`, or `pkey_mt_doc_<alias>_tenant_id_id` under conjoined tenancy
-(`tenant_id` leads: Marten's `TenantId_Then_Id`, which adds no index of its own). An index name is Marten's
+(`tenant_id` leads: Marten's `TenantId_Then_Id`, which adds no index of its own), and a key name over 63
+characters ends in a hash of the whole name, as Marten's does (#42, [INDEXES.md](INDEXES.md)). An index name is Marten's
 `DocumentIndex` name, `<table>_idx_<column>`, shortened the way Marten shortens a name PostgreSQL would cut.
 
 `mt_dotnet_type` holds the JVM class name of the document that was stored (in a hierarchy, the sub-class's), as
@@ -824,7 +827,7 @@ Measured by `NumericIdInteropTests` against Marten 10.7.0, on PostgreSQL latest 
 
 | Check | Where | |
 |---|---|---|
-| Schema parity both ways, on eight shapes, PostgreSQL latest and 15 | `interop`, `SchemaParityTests` | every shape's .NET schema holds fifteen document tables (default, numeric revisions, conjoined with a string id, conjoined with numeric revisions, since #36 a strong-typed id around a Guid and a day id in a `date` column, and since #37 a Guid version in a member, an `integer` revision in a member, soft delete with the index on `mt_deleted_at`, the tracking metadata with headers and `mt_created_at`, a hierarchy with a nested sub-class, soft delete under conjoined tenancy, a table with no informational column, one table with every feature that adds a column, and since #39 the document the patch operations run on), and the JVM store maps the same fifteen types; the eighth shape, `numeric-ids` (#38), adds three with numeric ids and with them `mt_hilo` and `mt_get_next_hi`: weasel's diff is empty in both directions, .NET created nothing the store does not define, and .NET's own migration finds nothing to change in a schema the JVM created |
+| Schema parity both ways, on ten shapes (since #42 the two index shapes, with eight more document tables and their 51 indexes), PostgreSQL latest and 15 | `interop`, `SchemaParityTests` | every shape's .NET schema holds fifteen document tables (default, numeric revisions, conjoined with a string id, conjoined with numeric revisions, since #36 a strong-typed id around a Guid and a day id in a `date` column, and since #37 a Guid version in a member, an `integer` revision in a member, soft delete with the index on `mt_deleted_at`, the tracking metadata with headers and `mt_created_at`, a hierarchy with a nested sub-class, soft delete under conjoined tenancy, a table with no informational column, one table with every feature that adds a column, and since #39 the document the patch operations run on), and the JVM store maps the same fifteen types; the eighth shape, `numeric-ids` (#38), adds three with numeric ids and with them `mt_hilo` and `mt_get_next_hi`: weasel's diff is empty in both directions, .NET created nothing the store does not define, and .NET's own migration finds nothing to change in a schema the JVM created |
 | Documents both ways | `interop`, `DocumentInteropTests` | .NET Marten 10.7.0 loads what the JVM stored and the JVM loads what .NET stored, for all four shapes; each side writes over the other's numeric revision (JVM 1 and 2, .NET 3, JVM 4); a conjoined document is seen in its tenant only |
 | The features of #37 both ways | `interop`, `DocumentFeaturesInteropTests` | against .NET Marten 10.7.0, on PostgreSQL latest and 15, in one schema .NET created: a Guid version (each side reads the other's into its member and updates at it; a stale one is `ConcurrencyException` on both); numeric revisions in an `int` member and with none (`updateRevision` / `UpdateRevision` by one side is the revision the other reads, one that is not higher is refused on both, the `try` form changes nothing); soft delete (each side loads the row the other marked, a store by either brings it back, a hard delete removes it); the metadata columns (the session's correlation id, causation id, user name and headers, and both timestamps, read by the other side into members and `metadataFor` / `MetadataForAsync`; the four tracking columns equal as text whichever side wrote); a hierarchy (a truck, a bus, a nested trailer and the root stored by one side are loaded as their own class by the other, with the same `mt_doc_type`); the same id under two tenants, deleted one tenant at a time |
 | The public calls both ways (#36) | `interop`, `DocumentCallsInteropTests` | by a strong-typed id and by a day: .NET reads what the JVM's `insert`, `update` and `delete` left and the JVM what .NET's did; an insert of a stored id and an update of a missing one are refused on both sides (.NET's `JasperFx.DocumentAlreadyExistsException` and `Marten.Exceptions.NonExistentDocumentException`); `data` is equal as jsonb text whichever side stored the row |
@@ -885,7 +888,8 @@ filter to such a query: [RAW_SQL.md](RAW_SQL.md).
 
 Queries, and with them the soft-delete filters, delete and undo-delete by a predicate, a query narrowed to a
 sub-class, a patch by a where clause and a patched list element named by a predicate ([PATCHING.md](PATCHING.md));
-indexes and duplicated fields (with the statement that refreshes them after a patch); partitioning (by `mt_deleted`,
+duplicated fields (with the statement that refreshes them after a patch), foreign keys and the search indexes
+(#42's next pushes; indexes are in [INDEXES.md](INDEXES.md)); partitioning (by `mt_deleted`,
 by tenant);
 SQL fragments inside a typed query; `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns
 or statements.

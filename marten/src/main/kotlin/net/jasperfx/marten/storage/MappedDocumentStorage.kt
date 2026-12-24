@@ -17,12 +17,14 @@ import net.jasperfx.weasel.DocumentAlreadyExistsException
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.ScalarReader
 import net.jasperfx.weasel.SqlText
+import net.jasperfx.weasel.SqlStates
 import net.jasperfx.weasel.StatementResult
 import net.jasperfx.weasel.StorageOperation
 import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.migrations.FeatureSchemaBase
 import net.jasperfx.weasel.schema.Migrator
 import net.jasperfx.weasel.schema.SchemaObject
+import org.postgresql.util.PSQLException
 import org.postgresql.util.ServerErrorMessage
 import java.sql.ResultSet
 import java.time.Instant
@@ -35,8 +37,9 @@ import java.util.UUID
  * per-document functions (marten#4404 removed `mt_upsert_`, `mt_insert_`, `mt_update_` and `mt_overwrite_`), and a
  * schema Marten 10 created holds none. Keyed by the document type, as Marten keys it.
  */
-internal class DocumentFeature(val mapping: DocumentMapping<*>, migrator: Migrator) : FeatureSchemaBase(mapping.alias, migrator) {
-    val table = DocumentTables.tableFor(mapping)
+internal class DocumentFeature(val mapping: DocumentMapping<*>, migrator: Migrator, members: StoredMembers) : FeatureSchemaBase(mapping.alias, migrator) {
+    /** The table with its indexes (#42). Building it checks every member an index is declared over. */
+    val table = DocumentTables.tableFor(mapping, members)
 
     override val storageType: Class<*> get() = mapping.documentType
 
@@ -918,6 +921,24 @@ internal class MappedDocumentStorage<T : Any>(
 
         override fun identifies(sem: ServerErrorMessage): Boolean =
             sem.detail?.contains(identity.columnValue(identity.idOf(document)).toString()) == true
+
+        /**
+         * Marten's `ClosedShapeOperationExceptionTransform`: a unique violation on the type's table is a
+         * `DocumentAlreadyExistsException` for this document. A unique index refused the write (#42); the primary
+         * key never raises one here, since an insert answers a stored id with no row.
+         */
+        override fun transform(e: PSQLException): Throwable? =
+            if (isUniqueViolation(e)) DocumentAlreadyExistsException("Document already exists $typeName: ${identity.idOf(document)}", e, documentType, identity.idOf(document))
+            else null
+
+        /** The same when the save wrote several documents of the type and the error does not say which: no id. */
+        override fun transformShared(e: PSQLException): Throwable? =
+            if (isUniqueViolation(e)) DocumentAlreadyExistsException(
+                "Document already exists $typeName: the unique index ${e.serverErrorMessage?.constraint} refused one of the documents of this type in the save", e, documentType, null)
+            else null
+
+        private fun isUniqueViolation(e: PSQLException): Boolean =
+            e.sqlState == SqlStates.UNIQUE_VIOLATION && e.serverErrorMessage?.table == mapping.tableName.name.value
 
         /** The Guid version went in: after the commit the session expects it next, and a settable version member holds it. */
         protected fun wroteVersion() {

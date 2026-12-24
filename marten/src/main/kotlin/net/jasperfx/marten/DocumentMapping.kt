@@ -6,11 +6,13 @@ import net.jasperfx.marten.storage.DocumentMember
 import net.jasperfx.marten.storage.DocumentMembers
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
+import net.jasperfx.weasel.tables.IndexMethod
 import java.lang.reflect.Modifier
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.EnumMap
 import java.util.UUID
+import java.util.function.Consumer
 
 /**
  * How one document type is stored: Marten's `DocumentMapping`, cut down to what the first step of document storage
@@ -149,6 +151,25 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
      */
     val deletedAtIndexed: Boolean = deleteStyle == DeleteStyle.SOFT_DELETE && b.deletedAtIndexed ?: false
 
+    /** What [Builder.softDeletedWithIndex] was given to configure the index on `mt_deleted_at` with, or null. */
+    internal val deletedAtIndex: Consumer<DocumentIndex>? = if (deletedAtIndexed) b.deletedAtIndex else null
+
+    /**
+     * True when every computed index of this type leads with `tenant_id`: Marten's `StartIndexesByTenantId`, off by
+     * default.
+     */
+    val startIndexesByTenantId: Boolean = b.startIndexesByTenantId ?: false
+
+    /** The indexes on this type's table that a schema comparison leaves alone, by name: Marten's `IgnoredIndexes`. */
+    val ignoredIndexes: List<String> = java.util.List.copyOf(b.ignoredIndexes)
+
+    /**
+     * The indexes declared for this type, in the order they were declared: a policy's, the annotations', the
+     * application's own. The store turns them into index definitions when it builds the table, which is where a
+     * member path is checked.
+     */
+    internal val indexDeclarations: List<IndexDeclaration> = java.util.List.copyOf(b.indexes)
+
     /** The classes stored in this type's table beside it, in the order they were added: Marten's `SubClasses`. */
     val subClasses: List<SubClassMapping> = subClassesOf(b)
 
@@ -205,8 +226,19 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
                 MetadataColumn.TENANT_ID -> conjoined
                 MetadataColumn.DOCUMENT_TYPE -> isHierarchy
                 MetadataColumn.SOFT_DELETED, MetadataColumn.SOFT_DELETED_AT -> softDeleted
+                // marten#6187: an index on mt_created_at turns the column on
+                MetadataColumn.CREATED_AT -> members.containsKey(column) || indexDeclarations.any { it is IndexDeclaration.OnColumn && it.column == column } ||
+                    b.metadataEnabled[column] ?: column.onByDefault
                 else -> members.containsKey(column) || b.metadataEnabled[column] ?: column.onByDefault
             }
+        }
+    }
+
+    init {
+        // Marten adds the index whatever the column's state and fails in the migration; here the mapping says so
+        if (enabled[MetadataColumn.LAST_MODIFIED] != true && indexDeclarations.any { it is IndexDeclaration.OnColumn && it.column == MetadataColumn.LAST_MODIFIED }) {
+            throw InvalidDocumentException(
+                "${b.documentType.name} has an index on mt_last_modified, and that column is switched off for it. Keep the column, or drop the index")
         }
     }
 
@@ -275,6 +307,11 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
         internal val metadataMembers: EnumMap<MetadataColumn, String> = EnumMap(MetadataColumn::class.java)
         // the sub-classes in the order added, each with the alias it was given, or null for the default
         internal val subClasses: LinkedHashMap<Class<*>, String?> = LinkedHashMap()
+        // the indexes in the order declared (#42): a policy's, then the annotations', then the application's own
+        internal val indexes: ArrayList<IndexDeclaration> = ArrayList()
+        internal val ignoredIndexes: LinkedHashSet<String> = LinkedHashSet()
+        internal var startIndexesByTenantId: Boolean? = null
+        internal var deletedAtIndex: Consumer<DocumentIndex>? = null
 
         /** The table becomes `mt_doc_<value>`. Lower-cased, as Marten does. */
         fun alias(value: String): Builder<T> {
@@ -361,6 +398,128 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             deletedAtIndexed = true
             return softDeleted()
         }
+
+        /**
+         * [softDeletedWithIndex], with the index handed to [configure] before it is added: Marten's
+         * `SoftDeletedWithIndex(configure)`. The index is over `mt_deleted_at` where `mt_deleted`.
+         */
+        fun softDeletedWithIndex(configure: Consumer<DocumentIndex>): Builder<T> {
+            deletedAtIndex = configure
+            return softDeletedWithIndex()
+        }
+
+        /**
+         * An index on the member [memberPath] names, read out of the stored document with its type: Marten's
+         * `Index(x => x.Member)`, a [ComputedIndex] (#42). The path is the member's name as the class declares it,
+         * or the names down to a member of a nested object, separated by `.` (`address.city`); it is checked when
+         * the store is built, and a member that does not exist or whose type cannot be indexed fails the store's
+         * construction with an [InvalidDocumentException]. The index is named `<table>_idx_<member>`.
+         */
+        fun index(memberPath: String): Builder<T> = declareIndex(listOf(memberPath), null)
+
+        /** [index], with the index handed to [configure]: its name, method, casing, sort order, predicate, uniqueness. */
+        fun index(memberPath: String, configure: Consumer<ComputedIndex>): Builder<T> = declareIndex(listOf(memberPath), configure)
+
+        /** One index over several members, in this order: Marten's `Index(x => new { x.A, x.B })`. */
+        fun index(memberPaths: List<String>): Builder<T> = declareIndex(memberPaths, null)
+
+        /** [index] over several members, with the index handed to [configure]. */
+        fun index(memberPaths: List<String>, configure: Consumer<ComputedIndex>): Builder<T> = declareIndex(memberPaths, configure)
+
+        private fun declareIndex(memberPaths: List<String>, configure: Consumer<ComputedIndex>?): Builder<T> {
+            require(memberPaths.isNotEmpty()) { "An index on ${documentType.name} needs at least one member" }
+            indexes.add(IndexDeclaration.Computed(java.util.List.copyOf(memberPaths), configure))
+            return this
+        }
+
+        /**
+         * A unique index over [memberPaths], across every tenant: Marten's `UniqueIndex(x => x.A, x => x.B)`, a
+         * computed index named `<table>_uidx_<members>`. A write it refuses fails the save with a
+         * `DocumentAlreadyExistsException`, as in Marten.
+         */
+        fun uniqueIndex(vararg memberPaths: String): Builder<T> =
+            declareUnique(null, TenancyScope.GLOBAL, IndexMethod.BTREE, memberPaths.asList())
+
+        /** [uniqueIndex] with its [tenancyScope]: [TenancyScope.PER_TENANT] is unique within a tenant. */
+        fun uniqueIndex(tenancyScope: TenancyScope, vararg memberPaths: String): Builder<T> =
+            declareUnique(null, tenancyScope, IndexMethod.BTREE, memberPaths.asList())
+
+        /** [uniqueIndex] under the name [indexName]: Marten's `UniqueIndex("name", x => x.A)`. */
+        fun uniqueIndexNamed(indexName: String, vararg memberPaths: String): Builder<T> =
+            declareUnique(indexName, TenancyScope.GLOBAL, IndexMethod.BTREE, memberPaths.asList())
+
+        /** [uniqueIndexNamed] with its [tenancyScope]: Marten's `UniqueIndex(indexType, indexName, tenancyScope, …)`. */
+        fun uniqueIndexNamed(indexName: String, tenancyScope: TenancyScope, vararg memberPaths: String): Builder<T> =
+            declareUnique(indexName, tenancyScope, IndexMethod.BTREE, memberPaths.asList())
+
+        internal fun declareUnique(indexName: String?, tenancyScope: TenancyScope, method: IndexMethod, memberPaths: List<String>): Builder<T> {
+            // Marten's message, for its InvalidOperationException
+            require(memberPaths.isNotEmpty()) { "Unique index on ${documentType.name} requires at least one property/field" }
+            indexes.add(IndexDeclaration.Unique(java.util.List.copyOf(memberPaths), indexName?.takeIf { it.isNotBlank() }, tenancyScope, method))
+            return this
+        }
+
+        /**
+         * A GIN index on the whole document, with `jsonb_path_ops`: Marten's `GinIndexJsonData()`. It serves
+         * containment (`data @> …`). Named `<table>_idx_data`.
+         */
+        fun ginIndexJsonData(): Builder<T> { indexes.add(IndexDeclaration.GinData(null)); return this }
+
+        /** [ginIndexJsonData], with the index handed to [configure]. */
+        fun ginIndexJsonData(configure: Consumer<DocumentIndex>): Builder<T> { indexes.add(IndexDeclaration.GinData(configure)); return this }
+
+        /**
+         * A GIN index on one member of the document, `(data -> 'children') jsonb_path_ops`: Marten's
+         * `GinIndexJsonDataMember(x => x.Children)`. It serves containment against that member, which the index on
+         * the whole document cannot. Named `<table>_idx_<stored names>_gin`.
+         */
+        fun ginIndexJsonDataMember(memberPath: String): Builder<T> { indexes.add(IndexDeclaration.GinMember(memberPath, null)); return this }
+
+        /** [ginIndexJsonDataMember], with the index handed to [configure]. */
+        fun ginIndexJsonDataMember(memberPath: String, configure: Consumer<DocumentIndex>): Builder<T> {
+            indexes.add(IndexDeclaration.GinMember(memberPath, configure))
+            return this
+        }
+
+        /** An index on `mt_last_modified`: Marten's `IndexLastModified()`. */
+        fun indexLastModified(): Builder<T> = declareColumnIndex(MetadataColumn.LAST_MODIFIED, null)
+
+        /** [indexLastModified], with the index handed to [configure]. */
+        fun indexLastModified(configure: Consumer<DocumentIndex>): Builder<T> = declareColumnIndex(MetadataColumn.LAST_MODIFIED, configure)
+
+        /** An index on `mt_created_at`, which turns that column on: Marten's `IndexCreatedAt()`. */
+        fun indexCreatedAt(): Builder<T> = declareColumnIndex(MetadataColumn.CREATED_AT, null)
+
+        /** [indexCreatedAt], with the index handed to [configure]. */
+        fun indexCreatedAt(configure: Consumer<DocumentIndex>): Builder<T> = declareColumnIndex(MetadataColumn.CREATED_AT, configure)
+
+        /** An index on `tenant_id`: Marten's `IndexTenantId()`. It does nothing for a type that is not multi-tenanted, as in Marten. */
+        fun indexTenantId(): Builder<T> = declareColumnIndex(MetadataColumn.TENANT_ID, null)
+
+        /** [indexTenantId], with the index handed to [configure]. */
+        fun indexTenantId(configure: Consumer<DocumentIndex>): Builder<T> = declareColumnIndex(MetadataColumn.TENANT_ID, configure)
+
+        private fun declareColumnIndex(column: MetadataColumn, configure: Consumer<DocumentIndex>?): Builder<T> {
+            indexes.add(IndexDeclaration.OnColumn(column, configure))
+            return this
+        }
+
+        /**
+         * Leave the index [indexName] on this type's table alone when the schema is compared and migrated: Marten's
+         * `IgnoreIndex`. For an index something other than the store made.
+         */
+        fun ignoreIndex(indexName: String): Builder<T> {
+            require(indexName.isNotBlank()) { "The name of an index to ignore must not be blank" }
+            ignoredIndexes.add(indexName)
+            return this
+        }
+
+        /**
+         * Lead every computed index of this type with `tenant_id`: Marten's `StartIndexesByTenantId()`, off by
+         * default (marten#6144). For a large multi-tenanted table read tenant by tenant. A unique index that is
+         * [TenancyScope.GLOBAL] never gets `tenant_id`, so it stays unique across tenants.
+         */
+        fun startIndexesByTenantId(): Builder<T> { startIndexesByTenantId = true; return this }
 
         /**
          * The HiLo settings of this type's `int` or `long` id: Marten's `HiloSettings(settings)`. They replace the
@@ -452,6 +611,10 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             metadataEnabled.putAll(other.metadataEnabled)
             metadataMembers.putAll(other.metadataMembers)
             for ((type, alias) in other.subClasses) if (alias != null || type !in subClasses) subClasses[type] = alias
+            indexes.addAll(other.indexes)
+            ignoredIndexes.addAll(other.ignoredIndexes)
+            other.startIndexesByTenantId?.let { startIndexesByTenantId = it }
+            other.deletedAtIndex?.let { deletedAtIndex = it }
         }
 
         /** The annotations on the document class itself: Marten's `applyAnyMartenAttributes`. */
@@ -471,6 +634,21 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             // Marten's [HiloSequence]: its own settings object, so what the annotation leaves out is Marten's default
             documentType.getDeclaredAnnotation(HiloSequence::class.java)?.let {
                 hiloSettings(HiloSettings.Builder().maxLo(it.maxLo).sequenceName(it.sequenceName).build())
+            }
+            // Marten's index attributes (#42)
+            if (documentType.getDeclaredAnnotation(GinIndexed::class.java) != null) ginIndexJsonData()
+            if (documentType.getDeclaredAnnotation(IndexedLastModified::class.java) != null) indexLastModified()
+            if (documentType.getDeclaredAnnotation(IndexedCreatedAt::class.java) != null) indexCreatedAt()
+            if (documentType.getDeclaredAnnotation(IndexedTenantId::class.java) != null) indexTenantId()
+            // Marten's [UniqueIndex]: the members that name one index make it together, in the order declared, and
+            // a member that names none is an index by itself. The first member's settings are the index's.
+            val unique = LinkedHashMap<String, MutableList<Pair<String, UniqueIndex>>>()
+            for ((member, annotation) in DocumentMembers.allAnnotated(documentType, UniqueIndex::class.java)) {
+                unique.computeIfAbsent(annotation.indexName.ifEmpty { member }) { ArrayList() }.add(member to annotation)
+            }
+            for (group in unique.values) {
+                val first = group[0].second
+                declareUnique(first.indexName, first.tenancyScope, first.indexMethod, group.map { it.first })
             }
             // Marten's member attributes, and the JVM's own for the columns Marten maps through ITracked
             for ((column, annotation) in MEMBER_ANNOTATIONS) {

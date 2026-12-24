@@ -109,6 +109,16 @@ public static class Shapes
             o.RegisterDocumentType<InteropStub>();
             o.RegisterDocumentType<InteropParcel>();
         }),
+
+        // Indexes (#42): one index for each kind of member the JVM can index, on a plain table, on two conjoined
+        // tables (one with StartIndexesByTenantId), on a hierarchy and on two types indexed by attributes alone.
+        // Twice, because an enum member is indexed as its integer or as its name by the store's enum storage.
+        new("indexes", "The index documents of IndexFixtures.cs, with enums stored as integers.", IndexShapes.Configure),
+        new("indexes-string-enums", "The index documents of IndexFixtures.cs under UseSystemTextJsonForSerialization(EnumStorage.AsString).", o =>
+        {
+            o.UseSystemTextJsonForSerialization(EnumStorage.AsString);
+            IndexShapes.Configure(o);
+        }),
     ];
 
     /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>

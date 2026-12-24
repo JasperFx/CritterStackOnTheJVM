@@ -93,7 +93,7 @@ internal class DocumentBulkLoader<T : Any>(
     /** The type whose table this loads: a hierarchy's own type for its sub-classes too. */
     val documentType: Class<T> get() = mapping.documentType
 
-    private val primaryKeyName: String = DocumentTables.tableFor(mapping).primaryKeyName
+    private val primaryKeyName: String = DocumentTables.primaryKeyName(mapping)
 
     /** True when [e] is the table's primary key refusing an id that is already there. */
     fun isDuplicateId(e: SQLException): Boolean =

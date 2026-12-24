@@ -105,7 +105,7 @@ class DocumentHierarchyTests : StoreContext<DocumentHierarchyFixture>(DocumentHi
 
         assertTrue(animal.isHierarchy)
         assertEquals(listOf(Dog::class.java to "dog", Cat::class.java to "cat"), animal.subClasses.map { it.documentType to it.alias })
-        val table = DocumentTables.tableFor(animal)
+        val table = DocumentTables.columnsOf(animal)
         assertEquals(listOf("id", "data", "mt_last_modified", "mt_version", "mt_dotnet_type", "mt_doc_type"), table.columns.map { it.name })
         assertEquals(listOf("mt_doc_animal_idx_mt_doc_type"), table.indexes.map { it.name.value })
         assertEquals("BASE", animal.aliasFor(Animal::class.java))

@@ -55,7 +55,7 @@ class DocumentMappingTests {
         return options.documentMappings.single() as DocumentMapping<T>
     }
 
-    private fun columns(mapping: DocumentMapping<*>): List<String> = DocumentTables.tableFor(mapping).columns.map { it.name + " " + it.type }
+    private fun columns(mapping: DocumentMapping<*>): List<String> = DocumentTables.columnsOf(mapping).columns.map { it.name + " " + it.type }
 
     // ---------------------------------------------------------------- alias, schema and table name
 
@@ -231,13 +231,13 @@ class DocumentMappingTests {
     fun no_tenant_id_column_when_not_conjoined_tenancy() {
         val mapping = mappingFor(User::class.java)
         assertEquals(TenancyStyle.SINGLE, mapping.tenancyStyle)
-        assertFalse(DocumentTables.tableFor(mapping).columns.any { it.name == "tenant_id" })
-        assertEquals("pkey_mt_doc_user_id", DocumentTables.tableFor(mapping).primaryKeyName)
+        assertFalse(DocumentTables.columnsOf(mapping).columns.any { it.name == "tenant_id" })
+        assertEquals("pkey_mt_doc_user_id", DocumentTables.columnsOf(mapping).primaryKeyName)
     }
 
     @Test
     fun add_the_tenant_id_column_when_it_is_conjoined_tenancy() {
-        val table = DocumentTables.tableFor(mappingFor(User::class.java) { it.multiTenanted() })
+        val table = DocumentTables.columnsOf(mappingFor(User::class.java) { it.multiTenanted() })
         assertEquals("tenant_id", table.columns.first().name)
         assertEquals(listOf("tenant_id", "id"), table.primaryKeyColumns, "tenant_id leads the key: Marten's TenantId_Then_Id")
         assertEquals("pkey_mt_doc_user_tenant_id_id", table.primaryKeyName)
