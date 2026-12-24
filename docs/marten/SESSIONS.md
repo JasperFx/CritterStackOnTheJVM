@@ -95,6 +95,13 @@ What can be queued on a `DocumentSession`:
 `queueSqlCommand` follows Marten's rule: one statement per call. A trailing semicolon is dropped and a statement that
 holds another one is refused. The SQL is the application's own text; a value never goes into it. A `null` value is
 bound without a type, so where PostgreSQL cannot tell the type from the SQL the statement gives it one (`?::text`).
+Its placeholders are read as raw SQL that reads has them (#41, `RAW_SQL.md`, "Values and placeholders"): a `?`, or
+the other placeholder character, inside a string literal, a quoted identifier, a dollar quote or a comment is text,
+`??` is a literal question mark under the default, and the number of values is checked against the placeholders at
+the call (`IllegalArgumentException`), before anything is queued.
+
+Raw SQL that reads (a query by SQL, the advanced SQL calls, a stream, the next value of a sequence) is in
+`RAW_SQL.md`.
 
 `saveChanges()`, in order (Marten's `SaveChangesAsync`):
 

@@ -1,6 +1,7 @@
 package net.jasperfx.marten.sessions
 
 import net.jasperfx.documents.PatchExpression
+import net.jasperfx.marten.AdvancedSql
 import net.jasperfx.marten.storage.DocumentPatch
 import net.jasperfx.documents.DocumentDeletion
 import net.jasperfx.documents.DocumentSaveListener
@@ -24,6 +25,8 @@ import net.jasperfx.marten.storage.StorageSession
 import net.jasperfx.marten.storage.VersionTracker
 import net.jasperfx.weasel.BatchedQuery
 import net.jasperfx.weasel.CommandBuilder
+import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.ScalarReader
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.StorageOperation
 import net.jasperfx.weasel.UnitOfWork
@@ -31,6 +34,7 @@ import java.sql.ResultSet
 import java.sql.Types
 import java.util.Collections
 import java.util.UUID
+import java.util.stream.Stream
 
 /** How a pending document write is reported in a [ChangeSet]. */
 internal enum class ChangeKind { INSERTED, UPDATED, DELETED }
@@ -59,23 +63,10 @@ internal class Deletion(private val type: Class<*>, private val identity: Any) :
 /**
  * `queueSqlCommand`: one statement the application wrote, its values bound in order. Marten's `ExecuteSqlStorageOperation`.
  */
-internal class SqlCommandOperation(private val sql: String, private val parameters: Array<out Any?>) : StorageOperation {
-    override fun configureCommand(builder: CommandBuilder) {
-        builder.appendTemplate(sql) // sql-gate: the application's own statement, as written in its code; every value is bound below
-        for (value in parameters) {
-            when (value) {
-                null -> builder.bindNull(Types.NULL)
-                is String -> builder.bindString(value)
-                is Int -> builder.bindInt(value)
-                is Long -> builder.bindLong(value)
-                is Boolean -> builder.bindBoolean(value)
-                is UUID -> builder.bindUuid(value)
-                else -> builder.bindObject(value)
-            }
-        }
-    }
+internal class SqlCommandOperation(private val sql: BoundSql) : StorageOperation {
+    override fun configureCommand(builder: CommandBuilder) = sql.appendTo(builder)
 
-    override fun toString(): String = sql
+    override fun toString(): String = sql.text
 
     companion object {
         /** Marten's rule: one statement per call. A trailing semicolon is dropped, another one is refused. */
@@ -175,6 +166,28 @@ internal class SessionCore(
     fun discardPendingWork() { unitOfWorkField?.reset() }
 
     fun assertOpen() = check(!closed) { "This session is closed" }
+
+    /** The cursors of the streams this session has open (#41): closing the session closes them. */
+    private var cursors: ArrayList<SessionCursor>? = null
+
+    /** Remember [cursor] until it closes. */
+    fun opened(cursor: SessionCursor): SessionCursor {
+        val list = cursors ?: ArrayList<SessionCursor>().also { cursors = it }
+        list.add(cursor)
+        cursor.onClose = { closed -> cursors?.remove(closed) }
+        return cursor
+    }
+
+    /** Close every stream still open, the first failure kept and the rest attached to it. */
+    fun closeCursors() {
+        val open = cursors ?: return
+        cursors = null
+        var failure: Throwable? = null
+        for (cursor in open) {
+            try { cursor.close() } catch (e: Throwable) { if (failure == null) failure = e else failure.addSuppressed(e) }
+        }
+        if (failure != null) throw failure
+    }
 
     /** Marten's `DocumentLoaded`: a document read from the database, not one the identity map answered. */
     fun documentLoaded(id: Any, document: Any) {
@@ -333,6 +346,59 @@ internal open class SessionImpl(
         core.read()
         return capture.value
     }
+
+    // ---- raw SQL (#41) ----
+
+    /**
+     * The handler of a query by SQL for [type]: Marten's `UserSuppliedQueryHandler`. A scalar type reads the first
+     * column; a whole select reads it as JSON; anything else is a fragment behind the storage's own select, read
+     * as a load reads its rows.
+     */
+    fun <T : Any> sqlHandler(type: Class<T>, sql: BoundSql): QueryHandler<List<T?>> {
+        val whole = SqlShape.isWholeSelect(sql.text)
+        val scalar = ScalarReader.of(type)
+        if (scalar != null) {
+            require(whole) {
+                "A ${type.simpleName} is read from the first column of a whole select, and this SQL is a fragment, which only reads documents: ${sql.text}"
+            }
+            return SqlListHandler(null, sql) { rs -> scalar.read(rs, 1) }
+        }
+        if (whole) {
+            val json = JsonElement(type, serializer)
+            return SqlListHandler(null, sql) { rs -> json.fromColumns(rs, 1) }
+        }
+        val storage = core.store.documents.storageFor(type)
+        val documents = DocumentElement(type, storage, this)
+        return SqlListHandler(storage.selectAllSql, sql) { rs -> documents.fromSelected(rs) }
+    }
+
+    private fun <T : Any> sqlQuery(type: Class<T>, sql: BoundSql): List<T?> {
+        core.assertOpen()
+        return read(sqlHandler(type, sql)) ?: emptyList()
+    }
+
+    final override fun <T : Any> query(type: Class<T>, sql: String, vararg parameters: Any?): List<T?> = sqlQuery(type, BoundSql.of(sql, parameters))
+
+    final override fun <T : Any> query(type: Class<T>, placeholder: Char, sql: String, vararg parameters: Any?): List<T?> =
+        sqlQuery(type, BoundSql.of(placeholder, sql, parameters))
+
+    final override fun <T : Any> query(type: Class<T>, sql: String, parameters: Map<String, *>): List<T?> = sqlQuery(type, BoundSql.of(sql, parameters))
+
+    final override val advancedSql: AdvancedSql get() = AdvancedSqlImpl(this)
+
+    /** The rows of [sql] through a cursor the session closes with itself. One round trip to open it. */
+    fun <R> stream(sql: BoundSql, row: (ResultSet) -> R): Stream<R> {
+        core.assertOpen()
+        val builder = CommandBuilder()
+        sql.appendTo(builder)
+        core.requestCount++
+        return streamOf(core.opened(core.lifetime.openCursor(builder)), row)
+    }
+
+    final override fun nextSequenceValue(sequenceName: String): Int = read(NextSequenceValue(sequenceName, asInt = true))!!.toInt()
+    final override fun nextSequenceValue(sequenceName: DbObjectName): Int = nextSequenceValue(regclassText(sequenceName))
+    final override fun nextSequenceValueAsLong(sequenceName: String): Long = read(NextSequenceValue(sequenceName, asInt = false))!!
+    final override fun nextSequenceValueAsLong(sequenceName: DbObjectName): Long = nextSequenceValueAsLong(regclassText(sequenceName))
 
     /** The session's headers as the `headers` column takes them, or null when it has none. */
     final override fun headersJson(): String? {
@@ -541,15 +607,12 @@ internal open class SessionImpl(
 
     final override fun queueSqlCommand(sql: String, vararg parameters: Any?) {
         assertWritable()
-        core.unitOfWork.add(SqlCommandOperation(SqlCommandOperation.statement(sql), parameters))
+        core.unitOfWork.add(SqlCommandOperation(BoundSql.of(SqlCommandOperation.statement(sql), parameters)))
     }
 
     final override fun queueSqlCommand(placeholder: Char, sql: String, vararg parameters: Any?) {
         assertWritable()
-        val statement = SqlCommandOperation.statement(sql)
-        // pgJDBC reads `??` as a literal question mark, which is how the jsonb operators are written through JDBC
-        val jdbc = if (placeholder == '?') statement else statement.replace("?", "??").replace(placeholder, '?')
-        core.unitOfWork.add(SqlCommandOperation(jdbc, parameters))
+        core.unitOfWork.add(SqlCommandOperation(BoundSql.of(placeholder, SqlCommandOperation.statement(sql), parameters)))
     }
 
     final override fun eject(document: Any) {
@@ -654,7 +717,11 @@ internal open class SessionImpl(
         try {
             core.discardPendingWork()
         } finally {
-            core.lifetime.close()
+            try {
+                core.closeCursors()
+            } finally {
+                core.lifetime.close()
+            }
         }
     }
 
@@ -795,6 +862,24 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
         })
         return result
     }
+
+    private fun <T : Any> sqlItem(type: Class<T>, sql: BoundSql): BatchResult<List<T?>> {
+        assertPending()
+        val capture = Capture(session.sqlHandler(type, sql))
+        val result = BatchResult<List<T?>>()
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) = batch.enlist(capture)
+            override fun complete() = result.complete(capture.value ?: emptyList())
+        })
+        return result
+    }
+
+    override fun <T : Any> query(type: Class<T>, sql: String, vararg parameters: Any?): BatchResult<List<T?>> = sqlItem(type, BoundSql.of(sql, parameters))
+
+    override fun <T : Any> query(type: Class<T>, placeholder: Char, sql: String, vararg parameters: Any?): BatchResult<List<T?>> =
+        sqlItem(type, BoundSql.of(placeholder, sql, parameters))
+
+    override fun <T : Any> query(type: Class<T>, sql: String, parameters: Map<String, *>): BatchResult<List<T?>> = sqlItem(type, BoundSql.of(sql, parameters))
 
     /**
      * Any other read in the same round trip: the seam the event store's batched reads (stream state, fetch for

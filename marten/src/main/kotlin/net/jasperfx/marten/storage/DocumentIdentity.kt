@@ -222,6 +222,9 @@ internal class DocumentIdentity<T : Any> private constructor(
             else -> null
         }
 
+        /** True when [type] has a member the default mapping would take as its id. */
+        fun hasIdMember(type: Class<*>): Boolean = findMember(type, null) != null
+
         /** The member named in the mapping; else one annotated [Identity]; else one called `id`, whatever its case. */
         private fun findMember(type: Class<*>, named: String?): DocumentMember? =
             if (named != null) DocumentMembers.named(type, named)

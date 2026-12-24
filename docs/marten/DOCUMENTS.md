@@ -850,6 +850,7 @@ Measured by `NumericIdInteropTests` against Marten 10.7.0, on PostgreSQL latest 
 | The compliance facts of #38 | `:marten:test`, `net.jasperfx.marten.compliance` | the seven facts #36 deferred: three of `DocumentIdentityAssignmentCompliance` (an int and a long id at zero assigned, sequential ids) and four of `StrongTypedDocumentIdCompliance` (an int-backed and a long-backed id at default assigned, an assigned one kept, the wrong id type refused), and that suite's other seven facts now run over int and long ids too, so it has no partial marker left |
 | The Java path of #38 | `:marten-javac-it:test`, `PlainJavaNumericIdTests` | javac only: `@HiloSequence` and the mapping's settings, a bean's and a wrapped id assigned, `nextId` and `nextIntId` for records, an `Integer` for a `long` id, and a floor reset through `getAdvanced()` |
 | Patching (#39) | `:marten:test`, `interop`, `:marten-javac-it:test` | see [PATCHING.md](PATCHING.md): 51 facts of `PatchingCompliance`, `DocumentPatchingTests`, `PlainJavaPatchingTests`, and 44 patches both ways against .NET Marten 10.7.0 in `PatchingInteropTests` |
+| Raw SQL that reads (#41) | `:marten:test`, `:weasel:test`, `interop`, `:marten-javac-it:test` | see [RAW_SQL.md](RAW_SQL.md): `DocumentRawSqlTests` (38 of Marten's 42 tests by name, on lightweight and identity-map sessions, and the JVM's own), `CallerSqlTests` (the placeholder scanner and the readers of a `row(…)` value), `PlainJavaRawSqlTests`, and the same queries both ways against .NET Marten 10.7.0 in `RawSqlInteropTests` |
 | Initial data and reset (#36) | `:marten-test:test`, `ResetAllDataTests` | a fixture's initial data is stored once, `resetAllData()` empties the documents and the events and stores it again |
 | The compliance suites (#36) | `:marten:test`, `net.jasperfx.marten.compliance` | eight suites of JasperFx.Events.ComplianceTests, 59 facts, each in its own schema; every other fact of those suites has a row in the ledger saying which node ports it |
 | The Java path of #36 | `:marten-javac-it:test`, `PlainJavaDocumentCallsTests` | javac only: the annotations (a second schema, created by the store), a policy class and a lambda, the session calls with varargs and a collection, a `LocalDate` id, and a reset to initial data |
@@ -873,11 +874,18 @@ caller names is `updateRevision` (#37), and the interop harness runs that row bo
 `store.bulkInsert(documents[, mode[, batchSize]])` loads many documents through `COPY`, outside any session, with
 the rows `store` writes: [BULK_INSERT.md](BULK_INSERT.md).
 
+## Raw SQL that reads (#41)
+
+`session.query(type, sql, values…)` reads documents picked by a `where` the application wrote, or the rows of a whole
+select; `session.advancedSql` reads scalars, documents and rows of up to three values, also one row at a time; and
+`nextSequenceValue` draws from a sequence. Every value is bound. The store adds no tenant, soft-delete or class
+filter to such a query: [RAW_SQL.md](RAW_SQL.md).
+
 ## Left for the next document issues
 
 Queries, and with them the soft-delete filters, delete and undo-delete by a predicate, a query narrowed to a
 sub-class, a patch by a where clause and a patched list element named by a predicate ([PATCHING.md](PATCHING.md));
 indexes and duplicated fields (with the statement that refreshes them after a patch); partitioning (by `mt_deleted`,
 by tenant);
-raw SQL queries; `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns
+SQL fragments inside a typed query; `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns
 or statements.

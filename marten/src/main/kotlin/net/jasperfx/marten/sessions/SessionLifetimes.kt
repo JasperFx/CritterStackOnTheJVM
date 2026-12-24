@@ -9,10 +9,13 @@ import net.jasperfx.weasel.AttemptContext
 import net.jasperfx.weasel.BatchExecutor
 import net.jasperfx.weasel.BatchedQuery
 import net.jasperfx.weasel.CallerOwnedTransaction
+import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.CommandKind
+import net.jasperfx.weasel.RowCursor
 import net.jasperfx.weasel.TransactionStrategy
 import net.jasperfx.weasel.UnitOfWork
 import java.sql.Connection
+import java.sql.ResultSet
 
 /**
  * Where a session's connections and transactions come from: Marten's `IConnectionLifetime`. A session never exposes
@@ -31,8 +34,41 @@ internal interface SessionLifetime {
     /** Run [action] once the transaction [commit] wrote into has really committed. */
     fun afterCommit(action: Runnable)
 
+    /**
+     * Send the one statement in [builder] and read its rows through a server cursor, a page at a time (#41). What
+     * the read took is given back when the cursor is closed.
+     */
+    fun openCursor(builder: CommandBuilder): SessionCursor
+
     /** Roll back and release whatever is held. */
     fun close()
+}
+
+/** How many rows a cursor reads from the server at a time. */
+internal const val CURSOR_FETCH_SIZE = 256
+
+/** An open cursor of a session: its rows, and what closing it gives back. Closing twice does nothing. */
+internal class SessionCursor(private val cursor: RowCursor, private val release: (() -> Unit)?) : AutoCloseable {
+    val rows: ResultSet get() = cursor.rows
+    var isClosed = false
+        private set
+
+    /** Told when the cursor closes: the session forgets it. */
+    var onClose: ((SessionCursor) -> Unit)? = null
+
+    override fun close() {
+        if (isClosed) return
+        isClosed = true
+        try {
+            cursor.close()
+        } finally {
+            try {
+                release?.invoke()
+            } finally {
+                onClose?.invoke(this)
+            }
+        }
+    }
 }
 
 /**
@@ -64,6 +100,40 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
     }
 
     override fun afterCommit(action: Runnable) = action.run()
+
+    /**
+     * On a connection of its own, with autocommit off for as long as the cursor is open: the driver reads a result
+     * in pages only inside a transaction. The connection goes back when the cursor closes.
+     */
+    override fun openCursor(builder: CommandBuilder): SessionCursor {
+        val dataSource = store.options.dataSource
+        if (AmbientTransactionDetector.defaultDetector().transactionBoundTo(dataSource)) throw AmbientTransactionException()
+        val connection = dataSource.connection
+        try {
+            connection.autoCommit = false
+            val cursor = RowCursor.open(connection, builder, CURSOR_FETCH_SIZE, timeoutMillis, store.options.observer, store.sqlLogger)
+            return SessionCursor(cursor) { giveBack(connection, null) }
+        } catch (e: Throwable) {
+            giveBack(connection, e)
+            throw e
+        }
+    }
+
+    private fun giveBack(connection: Connection, cause: Throwable?) {
+        try {
+            if (!connection.isClosed) {
+                connection.rollback()
+                connection.autoCommit = true
+            }
+        } catch (e: Throwable) {
+            cause?.addSuppressed(e)
+        }
+        try {
+            connection.close()
+        } catch (e: Throwable) {
+            if (cause == null) throw e else cause.addSuppressed(e)
+        }
+    }
 
     override fun close() {}
 }
@@ -126,10 +196,27 @@ internal class HeldTransactionLifetime(
 
     override fun afterCommit(action: Runnable) = action.run()
 
+    /** The cursors open in the held transaction: they end with it. */
+    private var cursors: ArrayList<SessionCursor>? = null
+
+    /** In the session's transaction, so the rows are the snapshot's. The cursor ends when the transaction does. */
+    override fun openCursor(builder: CommandBuilder): SessionCursor {
+        val list = cursors ?: ArrayList<SessionCursor>().also { cursors = it }
+        val cursor = SessionCursor(RowCursor.open(connection(), builder, CURSOR_FETCH_SIZE, timeoutMillis, store.options.observer, store.sqlLogger)) {}
+        list.add(cursor)
+        return cursor
+    }
+
     override fun close() = release(null)
 
     /** Roll back what is open (a no-op after a commit) and give the connection back. Never replaces [cause]. */
     private fun release(cause: Throwable?) {
+        cursors?.let { open ->
+            cursors = null
+            for (cursor in open) {
+                try { cursor.close() } catch (e: Throwable) { cause?.addSuppressed(e) }
+            }
+        }
         val held = connection ?: return
         connection = null
         try {
@@ -184,6 +271,10 @@ internal class BoundLifetime(
     }
 
     override fun afterCommit(action: Runnable) = strategy.afterCommit(context, action)
+
+    /** On the attempt's connection, in its transaction. */
+    override fun openCursor(builder: CommandBuilder): SessionCursor =
+        SessionCursor(RowCursor.open(connection, builder, CURSOR_FETCH_SIZE, timeoutMillis, context.observer, store.sqlLogger), null)
 
     override fun close() {}
 }

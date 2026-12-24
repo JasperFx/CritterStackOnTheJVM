@@ -15,6 +15,7 @@ import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.ConcurrencyException
 import net.jasperfx.weasel.DocumentAlreadyExistsException
 import net.jasperfx.weasel.QueryHandler
+import net.jasperfx.weasel.ScalarReader
 import net.jasperfx.weasel.SqlText
 import net.jasperfx.weasel.StatementResult
 import net.jasperfx.weasel.StorageOperation
@@ -46,6 +47,9 @@ internal class DocumentFeature(val mapping: DocumentMapping<*>, migrator: Migrat
 }
 
 /** The columns a load selects for the member mapped to them, after the document type and the version, in Marten's order. */
+/** Reads the server's text output of a `timestamptz`, as a field of a `row(…)` value carries it (#41). */
+private val TIMESTAMPS: ScalarReader<OffsetDateTime> = ScalarReader.of(OffsetDateTime::class.java)!!
+
 private val SELECTED_WITH_A_MEMBER = listOf(
     MetadataColumn.TENANT_ID, MetadataColumn.LAST_MODIFIED, MetadataColumn.CREATED_AT, MetadataColumn.CORRELATION_ID,
     MetadataColumn.CAUSATION_ID, MetadataColumn.LAST_MODIFIED_BY, MetadataColumn.SOFT_DELETED, MetadataColumn.SOFT_DELETED_AT,
@@ -263,7 +267,8 @@ internal class MappedDocumentStorage<T : Any>(
 
     override fun identityKey(id: Any): Any = identity.keyOf(id)
 
-    private fun select(many: Boolean): String {
+    /** `select d.data, <the columns read beside it> from <table> as d`: every load starts with it. */
+    private fun selectFrom(): SqlText {
         val sql = SqlText().append("select d.data")
         for (extra in extras) {
             when (extra.column) {
@@ -280,7 +285,11 @@ internal class MappedDocumentStorage<T : Any>(
                 MetadataColumn.DOTNET_TYPE, MetadataColumn.HEADERS -> {} // never selected with the document
             }
         }
-        sql.append(" from ").appendIdentifier(mapping.tableName).append(" as d where ")
+        return sql.append(" from ").appendIdentifier(mapping.tableName).append(" as d")
+    }
+
+    private fun select(many: Boolean): String {
+        val sql = selectFrom().append(" where ")
         if (!many) {
             sql.append("d.id = ?")
         } else {
@@ -544,14 +553,16 @@ internal class MappedDocumentStorage<T : Any>(
     private fun read(rs: ResultSet, session: StorageSession, knownId: Any?): T {
         val json = rs.getString(1)
         if (extras.isEmpty()) return serializer.fromJson(json, documentType)
-
         val values = arrayOfNulls<Any?>(extras.size)
+        for (i in extras.indices) values[i] = value(rs, i + 2, extras[i])
+        return build(json, values, session, knownId)
+    }
+
+    /** The document of [json] and the [values] of the columns read beside it, one per entry of [extras]. */
+    private fun build(json: String, values: Array<Any?>, session: StorageSession, knownId: Any?): T {
         var type: Class<out T> = documentType
         for (i in extras.indices) {
-            val extra = extras[i]
-            val value = value(rs, i + 2, extra)
-            values[i] = value
-            if (extra.column == MetadataColumn.DOCUMENT_TYPE) type = mapping.typeFor(value as String? ?: DocumentMapping.BASE_ALIAS)
+            if (extras[i].column == MetadataColumn.DOCUMENT_TYPE) type = mapping.typeFor(values[i] as String? ?: DocumentMapping.BASE_ALIAS)
         }
 
         val document: T
@@ -597,6 +608,73 @@ internal class MappedDocumentStorage<T : Any>(
         }
         else -> rs.getString(index)
     }
+
+    /** The value of [extra]'s column from the server's text output of it, as a field of a `row(…)` value carries it. */
+    private fun value(text: String?, extra: Extra): Any? = when (extra.column) {
+        MetadataColumn.VERSION -> when {
+            !numeric -> text?.let(UUID::fromString)
+            mapping.revisionIsInt -> text?.toInt() ?: 0
+            else -> text?.toLong() ?: 0L
+        }
+        MetadataColumn.SOFT_DELETED -> text == "t" || text == "true"
+        MetadataColumn.LAST_MODIFIED, MetadataColumn.CREATED_AT, MetadataColumn.SOFT_DELETED_AT -> {
+            val at = text?.let(TIMESTAMPS::parse)
+            if (at == null || extra.member?.type == OffsetDateTime::class.java) at else at.toInstant()
+        }
+        else -> text
+    }
+
+    override val selectAllSql: String = selectFrom().toString()
+
+    override val selectorColumns: String = (listOf("id", "data") + extras.map { it.column.columnName }).joinToString(", ")
+
+    override fun readSelected(rs: ResultSet, session: StorageSession): T = read(rs, session, null)
+
+    override fun hasIdColumn(rs: ResultSet, first: Int): Boolean {
+        val meta = rs.metaData
+        val available = meta.columnCount - first + 1
+        val withId = available < 1 || !isJson(meta.getColumnTypeName(first))
+        val data = if (withId) first + 1 else first
+        if (available < (if (withId) 2 else 1) + extras.size || !isJson(meta.getColumnTypeName(data))) {
+            val given = (first..meta.columnCount).joinToString(", ") { meta.getColumnLabel(it) + " " + meta.getColumnTypeName(it) }
+            throw wrongColumns("its columns are: " + given.ifEmpty { "none" })
+        }
+        return withId
+    }
+
+    override fun readColumns(rs: ResultSet, first: Int, withId: Boolean, session: StorageSession): T {
+        val data = if (withId) first + 1 else first
+        val json = rs.getString(data) ?: throw noData()
+        if (extras.isEmpty()) return serializer.fromJson(json, documentType)
+        val values = arrayOfNulls<Any?>(extras.size)
+        for (i in extras.indices) values[i] = value(rs, data + 1 + i, extras[i])
+        return build(json, values, session, null)
+    }
+
+    override fun readFields(fields: List<String?>, session: StorageSession): T {
+        // with the id, or one field fewer without it; more fields than the list are left unread, as columns are
+        val data = when {
+            fields.size >= 2 + extras.size -> 1
+            fields.size == 1 + extras.size -> 0
+            else -> throw wrongColumns("a row value has ${fields.size} field(s)")
+        }
+        val json = fields[data] ?: throw noData()
+        if (!json.trimStart().startsWith("{")) throw wrongColumns("the data field of a row value with ${fields.size} field(s) is not a JSON object")
+        if (extras.isEmpty()) return serializer.fromJson(json, documentType)
+        val values = arrayOfNulls<Any?>(extras.size)
+        for (i in extras.indices) values[i] = value(fields[data + 1 + i], extras[i])
+        return build(json, values, session, null)
+    }
+
+    private fun isJson(typeName: String?): Boolean = typeName.equals("jsonb", ignoreCase = true) || typeName.equals("json", ignoreCase = true)
+
+    /** Names only: the columns the type needs and what the SQL gave, never a value of a row. */
+    private fun wrongColumns(given: String): IllegalArgumentException = IllegalArgumentException(
+        "A $typeName is read from the columns $selectorColumns, or from ${selectorColumns.removePrefix("id, ")} with no id, in that order: $given")
+
+    private fun noData(): IllegalArgumentException = IllegalArgumentException(
+        "A $typeName is read from the columns $selectorColumns, or from ${selectorColumns.removePrefix("id, ")} with no id, in that order: " +
+            "the data of a row is null")
 
     override fun loadHandler(id: Any, session: StorageSession): QueryHandler<T> {
         val value = identity.columnValue(id)

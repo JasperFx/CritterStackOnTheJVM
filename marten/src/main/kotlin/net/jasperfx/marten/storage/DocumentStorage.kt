@@ -104,6 +104,40 @@ internal interface DocumentStorage<T : Any> {
     fun loadManyHandler(ids: Collection<Any>, session: StorageSession): QueryHandler<List<T>>
 
     /**
+     * `select <columns> from <table> as d`, with no filter at all: what a query by SQL puts in front of a
+     * where-fragment (#41), as Marten does. [readSelected] reads its rows.
+     */
+    val selectAllSql: String
+
+    /** The document of the row [rs] is on, a row of [selectAllSql]. */
+    fun readSelected(rs: java.sql.ResultSet, session: StorageSession): T
+
+    /**
+     * The columns Marten's selector for this type reads, in its order: `id, data`, then the type column of a
+     * hierarchy, the version of a versioned type and the metadata columns that have a member. What advanced SQL
+     * must select for a document.
+     */
+    val selectorColumns: String
+
+    /**
+     * Whether the columns of [rs] from [first] (1-based) start with the id: false when the first of them is `json` or
+     * `jsonb`, which is then the data. Fails, naming the columns a document is read from, when they fit neither list.
+     */
+    fun hasIdColumn(rs: java.sql.ResultSet, first: Int): Boolean
+
+    /**
+     * The document of the row [rs] is on, read from the columns that start at [first] (1-based): the
+     * [selectorColumns], or with [withId] false the same without the id.
+     */
+    fun readColumns(rs: java.sql.ResultSet, first: Int, withId: Boolean, session: StorageSession): T
+
+    /**
+     * The document of one `row(…)` value, whose [fields] are the [selectorColumns] in the server's text output, or
+     * the same without the id: one field fewer.
+     */
+    fun readFields(fields: List<String?>, session: StorageSession): T
+
+    /**
      * The operation that inserts or replaces [document]: Marten's `Upsert`, or its `Overwrite` when the session
      * makes no concurrency checks. A versioned document is written under its guard: the Guid version the document
      * or the session holds, or the numeric revision the document carries (0 writes the next one).
@@ -241,6 +275,26 @@ internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType
         }
     }
 
+    override val selectAllSql: String get() = root.selectAllSql
+    override val selectorColumns: String get() = root.selectorColumns
+    override fun readSelected(rs: java.sql.ResultSet, session: StorageSession): T = mine(root.readSelected(rs, session))
+    override fun hasIdColumn(rs: java.sql.ResultSet, first: Int): Boolean = root.hasIdColumn(rs, first)
+    override fun readColumns(rs: java.sql.ResultSet, first: Int, withId: Boolean, session: StorageSession): T =
+        mine(root.readColumns(rs, first, withId, session))
+    override fun readFields(fields: List<String?>, session: StorageSession): T = mine(root.readFields(fields, session))
+
+    /**
+     * A row a query by SQL returned for this class. Such a query has no filter of its own, so its SQL may match a
+     * row of another class of the hierarchy, and that is not a [T].
+     */
+    private fun mine(document: R): T {
+        if (documentType.isInstance(document)) return documentType.cast(document)
+        throw ClassCastException(
+            "The SQL returned a ${document.javaClass.name} where a ${documentType.name} was asked for. A query by SQL has no filter of " +
+                "its own: both are stored in the table of ${root.documentType.name}, so add a condition on mt_doc_type, or ask for " +
+                "${root.documentType.name}")
+    }
+
     override fun upsert(document: T, session: StorageSession): StorageOperation = root.upsert(document, session)
     override fun upsert(document: T, session: StorageSession, revision: Long, ignoreConcurrencyViolation: Boolean): StorageOperation =
         root.upsert(document, session, revision, ignoreConcurrencyViolation)
@@ -297,6 +351,16 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
         val root = if (storage is SubClassDocumentStorage<*, *>) storage.root else storage
         return (root as? MappedDocumentStorage<*>)?.mapping
             ?: throw IllegalArgumentException("${type.name} is stored by ${storage.javaClass.name}, which has no document mapping")
+    }
+
+    /**
+     * The storage for [type] when it is a document type: one the store already maps, or one with an id member, which
+     * gets the default mapping here (#41). Null for any other class: a shape read from JSON.
+     */
+    fun <T : Any> storageIfDocument(type: Class<T>): DocumentStorage<T>? {
+        val known = find(type)
+        if (known == null && !DocumentIdentity.hasIdMember(type)) return null
+        return storageFor(type)
     }
 
     /** The type whose identity map and versions hold documents of [type]: the hierarchy's own type for a sub-class. */

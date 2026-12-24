@@ -60,6 +60,7 @@ public static class Program
                 "numeric-ids" => await NumericIds(options),
                 "patch-calls" => await PatchCalls(options),
                 "bulk-calls" => await BulkCalls(options),
+                "sql-calls" => await SqlCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -1409,6 +1410,139 @@ public static class Program
     }
 
     /** The SQLSTATE of the PostgreSQL error at the bottom of an exception, however deep Marten wrapped it. */
+    /// <summary>
+    /// Raw SQL that reads (#41). The request (--in) holds "queries": each with a "name", a "kind" (a document type:
+    /// patched, note, vehicle, truck, bus, archive, contract; or a scalar: string, int, long, guid), the "session"
+    /// (lightweight, the default; identity; query), an optional "tenant", the "sql", its "parameters" (a string, a
+    /// number, null, or {"guid": …}) and the "api": "query" (session.QueryAsync, the default; with "placeholder" its
+    /// form with another character, with "named" {"text": …} an anonymous object with one member, text), "advanced"
+    /// (AdvancedSql.QueryAsync of one type), "advanced-with-count" (a document and a long, each a row value) or
+    /// "stream" (AdvancedSql.StreamAsync). Every query answers with its rows in the order Marten returned them, or
+    /// with the exception's type, message and SQLSTATE. "sequences" then draws the next value of each, in order: by
+    /// "name" as text, or with a "schema" through an object name; "long" picks NextSequenceValueAsLong.
+    /// </summary>
+    private static async Task<object> SqlCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var answers = new List<object>();
+        foreach (var node in request["queries"]?.AsArray() ?? [])
+        {
+            var name = node!["name"]!.GetValue<string>();
+            var kind = node["kind"]!.GetValue<string>();
+            var tenant = node["tenant"]?.GetValue<string>();
+            try
+            {
+                await using var session = (node["session"]?.GetValue<string>() ?? "lightweight") switch
+                {
+                    "lightweight" => tenant == null ? store.LightweightSession() : store.LightweightSession(tenant),
+                    "identity" => tenant == null ? store.IdentitySession() : store.IdentitySession(tenant),
+                    "query" => tenant == null ? store.QuerySession() : store.QuerySession(tenant),
+                    var other => throw new ArgumentException($"Unknown session '{other}'")
+                };
+                var rows = kind switch
+                {
+                    "patched" => await SqlRows<InteropPatched>(session, node),
+                    "note" => await SqlRows<InteropNote>(session, node),
+                    "vehicle" => await SqlRows<InteropVehicle>(session, node),
+                    "truck" => await SqlRows<InteropTruck>(session, node),
+                    "bus" => await SqlRows<InteropBus>(session, node),
+                    "archive" => await SqlRows<InteropArchive>(session, node),
+                    "contract" => await SqlRows<InteropContract>(session, node),
+                    "string" => await SqlRows<string>(session, node),
+                    "int" => await SqlRows<int>(session, node),
+                    "long" => await SqlRows<long>(session, node),
+                    "guid" => await SqlRows<Guid>(session, node),
+                    _ => throw new ArgumentException($"Unknown kind '{kind}'")
+                };
+                answers.Add(new { name, rows });
+            }
+            catch (Exception e)
+            {
+                answers.Add(new { name, error = e.GetType().FullName, message = e.Message, sqlState = SqlStateOf(e) });
+            }
+        }
+
+        var sequences = new List<object>();
+        foreach (var node in request["sequences"]?.AsArray() ?? [])
+        {
+            var name = node!["name"]!.GetValue<string>();
+            var schemaName = node["schema"]?.GetValue<string>();
+            var asLong = node["long"]?.GetValue<bool>() ?? false;
+            try
+            {
+                await using var session = store.QuerySession();
+                long value;
+                if (schemaName == null) value = asLong ? await session.NextSequenceValueAsLong(name) : await session.NextSequenceValue(name);
+                else
+                {
+                    var objectName = new Weasel.Postgresql.PostgresqlObjectName(schemaName, name);
+                    value = asLong ? await session.NextSequenceValueAsLong(objectName) : await session.NextSequenceValue(objectName);
+                }
+
+                sequences.Add(new { name, schema = schemaName, value });
+            }
+            catch (Exception e)
+            {
+                sequences.Add(new { name, schema = schemaName, error = e.GetType().FullName, message = e.Message, sqlState = SqlStateOf(e) });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, queries = answers, sequences };
+    }
+
+    private static async Task<List<object>> SqlRows<T>(IQuerySession session, JsonNode node) where T : notnull
+    {
+        var sql = node["sql"]!.GetValue<string>();
+        var parameters = (node["parameters"]?.AsArray() ?? []).Select(SqlParameter).ToArray();
+        var rows = new List<object>();
+        switch (node["api"]?.GetValue<string>() ?? "query")
+        {
+            case "query":
+                IReadOnlyList<T> found;
+                if (node["named"] is { } named) found = await session.QueryAsync<T>(sql, new { text = named["text"]?.GetValue<string>() });
+                else if (node["placeholder"] is { } placeholder) found = await session.QueryAsync<T>(placeholder.GetValue<string>()[0], sql, parameters!);
+                else found = await session.QueryAsync<T>(sql, parameters!);
+                rows.AddRange(found.Select(x => SqlRow(x, null)));
+                break;
+            case "advanced":
+                rows.AddRange((await session.AdvancedSql.QueryAsync<T>(sql, CancellationToken.None, parameters!)).Select(x => SqlRow(x, null)));
+                break;
+            case "advanced-with-count":
+                rows.AddRange((await session.AdvancedSql.QueryAsync<T, long>(sql, CancellationToken.None, parameters!)).Select(x => SqlRow(x.Item1, x.Item2)));
+                break;
+            case "stream":
+                await foreach (var x in session.AdvancedSql.StreamAsync<T>(sql, CancellationToken.None, parameters!)) rows.Add(SqlRow(x, null));
+                break;
+            default: throw new ArgumentException($"Unknown api '{node["api"]}'");
+        }
+
+        return rows;
+    }
+
+    private static object? SqlParameter(JsonNode? node) => node switch
+    {
+        null => null,
+        JsonObject guid => Guid.Parse(guid["guid"]!.GetValue<string>()),
+        JsonValue value when value.TryGetValue<string>(out var text) => text,
+        JsonValue value when value.TryGetValue<int>(out var number) => number,
+        JsonValue value => value.GetValue<long>(),
+        _ => throw new ArgumentException($"A parameter is a string, a number, null or a guid object: {node}")
+    };
+
+    /// <summary>A row as the JVM test compares it: the class Marten built, the id, one text member and the members Marten fills.</summary>
+    private static object SqlRow(object? row, long? count) => row switch
+    {
+        null => new { type = "null", count },
+        InteropPatched x => new { type = x.GetType().Name, id = x.Id.ToString(), text = x.Name, count },
+        InteropNote x => new { type = x.GetType().Name, id = x.Id, text = x.Text, count },
+        InteropVehicle x => new { type = x.GetType().Name, id = x.Id.ToString(), text = x.Make, count },
+        InteropArchive x => new { type = x.GetType().Name, id = x.Id.ToString(), text = x.Title, deleted = x.Deleted, count },
+        InteropContract x => new { type = x.GetType().Name, id = x.Id.ToString(), text = x.Terms, version = x.Version.ToString(), count },
+        _ => new { type = row.GetType().Name, value = Convert.ToString(row, System.Globalization.CultureInfo.InvariantCulture), count }
+    };
+
     private static string? SqlStateOf(Exception? e)
     {
         for (; e != null; e = e.InnerException)

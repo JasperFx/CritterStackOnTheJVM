@@ -183,6 +183,62 @@ interface QuerySession : AutoCloseable {
      */
     fun metadataFor(document: Any): DocumentMetadata?
 
+    /**
+     * A query written as SQL: Marten's `QueryAsync<T>(sql, parameters)` (#41, `docs/marten/RAW_SQL.md`). One round
+     * trip. The name is provisional until the typed query has its entry point (#28).
+     *
+     * **A where-fragment** (anything that is not a whole select) returns documents of [type]. The store puts
+     * `select … from <the type's table> as d` in front of it, with a space when it starts with `where` or `order` or
+     * holds ` where `, and with ` where ` otherwise: `"where d.data ->> 'lastName' = ?"`, `"order by d.id"`,
+     * `"d.id = ?"`. The rows are read as a load reads them: through the identity map, with the version tracked and
+     * the metadata members set.
+     *
+     * **As in Marten, nothing else is added: no tenant filter, no soft-delete filter and no sub-class filter.** On a
+     * multi-tenanted type a fragment returns every tenant's documents unless it says `d.tenant_id = ?` itself; on a
+     * soft-deleted type it returns the deleted ones unless it says `d.mt_deleted = false`.
+     *
+     * **A whole select** (the SQL starts with `select`, or with `with` and has a `select` outside parentheses) is
+     * sent as written, and its first column is read: as the value for a scalar [type] (`String`, `Integer`,
+     * `Long`, `UUID`, `Instant` and the others [AdvancedSql] lists), else as JSON deserialized into [type]. A
+     * document read this way does not pass through the identity map and no version is tracked.
+     *
+     * [parameters] are bound in order where the SQL has `?`. A `?` inside a string literal or a comment is not a
+     * parameter, `??` is a literal question mark, and a number of values that differs from the number of
+     * placeholders is refused before anything is sent. A SQL null is a null element; a fragment returns none.
+     */
+    fun <T : Any> query(type: Class<T>, sql: String, vararg parameters: Any?): List<T?>
+
+    /** [query] with [placeholder] where a value goes, for SQL that uses `?` itself (the `jsonb` operators). */
+    fun <T : Any> query(type: Class<T>, placeholder: Char, sql: String, vararg parameters: Any?): List<T?>
+
+    /**
+     * [query] with named parameters: `:name` in the SQL takes the value of that key of [parameters]. Names are
+     * matched exactly; a name may be used more than once, `::` is a cast, and a `:name` that is no key stays as
+     * written. A null value has no type of its own: where the server cannot tell one from the SQL, cast it
+     * (`:name::text is null`).
+     */
+    fun <T : Any> query(type: Class<T>, sql: String, parameters: Map<String, *>): List<T?>
+
+    /** Marten's advanced SQL calls: scalars, documents and rows of up to three values from a whole statement. */
+    val advancedSql: AdvancedSql
+
+    /**
+     * The next value of the sequence [sequenceName], as an `int`: Marten's `NextSequenceValue`. The name is bound as
+     * a value and resolved by the server as it resolves any name written in SQL (`my_schema.my_sequence`; a name that
+     * needs quotes carries them), so it is never part of the statement's text. One round trip. A value past the
+     * range of an `int` fails; ask for [nextSequenceValueAsLong].
+     */
+    fun nextSequenceValue(sequenceName: String): Int
+
+    /** [nextSequenceValue] for a sequence named by its schema and name, each quoted as an identifier. */
+    fun nextSequenceValue(sequenceName: net.jasperfx.weasel.DbObjectName): Int
+
+    /** The next value of the sequence [sequenceName]: Marten's `NextSequenceValueAsLong`. See [nextSequenceValue]. */
+    fun nextSequenceValueAsLong(sequenceName: String): Long
+
+    /** [nextSequenceValueAsLong] for a sequence named by its schema and name, each quoted as an identifier. */
+    fun nextSequenceValueAsLong(sequenceName: net.jasperfx.weasel.DbObjectName): Long
+
     /** A batch of reads sent as one composite in one round trip: Marten's `CreateBatchQuery`. */
     fun createBatchQuery(): QueryBatch
 
@@ -411,6 +467,15 @@ interface QueryBatch {
     /** The documents of [type] with [ids], once the batch has run. See [QuerySession.loadMany]. */
     fun <T : Any> loadMany(type: Class<T>, ids: Collection<*>): BatchResult<List<T>>
 
+    /** A query written as SQL, once the batch has run: Marten's `IBatchedQuery.Query<T>(sql, …)`. See [QuerySession.query]. */
+    fun <T : Any> query(type: Class<T>, sql: String, vararg parameters: Any?): BatchResult<List<T?>>
+
+    /** [query] with [placeholder] where a value goes. */
+    fun <T : Any> query(type: Class<T>, placeholder: Char, sql: String, vararg parameters: Any?): BatchResult<List<T?>>
+
+    /** [query] with named parameters. */
+    fun <T : Any> query(type: Class<T>, sql: String, parameters: Map<String, *>): BatchResult<List<T?>>
+
     /** Send every read in one round trip; none at all when the identity map answered them all. */
     fun execute()
 }
@@ -439,6 +504,17 @@ inline fun <reified T : Any> QuerySession.load(id: Any): T? = load(T::class.java
 /** [QuerySession.loadMany] with the type from the call site. */
 inline fun <reified T : Any> QuerySession.loadMany(ids: Collection<*>): List<T> = loadMany(T::class.java, ids)
 inline fun <reified T : Any> QuerySession.checkExists(id: Any): Boolean = checkExists(T::class.java, id)
+
+/**
+ * [QuerySession.query] by SQL with the type from the call site, for a result that holds no SQL null (a fragment's
+ * never does): `session.query<User>("where d.data ->> 'lastName' = ?", "Miller")`.
+ */
+inline fun <reified T : Any> QuerySession.query(sql: String, vararg parameters: Any?): List<T> =
+    query(T::class.java, sql, *parameters).requireNoNulls()
+
+/** [QuerySession.query] by SQL with named parameters and the type from the call site. */
+inline fun <reified T : Any> QuerySession.query(sql: String, parameters: Map<String, *>): List<T> =
+    query(T::class.java, sql, parameters).requireNoNulls()
 
 /** Queue the deletion of the `T` with [id]. The type argument is required: `session.delete<Invoice>(id)`. */
 inline fun <reified T : Any> DocumentSession.delete(id: Any) = delete(T::class.java, id)
