@@ -133,6 +133,18 @@ internal interface DocumentStorage<T : Any> {
      */
     fun assignIdentity(document: T): Any = identity(document)
 
+    /**
+     * The next id of this type's HiLo sequence, for a document constructed with its id (#38): what `nextId` and,
+     * with [asInt], `nextIntId` answer. Refused by a storage whose id is not numeric, and with [asInt] by one whose
+     * id is a `long`.
+     */
+    fun nextNumericId(asInt: Boolean): Long =
+        throw IllegalArgumentException("${documentType.name} is stored by ${javaClass.name}, which draws no id from a sequence")
+
+    /** The floor of this type's HiLo sequence is moved to [floor]: Marten's `ResetHiloSequenceFloor`. */
+    fun resetHiloSequenceFloor(floor: Long): Unit =
+        throw IllegalArgumentException("${documentType.name} is stored by ${javaClass.name}, which draws no id from a sequence")
+
     /** The document's id for an `update`, which never assigns one: an empty id is refused. */
     fun requireIdentity(document: T): Any = identity(document)
 
@@ -182,6 +194,8 @@ internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType
 
     override fun identity(document: T): Any = root.identity(document)
     override fun assignIdentity(document: T): Any = root.assignIdentity(document)
+    override fun nextNumericId(asInt: Boolean): Long = root.nextNumericId(asInt)
+    override fun resetHiloSequenceFloor(floor: Long) = root.resetHiloSequenceFloor(floor)
     override fun requireIdentity(document: T): Any = root.requireIdentity(document)
     override fun identityKey(id: Any): Any = root.identityKey(id)
 
@@ -296,7 +310,7 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
 
     private fun <T : Any> add(mapping: DocumentMapping<T>): DocumentStorage<T> {
         database.addDocument(mapping)
-        val storage = MappedDocumentStorage(mapping, serializer)
+        val storage = MappedDocumentStorage(mapping, serializer, if (mapping.hasNumericId) database.sequences.sequenceFor(mapping) else null)
         storages.put(mapping.documentType, storage)
         for (subClass in mapping.subClasses) addSubClass(subClass.documentType, storage)
         return storage

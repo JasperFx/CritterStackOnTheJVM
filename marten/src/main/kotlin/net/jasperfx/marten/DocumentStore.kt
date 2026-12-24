@@ -156,8 +156,15 @@ class DocumentStore private constructor(
         return SessionImpl(SessionCore(this, sessionOptions, sessionOptions.tracking, lifetime), tenantFor(sessionOptions), IdentityMap(), null)
     }
 
-    /** Nothing to release: the data source is the application's, and stays open. */
-    override fun close() {}
+    /**
+     * Ends the store's background work, which is the prefetch of HiLo blocks (#38). No prefetch starts from now on.
+     * The ones in flight are waited for, for at most the command timeout; one still running then is interrupted and
+     * waited for as long again. So this returns within twice the command timeout, with no thread of the store's
+     * running and no connection of the data source's in its hands. Nothing else is released: the data source is the
+     * application's, and stays open. A closed store's sessions go on working; a sequence then reserves each block
+     * on the calling thread. Safe to call twice.
+     */
+    override fun close() = database.sequences.close()
 
     override fun toString(): String = "DocumentStore(${options.storeName})"
 
@@ -245,7 +252,7 @@ class EventStoreStatistics(
 }
 
 /** Marten's `store.Advanced`. */
-class AdvancedOperations internal constructor(private val database: MartenDatabase, documents: () -> DocumentStorageRegistry) {
+class AdvancedOperations internal constructor(private val database: MartenDatabase, private val documents: () -> DocumentStorageRegistry) {
     /** Deleting data and schema objects. Marten's `store.Advanced.Clean`. */
     val clean: StoreCleaner = StoreCleaner(database, documents)
 
@@ -281,6 +288,18 @@ class AdvancedOperations internal constructor(private val database: MartenDataba
         }
     }
 
+    /**
+     * Move the floor of [documentType]'s HiLo sequence, so that every id drawn from now on is above [floor]: Marten's
+     * `ResetHiloSequenceFloor<T>(floor)`. For after documents were loaded with ids of their own (a migration from
+     * another database). The sequence's row is set to the page [floor] is on, so the next id is the first of the
+     * page after it.
+     *
+     * This store holds a new block when the call returns, and drops one it had prefetched below the floor. Another
+     * store drawing from the same sequence, in this JVM, another process or a .NET application, goes on with the
+     * block it holds and the one it has prefetched, and is above the floor from its next reservation. Refused for a type whose id is not numeric.
+     */
+    fun resetHiloSequenceFloor(documentType: Class<*>, floor: Long) = documents().storageFor(documentType).resetHiloSequenceFloor(floor)
+
     private companion object {
         const val UNDEFINED_TABLE = "42P01"
     }
@@ -298,10 +317,18 @@ class StoreCleaner internal constructor(private val database: MartenDatabase, pr
      * document table whoever made it, and the event tables with them; the projection floors and range marks stay,
      * because they are configuration. The event sequence is not restarted: [deleteAllEventData] does that.
      *
+     * `mt_hilo` is one of those tables, as in Marten, so the HiLo sequences start again: the next numeric id of every
+     * type is 1. This store forgets the blocks it holds and the ones it has prefetched at once, and waits for a
+     * prefetch in flight before it empties the table; Marten goes on with the block it holds and starts again at its
+     * next reservation, which can bring an id of that block back a second time. Another store over the same schema
+     * is not told.
+     *
      * The names are read and the tables truncated by the server, in one `DO` block: nothing read from the catalog is
      * spliced into SQL on this side (issue #1).
      */
     fun deleteAllDocuments() {
+        // Before the table is emptied: a prefetch in flight would otherwise put its row back behind the truncate
+        database.sequences.reset()
         val sql = SqlText()
         sql.append("DO \$\$ DECLARE r record; BEGIN\n")
         sql.append("FOR r IN SELECT format('%I.%I', n.nspname, c.relname) AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace ")
@@ -312,6 +339,8 @@ class StoreCleaner internal constructor(private val database: MartenDatabase, pr
         sql.append(") LOOP EXECUTE 'TRUNCATE TABLE ' || r.name || ' CASCADE'; END LOOP;\n")
         sql.append("END; \$\$;")
         inTransaction { conn -> execute(conn, sql) }
+        // mt_hilo was emptied with the rest, so a block held from it is forgotten: the ids start again with the documents
+        database.sequences.reset()
     }
 
     /**

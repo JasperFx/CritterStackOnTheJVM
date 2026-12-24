@@ -82,7 +82,8 @@ internal enum class ConcurrencyMode {
  * - **Numeric revisions**: a revision of 0 means "the next one" (1 for a new row, the stored one plus one otherwise).
  *   A given revision is written as it is, and only over a lower stored one: `where ? = 0 or mt_version < ?`. A write
  *   the guard refuses changes no row, and fails the save with a [ConcurrencyException].
- * - **Overwrite**: the upsert without its guard, for a session opened with its concurrency checks off.
+ * - **Overwrite**: the upsert without its guard, for a session opened with its concurrency checks off. Only `store`
+ *   has one: the update keeps its guard in every session, as Marten's `Update` does (#38).
  * - **Conjoined tenancy**: `tenant_id` is the first column and the first part of the conflict target.
  *
  * The insert and the update (#36) are Marten 10's too (`BuildInsertSql`, `BuildUpdateSql`), with the same columns:
@@ -120,7 +121,12 @@ internal enum class ConcurrencyMode {
  * into. The JSON holds no discriminator. [SubClassDocumentStorage] is the storage of a sub-class: this one, with a
  * load that answers only for its own class.
  */
-internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, private val serializer: StoreSerializer) : DocumentStorage<T> {
+internal class MappedDocumentStorage<T : Any>(
+    val mapping: DocumentMapping<T>,
+    private val serializer: StoreSerializer,
+    /** The HiLo sequence of a numeric id (#38); null for any other id. */
+    private val sequence: HiloIdSequence? = null,
+) : DocumentStorage<T> {
     private val identity = mapping.identity
     private val conjoined = mapping.tenancyStyle == TenancyStyle.CONJOINED
     private val mode: ConcurrencyMode = when {
@@ -201,8 +207,7 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
     private val upsertSql: String = buildUpsert(guarded = true)
     private val overwriteSql: String = if (mode == ConcurrencyMode.OFF) upsertSql else buildUpsert(guarded = false)
     private val insertSql: String = buildInsert()
-    private val updateSql: String = buildUpdate(guarded = true)
-    private val unguardedUpdateSql: String = if (optimistic) buildUpdate(guarded = false) else updateSql
+    private val updateSql: String = buildUpdate()
     private val hardDeleteSql: String = byId(SqlText().append("delete from ")).toString()
     private val deleteSql: String = if (softDeletes) buildSoftDelete() else hardDeleteSql
     private val metadataSql: String = buildMetadataSelect()
@@ -213,7 +218,30 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
 
     override fun identity(document: T): Any = identity.idOf(document)
 
-    override fun assignIdentity(document: T): Any = identity.assignIfEmpty(document, SequentialGuid::nextPostgresOrder)
+    override fun assignIdentity(document: T): Any = identity.assignIfEmpty(document, SequentialGuid::nextPostgresOrder, ::nextNumber)
+
+    private fun nextNumber(): Long = (sequence ?: throw IllegalStateException(
+        "${documentType.name} has a numeric id and its storage was given no HiLo sequence")).nextLong()
+
+    override fun nextNumericId(asInt: Boolean): Long {
+        when (identity.columnType) {
+            IdColumnType.INT -> return identity.intId(nextNumber()).toLong()
+            IdColumnType.LONG -> {
+                if (asInt) throw IllegalArgumentException(
+                    "The id of a ${documentType.name} is a long: draw it with nextId, which answers a long")
+                return nextNumber()
+            }
+            else -> throw IllegalArgumentException(
+                "The id of a ${documentType.name} is a ${identity.declaredType.simpleName}, which is not drawn from a sequence: " +
+                    "only an int or a long id is")
+        }
+    }
+
+    override fun resetHiloSequenceFloor(floor: Long) {
+        (sequence ?: throw IllegalArgumentException(
+            "The id of a ${documentType.name} is a ${identity.declaredType.simpleName}, which is not drawn from a sequence: " +
+                "only an int or a long id has a HiLo sequence to move")).setFloor(floor)
+    }
 
     override fun requireIdentity(document: T): Any = identity.required(document)
 
@@ -244,6 +272,8 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
                 IdColumnType.UUID -> sql.append("d.id = any(?::uuid[])")
                 IdColumnType.STRING -> sql.append("d.id = any(?::varchar[])")
                 IdColumnType.DATE -> sql.append("d.id = any(?::date[])")
+                IdColumnType.INT -> sql.append("d.id = any(?::integer[])")
+                IdColumnType.LONG -> sql.append("d.id = any(?::bigint[])")
             }
         }
         if (conjoined) sql.append(" and d.tenant_id = ?")
@@ -369,10 +399,11 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
     }
 
     /**
-     * Marten's `BuildUpdateSql`: the affected-row count says whether the row was there and, when [guarded], whether
-     * it still held the expected Guid version. A numeric update writes the next revision, which nothing can refuse.
+     * Marten's `BuildUpdateSql`: the affected-row count says whether the row was there and, for an optimistically
+     * concurrent type, whether it still held the expected Guid version. A numeric update writes the next revision,
+     * which nothing can refuse.
      */
-    private fun buildUpdate(guarded: Boolean): String {
+    private fun buildUpdate(): String {
         val sql = SqlText().append("update ").appendIdentifier(mapping.tableName).append(" as d set data = ?::jsonb")
         if (writesDotNetType) sql.append(", \"mt_dotnet_type\" = ?")
         if (writesLastModified) sql.append(", \"mt_last_modified\" = transaction_timestamp()")
@@ -385,7 +416,7 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
         if (numeric) sql.append(", mt_version = d.mt_version + 1") else if (hasVersionColumn) sql.append(", \"mt_version\" = ?")
         sql.append(" where d.id = ?")
         if (conjoined) sql.append(" and d.tenant_id = ?")
-        if (guarded && optimistic) sql.append(" and d.mt_version = ?")
+        if (optimistic) sql.append(" and d.mt_version = ?")
         if (returnsRevision) sql.append(" returning mt_version")
         return sql.toString()
     }
@@ -429,6 +460,8 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
         when (value) {
             is UUID -> builder.bindUuid(value)
             is String -> builder.bindString(value)
+            is Int -> builder.bindInt(value)
+            is Long -> builder.bindLong(value)
             else -> builder.bindObject(value) // a LocalDate, which the driver sends as a date
         }
     }
@@ -578,9 +611,10 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
     override fun insert(document: T, session: StorageSession): StorageOperation = Insert(document, session)
 
     override fun update(document: T, session: StorageSession): StorageOperation {
-        val guarded = optimistic && session.checksConcurrency
+        // Marten's Update is guarded by the Guid version whatever the session's checks: only store overwrites (#38)
+        val guarded = optimistic
         val expected = if (guarded) expectedVersion(document, identity.idOf(document), session) else null
-        return Update(document, session, if (guarded) updateSql else unguardedUpdateSql, guarded, expected)
+        return Update(document, session, updateSql, guarded, expected)
     }
 
     override fun delete(id: Any, session: StorageSession): StorageOperation = deletion(id, session, deleteSql)

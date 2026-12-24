@@ -60,4 +60,13 @@ public interface StoreObserver {
 
     /** The command failed for good after {@code attempts} attempts; {@code failure} is what the caller receives. */
     default void commandFailed(CommandKind kind, int attempts, Outcome outcome, Throwable failure) { }
+
+    /**
+     * The background reservation of a HiLo sequence's next block failed (#38). It is not part of any command and
+     * the failure is handled: the thread that next needs a block reserves it itself. Called on the reservation's
+     * own thread, once per failure; {@code sequenceName} is the name the sequence is stored under, which is
+     * configuration (a class's short name or a configured name), and {@code failure} is what the driver or the pool
+     * threw: nothing bound from a document.
+     */
+    default void sequencePrefetchFailed(String sequenceName, Throwable failure) { }
 }

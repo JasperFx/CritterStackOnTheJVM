@@ -208,9 +208,11 @@ interface DocumentSession : QuerySession, DocumentSessionOperations {
      * is stored as its runtime class, so there is no separate untyped form (Marten's `StoreObjects`). Nothing is
      * written until [saveChanges].
      *
-     * A document whose id is empty is given one here, when its id member is settable (a Kotlin `var`, a Java setter)
-     * and the id is a `UUID` or wraps one. An empty id the store cannot assign fails this call with a
-     * [DocumentIdRequiredException]. See `docs/marten/DOCUMENTS.md`.
+     * A document whose id is not set is given one here, when its id member is settable (a Kotlin `var`, a Java
+     * setter): a new `UUID`, or the next `int` or `long` of the type's HiLo sequence (a plain numeric id counts as
+     * not set at zero or below, as in Marten). An id the store cannot assign fails this call with a
+     * [DocumentIdRequiredException]; for a read-only numeric id, draw it first with [nextId]. See
+     * `docs/marten/DOCUMENTS.md`.
      */
     fun store(vararg documents: Any)
 
@@ -228,12 +230,33 @@ interface DocumentSession : QuerySession, DocumentSessionOperations {
 
     /**
      * Queue a replacement of each document: Marten's `Update`. The save fails with a [NonExistentDocumentException]
-     * when an id is not stored, and then writes nothing. A document with an empty id is refused here.
+     * when an id is not stored, and then writes nothing. A document with an empty id is refused here. For a type
+     * stored with optimistic concurrency the replacement is guarded by the Guid version in every session, one with
+     * its concurrency checks off included, as Marten's `Update` is: only [store] overwrites.
      */
     fun update(vararg documents: Any)
 
     /** [update] for a collection of documents. */
     fun update(documents: Collection<*>)
+
+    /**
+     * The next id of [documentType]'s HiLo sequence, for a document that is constructed with its id: a type whose
+     * `int` or `long` id member is read-only (a Kotlin `val`, a record component), which the store cannot assign.
+     * `new Invoice(session.nextId(Invoice.class), …)`; a strong-typed id wraps it, `new InvoiceId(session.nextId(…))`.
+     *
+     * It is the sequence [store] and [insert] assign a settable id from, so the two never give the same id. The id
+     * is drawn at this call. It costs no round trip while the store holds a block or has prefetched the next one;
+     * otherwise the calling thread reserves a block in one round trip on a connection of its own. Either way it is
+     * outside this session's unit of work. An id that is drawn and never stored is
+     * a gap; nothing gives it back.
+     *
+     * Refused for a type whose id is not an `int`, a `long` or a type wrapping one. For an `int` id the answer fits
+     * an `int`; [nextIntId] answers it as one.
+     */
+    fun nextId(documentType: Class<*>): Long
+
+    /** [nextId] for a type whose id is an `int`, or wraps one. Refused for a `long` id, which may not fit. */
+    fun nextIntId(documentType: Class<*>): Int
 
     /**
      * Queue an insert-or-replace of [document] that goes through only while the stored Guid version is [version]:
@@ -415,6 +438,12 @@ inline fun <reified T : Any> QueryBatch.loadMany(ids: Collection<*>): BatchResul
 
 /** [DocumentSession.useIdentityMapFor] with the type from the call site. */
 inline fun <reified T : Any> DocumentSession.useIdentityMapFor() = useIdentityMapFor(T::class.java)
+
+/** [DocumentSession.nextId] for the document type [T]: `Invoice(id = session.nextId<Invoice>(), …)`. */
+inline fun <reified T : Any> DocumentSession.nextId(): Long = nextId(T::class.java)
+
+/** [DocumentSession.nextIntId] for the document type [T]. */
+inline fun <reified T : Any> DocumentSession.nextIntId(): Int = nextIntId(T::class.java)
 
 /** [DocumentSession.ejectAllOfType] with the type from the call site. */
 inline fun <reified T : Any> DocumentSession.ejectAllOfType() = ejectAllOfType(T::class.java)

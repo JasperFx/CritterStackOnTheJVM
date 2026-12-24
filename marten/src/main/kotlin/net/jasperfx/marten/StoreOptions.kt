@@ -104,6 +104,12 @@ class StoreOptions private constructor(b: Builder) {
     val documentPolicies: List<DocumentPolicy> = java.util.List.copyOf(b.policies)
 
     /**
+     * The HiLo settings of every `int` and `long` id whose document type has none of its own: Marten's
+     * `Advanced.HiloSequenceDefaults`. Marten's defaults unless changed.
+     */
+    val hiloSequenceDefaults: HiloSettings = b.hiloSequenceDefaults
+
+    /**
      * The document types the application registered, each with its mapping, in registration order: Marten's
      * `Schema.For<T>()` and `RegisterDocumentType<T>()`. A type that is not here is mapped the first time a session
      * uses it ([DocumentStore.mappingFor]), by the policies and its annotations alone.
@@ -175,6 +181,7 @@ class StoreOptions private constructor(b: Builder) {
         builder.extended.addAll(extendedSchemaObjects)
         for (mapping in documentMappings) builder.documents[mapping.documentType] = mapping.toBuilder()
         builder.policies.addAll(documentPolicies)
+        builder.hiloSequenceDefaults = hiloSequenceDefaults
         builder.listeners.addAll(listeners)
         builder.correlationSource = correlationSource
         return builder
@@ -206,6 +213,7 @@ class StoreOptions private constructor(b: Builder) {
         internal val extended: MutableList<SchemaObject> = ArrayList()
         internal val documents: MutableMap<Class<*>, DocumentMapping.Builder<*>> = LinkedHashMap()
         internal val policies: MutableList<DocumentPolicy> = ArrayList()
+        internal var hiloSequenceDefaults: HiloSettings = HiloSettings.Builder().build()
         internal var observer: StoreObserver = StoreObserver.NONE
         internal var migrationLogger: MigrationLogger = MigrationLogger.DEFAULT
         internal val listeners: MutableList<DocumentSessionListener> = ArrayList()
@@ -327,6 +335,19 @@ class StoreOptions private constructor(b: Builder) {
          */
         fun disableInformationalFields(): Builder =
             documentPolicy(DocumentPolicy { mapping -> mapping.metadata { it.disableInformationalFields() } })
+
+        /**
+         * The HiLo settings of every `int` and `long` id whose document type has none of its own: Marten's
+         * `Advanced.HiloSequenceDefaults`. `hiloSequenceDefaults(h -> h.maxLo(100))`; calling it again goes on from
+         * the earlier call. A type's own settings ([DocumentMapping.Builder.hiloSettings], [HiloSequence]) replace
+         * these as a whole.
+         */
+        fun hiloSequenceDefaults(configure: Consumer<HiloSettings.Builder>): Builder {
+            val settings = hiloSequenceDefaults.toBuilder()
+            configure.accept(settings)
+            hiloSequenceDefaults = settings.build()
+            return this
+        }
 
         fun observer(value: StoreObserver): Builder { observer = value; return this }
 

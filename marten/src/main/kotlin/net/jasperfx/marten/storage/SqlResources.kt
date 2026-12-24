@@ -6,7 +6,8 @@ import net.jasperfx.weasel.SqlLiterals
 
 /**
  * Marten's function sources, kept as classpath resources (`net/jasperfx/marten/schema/sql/<name>.sql`) exactly as
- * Marten 10 writes them, with `{name}` holes where Marten's C# interpolates. The system functions are Marten's own
+ * Marten 10 writes them (byte for byte; a file's byte order mark is dropped when it is read), with `{name}` holes
+ * where Marten's C# interpolates. The system functions are Marten's own
  * files under `Schema/SQL`; the three event functions are the string templates of Marten's `QuickAppendEventFunction`
  * and `ArchiveStreamFunction`.
  *
@@ -21,8 +22,12 @@ internal object SqlResources {
     fun load(name: String): String {
         val stream = SqlResources::class.java.getResourceAsStream("$ROOT$name.sql")
             ?: throw IllegalStateException("The SQL resource $ROOT$name.sql is missing from the marten module")
-        return stream.use { String(it.readAllBytes(), Charsets.UTF_8) }
+        val text = stream.use { String(it.readAllBytes(), Charsets.UTF_8) }
+        // Marten's mt_get_next_hi.sql starts with a byte order mark, which .NET drops when it reads the file
+        return if (text.startsWith(BYTE_ORDER_MARK)) text.substring(1) else text
     }
+
+    private const val BYTE_ORDER_MARK = "\uFEFF"
 
     /**
      * [template] with every `{name}` that [holes] knows replaced, in one pass: replaced text is never scanned again,

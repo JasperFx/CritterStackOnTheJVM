@@ -92,6 +92,23 @@ public static class Shapes
                 o.UseSystemTextJsonForSerialization(EnumStorage.AsString, Casing.SnakeCase);
                 MemberTypes(o);
             }),
+
+        // Numeric ids through HiLo (#38): an int id on the default settings, a long id in blocks of five under a
+        // sequence name of its own (the attribute on the class), and a strong-typed int id. These are the only shapes
+        // with a numeric id, so every other shape is a store with no mt_hilo.
+        new("numeric-ids", "InteropCounter (int id), InteropTally (long id, [HiloSequence]) and InteropBill (a strong-typed int id).", o =>
+        {
+            o.RegisterDocumentType<InteropCounter>();
+            o.RegisterDocumentType<InteropTally>();
+            o.RegisterDocumentType<InteropBill>();
+        }),
+        // Numeric ids whose id strategy Marten does not count as numeric: a read-only int id (NoOpIdGeneration) and
+        // a strong-typed long id (ValueTypeIdGeneration). Marten's schema for this shape has no mt_hilo.
+        new("numeric-ids-outside-the-schema", "InteropStub (an int id with no setter) and InteropParcel (a strong-typed long id), and no plain numeric id.", o =>
+        {
+            o.RegisterDocumentType<InteropStub>();
+            o.RegisterDocumentType<InteropParcel>();
+        }),
     ];
 
     /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>

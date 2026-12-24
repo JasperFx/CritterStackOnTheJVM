@@ -22,7 +22,7 @@ import java.util.UUID
  * the store's policies ([DocumentPolicy], [StoreOptions.Builder.forAllDocuments]), the one added last first, so of
  * two policies that set the same value the one added first wins; the annotations on the document class
  * ([DocumentAlias], [DatabaseSchemaName], [MultiTenanted], [SingleTenanted], [UseOptimisticConcurrency],
- * [SoftDeleted]) and on its members ([Version] and the metadata annotations, [LastModifiedMetadata] and the rest);
+ * [SoftDeleted], [HiloSequence]) and on its members ([Version] and the metadata annotations, [LastModifiedMetadata] and the rest);
  * and what the application set for the type with [StoreOptions.Builder.document].
  *
  * A document hierarchy (#37) is one mapping: the root's, with its sub-classes ([Builder.addSubClass]) stored in the
@@ -118,6 +118,26 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
     val tenancyStyle: TenancyStyle = b.tenancyStyle ?: TenancyStyle.SINGLE
 
     internal val identity: DocumentIdentity<T> = DocumentIdentity.resolve(b.documentType, b.idMember)
+
+    /** True when the id is an `int`, a `long` or a type wrapping one, and so drawn from a HiLo sequence (#38). */
+    val hasNumericId: Boolean get() = identity.columnType.isNumeric
+
+    /**
+     * The HiLo settings of this type's numeric id, or null when it takes the store's
+     * ([StoreOptions.hiloSequenceDefaults]): Marten's `HiloSettings` on the mapping. They replace the store's as a
+     * whole. Always null for a type whose id is not numeric.
+     */
+    val hiloSettings: HiloSettings?
+
+    init {
+        val numeric = identity.columnType.isNumeric
+        // Marten refuses HiLo settings on a mapping whose id is not numeric. A policy speaks to every type, so what a
+        // policy set is left out for the types it does not apply to; what the type itself asked for is refused.
+        if (b.hilo != null && !numeric && !b.hiloFromPolicy) throw InvalidDocumentException(
+            "${b.documentType.name} has HiLo settings, and its id '${identity.memberName}' is a ${identity.declaredType.simpleName}: " +
+                "only an int or a long id is drawn from a HiLo sequence")
+        hiloSettings = if (numeric) b.hilo else null
+    }
 
     /** What `delete` does to a row of this type: Marten's `DeleteStyle`. */
     val deleteStyle: DeleteStyle = b.deleteStyle ?: DeleteStyle.REMOVE
@@ -219,7 +239,7 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
     /** The name of the member holding the document's id. */
     val idMember: String get() = identity.memberName
 
-    /** The id member's declared type: `UUID`, `String`, `LocalDate`, or a type wrapping one of them. */
+    /** The id member's declared type: `UUID`, `String`, `LocalDate`, `Integer`, `Long`, or a type wrapping one of them. */
     val idType: Class<*> get() = identity.declaredType
 
     /** What the application set for this type, without what policies and annotations added: they are applied again. */
@@ -227,7 +247,7 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
 
     override fun toString(): String =
         "DocumentMapping(${documentType.name}, table=${tableName.qualifiedName}, id=$idMember: ${idType.simpleName}, " +
-            "useNumericRevisions=$useNumericRevisions, useOptimisticConcurrency=$useOptimisticConcurrency, " +
+            "useNumericRevisions=$useNumericRevisions, useOptimisticConcurrency=$useOptimisticConcurrency, hiloSettings=$hiloSettings, " +
             "versionMember=$versionMember, tenancyStyle=$tenancyStyle, deleteStyle=$deleteStyle, " +
             "subClasses=${subClasses.map { it.documentType.simpleName }})"
 
@@ -248,6 +268,9 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
         internal var tenancyStyle: TenancyStyle? = null
         internal var deleteStyle: DeleteStyle? = null
         internal var deletedAtIndexed: Boolean? = null
+        internal var hilo: HiloSettings? = null
+        // true while [hilo] is what a policy set: the mapping then leaves it out for a type with no numeric id
+        internal var hiloFromPolicy: Boolean = false
         internal val metadataEnabled: EnumMap<MetadataColumn, Boolean> = EnumMap(MetadataColumn::class.java)
         internal val metadataMembers: EnumMap<MetadataColumn, String> = EnumMap(MetadataColumn::class.java)
         // the sub-classes in the order added, each with the alias it was given, or null for the default
@@ -339,6 +362,25 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             return softDeleted()
         }
 
+        /**
+         * The HiLo settings of this type's `int` or `long` id: Marten's `HiloSettings(settings)`. They replace the
+         * store's ([StoreOptions.Builder.hiloSequenceDefaults]) and the class's [HiloSequence] as a whole: what
+         * [configure] leaves alone is Marten's default, or what an earlier call on this builder set. Refused for a
+         * type whose id is not numeric.
+         */
+        fun hiloSettings(configure: java.util.function.Consumer<HiloSettings.Builder>): Builder<T> {
+            val settings = hilo?.toBuilder() ?: HiloSettings.Builder()
+            configure.accept(settings)
+            return hiloSettings(settings.build())
+        }
+
+        /** [hiloSettings] with settings already built. */
+        fun hiloSettings(value: HiloSettings): Builder<T> {
+            hilo = value
+            hiloFromPolicy = false
+            return this
+        }
+
         /** The metadata columns of this type and the members they are read into: Marten's `Metadata(m => …)`. */
         fun metadata(configure: java.util.function.Consumer<DocumentMetadataSettings>): Builder<T> {
             configure.accept(DocumentMetadataSettings(this))
@@ -406,6 +448,7 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             other.tenancyStyle?.let { tenancyStyle = it }
             other.deleteStyle?.let { deleteStyle = it }
             other.deletedAtIndexed?.let { deletedAtIndexed = it }
+            other.hilo?.let { hilo = it; hiloFromPolicy = other.hiloFromPolicy }
             metadataEnabled.putAll(other.metadataEnabled)
             metadataMembers.putAll(other.metadataMembers)
             for ((type, alias) in other.subClasses) if (alias != null || type !in subClasses) subClasses[type] = alias
@@ -425,6 +468,10 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             // Marten's [Version]: the member's type says whether it is a Guid version or a numeric revision
             DocumentMembers.annotated(documentType, Version::class.java)?.let { member -> versionMember(member.name) }
             documentType.getDeclaredAnnotation(SoftDeleted::class.java)?.let { if (it.indexed) softDeletedWithIndex() else softDeleted() }
+            // Marten's [HiloSequence]: its own settings object, so what the annotation leaves out is Marten's default
+            documentType.getDeclaredAnnotation(HiloSequence::class.java)?.let {
+                hiloSettings(HiloSettings.Builder().maxLo(it.maxLo).sequenceName(it.sequenceName).build())
+            }
             // Marten's member attributes, and the JVM's own for the columns Marten maps through ITracked
             for ((column, annotation) in MEMBER_ANNOTATIONS) {
                 DocumentMembers.annotated(documentType, annotation)?.let { member ->
@@ -510,6 +557,7 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             val settings = Builder(explicit.documentType)
             // Marten puts each policy in front of the ones before it, so the one added first runs last and wins
             for (i in policies.indices.reversed()) policies[i].apply(settings)
+            settings.hiloFromPolicy = settings.hilo != null
             settings.applyAnnotations()
             settings.overlay(explicit)
             return DocumentMapping(settings, Builder(explicit.documentType).also { it.overlay(explicit) }, storeSchema)
@@ -522,7 +570,8 @@ class InvalidDocumentException(message: String) : RuntimeException(message)
 
 /**
  * A document was stored with an empty id that the store may not assign: the id member is read-only, or its type is
- * one the store never generates (a `String`). The message names the ways out. Raised by the call that stores the
+ * one the store never generates (a `String`, a day). The message names the ways out: for a read-only `int` or `long`
+ * id, the session call that draws one before the document is constructed. Raised by the call that stores the
  * document, never by `saveChanges()`.
  */
 class DocumentIdRequiredException(message: String) : IllegalArgumentException(message)

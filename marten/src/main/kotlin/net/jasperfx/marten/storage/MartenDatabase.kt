@@ -44,6 +44,10 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
     val deadLetterEvents = DeadLetterEventFeature(Identifier.of(options.events.databaseSchemaName), migrator)
     val eventStore = EventStoreFeature(Identifier.of(options.events.databaseSchemaName), options.events, migrator)
     private val extended = ExtendedObjectsFeature(options.extendedSchemaObjects, migrator)
+    private val hilo = HiloFeature(Identifier.of(options.databaseSchemaName), migrator)
+
+    /** The HiLo sequences of the store's numeric ids (#38): Marten's `Sequences`. */
+    val sequences = HiloSequences(this)
 
     // The document tables, by document type. Written once per type: at the store's start for a registered type, and
     // at its first use for any other (#34). Read on every schema operation and every first use, so a ClassLookup (#27).
@@ -68,7 +72,8 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
 
     /**
      * Marten's `AllActiveFeatures`: the system functions, the application's own objects (left out while nothing is
-     * registered, marten StorageFeatures.HasRuntimeStorageFor), the documents by alias, then the event store.
+     * registered, marten StorageFeatures.HasRuntimeStorageFor), the documents by alias, `mt_hilo` while a document
+     * type has a numeric id (Marten's `SequenceIsRequired`), then the event store.
      */
     override fun buildFeatureSchemas(): List<FeatureSchema> {
         val features = ArrayList<FeatureSchema>()
@@ -76,6 +81,7 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
         if (options.extendedSchemaObjects.isNotEmpty()) features.add(extended)
         features.addAll(documents.values().sortedBy { it.mapping.alias })
         features.add(deadLetterEvents)
+        if (documents.values().any { it.mapping.hasNumericId }) features.add(hilo)
         features.add(eventStore)
         return features
     }
@@ -117,6 +123,15 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
     fun ensureStorage(featureType: Class<*>) {
         if (!startupChecked) runStartupChecks()
         ensureStorageExists(featureType)
+    }
+
+    /**
+     * Marten's `ResetSchemaExistenceChecks`, which resets its sequences too: a block held from a row that may have
+     * been dropped is forgotten, so the next id comes from a new reservation.
+     */
+    override fun resetSchemaExistenceChecks() {
+        super.resetSchemaExistenceChecks()
+        sequences.reset()
     }
 
     /** Make the [StartupChecks] on a connection of their own, and throw the first that fails. */

@@ -10,13 +10,18 @@ import java.time.LocalDate
 import java.util.UUID
 
 /**
- * The id column types: Marten's `uuid` and `varchar` ids, and the `date` of a day id (Marten's `DateOnly` id, #6341).
- * Numeric ids come with a later issue.
+ * The id column types: Marten's `uuid` and `varchar` ids, the `date` of a day id (Marten's `DateOnly` id, #6341), and
+ * the `integer` and `bigint` of an `int` and a `long` id, which are drawn from a HiLo sequence (#38).
  */
 internal enum class IdColumnType(val sqlType: String) {
     UUID("uuid"),
     STRING("varchar"),
     DATE("date"),
+    INT("integer"),
+    LONG("bigint");
+
+    /** True for an id drawn from a HiLo sequence: Marten's `IIdGeneration.IsNumeric`. */
+    val isNumeric: Boolean get() = this == INT || this == LONG
 }
 
 /**
@@ -25,11 +30,12 @@ internal enum class IdColumnType(val sqlType: String) {
  *
  * The member is, in this order: the one named in the mapping; one annotated [Identity]; one called `id`, whatever
  * its case. A member is a record component, a public getter with no parameter (`getId()`, or `id()`), or a field,
- * declared on the type or inherited. Its type is `UUID`, `String`, `LocalDate`, or a type that wraps exactly one of
- * them (a record with one component, or a class with one instance field): the column then holds the wrapped value.
+ * declared on the type or inherited. Its type is `UUID`, `String`, `LocalDate`, `int`, `long`, or a type that wraps
+ * exactly one of them (a record with one component, or a class with one instance field): the column then holds the
+ * wrapped value.
  *
  * **A Kotlin `@JvmInline value class`** is not such a wrapping type: the compiler erases it, so the member holds the
- * underlying `UUID`, `String` or `LocalDate` and its accessors carry a mangled name (`getId-<hash>`), which is read
+ * underlying `UUID`, `String`, `LocalDate`, `int` or `long` and its accessors carry a mangled name (`getId-<hash>`), which is read
  * here as the property it is. The mapping, the column and the identity map's key are the underlying type's. An id
  * handed to a session as the value class (boxed, because the parameter is `Any`) is unwrapped by [keyOf].
  *
@@ -38,7 +44,13 @@ internal enum class IdColumnType(val sqlType: String) {
  * nil `UUID`, an empty `String`, the first day of year 1 that .NET's `default(DateOnly)` is, or a wrapping type holding
  * one of those). A read-only member (a `val`, a record component, a getter with
  * no setter) with an empty id fails the call that stores the document: the store never copies a document to give it
- * an id. Only a `UUID` is ever generated; a `String` or a day is the application's to set.
+ * an id. A `UUID` is generated and an `int` or a `long` drawn from the type's HiLo sequence; a `String` or a day is
+ * the application's to set.
+ *
+ * **Numeric ids** (#38). A plain `int` or `long` id is not set when it is zero or below, which is Marten's rule
+ * (`HiloIntIdentification` keeps an id only when it is above zero); a wrapped one is not set only when it wraps zero
+ * (`ValueTypeIdentification` compares with the default). An `int` given for a `long` id is taken as that `long`, as
+ * Marten's `Load` widens it; nothing is narrowed.
  *
  * Read with core reflection, resolved once per mapping. Nothing here is static state.
  */
@@ -52,7 +64,7 @@ internal class DocumentIdentity<T : Any> private constructor(
     private val unwrap: ((Any) -> Any?)?,
     private val wrap: ((Any) -> Any)?,
 ) {
-    /** True when the id is a type wrapping a `UUID`, a `String` or a `LocalDate`. */
+    /** True when the id is a type wrapping a `UUID`, a `String`, a `LocalDate`, an `int` or a `long`. */
     val isStrongTyped: Boolean get() = unwrap != null
 
     /** The document's id as its member holds it (a `UUID`, a `String` or the wrapping type): the identity map's key. */
@@ -62,47 +74,76 @@ internal class DocumentIdentity<T : Any> private constructor(
     /** True when the store can write the id member: see the class comment. */
     val isSettable: Boolean get() = write != null
 
-    /** True for null, the nil `UUID`, an empty `String`, .NET's default day, and a wrapping type that holds one of them. */
+    /**
+     * True for null, the nil `UUID`, an empty `String`, .NET's default day, a number at zero or below, and a wrapping
+     * type that holds one of them (a wrapped number only at zero).
+     */
     fun isEmpty(id: Any?): Boolean {
         if (id == null) return true
-        val value = if (unwrap != null && declaredType.isInstance(id)) unwrap.invoke(id) ?: return true else id
+        val wrapped = unwrap != null && declaredType.isInstance(id)
+        val value = if (wrapped) unwrap!!.invoke(id) ?: return true else id
         return when (value) {
             is UUID -> value.mostSignificantBits == 0L && value.leastSignificantBits == 0L
             is String -> value.isEmpty()
             is LocalDate -> value == DOTNET_DEFAULT_DAY
+            is Int -> if (wrapped) value == 0 else value <= 0
+            is Long -> if (wrapped) value == 0L else value <= 0L
             else -> false
         }
     }
 
     /**
      * The document's id, given one first when it is empty and the store may assign it: Marten's `AssignIdentity`.
-     * [newUuid] is the store's generator. An empty id the store cannot assign is refused, naming the ways out.
+     * [newUuid] is the store's generator and [nextNumber] the type's HiLo sequence. An empty id the store cannot
+     * assign is refused, naming the ways out.
      */
-    fun assignIfEmpty(document: T, newUuid: () -> UUID): Any {
+    fun assignIfEmpty(document: T, newUuid: () -> UUID, nextNumber: () -> Long): Any {
         val current = read(document)
         if (current != null && !isEmpty(current)) return current
         val member = "${documentType.name}.$memberName"
-        if (columnType != IdColumnType.UUID) throw DocumentIdRequiredException(
-            "$member is ${if (current == null) "null" else "empty"}: only a UUID id is ever generated, so a ${declaredType.simpleName} id " +
-                "must be set before the document is stored" + if (columnType == IdColumnType.DATE) " (0001-01-01, .NET's default day, counts as not set)" else "")
+        val numeric = columnType.isNumeric
+        val state = if (current == null) "null" else if (numeric) "not set" else "empty"
+        if (columnType == IdColumnType.STRING || columnType == IdColumnType.DATE) throw DocumentIdRequiredException(
+            "$member is $state: only a UUID id is ever generated and only an int or a long id drawn from a sequence, so a " +
+                "${declaredType.simpleName} id must be set before the document is stored" +
+                if (columnType == IdColumnType.DATE) " (0001-01-01, .NET's default day, counts as not set)" else "")
         val setter = write ?: throw DocumentIdRequiredException(
-            "$member is ${if (current == null) "null" else "empty"} and cannot be assigned, because the member is read-only (a val, a record " +
+            if (numeric) "$member is $state and cannot be assigned, because the member is read-only (a val, a record component, or a " +
+                "getter with no setter). Draw the id before the document is constructed, from the same HiLo sequence: " +
+                "session.${if (columnType == IdColumnType.INT) "nextIntId" else "nextId"}(${documentType.simpleName}.class), or " +
+                "session.${if (columnType == IdColumnType.INT) "nextIntId" else "nextId"}<${documentType.simpleName}>() in Kotlin. Or make " +
+                "the member settable (a Kotlin var, a Java setter). The store never copies a document to give it an id."
+            else "$member is $state and cannot be assigned, because the member is read-only (a val, a record " +
                 "component, or a getter with no setter). Either set the id before storing the document (UUID.randomUUID(), or " +
                 "SequentialGuid.nextPostgresOrder() for ids that sort by creation time), or make the member settable (a Kotlin var, " +
                 "a Java setter). The store never copies a document to give it an id.")
-        val generated = newUuid()
-        val id: Any = if (unwrap == null) generated else (wrap ?: throw DocumentIdRequiredException(
-            "$member is empty and cannot be assigned: ${declaredType.name} has no constructor taking a UUID for the store to call. " +
-                "Set the id before storing the document, or give the type such a constructor.")).invoke(generated)
+        // the wrapping type is looked at before anything is drawn, so a type the store cannot build costs no id
+        val wrapper = if (unwrap == null) null else wrap ?: throw DocumentIdRequiredException(
+            "$member is $state and cannot be assigned: ${declaredType.name} has no constructor taking " +
+                when (columnType) { IdColumnType.INT -> "an int"; IdColumnType.LONG -> "a long"; else -> "a UUID" } +
+                " for the store to call. Set the id before storing the document, or give the type such a constructor.")
+        val generated: Any = when (columnType) {
+            IdColumnType.INT -> intId(nextNumber())
+            IdColumnType.LONG -> nextNumber()
+            else -> newUuid()
+        }
+        val id: Any = wrapper?.invoke(generated) ?: generated
         setter(document, id)
         return id
+    }
+
+    /** [next] as an `int` id. Marten casts and wraps round; here a sequence that has outgrown the member is refused. */
+    fun intId(next: Long): Int {
+        if (next > Int.MAX_VALUE) throw IllegalStateException(
+            "The HiLo sequence of ${documentType.name} has passed the largest int: its id member '$memberName' must be a long to go on")
+        return next.toInt()
     }
 
     /** The document's id for an update: an empty one is refused, because an update never assigns. */
     fun required(document: T): Any {
         val current = read(document)
         if (current == null || isEmpty(current)) throw DocumentIdRequiredException(
-            "${documentType.name}.$memberName is ${if (current == null) "null" else "empty"}: a document with no id is not stored, so it " +
+            "${documentType.name}.$memberName is ${if (current == null) "null" else if (columnType.isNumeric) "not set" else "empty"}: a document with no id is not stored, so it " +
                 "cannot be updated. Use store or insert, which assign an id where they can")
         return current
     }
@@ -114,10 +155,17 @@ internal class DocumentIdentity<T : Any> private constructor(
      */
     fun keyOf(id: Any): Any {
         if (declaredType.isInstance(id)) return id
+        if (widens && id is Int) return id.toLong()
         val inner = unboxed(id)
-        if (inner != null && declaredType.isInstance(inner)) return inner
+        if (inner != null) {
+            if (declaredType.isInstance(inner)) return inner
+            if (widens && inner is Int) return inner.toLong()
+        }
         throw DocumentIdTypeMismatchException(documentType, declaredType, id.javaClass)
     }
+
+    // Marten's Load takes an int for a long id (QuerySession.Load); a wrapped long id is given as its own type only
+    private val widens: Boolean = columnType == IdColumnType.LONG && unwrap == null
 
     // The value class last seen and its one field: a mapping meets one such type, if any. Per identity, so per store.
     @Volatile private var unboxer: Field? = null
@@ -134,7 +182,7 @@ internal class DocumentIdentity<T : Any> private constructor(
         return field.get(id)
     }
 
-    /** The value the id column holds for [id]: a `UUID`, a `String` or a `LocalDate`. Refuses an id of another type. */
+    /** The value the id column holds for [id]: a `UUID`, a `String`, a `LocalDate`, an `Int` or a `Long`. Refuses an id of another type. */
     fun columnValue(id: Any): Any {
         val key = keyOf(id)
         val value = if (unwrap == null) key else unwrap.invoke(key)
@@ -157,11 +205,9 @@ internal class DocumentIdentity<T : Any> private constructor(
             val direct = columnTypeOf(declared)
             if (direct != null) return DocumentIdentity(type, member.name, declared, direct, member.read, member.write, null, null)
 
-            if (declared == Int::class.javaObjectType || declared == Long::class.javaObjectType) throw InvalidDocumentException(
-                "${type.name}.${member.name} is a ${member.type.simpleName}: numeric ids are not supported yet. Use a UUID, a String, a LocalDate, or a type wrapping one of them")
             val wrapped = wrappedValue(declared) ?: throw InvalidDocumentException(
-                "${type.name}.${member.name} is a ${declared.name}, which cannot be an id: an id is a UUID, a String, a LocalDate, or a type wrapping " +
-                    "exactly one of them (a record with one component, or a class with one field)")
+                "${type.name}.${member.name} is a ${declared.name}, which cannot be an id: an id is a UUID, a String, a LocalDate, an int, a long, " +
+                    "or a type wrapping exactly one of them (a record with one component, or a class with one field)")
             return DocumentIdentity(type, member.name, declared, wrapped.column, member.read, member.write, wrapped.unwrap, wrapped.wrap)
         }
 
@@ -171,6 +217,8 @@ internal class DocumentIdentity<T : Any> private constructor(
             UUID::class.java -> IdColumnType.UUID
             String::class.java -> IdColumnType.STRING
             LocalDate::class.java -> IdColumnType.DATE
+            Int::class.javaObjectType -> IdColumnType.INT
+            Long::class.javaObjectType -> IdColumnType.LONG
             else -> null
         }
 
@@ -184,20 +232,20 @@ internal class DocumentIdentity<T : Any> private constructor(
         private fun open(member: AccessibleObject, owner: Class<*>) = DocumentMembers.open(member, owner)
 
         /**
-         * The column type of a type that wraps exactly one `UUID`, `String` or `LocalDate`, with the read that unwraps it and, where
+         * The column type of a type that wraps exactly one `UUID`, `String`, `LocalDate`, `int` or `long`, with the read that unwraps it and, where
          * the type has a constructor taking the wrapped value alone, the call that wraps one. Null for any other type.
          */
         private fun wrappedValue(type: Class<*>): Wrapped? {
             if (type.isRecord) {
                 val component = type.recordComponents.singleOrNull() ?: return null
-                val column = columnTypeOf(component.type) ?: return null
+                val column = columnTypeOf(DocumentMembers.box(component.type)) ?: return null
                 val accessor = component.accessor
                 open(accessor, type)
                 return Wrapped(column, { id -> accessor.invoke(id) }, wrapper(type, component.type))
             }
             if (type.isPrimitive || type.isArray || type.isEnum || type.isInterface) return null
             val field = instanceFields(type).singleOrNull() ?: return null
-            val column = columnTypeOf(field.type) ?: return null
+            val column = columnTypeOf(DocumentMembers.box(field.type)) ?: return null
             open(field, type)
             return Wrapped(column, { id -> field.get(id) }, wrapper(type, field.type))
         }

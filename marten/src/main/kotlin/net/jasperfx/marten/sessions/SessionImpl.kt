@@ -407,6 +407,16 @@ internal open class SessionImpl(
         added(type, document, id, ChangeKind.UPDATED, storage.upsert(document, this, version))
     }
 
+    final override fun nextId(documentType: Class<*>): Long {
+        assertWritable()
+        return core.store.documents.storageFor(documentType).nextNumericId(false)
+    }
+
+    final override fun nextIntId(documentType: Class<*>): Int {
+        assertWritable()
+        return core.store.documents.storageFor(documentType).nextNumericId(true).toInt()
+    }
+
     final override fun updateExpectedVersion(document: Any, version: UUID) = storeExpecting(document, version)
 
     final override fun updateRevision(document: Any, revision: Long) = storeAtRevision(document, revision, false)

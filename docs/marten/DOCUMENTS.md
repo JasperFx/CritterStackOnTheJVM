@@ -1,13 +1,14 @@
-# Document storage: mapping, table, the session calls, id assignment, versions, metadata, soft delete and hierarchies (#34, #36, #37)
+# Document storage: mapping, table, the session calls, id assignment, numeric ids, versions, metadata, soft delete and hierarchies (#34, #36, #37, #38)
 
 A mapped document type has a table with Marten's names and layout. A session loads it by id, and stores, inserts,
 updates and deletes it through the unit of work's one composite. This is the storage an application's own documents
 and a projected snapshot both use, so the table shape fixed in #34 is the one later document work builds on.
 
 The reference is Marten 10 (the table and the upsert as ported at 10.6.0; the insert, the update, the date id and
-all of #37 at 10.7.0, the release the interop harness runs since #36) (`Schema/DocumentMapping.cs`,
-`Storage/DocumentTable.cs`, `Internal/ClosedShape/DocumentStorageDescriptorBuilder.cs`, `Schema/SubClassMapping.cs`). API names are the JVM's own; database names are
-Marten's, because a .NET store must be able to share the schema.
+all of #37 and #38 at 10.7.0, the release the interop harness runs since #36) (`Schema/DocumentMapping.cs`,
+`Storage/DocumentTable.cs`, `Internal/ClosedShape/DocumentStorageDescriptorBuilder.cs`, `Schema/SubClassMapping.cs`,
+and for numeric ids `Schema/Identity/Sequences/` with Weasel's `HiloSequenceBase`). API names are the JVM's own;
+database names are Marten's, because a .NET store must be able to share the schema.
 
 ```java
 DocumentStore store = StoreOptions.builder(dataSource)
@@ -73,19 +74,22 @@ value. It never copies a document to give it an id.**
 
 | The id member | Empty id at `store` or `insert` |
 |---|---|
-| settable: a Kotlin `var`, a Java setter (`set<Name>`, any visibility), a public field that is not final | assigned, when the id is a `UUID` or wraps one |
-| read-only: a Kotlin `val`, a record component, a getter with no setter, a `var` with a private setter | `DocumentIdRequiredException`, at the call |
-| a `String` or a day (`LocalDate`), or a type wrapping one, whatever the member | `DocumentIdRequiredException`: only a `UUID` is ever generated |
+| settable: a Kotlin `var`, a Java setter (`set<Name>`, any visibility), a public field that is not final | assigned, when the id is a `UUID`, an `int` or a `long`, or wraps one |
+| read-only: a Kotlin `val`, a record component, a getter with no setter, a `var` with a private setter | `DocumentIdRequiredException`, at the call. For an `int` or a `long` id the message names `session.nextId(Type.class)` (#38) |
+| a `String` or a day (`LocalDate`), or a type wrapping one, whatever the member | `DocumentIdRequiredException`: only a `UUID` is ever generated, and only an `int` or a `long` drawn from a sequence |
 
 - **Empty** is null, the nil `UUID` (.NET's `Guid.Empty`), an empty `String`, or the day 0001-01-01 (.NET's
-  `default(DateOnly)`, which Marten refuses as an id too), bare or inside a wrapping type.
+  `default(DateOnly)`, which Marten refuses as an id too), bare or inside a wrapping type. A plain `int` or `long` is
+  empty at zero **or below** (Marten's `HiloIntIdentification` keeps an id only when it is above zero); a wrapped one
+  only when it wraps zero (Marten's `ValueTypeIdentification` compares with the default).
 - **When.** At the call that hands the document over, so the document has its id before `saveChanges()` and the
   identity map and the listeners see it. Marten assigns in `Store` too.
 - **What.** A sequential `UUID` in PostgreSQL's order (`SequentialGuid.nextPostgresOrder()`), as Marten's default
-  `SequentialGuidIdGeneration` gives. A strong-typed id is built through the wrapping type's constructor that takes
-  the `UUID` alone; a type with no such constructor is refused with a message saying so.
-- **The message names the ways out**: set the id before storing (`UUID.randomUUID()`, or the sequential one), or
-  make the member settable.
+  `SequentialGuidIdGeneration` gives. An `int` or a `long` is the next of the type's HiLo sequence ("Numeric ids
+  through HiLo", below). A strong-typed id is built through the wrapping type's constructor that takes the wrapped
+  value alone; a type with no such constructor is refused with a message saying so, before anything is drawn.
+- **The message names the ways out**: set the id before storing (`UUID.randomUUID()`, or the sequential one; for a
+  number, `session.nextId(Type.class)` or `nextIntId`), or make the member settable.
 - **`update` never assigns.** A document with an empty id is not stored, so there is nothing to update: the call
   refuses it.
 
@@ -148,6 +152,7 @@ component, a getter or a field, inherited ones included.
 | `@DatabaseSchemaName("archive")` | `[DatabaseSchemaName]` | `databaseSchemaName` |
 | `@MultiTenanted` | `[MultiTenanted]` | conjoined tenancy |
 | `@SingleTenanted` | `[SingleTenanted]` | single tenancy, whatever a policy says |
+| `@HiloSequence(maxLo = 100, sequenceName = "orders")` (#38) | `[HiloSequence(MaxLo = 100, SequenceName = "orders")]` | the HiLo settings of the type's `int` or `long` id; refused on a type with another id |
 | `@UseOptimisticConcurrency` (#37) | `[UseOptimisticConcurrency]` | optimistic concurrency on the Guid version |
 | `@Version` on a member (#37) | `[Version]`, and the `IVersioned`, `IRevisioned` and `ILongVersioned` interfaces | the version member: a `UUID` is optimistic concurrency, an `int` or a `long` numeric revisions |
 | `@SoftDeleted`, `@SoftDeleted(indexed = true)` (#37) | `[SoftDeleted]`, `[SoftDeleted(Indexed = true)]` | soft delete, and Marten's index on `mt_deleted_at` |
@@ -205,8 +210,10 @@ getter, and a `@field:Identity` on a property is found on its field.
 | `UUID` | `uuid` | |
 | `String` | `varchar` | |
 | `LocalDate` | `date` | a day id (#36): Marten's `DateOnly` id (marten#6341). Never generated; 0001-01-01 counts as not set |
-| a type wrapping one `UUID`, `String` or `LocalDate` | the wrapped type's | a strong-typed id: a record with one component, or a class with one instance field (Marten's `ValueTypeIdGeneration`) |
-| `int`, `long` | refused | "numeric ids are not supported yet": a later document issue |
+| `int`, `Integer` | `integer` | drawn from the type's HiLo sequence (#38) |
+| `long`, `Long` | `bigint` | the same |
+| a type wrapping one `UUID`, `String`, `LocalDate`, `int` or `long` | the wrapped type's | a strong-typed id: a record with one component, or a class with one instance field (Marten's `ValueTypeIdGeneration`) |
+| anything else (a `double`, a pair) | refused | `InvalidDocumentException` |
 
 The identity map's key is the id as the document holds it, so a strong-typed id is loaded by an instance of its
 type (`session.load(Order.class, new OrderId(uuid))`). The wrapping type needs `equals` and `hashCode`, which a
@@ -215,7 +222,9 @@ record and a data class have.
 **An id of another type is refused** by every call that takes one (`load`, `loadMany`, `checkExists`,
 `delete(type, id)`, a batched load) with `DocumentIdTypeMismatchException`, Marten's exception of that name: it
 carries the document type, the id type and the type given, and is an `IllegalArgumentException`. The raw `UUID` of
-a strong-typed id is such an id.
+a strong-typed id is such an id. One widening is taken, as Marten's `Load` takes it: an `Integer` given for a
+plain `long` id is that `long`, and both are one identity-map entry. Nothing is narrowed (a `Long` for an `int` id is
+refused), and a wrapped id is given as its own type only.
 
 **A day id** is bound as a `date`, so the JVM's default `Locale` (a culture with another calendar included) changes
 nothing; `loadMany` sends the days as ISO text in a `date[]`. Inside `data` it is the ISO day (`"2026-12-23"`),
@@ -234,9 +243,12 @@ follows the compiled class:
 - **Another value class around the same type is not told apart.** After erasure the mapping knows a `UUID` and
   nothing of `InvoiceId`, so an `OrderRef(uuid)` loads an invoice. A wrapping class or record is told apart; a value
   class cannot be. Use a data class or a record for an id that must not be mixed up.
-- **A nullable value class member** (`var id: InvoiceId? = null`) is erased too. Kotlin boxes a nullable value
-  class only when what it wraps is a primitive or is itself nullable, and an id wraps a `UUID`, text or a day. Null
-  is then the member's empty value, and the store assigns the id as it does for a nullable `UUID` (measured).
+- **A nullable value class member** (`var id: InvoiceId? = null`) is erased too when it wraps a `UUID`, text or a
+  day: null is then the member's empty value, and the store assigns the id as it does for a nullable `UUID`
+  (measured). Kotlin boxes a nullable value class when what it wraps is a primitive, so over an `Int` or a `Long`
+  the member is not erased: `var id: OrderNo? = null` is a member of the class `OrderNo`, which the mapping treats
+  as any other wrapping type, with null as its empty value (measured, `HiloSequenceTests`). Declared non-null
+  (`var id: OrderNo = OrderNo(0)`) it is erased, with zero as its empty value.
 - From Java a value class is its underlying type, and the document's accessors have names Java cannot call; a
   document type meant for both languages takes a record or a class as its id.
 
@@ -250,7 +262,7 @@ follows the compiled class:
 | Column | Type | When |
 |---|---|---|
 | `tenant_id` | `varchar`, default `'*DEFAULT*'` | conjoined tenancy; first, and first in the key |
-| `id` | `uuid`, `varchar` or `date` | always; the key |
+| `id` | `uuid`, `varchar`, `date`, `integer` or `bigint` | always; the key |
 | `data` | `jsonb`, not null | always |
 | `mt_last_modified` | `timestamp with time zone`, default `transaction_timestamp()` | on by default |
 | `mt_version` | `uuid`, not null, a random default | on by default: Marten's Guid version |
@@ -424,8 +436,9 @@ loaded document back with the revision it was loaded at is therefore refused: na
 
 `SessionOptions.concurrencyChecks(ConcurrencyChecks.DISABLED)`: `store` uses Marten's overwrite statement, the upsert
 without its guard. It writes a new Guid version, or the next numeric revision whatever the document carries, and
-still writes it back. `update` drops the Guid version guard. The calls that name a version or a revision keep their
-check.
+still writes it back. Only `store` overwrites: `update` keeps its Guid version guard, as Marten's `Update` does
+(#38; Marten reads `ConcurrencyChecks.Disabled` in `Store` alone), so an update of a document the session never loaded
+and that carries no version is refused. The calls that name a version or a revision keep their check too.
 
 ### What a refused write says
 
@@ -438,7 +451,6 @@ revision means. It never holds a version, a revision or any other bound value.
 | | Marten | JVM |
 |---|---|---|
 | When the new version reaches the document | when the command is bound, before it is sent | after the commit |
-| `update` in a session with its checks off | still guarded by the Guid version, so it fails for a document the session never loaded | not guarded |
 | `updateRevision` on a type without numeric revisions, `updateExpectedVersion` on a type without optimistic concurrency | the argument is ignored | refused at the call (`IllegalArgumentException`) |
 | A Guid version member on a type without optimistic concurrency | possible (`Metadata.Version.MapTo`) | a `UUID` version member makes the type optimistically concurrent |
 | Marker interfaces | `IVersioned`, `IRevisioned`, `ILongVersioned` | none; `@Version` |
@@ -565,11 +577,251 @@ alias of the class each row was stored as, and `BASE` for the hierarchy's own ty
 | `AddSubClassHierarchy()` | scans the type's assembly | a sealed type's permitted classes; no scanning |
 | Timestamps | `DateTimeOffset` | `Instant` or `OffsetDateTime` members; `DocumentMetadata` has `Instant` |
 
+## Numeric ids through HiLo (#38)
+
+An `int` or a `long` id (bare, wrapped, or a Kotlin value class) is drawn from a HiLo sequence: Marten's
+`HiloIdGeneration` over `SequenceFactory` and Weasel's `HiloSequenceBase`. The table, the function, the row a
+sequence is stored under and the arithmetic are Marten 10.7.0's, so a .NET store and a JVM store over one schema
+draw blocks from the same rows.
+
+```java
+DocumentStore store = StoreOptions.builder(dataSource)
+    .hiloSequenceDefaults(hilo -> hilo.maxLo(100))                                    // every sequence of the store
+    .document(Order.class, m -> m.hiloSettings(hilo -> hilo.sequenceName("orders")))  // this type's own settings
+    .buildStore();
+
+try (DocumentSession session = store.lightweightSession()) {
+    Order order = new Order();                  // a bean with an int or a long id, left at 0
+    session.store(order);                       // order.getId() is set here, before saveChanges()
+
+    long id = session.nextId(Invoice.class);    // a record: draw the id, then construct it
+    session.store(new Invoice(id, "Acme"));
+    session.saveChanges();
+}
+
+store.getAdvanced().resetHiloSequenceFloor(Order.class, 50_000);
+```
+
+Kotlin has `session.nextId<Invoice>()` and `session.nextIntId<Label>()`.
+
+### The database objects
+
+| Object | Marten 10.7.0 | |
+|---|---|---|
+| `mt_hilo` | `entity_name varchar` (the primary key), `hi_value bigint default 0` | one row per sequence: its name and the last `hi` handed out |
+| `mt_get_next_hi(entity varchar) returns bigint` | Marten's source, byte for byte (`schema/sql/mt_get_next_hi.sql`) | one atomic increment of the row, which it inserts at `hi` 0 the first time (marten#5938) |
+
+- **In the store's schema** (`databaseSchemaName`), whatever schema a document type's own table is in.
+- **Only while a mapped type has a numeric id**, bare, wrapped or read-only. A store with no `int` or `long` id has
+  neither object, in its schema and in its creation script, like a .NET store without one. Marten's rule is
+  narrower (`StorageFeatures.SequenceIsRequired`): its schema has them only for a plain `int` or `long` id it can
+  write, and not for a store whose only numeric ids are strong-typed or read-only; see the differences below.
+- **Created like any other object of the store**: by `applyAllConfiguredChangesToDatabase()`, or at the first
+  reservation where `AutoCreate` allows it; `assertDatabaseMatchesConfiguration()` covers both. A type nobody
+  registered brings them at its first use.
+- Marten's file starts with a byte order mark, which .NET drops when it reads the resource. The copy keeps the file
+  as it is and the store drops the mark when it reads it.
+
+### The name a sequence is stored under
+
+`entity_name` is `sequenceName` when the type's settings name one, and otherwise **the document class's simple name**
+(`Class.getSimpleName()`), which is what .NET's `Type.Name` is for the type of the same name. This is Marten's
+`SequenceFactory.GetSequenceName`, and it is not the table's alias and not the full class name.
+
+- **A JVM class named differently from its .NET twin sets `sequenceName`** to the .NET type's name (or both sides set
+  the same one). Otherwise the two runtimes draw from two rows and issue the same ids.
+- **Two document types with one simple name share a sequence**, as in Marten (`sales.Order` and `returns.Order`, or
+  two nested classes called `Line`). Their ids never collide with each other, which is harmless; give one of them a
+  `sequenceName` for sequences of their own. The settings of the type mapped first are the shared sequence's.
+- **A strong-typed id's sequence is the document's**, not the id type's: `Sack` with a `SackNo` id draws from `Sack`.
+- **One sequence per type, not per tenant.** Under conjoined tenancy two tenants draw from the same row, so an id the
+  store assigned is unique across tenants. An id the application sets may still be stored once per tenant.
+- **A hierarchy has one sequence**, the root's.
+
+### The arithmetic
+
+An id is `hi * maxLo + lo`, with `lo` running from 1 to `maxLo`. The first block of a new sequence is `hi` 0, so its
+ids are 1 to `maxLo`; a store never issues 0. With the default `maxLo` of 1000 the second block is 1001 to 2000.
+
+### The settings
+
+`HiloSettings`, Marten's class of that name, with Marten's defaults:
+
+| Setting | Default | |
+|---|---|---|
+| `maxLo` | 1000 | the ids in one block |
+| `sequenceName` | none | the row's name, in place of the class's simple name |
+| `maxAdvanceToNextHiAttempts` | 30 | how often the function is asked again when it answers no `hi` |
+
+| Where | Marten | |
+|---|---|---|
+| `StoreOptions.Builder.hiloSequenceDefaults(h -> …)` | `Advanced.HiloSequenceDefaults` | for every sequence of the store; a second call goes on from the first |
+| `@HiloSequence(maxLo = …, sequenceName = …)` on the class | `[HiloSequence]` | this type's |
+| `document(type, m -> m.hiloSettings(h -> …))`, or `m.hiloSettings(settings)` | `MartenRegistry.HiloSettings(settings)` | this type's, in place of the annotation's as a whole; a second call on the same mapping goes on from the first |
+| a policy (`forAllDocuments`, `documentPolicy`) | a policy setting `mapping.HiloSettings` | under the annotation and the mapping, and ignored for a type with no numeric id |
+
+- **A type's own settings replace the store's as a whole**, as in Marten (`mapping.HiloSettings ??
+  Advanced.HiloSequenceDefaults`): a type that sets only `sequenceName` has Marten's `maxLo` of 1000, not the
+  store's.
+- **Settings on a type whose id is not an `int` or a `long` are refused** (`InvalidDocumentException`) when the type
+  itself carries them, as Marten refuses them.
+- **Every store drawing from one sequence must use the same `maxLo`.** The row holds a `hi` and nothing else, so a
+  store with `maxLo` 100 and one with 1000 read the same `hi` as two overlapping ranges. Nothing checks this, in
+  Marten or here; the interop harness runs both sides on the same value.
+
+### When a block is reserved
+
+- **The first block of a sequence, by the calling thread**, at the `store`, `insert` or `nextId` call that needs the
+  first id, never at `saveChanges()`. It is one round trip (counted on the wire):
+  `select <schema>.mt_get_next_hi(?)` on a connection of its own from the store's data source, with autocommit on
+  whatever the pool hands out. The other ids of the block cost nothing.
+- **Every later block, ahead of time** (Marten's prefetch, marten#5862; the owner's decision, 2026-12-24). Each time
+  a block is installed the store reserves the next one in the background, on a virtual thread named
+  `marten-hilo-prefetch-<sequence>`, with the same statement on a connection of its own. When the block held is used
+  up the prefetched one is swapped in with no round trip. At most one prefetch is in flight per sequence. This is
+  the store's only background work, and it is on by default, as in Marten; there is no switch for it.
+- **A caller never waits for the prefetch** (marten#5969). When a block is needed and the prefetched one has not
+  arrived, failed or was never started, the calling thread reserves a block itself, at once, as for the first block.
+- **A failed prefetch fails nothing.** It is counted, kept as the sequence's last prefetch failure, and told to the
+  store's observer (`StoreObserver.sequencePrefetchFailed(sequenceName, failure)`, on the prefetch's thread); the
+  next block is then reserved by the thread that needs it, and that reservation starts the next prefetch.
+- **Outside the unit of work.** No reservation is part of the session's composite, of its transaction, or of a
+  Spring transaction the session joined: it commits by itself, and another connection sees the row at once.
+- **So a failed save does not give its ids back.** An id drawn for a document whose save failed, or whose session
+  was closed without saving, is a gap in the sequence, as in Marten. Ids are unique and only rise within a store;
+  they are not gapless, and two stores interleave whole blocks.
+- **A store holds up to one block more than it is issuing from**, as a Marten store does. That block is a gap when
+  the process ends, and when the calling thread's own reservation overtakes a prefetch still in flight: the
+  prefetched block is then the lower one and is dropped, never issued behind a higher id.
+- **A session that holds a transaction** (repeatable read or serializable, from its first read) reserves on a second
+  connection for that one round trip. A pool of one connection cannot serve such a session and a reservation at
+  once, and a store with a numeric id cannot run on one connection at all while its prefetch is in flight.
+- **The data source must hand out connections of its own.** A transaction-aware proxy would run the reservation
+  inside the caller's transaction and turning autocommit on would commit it; the store takes a plain `DataSource`,
+  as every Spring mode here gives it. The prefetch runs on its own thread, so it is never bound to the caller's
+  transaction.
+- **Retries.** Marten's loop: the function is asked up to `maxAdvanceToNextHiAttempts` times while it answers a
+  negative number, then `HiloSequenceAdvanceToNextHiAttemptsExceededException` with Marten's message. Marten 10.7's
+  function never answers one; an older Marten's did when two callers overlapped. A failed connection is not retried,
+  in Marten or here: the call that needed the id fails and has drawn nothing.
+- **Thread-safe.** One thread installs a block at a time per sequence; the others wait for it.
+
+### Closing the store
+
+`DocumentStore.close()` ends the background work. The rule:
+
+1. **No prefetch starts after it.** A prefetch's thread is started under the same lock `close()` takes, so none
+   starts behind its back.
+2. **The prefetches in flight are waited for**, all together for at most the store's command timeout. That is also
+   the query timeout of a reservation, so a reservation whose query is stuck (behind a row lock, say) has been
+   cancelled on the server by then.
+3. **One still running after that is interrupted** and waited for as long again. The interrupt ends a wait for a
+   pool's connection and closes the socket of a thread blocked on the network; the prefetch then fails like any
+   other, and the observer is told.
+
+So `close()` returns within twice the command timeout (ten seconds on the default), with no thread of the store's
+running and no connection of the data source's in its hands; a block a prefetch reserved in the meantime is a gap.
+It releases nothing else (the data source is the application's) and is safe to call twice. A closed store's
+sessions go on working: a sequence then reserves each block on the calling thread. An application that never closes
+its store loses nothing but the prefetched blocks; the threads are virtual and do not keep the JVM alive.
+
+**The pool.** A prefetch takes one connection for one round trip and gives it back, and there is at most one per
+sequence, so a store asks its pool for at most one connection more per numeric sequence than its callers do. A
+caller holds no connection while it draws an id at read committed. Measured on a HikariCP pool of two connections:
+twelve callers storing four documents at a time at blocks of three, 480 documents, with no caller timing out and
+every connection back in the pool (`HiloPrefetchTests`).
+
+**What the prefetch is worth depends on the block size.** In that run a block of three was used up before the
+prefetch behind it landed, every time: 160 blocks were reserved by a caller, none came from a prefetch, and 65
+prefetched blocks of the 66 started were overtaken and dropped, so 29% of the blocks reserved were gaps. That is
+Marten's rule at work (a caller never waits for a prefetch in flight, marten#5969) on a block far smaller than the
+default. With one caller every block after the first came from the prefetch (measured at blocks of three and
+five). A sequence that sees bursts wants a `maxLo` larger than a burst; at the default of 1000 the prefetch has a
+thousand ids' time to land *(inferred)*.
+
+### `nextId`, for a document the store cannot write to
+
+The store never copies a document to give it an id (the owner's rule, 2026-12-22), so a record, a Kotlin class with a
+`val id`, or any type whose id member is read-only gets its number first:
+
+| Call | |
+|---|---|
+| `session.nextId(Invoice.class)`, `session.nextId<Invoice>()` | the next id of the type's sequence as a `long`, for an `int` id too |
+| `session.nextIntId(Label.class)`, `session.nextIntId<Label>()` | the same as an `int`; refused for a `long` id |
+
+It draws from the same sequence as `store` does for a settable member, on any `DocumentSession`. A type whose id is
+not a number is refused (`IllegalArgumentException`). Storing such a document with its id not set fails at the call
+with `DocumentIdRequiredException`, whose message names the call to make.
+
+### Resetting the floor
+
+`store.advanced.resetHiloSequenceFloor(type, floor)`, Marten's `Advanced.ResetHiloSequenceFloor<T>(floor)`: for
+after documents were loaded with ids of their own, so that the sequence starts above them.
+
+- It reserves once (which makes the row), sets `hi_value` to `ceil(floor / maxLo)`, and reserves again: the store
+  then holds the block after that page. With `maxLo` 1000 and a floor of 2500 the row reads 4 and the next id is
+  4001; ids up to the end of the floor's own page are skipped.
+- **A block this store had prefetched below the floor is dropped**, and the block after the new floor's page is
+  prefetched in its place, as in Marten.
+- **Another store sees it at its next reservation.** A store, on this JVM or in a .NET process, goes on with the
+  block it holds, then with the block it had already prefetched, and draws above the floor after that.
+- **A floor below what the sequence reached moves it back**, as in Marten: the row is set, whatever it held.
+
+### Emptying the store
+
+- `deleteAllDocuments()` truncates `mt_hilo` with the document tables, as Marten's does, so every sequence starts
+  again at 1. This store forgets the block it holds and the one it prefetched at once, and waits for a prefetch in
+  flight before it empties the table, so that none puts a row back behind the truncate. Marten goes on with the
+  blocks it holds and starts again at its next reservation, which can hand an id of those blocks out a second time;
+  another store over the same schema, .NET or JVM, is in that position here too.
+- `completelyRemoveAll()` drops the table and the function with everything else, and `resetSchemaExistenceChecks`
+  forgets the blocks, held and prefetched, as Marten's `ResetSchemaExistenceChecks` resets its sequences.
+- `deleteDocumentsByType` and `completelyRemove(type)` leave `mt_hilo` alone, as in Marten: the type's ids go on.
+  After `completelyRemove(type)` they go on from a new block, because that cleaner resets the store's schema
+  checks so that the table is created again, and the block held and the one prefetched go with them: a gap, never
+  a repeat (measured: 1 before, 2001 after, at blocks of 1000).
+
+### With a .NET store on the same schema
+
+Measured by `NumericIdInteropTests` against Marten 10.7.0, on PostgreSQL latest and 15:
+
+- **No id twice.** A JVM store and two .NET stores stored new documents with unassigned ids in turn: `int` ids,
+  `long` ids in blocks of five under a sequence name, and strong-typed `int` ids. Every block was drawn by one store
+  only, and each side loaded the other's documents by id.
+- **The same rows.** `mt_hilo.entity_name` holds the same names in a schema only .NET wrote to and in one only the
+  JVM store wrote to, and a .NET store with `AutoCreate.None` draws from the rows the JVM store made, in a schema
+  the JVM store created.
+- **A floor reset is seen at the next reservation.** After .NET's `ResetHiloSequenceFloor` the JVM store used up
+  the block it held and the one it had prefetched before the reset, and then issued ids above the floor; after the
+  JVM store's, a .NET store started afterwards issued ids above it.
+- **Both sides ran on the same `maxLo`**, which nothing checks.
+- **Each store holds a block more than it uses.** Both runtimes prefetch, so a store that draws one id has reserved
+  two blocks, and a short-lived process leaves its second one unused. In the measured run the `int` sequence's row
+  ended at `hi_value` 5, six blocks for ten documents: the JVM store issued 1 to 5 from block 0 and held block 1,
+  and each of the two .NET processes issued from one block (2001 to 2004, then 4001) and had reserved the next.
+
+### Where the JVM differs from Marten 10.7.0 (numeric ids)
+
+| | Marten | JVM |
+|---|---|---|
+| Prefetch | reserves the next block in the background each time one is installed (marten#5862), on the thread pool; its synchronous path uses that block only if it has already arrived (marten#5969), and its asynchronous path waits for one in flight | the same, on a virtual thread per prefetch. There is one path, the blocking one, which never waits for a prefetch; Marten's rules for a synchronous and an asynchronous advance that overlap have nothing to apply to, because one lock orders every advance |
+| A failed prefetch | counted and logged (`ILogger`), kept as `LastPrefetchFailure` | counted, kept, and told to `StoreObserver.sequencePrefetchFailed` |
+| Closing the store with a prefetch in flight | nothing waits for it; `WaitForPrefetchAsync` is there "for tests and orderly shutdown" | `close()` stops new prefetches, waits for the ones in flight for at most the command timeout, then interrupts what is left: see "Closing the store" |
+| A switch to turn the prefetch off | none | none |
+| `deleteAllDocuments()` with a prefetch in flight | not waited for: its row can come back behind the truncate | waited for first |
+| A read-only id member left at zero | no id strategy: the document is stored with id 0 | `DocumentIdRequiredException` at the call, naming `nextId` |
+| `mt_hilo` for a type whose numeric id is read-only | not in the schema (`NoOpIdGeneration` is not numeric) | defined, because `nextId` draws from it |
+| `mt_hilo` for a strong-typed numeric id | not in the schema either (`ValueTypeIdGeneration` is not numeric), although the id is assigned from a sequence: Marten creates the objects at the first id where `AutoCreate` allows it. Measured: a .NET store with `AutoCreate.None`, in a schema it created for a strong-typed `long` id and no plain numeric id, fails its first `Store` with `42883: function mt_get_next_hi(text) does not exist` | defined for every numeric id. So a JVM store whose only numeric ids are strong-typed or read-only has two objects a .NET store with the same types has not, and Marten's migration against the JVM store's schema is still empty (`NumericIdInteropTests`) |
+| `nextId` on the session | none; the sequences are on the database (`IMartenDatabase.Sequences`) | `nextId`, `nextIntId` |
+| An `int` id whose sequence has passed 2,147,483,647 | `(int)` wraps round | `IllegalStateException`: the member must become a `long` |
+| The store's own blocks after `deleteAllDocuments()` | kept until used up, the prefetched one too | forgotten at once |
+| An `int` for a `long` id | widened by `Load`, `LoadMany` and `CheckExists` | widened by every call that takes an id |
+
 ## What is measured
 
 | Check | Where | |
 |---|---|---|
-| Schema parity both ways, on seven shapes, PostgreSQL latest and 15 | `interop`, `SchemaParityTests` | every shape's .NET schema holds fourteen document tables (default, numeric revisions, conjoined with a string id, conjoined with numeric revisions, since #36 a strong-typed id around a Guid and a day id in a `date` column, and since #37 a Guid version in a member, an `integer` revision in a member, soft delete with the index on `mt_deleted_at`, the tracking metadata with headers and `mt_created_at`, a hierarchy with a nested sub-class, soft delete under conjoined tenancy, a table with no informational column, and one table with every feature that adds a column), and the JVM store maps the same fourteen types: weasel's diff is empty in both directions, .NET created nothing the store does not define, and .NET's own migration finds nothing to change in a schema the JVM created |
+| Schema parity both ways, on eight shapes, PostgreSQL latest and 15 | `interop`, `SchemaParityTests` | every shape's .NET schema holds fourteen document tables (default, numeric revisions, conjoined with a string id, conjoined with numeric revisions, since #36 a strong-typed id around a Guid and a day id in a `date` column, and since #37 a Guid version in a member, an `integer` revision in a member, soft delete with the index on `mt_deleted_at`, the tracking metadata with headers and `mt_created_at`, a hierarchy with a nested sub-class, soft delete under conjoined tenancy, a table with no informational column, and one table with every feature that adds a column), and the JVM store maps the same fourteen types; the eighth shape, `numeric-ids` (#38), adds three with numeric ids and with them `mt_hilo` and `mt_get_next_hi`: weasel's diff is empty in both directions, .NET created nothing the store does not define, and .NET's own migration finds nothing to change in a schema the JVM created |
 | Documents both ways | `interop`, `DocumentInteropTests` | .NET Marten 10.7.0 loads what the JVM stored and the JVM loads what .NET stored, for all four shapes; each side writes over the other's numeric revision (JVM 1 and 2, .NET 3, JVM 4); a conjoined document is seen in its tenant only |
 | The features of #37 both ways | `interop`, `DocumentFeaturesInteropTests` | against .NET Marten 10.7.0, on PostgreSQL latest and 15, in one schema .NET created: a Guid version (each side reads the other's into its member and updates at it; a stale one is `ConcurrencyException` on both); numeric revisions in an `int` member and with none (`updateRevision` / `UpdateRevision` by one side is the revision the other reads, one that is not higher is refused on both, the `try` form changes nothing); soft delete (each side loads the row the other marked, a store by either brings it back, a hard delete removes it); the metadata columns (the session's correlation id, causation id, user name and headers, and both timestamps, read by the other side into members and `metadataFor` / `MetadataForAsync`; the four tracking columns equal as text whichever side wrote); a hierarchy (a truck, a bus, a nested trailer and the root stored by one side are loaded as their own class by the other, with the same `mt_doc_type`); the same id under two tenants, deleted one tenant at a time |
 | The public calls both ways (#36) | `interop`, `DocumentCallsInteropTests` | by a strong-typed id and by a day: .NET reads what the JVM's `insert`, `update` and `delete` left and the JVM what .NET's did; an insert of a stored id and an update of a missing one are refused on both sides (.NET's `JasperFx.DocumentAlreadyExistsException` and `Marten.Exceptions.NonExistentDocumentException`); `data` is equal as jsonb text whichever side stored the row |
@@ -588,6 +840,12 @@ alias of the class each row was stored as, and `BASE` for the hierarchy's own ty
 | Soft delete (#37) | `:marten:test`, `DocumentSoftDeleteTests` | the columns and Marten's index names, the partial index as PostgreSQL reports it; delete by id and by document, the instance marked at the call, a second delete keeping the first time, a store and an update bringing the row back, `checkExists`, an immutable type, per tenant, the identity map, `hardDelete` both ways, and a soft delete and a store in one composite |
 | Hierarchies (#37) | `:marten:test`, `DocumentHierarchyTests` | the mapping with no database (aliases, a sealed type, an abstract type, the refusals); on a real table `mt_doc_type` and `mt_dotnet_type` per class, the class read back, a sibling's id giving null through `load`, `loadMany` and a batch, one identity map answering for the whole hierarchy with no round trip, one Guid version per id under conjoined tenancy, an unregistered sub-class refused, and the cleaner deleting one class |
 | The Java path of #37 | `:marten-javac-it:test`, `PlainJavaVersioningTests`, `PlainJavaMetadataTests` | javac only: `@Version` on a record component, a bean's field and by name, the versioned calls, a session with its checks off; metadata annotations on a bean's fields and on record components, `@SoftDeleted` and `softDeleted()`, `hardDelete`, `metadataFor`, a sealed interface and its records in one table, and the two policies |
+| Numeric ids with .NET on one schema (#38) | `interop`, `NumericIdInteropTests` | against .NET Marten 10.7.0, on PostgreSQL latest and 15, see "With a .NET store on the same schema" above: interleaved new documents with no id twice and no block shared; the same `entity_name` rows whichever runtime made them; a floor reset each way; and, on a shape of its own, the two objects the JVM store defines for a strong-typed or read-only numeric id where Marten's schema has none. The eighth parity shape, `numeric-ids`, holds an `int` id, a `long` id with `[HiloSequence]` and a strong-typed `int` id: 57 objects, `mt_hilo` and `mt_get_next_hi` among them, with no difference either way |
+| Numeric ids (#38) | `:marten:test`, `DocumentNumericIdTests` | the mapping and the settings with no database (the `integer` and `bigint` columns, the defaults, a type's settings replacing the store's whole, the mapping over the annotation over a policy, the refusals, `mt_hilo` and `mt_get_next_hi` only with a numeric id, the function's source as Marten 10.7.0 ships it); on real tables an id assigned at the call from 1, a set id kept, a negative plain id replaced, a wrapped id assigned only at zero or null, value-class ids, the read-only member's refusal and its message, `nextId` and `nextIntId`; every session call by an int and a long id, an `Integer` taken for a `long` id and the refusal of the reverse; a version and a revision beside a numeric id; one sequence for two tenants and for a hierarchy; a used-up block replaced by the prefetched one with no round trip by the caller (counted on the wire for its thread) and no id skipped; a floor reset (floor 2500 at blocks of 1000 gives 4001; floor 6 at blocks of 3 gives 10); two stores on one schema issuing 1 to 3 and 4 from the first store's two blocks and 7 to 9 from the second's; 320 distinct ids from two stores on virtual threads; `deleteAllDocuments()` starting again at 1; an int id past its range refused |
+| The sequences against the schema (#38) | `:marten:test`, `HiloSequenceTests` | a schema of its own per test: no `mt_hilo` without a numeric id; the table and the function created with the schema, and at first use of a type nobody registered; the cleaners; a reservation committed on a pool that hands out connections with autocommit off; a serializable session reserving on another connection, and closing it keeping the gap; the attempts running out against a function that answers -1, for the prefetch (which fails nothing) and then for the caller; and on a closed store over ONE connection a reservation in one round trip and none for the rest of the block, counted on the wire |
+| The prefetch (#38) | `:marten:test`, `HiloPrefetchTests` | Marten's `hilo_prefetch_tests` under their names, on sequences of their own with the prefetch's connection held back or failed by the test's data source: the prefetched block replacing a used-up one with no synchronous fetch; the fallback when it has not landed, with one prefetch in flight however many fallbacks ran; an overtaken prefetch dropped, never issued out of order; the calling thread never waiting (under a second with the prefetch held); the caller's reservation and a prefetch both waiting for a row another transaction holds, at one attempt each, and neither failing; a failing prefetch falling back five times in ten ids, told to the observer each time, and taking over again when the database is back; a floor reset dropping the block prefetched below it; 2,000 distinct ids from eight callers; 200 documents from eight sessions. The JVM's own: the thread is virtual and named for the sequence; no id at or below a floor once `setFloor` has returned, under four callers; `close()` waiting for a prefetch in flight and starting no other; `close()` interrupting a prefetch that waits for a connection past the command timeout, with no thread left and the closed store still issuing ids; `close()` returning while a reservation is stuck behind a row lock, with no statement left on the server; and a pool of two connections under twelve callers crossing block boundaries. Not ported: `the_async_path_waits_for_the_prefetch_instead_of_fetching_again` (there is no asynchronous path) |
+| The compliance facts of #38 | `:marten:test`, `net.jasperfx.marten.compliance` | the seven facts #36 deferred: three of `DocumentIdentityAssignmentCompliance` (an int and a long id at zero assigned, sequential ids) and four of `StrongTypedDocumentIdCompliance` (an int-backed and a long-backed id at default assigned, an assigned one kept, the wrong id type refused), and that suite's other seven facts now run over int and long ids too, so it has no partial marker left |
+| The Java path of #38 | `:marten-javac-it:test`, `PlainJavaNumericIdTests` | javac only: `@HiloSequence` and the mapping's settings, a bean's and a wrapped id assigned, `nextId` and `nextIntId` for records, an `Integer` for a `long` id, and a floor reset through `getAdvanced()` |
 | Initial data and reset (#36) | `:marten-test:test`, `ResetAllDataTests` | a fixture's initial data is stored once, `resetAllData()` empties the documents and the events and stores it again |
 | The compliance suites (#36) | `:marten:test`, `net.jasperfx.marten.compliance` | eight suites of JasperFx.Events.ComplianceTests, 59 facts, each in its own schema; every other fact of those suites has a row in the ledger saying which node ports it |
 | The Java path of #36 | `:marten-javac-it:test`, `PlainJavaDocumentCallsTests` | javac only: the annotations (a second schema, created by the store), a policy class and a lambda, the session calls with varargs and a collection, a `LocalDate` id, and a reset to initial data |
@@ -609,6 +867,6 @@ caller names is `updateRevision` (#37), and the interop harness runs that row bo
 ## Left for the next document issues
 
 Queries, and with them the soft-delete filters, delete and undo-delete by a predicate, and a query narrowed to a
-sub-class; indexes and duplicated fields; numeric ids and their sequences; partitioning (by `mt_deleted`, by tenant);
+sub-class; indexes and duplicated fields; partitioning (by `mt_deleted`, by tenant);
 raw SQL queries; `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns
 or statements.

@@ -56,6 +56,7 @@ public static class Program
                 "document-calls" => await DocumentCalls(options),
                 "read-calls" => await ReadCalls(options),
                 "feature-calls" => await FeatureCalls(options),
+                "numeric-ids" => await NumericIds(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -431,6 +432,112 @@ public static class Program
         }
 
         return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], ledgers, notes, tenantLedgers };
+    }
+
+    /// <summary>
+    /// Numeric ids through HiLo (#38), in ONE store for the whole run, so that the store keeps the block it holds
+    /// from one step to the next; another run is another store, which reserves a block of its own.
+    /// --in: { "steps": [{ "op": "store" | "load" | "reset-floor", "kind": "counter" | "tally" | "bill" | "parcel",
+    /// "names": [...], "ids": [...], "floor": n }] }. "store" stores one new document per name in one session, each
+    /// with its id left at its default, and reports the ids Marten assigned; "load" reports the name stored under
+    /// each id, or null; "reset-floor" is Advanced.ResetHiloSequenceFloor.
+    /// </summary>
+    private static async Task<object> NumericIds(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var steps = new List<object>();
+        foreach (var node in request["steps"]?.AsArray() ?? [])
+        {
+            var op = node!["op"]!.GetValue<string>();
+            var kind = node["kind"]!.GetValue<string>();
+            switch (op)
+            {
+                case "store":
+                {
+                    var names = node["names"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray();
+                    await using var session = store.LightweightSession();
+                    long[] ids;
+                    switch (kind)
+                    {
+                        case "counter":
+                        {
+                            var documents = names.Select(n => new InteropCounter { Name = n }).ToArray();
+                            session.Store(documents);
+                            await session.SaveChangesAsync();
+                            ids = documents.Select(d => (long)d.Id).ToArray();
+                            break;
+                        }
+                        case "tally":
+                        {
+                            var documents = names.Select(n => new InteropTally { Name = n }).ToArray();
+                            session.Store(documents);
+                            await session.SaveChangesAsync();
+                            ids = documents.Select(d => d.Id).ToArray();
+                            break;
+                        }
+                        case "bill":
+                        {
+                            var documents = names.Select(n => new InteropBill { Customer = n }).ToArray();
+                            session.Store(documents);
+                            await session.SaveChangesAsync();
+                            ids = documents.Select(d => (long)d.Id.Value).ToArray();
+                            break;
+                        }
+                        case "parcel":
+                        {
+                            var documents = names.Select(n => new InteropParcel { Destination = n }).ToArray();
+                            session.Store(documents);
+                            await session.SaveChangesAsync();
+                            ids = documents.Select(d => d.Id.Value).ToArray();
+                            break;
+                        }
+                        default: throw new ArgumentException($"Unknown kind '{kind}'");
+                    }
+
+                    steps.Add(new { op, kind, ids });
+                    break;
+                }
+                case "load":
+                {
+                    var ids = node["ids"]!.AsArray().Select(n => n!.GetValue<long>()).ToArray();
+                    await using var session = store.QuerySession();
+                    var names = new List<string?>();
+                    foreach (var id in ids)
+                    {
+                        names.Add(kind switch
+                        {
+                            "counter" => (await session.LoadAsync<InteropCounter>((int)id))?.Name,
+                            "tally" => (await session.LoadAsync<InteropTally>(id))?.Name,
+                            "bill" => (await session.LoadAsync<InteropBill>((object)new InteropBillNumber((int)id)))?.Customer,
+                            "parcel" => (await session.LoadAsync<InteropParcel>((object)new InteropParcelNumber(id)))?.Destination,
+                            _ => throw new ArgumentException($"Unknown kind '{kind}'")
+                        });
+                    }
+
+                    steps.Add(new { op, kind, ids, names });
+                    break;
+                }
+                case "reset-floor":
+                {
+                    var floor = node["floor"]!.GetValue<long>();
+                    switch (kind)
+                    {
+                        case "counter": await store.Advanced.ResetHiloSequenceFloor<InteropCounter>(floor); break;
+                        case "tally": await store.Advanced.ResetHiloSequenceFloor<InteropTally>(floor); break;
+                        case "bill": await store.Advanced.ResetHiloSequenceFloor<InteropBill>(floor); break;
+                        default: throw new ArgumentException($"Unknown kind '{kind}'");
+                    }
+
+                    steps.Add(new { op, kind, floor });
+                    break;
+                }
+                default: throw new ArgumentException($"Unknown op '{op}'");
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], steps };
     }
 
     /// <summary>

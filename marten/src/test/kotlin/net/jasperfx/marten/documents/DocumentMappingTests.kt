@@ -39,7 +39,7 @@ internal class CustomerCode(val code: String) {
 internal data class Customer(val id: CustomerCode = CustomerCode("c-1"), var name: String = "")
 
 internal data class NoIdentity(val name: String = "")
-internal data class NumericId(val id: Long = 1)
+internal data class FloatingId(val id: Double = 1.0)
 internal data class TwoValueId(val id: Pair<UUID, UUID> = UUID.randomUUID() to UUID.randomUUID())
 internal data class NullableId(val id: UUID? = null)
 
@@ -208,7 +208,7 @@ class DocumentMappingTests {
     @Test
     fun a_type_without_an_id_or_with_an_id_the_store_has_no_column_for_is_refused() {
         assertTrue(assertThrows(InvalidDocumentException::class.java) { mappingFor(NoIdentity::class.java) }.message!!.contains("has no id member"))
-        assertTrue(assertThrows(InvalidDocumentException::class.java) { mappingFor(NumericId::class.java) }.message!!.contains("numeric ids are not supported yet"))
+        assertTrue(assertThrows(InvalidDocumentException::class.java) { mappingFor(FloatingId::class.java) }.message!!.contains("cannot be an id"))
         assertTrue(assertThrows(InvalidDocumentException::class.java) { mappingFor(TwoValueId::class.java) }.message!!.contains("cannot be an id"))
     }
 

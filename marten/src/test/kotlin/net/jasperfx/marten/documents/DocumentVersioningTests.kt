@@ -570,6 +570,32 @@ class DocumentVersioningTests : StoreContext<DocumentVersioningFixture>(Document
     }
 
     @Test
+    fun update_keeps_its_guard_in_a_session_with_its_checks_off_as_martens_update_does() {
+        val invoice = Bill(UUID.randomUUID(), 10)
+        saved(invoice)
+        val stale = store.querySession().use { it.load<Bill>(invoice.id)!! }
+        invoice.total = 11
+        saved(invoice)
+
+        uncheckedSession().use { session ->
+            stale.total = 12
+            session.update(stale)
+            val refused = assertThrows(ConcurrencyException::class.java) { session.saveChanges() }
+            assertEquals(Bill::class.java, refused.documentType)
+        }
+        assertEquals(11, store.querySession().use { it.load<Bill>(invoice.id)!!.total }, "only store overwrites")
+
+        // a document this session never loaded, carrying no version: no stored row matches, as in Marten
+        val draft = Sketch(UUID.randomUUID(), "first")
+        saved(draft)
+        uncheckedSession().use { session ->
+            session.update(Sketch(draft.id, "blind"))
+            assertThrows(ConcurrencyException::class.java) { session.saveChanges() }
+        }
+        assertEquals("first", store.querySession().use { it.load<Sketch>(draft.id)!!.text })
+    }
+
+    @Test
     fun a_session_with_its_checks_off_writes_the_next_revision_whatever_the_document_carries() {
         val account = Account(UUID.randomUUID(), 5)
         saved(account)

@@ -2,6 +2,8 @@ package net.jasperfx.marten.compliance
 
 import net.jasperfx.marten.compliance.fixture.ComplianceIdentityAssignmentFixture
 import net.jasperfx.marten.compliance.fixture.DocumentStorageComplianceSuite
+import net.jasperfx.marten.compliance.model.ComplianceCounter
+import net.jasperfx.marten.compliance.model.ComplianceTally
 import net.jasperfx.marten.compliance.model.ComplianceWidget
 import net.jasperfx.marten.compliance.model.EMPTY_GUID
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,11 +20,12 @@ import java.util.UUID
  * Assignment is read back after `saveChanges`: Marten and Polecat assign during `Store`, as this store does, but the
  * contract only promises the document carries its identity once committed.
  *
- * **Left in the stores:** which Guid algorithm is used (sequential, CombGuid, version 4), custom id strategies and
- * identity annotations: all store configuration.
+ * **Left in the stores:** which Guid algorithm is used (sequential, CombGuid, version 4), HiLo block sizes, floors and
+ * configuration, custom id strategies and identity annotations: all store configuration.
  *
- * Ported from JasperFx.Events.ComplianceTests `Suites/DocumentIdentityAssignmentCompliance.cs`, JasperFx 3.35.0. Its
- * three facts on int and long identities (`SupportsNumericIdentityAssignment`) wait for numeric ids.
+ * Ported from JasperFx.Events.ComplianceTests `Suites/DocumentIdentityAssignmentCompliance.cs`, JasperFx 3.35.0. The
+ * gate of its three facts on int and long identities, `SupportsNumericIdentityAssignment`, is dropped: the store
+ * draws them from a HiLo sequence, as Marten does.
  */
 class DocumentIdentityAssignmentCompliance :
     DocumentStorageComplianceSuite<ComplianceIdentityAssignmentFixture>(ComplianceIdentityAssignmentFixture::class.java) {
@@ -66,5 +69,55 @@ class DocumentIdentityAssignmentCompliance :
         assertEquals(widgets.size, widgets.map { it.id }.distinct().size)
 
         assertNotNull(querySession().load(ComplianceWidget::class.java, widgets[0].id))
+    }
+
+    // Polecat hilo_sequence_tests.can_store_and_load_int_id_document
+    @Test
+    fun an_int_identity_left_at_zero_is_assigned() {
+        val counter = ComplianceCounter(name = "Test Int")
+        assertEquals(0, counter.id)
+
+        persist(counter)
+
+        assertTrue(counter.id > 0)
+
+        val loaded = shouldNotBeNull(querySession().load(ComplianceCounter::class.java, counter.id))
+        assertEquals("Test Int", loaded.name)
+        assertEquals(counter.id, loaded.id)
+    }
+
+    // Polecat hilo_sequence_tests.can_store_and_load_long_id_document
+    @Test
+    fun a_long_identity_left_at_zero_is_assigned() {
+        val tally = ComplianceTally(name = "Test Long")
+        assertEquals(0L, tally.id)
+
+        persist(tally)
+
+        assertTrue(tally.id > 0L)
+
+        val loaded = shouldNotBeNull(querySession().load(ComplianceTally::class.java, tally.id))
+        assertEquals("Test Long", loaded.name)
+        assertEquals(tally.id, loaded.id)
+    }
+
+    /** Three identities taken in one session come from one HiLo block, so they are consecutive. */
+    // Polecat hilo_sequence_tests.sequential_ids_are_generated; Marten hilo_tests
+    @Test
+    fun sequential_ids_are_generated() {
+        val first = ComplianceCounter(name = "First")
+        val second = ComplianceCounter(name = "Second")
+        val third = ComplianceCounter(name = "Third")
+
+        lightweightSession().use { session ->
+            session.store(first)
+            session.store(second)
+            session.store(third)
+            session.saveChanges()
+        }
+
+        assertTrue(first.id > 0)
+        assertEquals(first.id + 1, second.id)
+        assertEquals(second.id + 1, third.id)
     }
 }

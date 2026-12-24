@@ -255,3 +255,58 @@ public static class FixtureData
         Address = new Address("1 Main St", "Austin")
     };
 }
+
+// The numeric ids of #38. They are NOT in Shapes.Baseline: the shape "numeric-ids" registers the first three, so that
+// every other shape stays a store with no numeric id, which has no mt_hilo, and the shape
+// "numeric-ids-outside-the-schema" registers the last two.
+
+/// <summary>An int id on Marten's default HiLo settings: the sequence is stored under the type's name.</summary>
+public class InteropCounter
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+}
+
+/// <summary>A long id in blocks of five, stored under a name of its own.</summary>
+[HiloSequence(MaxLo = 5, SequenceName = "interop_tallies")]
+public class InteropTally
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+}
+
+/// <summary>A strong-typed id around an int.</summary>
+public readonly record struct InteropBillNumber(int Value);
+
+/// <summary>
+/// A document keyed by a strong-typed int. Marten gives it the store's HiLo settings: a type's own are refused for
+/// an id strategy that is not HiloIdGeneration.
+/// </summary>
+public class InteropBill
+{
+    public InteropBillNumber Id { get; set; }
+    public string Customer { get; set; } = "";
+}
+
+/// <summary>A numeric id Marten cannot write (no setter): its id strategy is NoOpIdGeneration, which is not numeric.</summary>
+public class InteropStub
+{
+    public InteropStub(int id, string text)
+    {
+        Id = id;
+        Text = text;
+    }
+
+    public int Id { get; }
+    public string Text { get; }
+}
+
+/// <summary>A strong-typed id around a long.</summary>
+public readonly record struct InteropParcelNumber(long Value);
+
+/// <summary>A document keyed by a strong-typed long, registered with no plain numeric id beside it.</summary>
+public class InteropParcel
+{
+    public InteropParcelNumber Id { get; set; }
+    public string Destination { get; set; } = "";
+}

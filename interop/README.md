@@ -69,6 +69,7 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `write-documents` | Stores the #34 fixture documents it is given through Marten's session, one commit each, and answers with the revision or version Marten then reads |
 | `read-documents` | Loads the #34 fixture documents through Marten's session, in the tenant given, with Marten's metadata for each |
 | `append` | Appends to streams in the shape's append mode, one commit per iteration, and reports every outcome |
+| `numeric-ids` | Numeric ids through HiLo (#38), in one store for the whole run, so that it keeps the block it holds between steps: stores new documents with the id left for Marten to assign and answers with the ids, loads by id, and resets a sequence's floor (`Advanced.ResetHiloSequenceFloor`) |
 | `serialize-matrix` | What Marten's serializer writes, as text, for the fixture of every supported member type (#31): the event and the document. No database |
 | `write-matrix` | Writes that fixture through Marten's session: one event on a new stream and one document |
 | `read-matrix` | Reads fixture events and documents through Marten, whoever wrote them, and says whether each holds the fixture's values |
@@ -87,6 +88,8 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `conjoined`, `string-streams-conjoined` | `Events.TenancyStyle = Conjoined` (#32), with Guid and with string stream ids. Schema parity only |
 | `string-conjoined-metadata` | String stream ids, conjoined tenancy and `Events.MetadataConfig.EnableAll()` at once |
 | `event-indexes` | `Events.EnableUniqueIndexOnEventId` and `Events.EnableEventTypeIndex` |
+| `numeric-ids` | The default, with three more document types (#38): `InteropCounter` (an `int` id on the default HiLo settings), `InteropTally` (a `long` id, `[HiloSequence(MaxLo = 5, SequenceName = "interop_tallies")]`) and `InteropBill` (a strong-typed id around an `int`). The only parity shape with a numeric id, so the only one whose schema has `mt_hilo` and `mt_get_next_hi` |
+| `numeric-ids-outside-the-schema` | The default, with `InteropStub` (an `int` id with no setter) and `InteropParcel` (a strong-typed id around a `long`) and no plain numeric id (#38). Marten counts neither id strategy as numeric, so its schema has no `mt_hilo`; the JVM store's has. Not a parity shape: `NumericIdInteropTests` names the difference |
 
 | `json-camel`, `json-camel-string-enums`, `json-snake-string-enums` | The serializer settings a .NET store shares JSON with a JVM store under (#31): `UseSystemTextJsonForSerialization` with `Casing.CamelCase`, with `Casing.CamelCase` and `EnumStorage.AsString`, and with `Casing.SnakeCase` and `EnumStorage.AsString`. The JVM store's names are the JVM's own (`taskId`), so no shape has Marten's default casing here. They also register `MemberTypesRecorded` and `MemberTypesDocument`, the fixture of every supported member type (`MemberTypes.cs`). Not schema parity shapes: the event store's schema is the default's |
 
@@ -102,14 +105,15 @@ headers column), `InteropVehicle` (a hierarchy of three sub-classes, one of them
 with every feature that adds a column (conjoined tenancy, soft delete with its index, numeric revisions, a sub-class
 and the five opt-in metadata columns).
 `JvmStoreSchema.optionsFor` registers the same fourteen types with the same mappings, so every schema check covers
-their tables, on all seven shapes and in both directions. Where .NET reads a marker interface the JVM twin carries
+their tables, on all eight parity shapes and in both directions. The numeric ids of #38 are not in the baseline: the
+two shapes above register them, on both sides, so every other shape stays a store with no `mt_hilo`. Where .NET reads a marker interface the JVM twin carries
 the member annotation.
 
 ## The checks, and what is live
 
 | Check | Test class | Status |
 |---|---|---|
-| **Schema parity, .NET to JVM**: weasel's diff of the JVM store's schema objects against a schema .NET Marten created is empty, and .NET created nothing the store does not define | `SchemaParityTests` | **Live** (#32), on the store's own objects (`DocumentStore.storage.allObjects()`), for seven shapes: `default`, `metadata`, `string-streams`, `conjoined`, `string-streams-conjoined`, `string-conjoined-metadata`, `event-indexes`. The store's own `assertDatabaseMatchesConfiguration()` runs against the same schemas. The stand-in (weasel's model of the schema, read back by introspection) still runs beside it, as the check on weasel's introspection |
+| **Schema parity, .NET to JVM**: weasel's diff of the JVM store's schema objects against a schema .NET Marten created is empty, and .NET created nothing the store does not define | `SchemaParityTests` | **Live** (#32), on the store's own objects (`DocumentStore.storage.allObjects()`), for eight shapes: `default`, `metadata`, `string-streams`, `conjoined`, `string-streams-conjoined`, `string-conjoined-metadata`, `event-indexes`, `numeric-ids`. The store's own `assertDatabaseMatchesConfiguration()` runs against the same schemas. The stand-in (weasel's model of the schema, read back by introspection) still runs beside it, as the check on weasel's introspection |
 | **Schema parity, JVM to .NET**: .NET Marten's migration finds nothing to change in a schema the JVM created | `SchemaParityTests` | **Live**, twice per shape: the store's objects written with weasel's DDL, and a schema the store applies itself (`applyAllConfiguredChangesToDatabase()`, under its advisory lock) |
 | **The shared-database check**: a .NET store whose event settings differ from the JVM store's is refused, naming the setting | `SharedDatabaseCheckTests` | **Live** (#32): the JVM store with default settings against schemas .NET created as `rich`, `quick`, `no-bigint-events`, `metadata` and `string-streams`; and it passes against `default` |
 | **.NET writes, the JVM reads**: event type aliases, metadata, JSON shapes, enum storage | `DotnetWritesJvmReadsTests` | **Live** at the row level: read through weasel's batched query and the spike's `StreamVersion` and `LoadJson`, JSON compared as trees, bound to the JVM twins of the fixtures with the store's serializer, and held token for token against what that serializer writes for the same values (#31). The .NET store is on Marten's default casing (`TaskId`), which no JVM setting stores, so the twins name every member with `@JsonProperty` |
@@ -117,6 +121,7 @@ the member annotation.
 | **Documents, both directions** (#34) | `DocumentInteropTests` | **Live**, on the store's own document storage in one schema .NET created: .NET loads what the JVM stored and the JVM loads (`load`, `loadMany`) what .NET stored, for the default mapping, numeric revisions, conjoined tenancy with a string id, and conjoined tenancy with numeric revisions; each side writes over the other's revision; a conjoined document is seen in its tenant only. The JVM stores through the public `store` (#36) |
 | **The public session calls, both directions** (#36) | `DocumentCallsInteropTests` | **Live**, in one schema .NET created, for a document keyed by a strong-typed id around a Guid and one keyed by a day: .NET loads (`LoadAsync`, `CheckExistsAsync`) what the JVM's `insert` and `update` wrote and finds nothing after its `delete`; the JVM loads what .NET's `Insert` and `Update` wrote and finds nothing after its `Delete`; an insert of an id the other side stored and an update of an id nobody stored are refused on both sides by exceptions of the same names (.NET's are `JasperFx.DocumentAlreadyExistsException` and `Marten.Exceptions.NonExistentDocumentException`); and the `data` column is equal, as jsonb text, whichever side's `store` wrote the row |
 | **The document features, both directions** (#37) | `DocumentFeaturesInteropTests` | **Live**, in one schema .NET created, through the console's `feature-calls`. **A Guid version:** each side reads the other's `mt_version` into its member and updates at it (`updateExpectedVersion` / `UpdateExpectedVersion`), and a store or an update at a stale version is `ConcurrencyException` on both (.NET's is `JasperFx.ConcurrencyException`). **Numeric revisions:** in an `int` member (an `integer` column) and with no member (a `bigint` one, the write at a revision the caller names that #36 left out): `updateRevision` / `UpdateRevision` by one side is the revision the other reads, a revision that is not higher is refused on both, and the `try` form changes nothing on either. **Soft delete:** each side loads by id the row the other marked, with the deletion in its members, each side's store brings it back for the other, and a hard delete removes the row. **Metadata:** the correlation id, causation id, user name and headers of the writing session, `mt_created_at` and `mt_last_modified` are read by the other side into its members and its `metadataFor` / `MetadataForAsync`, and the four tracking columns hold the same text whichever side wrote them. **A hierarchy:** a truck, a bus, a nested trailer and a plain vehicle stored by either side are loaded through the root as their own class by the other, and `mt_doc_type` holds the same alias. **The same id under two tenants** is two documents on both sides, soft-deleted and hard-deleted one tenant at a time |
+| **Numeric ids through HiLo, both runtimes on one schema** (#38) | `NumericIdInteropTests` | **Live**, each test in a schema of its own, through the console's `numeric-ids`. **Interleaved:** a JVM store and two .NET stores store new documents with unassigned ids in turn, for an `int` id, a `long` id in blocks of five and a strong-typed `int` id; no id is issued twice, no block is drawn from by both, and each side loads the other's by id. The ids are checked by the block each falls in, since each store, .NET or JVM, also reserves the block after the one it issues from (the prefetch). **The rows:** `mt_hilo.entity_name` is `InteropCounter`, `interop_tallies` and `InteropBill` in a schema only .NET wrote to and in one only the JVM store wrote to, and a .NET store on `AutoCreate.None` draws from the rows the JVM store made. **A floor reset** by .NET is seen by the JVM store once the block it holds and the one it had prefetched are used up, and one by the JVM store by a .NET store started afterwards. **The objects Marten's schema leaves out** (`numeric-ids-outside-the-schema`): finding 3 below |
 | **Every supported member type, both directions** (#31) | `MemberTypeRoundTripTests` | **Live**, under four pairs of settings that give both sides the same names (`MemberTypeShapes`: a default JVM store with a .NET store on camel case, with enums as integers and as strings; both on camel case; both on snake case with enums as strings), for a Kotlin class and a Java record with no annotation on a member. The enums carry their .NET names (declared so in Kotlin, `@JsonProperty` on each constant in Java), because .NET stores `InProgress` for a string enum and for a dictionary key. Then: the raw JSON of the two serializers is the same token for token; the JVM reads what .NET wrote into both twins and writes it back the same; .NET reads what the JVM wrote and finds its own fixture's values; and `data::text` of the event and document rows the JVM wrote equals that of the rows .NET wrote. Two probes of values only the JVM can hold: nine fraction digits in a date-time, and nesting deeper than 64 |
 
 The fourteen document tables are the store's own (#34, #36, #37; `docs/marten/DOCUMENTS.md`). Marten 10 creates no
@@ -165,7 +170,7 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
 
 ## Findings
 
-Both are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
+All three are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
 into `build/spike-results/` on every run. Anything not measured is marked *(inferred)*.
 
 ### 1. Can a JVM store in the default append mode run beside a .NET store in Rich append mode?
@@ -237,3 +242,27 @@ different settings collide in an otherwise identical event store schema.
 The other four default-on features leave the schema the same by both diffs, so the schema does not stop a .NET
 store from turning them off. *Not measured:* whether a .NET store with one of them off behaves in a way the JVM
 store's daemon or projections would trip over. That belongs to the nodes that build those.
+
+### 3. Does Marten's schema hold `mt_hilo` for every id it assigns from a sequence?
+
+**Measured: no. For a strong-typed numeric id it does not, and a .NET store on `AutoCreate.None` then fails.**
+`NumericIdInteropTests`, on the shape `numeric-ids-outside-the-schema` (`InteropStub`, an `int` id with no setter,
+and `InteropParcel`, a strong-typed id around a `long`, with no plain numeric id beside them), written to
+`build/spike-results/interop-documents.md`.
+
+- `ApplyAllConfiguredChangesToDatabaseAsync` on that shape creates neither `mt_hilo` nor `mt_get_next_hi`. Marten
+  includes them when a mapped type's id strategy is numeric (`StorageFeatures.SequenceIsRequired`), and neither
+  `NoOpIdGeneration` (an id it cannot write) nor `ValueTypeIdGeneration` (a strong-typed id) says it is.
+- A strong-typed numeric id is still assigned from a HiLo sequence. A .NET store with `AutoCreate.None` in that
+  schema fails its first `Store` of an `InteropParcel` with
+  `42883: function <schema>.mt_get_next_hi(text) does not exist`. With `AutoCreate` on, Marten creates the two objects
+  at the first id *(inferred from `MartenDatabase.resetSequences`; the harness runs .NET with `AutoCreate.None`)*.
+- The JVM store defines both objects for every numeric id, strong-typed and read-only ones included, so its schema
+  for this shape has exactly those two objects more than Marten's (weasel's diff names them and nothing else).
+  After the JVM store applied its schema, both stores drew blocks from the one `InteropParcel` row with no id
+  twice, and Marten's own migration against a schema the JVM store created for this shape is empty.
+
+**What the documentation can say.** A .NET store whose only numeric ids are strong-typed, sharing a schema with a
+JVM store, gets `mt_hilo` and `mt_get_next_hi` from the JVM store's migration. On its own, and migrated from
+Marten's schema with `AutoCreate.None`, it has no sequence to draw from. That is a question for Marten, not
+something the JVM store works around.

@@ -5,6 +5,7 @@ import net.jasperfx.marten.CausationIdMetadata
 import net.jasperfx.marten.CorrelationIdMetadata
 import net.jasperfx.marten.CreatedAtMetadata
 import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.HiloSequence
 import net.jasperfx.marten.LastModifiedByMetadata
 import net.jasperfx.marten.LastModifiedMetadata
 import net.jasperfx.marten.SoftDeletedAtMetadata
@@ -294,3 +295,29 @@ fun dataSourceIn(schema: String, maxPool: Int = 4): HikariDataSource = Db.dataSo
 
 /** The server's major version (18, 15), for the heading of a findings file. */
 fun postgresMajor(): Long = Db.scalarLong("select current_setting('server_version_num')::bigint") / 10000
+
+// The numeric ids of #38: the console's twins. The shape "numeric-ids" registers the first three on both sides, and
+// "numeric-ids-outside-the-schema" the last two. Each side stores new documents with the id left for its store to
+// assign, so the ids are settable.
+
+/** An int id on the default HiLo settings. The sequence's row is named for the class, as .NET's is for its type. */
+class InteropCounter(@JsonProperty("Id") var id: Int = 0, @JsonProperty("Name") var name: String = "")
+
+/** A long id in blocks of five under a name of its own: .NET's `[HiloSequence(MaxLo = 5, SequenceName = "interop_tallies")]`. */
+@HiloSequence(maxLo = 5, sequenceName = "interop_tallies")
+class InteropTally(@JsonProperty("Id") var id: Long = 0L, @JsonProperty("Name") var name: String = "")
+
+/** .NET's `readonly record struct InteropBillNumber(int Value)`. */
+data class InteropBillNumber(@JsonProperty("Value") val value: Int)
+
+/** A strong-typed int id. On the store's HiLo settings, because Marten refuses a type's own for a strong-typed id. */
+class InteropBill(@JsonProperty("Id") var id: InteropBillNumber = InteropBillNumber(0), @JsonProperty("Customer") var customer: String = "")
+
+/** An int id neither store can write: .NET's has no setter. */
+data class InteropStub(@JsonProperty("Id") val id: Int, @JsonProperty("Text") val text: String)
+
+/** .NET's `readonly record struct InteropParcelNumber(long Value)`. */
+data class InteropParcelNumber(@JsonProperty("Value") val value: Long)
+
+/** A strong-typed long id, registered with no plain numeric id beside it. */
+class InteropParcel(@JsonProperty("Id") var id: InteropParcelNumber = InteropParcelNumber(0L), @JsonProperty("Destination") var destination: String = "")

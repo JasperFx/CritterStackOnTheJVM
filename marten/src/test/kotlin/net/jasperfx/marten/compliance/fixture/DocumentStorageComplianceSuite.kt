@@ -6,11 +6,13 @@ import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.compliance.model.ComplianceArchivable
 import net.jasperfx.marten.compliance.model.ComplianceAuditedNote
 import net.jasperfx.marten.compliance.model.ComplianceBus
+import net.jasperfx.marten.compliance.model.ComplianceCounter
 import net.jasperfx.marten.compliance.model.ComplianceCoupon
 import net.jasperfx.marten.compliance.model.ComplianceGadget
 import net.jasperfx.marten.compliance.model.ComplianceLedgerEntry
 import net.jasperfx.marten.compliance.model.CompliancePallet
 import net.jasperfx.marten.compliance.model.ComplianceShipment
+import net.jasperfx.marten.compliance.model.ComplianceTally
 import net.jasperfx.marten.compliance.model.ComplianceTruck
 import net.jasperfx.marten.compliance.model.ComplianceVehicle
 import net.jasperfx.marten.compliance.model.ComplianceWidget
@@ -67,10 +69,15 @@ class ComplianceDocumentsFixture : StoreFixture("compliance_documents") {
     }
 }
 
-/** `DocumentIdentityAssignmentCompliance`'s configuration, without the int and long documents of the numeric ids node. */
+/**
+ * `DocumentIdentityAssignmentCompliance`'s configuration: the schema `compliance_identity_assignment` with the widget
+ * and the documents with an `int` and a `long` identity.
+ */
 class ComplianceIdentityAssignmentFixture : StoreFixture("compliance_identity_assignment") {
     override fun configure(options: StoreOptions.Builder) {
         options.registerDocumentType(ComplianceWidget::class.java)
+            .registerDocumentType(ComplianceCounter::class.java)
+            .registerDocumentType(ComplianceTally::class.java)
     }
 }
 

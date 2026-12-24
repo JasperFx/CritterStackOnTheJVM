@@ -175,6 +175,11 @@ counted tests one at a time or count one thread (`WireCounter.forThisThread()`).
 `SingleConnectionDataSource` for an exact count: over a pool, the pool's own traffic is counted too. A store's first
 command pays its startup and schema checks, so count after a warm-up command.
 
+A store with a numeric id is the exception (#38): it reserves HiLo blocks ahead on a virtual thread of its own, which
+asks for a connection while the test's thread may hold the only one. Run such a store on the ordinary data source
+and count one thread (`WireCounter.forThisThread()`), or close the store first: a closed store prefetches nothing
+and its sessions go on working (`HiloSequenceTests` counts a reservation that way).
+
 `weasel`'s test fixtures keep a counter of their own (`net.jasperfx.weasel.testing.WireCounter`, with the named-parse
 and binary-result counts the driver experiments need). The database layer's test run must not depend on `marten`, so
 the two stay apart.
