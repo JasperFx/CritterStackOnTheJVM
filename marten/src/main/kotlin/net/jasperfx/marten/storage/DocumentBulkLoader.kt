@@ -64,6 +64,8 @@ internal class DocumentBulkLoader<T : Any>(
     private val serializer: StoreSerializer,
     /** What the storage does to a document before a write with no session serializes it. */
     private val beforeSerialize: (T) -> Unit,
+    /** The type's duplicated fields (#42): a column of the copy each, filled from the document as a session's write fills it. */
+    private val duplicated: List<DuplicatedField> = emptyList(),
 ) {
     private val identity = mapping.identity
     private val conjoined = mapping.tenancyStyle == TenancyStyle.CONJOINED
@@ -81,7 +83,8 @@ internal class DocumentBulkLoader<T : Any>(
     private val temp: Identifier = tempTableName(mapping.tableName.name.value)
 
     /** The values of a row copied into the document table; the temporary table takes one more when [expectsVersion]. */
-    private val fields: Int = (if (conjoined) 1 else 0) + 2 + (if (writesDotNetType) 1 else 0) + (if (hasVersionColumn) 1 else 0) + (if (hierarchy) 1 else 0)
+    private val fields: Int =
+        (if (conjoined) 1 else 0) + 2 + (if (writesDotNetType) 1 else 0) + (if (hasVersionColumn) 1 else 0) + (if (hierarchy) 1 else 0) + duplicated.size
 
     private val copyTableSql: String = copyInto(SqlText().append("COPY ").appendIdentifier(mapping.tableName), false)
     private val copyTempSql: String = copyInto(SqlText().append("COPY ").appendIdentifier(temp), expectsVersion)
@@ -109,6 +112,7 @@ internal class DocumentBulkLoader<T : Any>(
         if (writesDotNetType) sql.append(", \"mt_dotnet_type\"")
         if (hasVersionColumn) sql.append(", \"mt_version\"")
         if (hierarchy) sql.append(", mt_doc_type")
+        for (field in duplicated) sql.append(", ").appendQuotedIdentifier(field.column)
         return sql
     }
 
@@ -147,6 +151,7 @@ internal class DocumentBulkLoader<T : Any>(
         if (writesDotNetType) sql.append(", \"mt_dotnet_type\" = excluded.\"mt_dotnet_type\"")
         if (hasVersionColumn) sql.append(", \"mt_version\" = excluded.\"mt_version\"")
         if (hierarchy) sql.append(", mt_doc_type = excluded.mt_doc_type")
+        for (field in duplicated) sql.append(", ").appendQuotedIdentifier(field.column).append(" = excluded.").appendQuotedIdentifier(field.column)
         return notCopied(sql)
     }
 
@@ -156,6 +161,7 @@ internal class DocumentBulkLoader<T : Any>(
         if (writesDotNetType) sql.append(", \"mt_dotnet_type\" = source.\"mt_dotnet_type\"")
         sql.append(", \"mt_version\" = source.\"mt_version\"")
         if (hierarchy) sql.append(", mt_doc_type = source.mt_doc_type")
+        for (field in duplicated) sql.append(", ").appendQuotedIdentifier(field.column).append(" = source.").appendQuotedIdentifier(field.column)
         notCopied(sql).append(" from ").appendIdentifier(temp).append(" as source where source.id = target.id")
         if (conjoined) sql.append(" and source.tenant_id = target.tenant_id")
         return sql.append(" and target.mt_version = source.mt_expected_version")
@@ -239,6 +245,7 @@ internal class DocumentBulkLoader<T : Any>(
             if (!numeric) copy.writeUuid(version!!) else if (mapping.revisionIsInt) copy.writeInt(1) else copy.writeLong(1L)
         }
         if (hierarchy) copy.writeText(mapping.aliasFor(document.javaClass))
+        for (field in duplicated) field.copy(copy, document)
         if (withExpectedVersion) {
             val own = versionMember?.read?.invoke(document)
             if (numeric) {

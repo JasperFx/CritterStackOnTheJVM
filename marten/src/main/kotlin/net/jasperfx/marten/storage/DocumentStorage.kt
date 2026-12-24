@@ -324,7 +324,8 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
     private val creation = Any()
 
     /** How SQL reads a member of a stored document (#42): the store's serializer's names, the store's schema. */
-    private val members = StoredMembers(serializer, database.options.databaseSchemaName)
+    private val members = StoredMembers(serializer, database.options.databaseSchemaName, database.options.duplicatedFieldEnumStorage,
+        database.options.duplicatedFieldUseTimestampWithoutTimeZoneForDateTime)
 
     init {
         for (mapping in database.options.documentMappings) add(mapping)
@@ -401,7 +402,7 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
     private fun <T : Any> add(mapping: DocumentMapping<T>): DocumentStorage<T> {
         database.addDocument(mapping, members)
         val storage = MappedDocumentStorage(mapping, serializer, if (mapping.hasNumericId) database.sequences.sequenceFor(mapping) else null,
-            database.options.databaseSchemaName)
+            database.options.databaseSchemaName, members)
         storages.put(mapping.documentType, storage)
         for (subClass in mapping.subClasses) addSubClass(subClass.documentType, storage)
         return storage

@@ -303,7 +303,8 @@ Each is asserted by `BulkInsertInteropTests` and written to `build/spike-results
 | A batch size below 1 | not checked | `IllegalArgumentException` |
 | A stored id in inserts-only mode | Npgsql's `PostgresException` with SQLSTATE 23505, as the driver raised it (measured) | `DocumentAlreadyExistsException`, naming the type |
 | Enlisting in a transaction | `BulkInsertEnlistTransactionAsync` | not ported |
-| Duplicated fields, partitioned tables | copied, and the conflict key follows the partition key | the JVM has neither yet |
+| Duplicated fields | copied, converted by Npgsql to the column's type | copied in every mode (#42, [INDEXES.md](INDEXES.md)): binary copy data converts nothing, so a column type the store has no writer for (one named by `pgType`, such as `citext`) is refused at the call, naming the member |
+| Partitioned tables | the conflict key follows the partition key | the JVM has no partitioning yet |
 | Row-level security | sets the tenant for the connection where the store uses it | the JVM has no row-level security yet; when it has, a bulk insert must set the tenant on its connection too |
 
 ## Choices for the maintainer
@@ -347,7 +348,7 @@ Marten 10.7.0 has 43 tests of bulk insert. No shared compliance suite covers it,
 | `bulk_loading.overwrite_if_version_matches_respects_expected_version` | ported | |
 | `bulk_loading.overwrite_if_version_matches_respects_expected_revision` | ported | |
 | `Bug_187_not_assigning_id_in_BulkInsert_Tests.does_indeed_assign_the_id_during_bulk_insert` | ported | |
-| `Bug_382_bulk_insert_that_causes_multiple_batches.load_with_batch_larger_than_batch_size_and_overwrite_existing_on_empty_database` | ported | without its duplicated field, which `document-indexes-search` adds |
+| `Bug_382_bulk_insert_that_causes_multiple_batches.load_with_batch_larger_than_batch_size_and_overwrite_existing_on_empty_database` | ported | twice: here without its duplicated field, and with it in `DocumentDuplicatedFieldTests` (#42) |
 | `Bug_621_bulk_insert_with_optimistic_concurrency.can_do_a_bulk_insert` | ported | |
 | `Bug_980_bulk_insert_with_subclass.can_do_a_bulk_insert_against_the_parent` | ported | |
 | `Bug_980_bulk_insert_with_subclass.can_do_a_bulk_insert_against_the_child_type` | ported | |
@@ -369,11 +370,11 @@ Marten 10.7.0 has 43 tests of bulk insert. No shared compliance suite covers it,
 | `bulk_loading.load_enlist_transaction_async_no_commit` | not ported | as above |
 | `bulk_loading.can_bulk_insert_mixed_list_of_objects_enlist_transaction` | not ported | as above |
 | `bulk_loading.can_bulk_insert_mixed_list_of_objects_enlist_transaction_async` | not ported | as above |
-| `bulk_loading.load_with_small_batch_and_duplicated_data_field` | deferred | duplicated fields: plan node `document-indexes-search` |
-| `bulk_loading.load_with_small_batch_and_duplicated_fields` | deferred | as above |
-| `bulk_loading.load_with_small_batch_and_duplicated_data_field_async` | deferred | as above |
-| `bulk_loading.load_with_small_batch_and_duplicated_fields_async` | deferred | as above |
-| `Bug_1975_bulk_insert_of_nested_guid.can_bulk_insert` | deferred | a duplicated field on a nested member: plan node `document-indexes-search` |
+| `bulk_loading.load_with_small_batch_and_duplicated_data_field` | ported with #42 | in `DocumentDuplicatedFieldTests`, read by SQL ([INDEXES.md](INDEXES.md), "Duplicated fields") |
+| `bulk_loading.load_with_small_batch_and_duplicated_fields` | ported with #42 | as above |
+| `bulk_loading.load_with_small_batch_and_duplicated_data_field_async` | one test with its twin | the JVM has one blocking path |
+| `bulk_loading.load_with_small_batch_and_duplicated_fields_async` | one test with its twin | as above |
+| `Bug_1975_bulk_insert_of_nested_guid.can_bulk_insert` | ported with #42 | in `DocumentDuplicatedFieldTests` |
 | `Bug_1975_bulk_insert_of_nested_guid.can_bulk_insert_sync` | deferred | as above |
 | `Bug_4219_bulk_insert_composite_pk.bulk_insert_ignore_duplicates_with_range_partitioned_table` | deferred | a partitioned document table: no plan node yet |
 | `Bug_4219_bulk_insert_composite_pk.bulk_insert_overwrite_with_range_partitioned_table` | deferred | as above |

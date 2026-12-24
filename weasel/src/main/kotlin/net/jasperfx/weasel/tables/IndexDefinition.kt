@@ -40,6 +40,9 @@ open class IndexDefinition : TableIndex {
         get() = declaredName ?: Identifier.ofTruncated(deriveIndexName())
         set(value) { declaredName = value }
 
+    /** Forget a name that was set, so [name] is the derived one again: Weasel's `Name = null`. */
+    protected fun resetName() { declaredName = null }
+
     /** The name of an index constructed without one. */
     protected open fun deriveIndexName(): String =
         throw UnsupportedOperationException("This index has no name: construct it with one")

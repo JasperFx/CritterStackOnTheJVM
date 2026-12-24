@@ -4,7 +4,12 @@ import org.postgresql.PGConnection
 import org.postgresql.copy.CopyIn
 import java.sql.Connection
 import java.sql.SQLException
+import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 /**
@@ -24,7 +29,8 @@ import java.util.UUID
  *
  * **The values.** Binary `COPY` has no type conversion: each value must be in the binary form of its column's own
  * type, or the server refuses the row (22P03). So [writeInt] is for an `integer` column and [writeLong] for a `bigint`
- * one, and neither does for the other. [writeText] serves `text` and `varchar`.
+ * one, and neither does for the other. [writeText] serves `text` and `varchar`. An array column takes [beginArray],
+ * its elements and [endArray].
  *
  * **Safety (issue #1).** A value never becomes SQL here: it travels as bytes in the copy stream, the way a bound
  * parameter travels in a Bind message. The statement is text written in code, with its names through [SqlText].
@@ -100,6 +106,143 @@ class BinaryCopy private constructor(private val copy: CopyIn) {
         ensure(8)
         putInt(4)
         putInt(days.toInt())
+    }
+
+    /** A `date` that is `infinity` ([positive]) or `-infinity`: the largest and the smallest day the server's four bytes hold. */
+    fun writeDateInfinity(positive: Boolean) {
+        ensure(8)
+        putInt(4)
+        putInt(if (positive) Int.MAX_VALUE else Int.MIN_VALUE)
+    }
+
+    /** A `smallint`. */
+    fun writeShort(value: Short) {
+        ensure(6)
+        putInt(2)
+        putShort(value.toInt())
+    }
+
+    /** A `real`. */
+    fun writeFloat(value: Float) {
+        ensure(8)
+        putInt(4)
+        putInt(java.lang.Float.floatToIntBits(value))
+    }
+
+    /** A `double precision`. */
+    fun writeDouble(value: Double) {
+        ensure(12)
+        putInt(8)
+        putLong(java.lang.Double.doubleToLongBits(value))
+    }
+
+    /**
+     * A `numeric` (`decimal`): the server's own form, groups of four decimal digits with the weight of the first
+     * and the number of digits after the point, so the value arrives with the scale it has here.
+     */
+    fun writeNumeric(value: BigDecimal) {
+        val plain = if (value.scale() < 0) value.setScale(0) else value
+        val scale = plain.scale()
+        if (scale > NUMERIC_MAX_SCALE) throw IllegalArgumentException("A numeric holds at most $NUMERIC_MAX_SCALE digits after the point, and this value has $scale")
+        val digits = plain.unscaledValue().abs().toString()
+        val wholeLength = digits.length - scale
+        val whole = if (wholeLength > 0) digits.substring(0, wholeLength) else ""
+        val fraction = if (wholeLength > 0) digits.substring(wholeLength) else "0".repeat(-wholeLength) + digits
+        // the point sits between two groups: the whole part is filled on the left, the fraction on the right
+        val padded = "0".repeat((4 - whole.length % 4) % 4) + whole + fraction + "0".repeat((4 - fraction.length % 4) % 4)
+        var first = 0
+        var last = padded.length / 4
+        var weight = (whole.length + 3) / 4 - 1
+        while (first < last && isZeroGroup(padded, first)) { first++; weight-- }
+        while (last > first && isZeroGroup(padded, last - 1)) last--
+        val groups = last - first
+        if (groups > Short.MAX_VALUE) throw IllegalArgumentException("The number has more digits than a PostgreSQL numeric holds")
+        ensure(12 + groups * 2)
+        putInt(8 + groups * 2)
+        putShort(groups)
+        putShort(if (groups == 0) 0 else weight)
+        putShort(if (plain.signum() < 0 && groups > 0) NUMERIC_NEGATIVE else 0)
+        putShort(scale)
+        for (group in first until last) {
+            val at = group * 4
+            putShort((padded[at] - '0') * 1000 + (padded[at + 1] - '0') * 100 + (padded[at + 2] - '0') * 10 + (padded[at + 3] - '0'))
+        }
+    }
+
+    private fun isZeroGroup(digits: String, group: Int): Boolean {
+        val at = group * 4
+        return digits[at] == '0' && digits[at + 1] == '0' && digits[at + 2] == '0' && digits[at + 3] == '0'
+    }
+
+    /** A `timestamp without time zone`: the microseconds since 2000-01-01 00:00, as the server holds it. */
+    fun writeTimestamp(value: LocalDateTime) {
+        writeMicros(microsSince2000(value.toEpochSecond(ZoneOffset.UTC), value.nano))
+    }
+
+    /** A `timestamp with time zone`: the microseconds since 2000-01-01 00:00 UTC. */
+    fun writeTimestampTz(value: Instant) {
+        writeMicros(microsSince2000(value.epochSecond, value.nano))
+    }
+
+    /** A `timestamp`, with or without time zone, that is `infinity` ([positive]) or `-infinity`: the largest and the smallest of the server's eight bytes. */
+    fun writeTimestampInfinity(positive: Boolean) {
+        writeMicros(if (positive) Long.MAX_VALUE else Long.MIN_VALUE)
+    }
+
+    /** A `time without time zone`: the microseconds since midnight. */
+    fun writeTime(value: LocalTime) {
+        writeMicros(value.toNanoOfDay() / 1000)
+    }
+
+    /** An `interval`: its months, its days and the microseconds of what is left, the three parts the server holds. */
+    fun writeInterval(months: Int, days: Int, micros: Long) {
+        ensure(20)
+        putInt(16)
+        putLong(micros)
+        putInt(days)
+        putInt(months)
+    }
+
+    private fun writeMicros(micros: Long) {
+        ensure(12)
+        putInt(8)
+        putLong(micros)
+    }
+
+    private fun microsSince2000(epochSecond: Long, nano: Int): Long = try {
+        Math.addExact(Math.multiplyExact(Math.subtractExact(epochSecond, POSTGRES_EPOCH_SECOND), 1_000_000L), (nano / 1000).toLong())
+    } catch (e: ArithmeticException) {
+        throw IllegalArgumentException("The time is outside what a PostgreSQL timestamp holds", e)
+    }
+
+    /**
+     * Start a one-dimensional array of [count] elements whose type has the OID [elementOid] (one of the constants
+     * of this class), which must be the element type of the column: the server refuses any other (a `text[]` is not
+     * a `varchar[]`). Write each element with the `write…` call of its type, or [writeNull], then hand what this
+     * returns to [endArray]. [hasNulls] says whether [writeNull] will be among them.
+     */
+    fun beginArray(elementOid: Int, count: Int, hasNulls: Boolean): Int {
+        require(count >= 0) { "An array cannot have a negative number of elements" }
+        ensure(24)
+        val mark = at
+        at += 4
+        // an empty array has no dimension at all
+        putInt(if (count == 0) 0 else 1)
+        putInt(if (hasNulls) 1 else 0)
+        putInt(elementOid)
+        if (count > 0) {
+            putInt(count)
+            putInt(1)
+        }
+        return mark
+    }
+
+    /** End the array [beginArray] started, which returned [mark]. */
+    fun endArray(mark: Int) {
+        val end = at
+        at = mark
+        putInt(end - mark - 4)
+        at = end
     }
 
     /** A `text` or `varchar`, encoded as UTF-8 straight into the buffer. A NUL character is refused by the server. */
@@ -233,6 +376,29 @@ class BinaryCopy private constructor(private val copy: CopyIn) {
 
         /** 2000-01-01, the day PostgreSQL counts a date from, as a day of the Java epoch. */
         private const val POSTGRES_EPOCH_DAY = 10957L
+
+        /** 2000-01-01 00:00 UTC, the moment PostgreSQL counts a timestamp from, as a second of the Java epoch. */
+        private const val POSTGRES_EPOCH_SECOND = POSTGRES_EPOCH_DAY * 86_400L
+        private const val NUMERIC_NEGATIVE = 0x4000
+        private const val NUMERIC_MAX_SCALE = 16383
+
+        // The OIDs of the built-in types an array's elements can have: constants of every PostgreSQL server.
+        const val OID_BOOLEAN: Int = 16
+        const val OID_BIGINT: Int = 20
+        const val OID_SMALLINT: Int = 21
+        const val OID_INTEGER: Int = 23
+        const val OID_TEXT: Int = 25
+        const val OID_REAL: Int = 700
+        const val OID_DOUBLE: Int = 701
+        const val OID_VARCHAR: Int = 1043
+        const val OID_DATE: Int = 1082
+        const val OID_TIME: Int = 1083
+        const val OID_TIMESTAMP: Int = 1114
+        const val OID_TIMESTAMPTZ: Int = 1184
+        const val OID_INTERVAL: Int = 1186
+        const val OID_NUMERIC: Int = 1700
+        const val OID_UUID: Int = 2950
+        const val OID_JSONB: Int = 3802
 
         /**
          * Start [sql], a `COPY … FROM STDIN BINARY` statement written in code, on [connection], which must be inside

@@ -62,6 +62,7 @@ public static class Program
                 "bulk-calls" => await BulkCalls(options),
                 "sql-calls" => await SqlCalls(options),
                 "index-calls" => await IndexCalls(options),
+                "duplicated-calls" => await DuplicatedCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -612,6 +613,95 @@ public static class Program
         }
 
         return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls };
+    }
+
+    // #42: writes against the duplicated-field shapes' documents, each call one session and one commit (or one bulk
+    // insert). --in: { "calls": [{ "op", "kind", "tenant", "mode", "id", "patch", "documents": ["<the document's JSON>"] }] }.
+    // "op" is store, insert, update, bulk (with "mode", a Weasel.Core.BulkInsertMode by name) or patch (with "id" and
+    // "patch", a named patch). A document is the JSON a store keeps for it, read with the store's own serializer.
+    // The answer names the exception a call raises, with PostgreSQL's SQLSTATE and message under it.
+    private static async Task<object> DuplicatedCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var calls = new List<object>();
+        foreach (var node in request["calls"]?.AsArray() ?? [])
+        {
+            var op = node!["op"]!.GetValue<string>();
+            var kind = node["kind"]!.GetValue<string>();
+            try
+            {
+                switch (kind)
+                {
+                    case "duplicated": await DuplicatedCall<InteropDuplicated>(store, op, node); break;
+                    case "list": await DuplicatedCall<InteropDuplicatedList>(store, op, node); break;
+                    case "letter": await DuplicatedCall<InteropDuplicatedLetter>(store, op, node); break;
+                    case "tenant": await DuplicatedCall<InteropDuplicatedTenant>(store, op, node); break;
+                    case "animal": await DuplicatedCall<InteropDuplicatedAnimal>(store, op, node); break;
+                    case "dog": await DuplicatedCall<InteropDuplicatedDog>(store, op, node); break;
+                    case "annotated": await DuplicatedCall<InteropDuplicatedAnnotated>(store, op, node); break;
+                    default: throw new ArgumentException($"Unknown kind '{kind}'");
+                }
+
+                calls.Add(new { op, kind });
+            }
+            catch (Exception e)
+            {
+                var postgres = e as PostgresException ?? e.InnerException as PostgresException;
+                calls.Add(new
+                {
+                    op, kind, error = e.GetType().FullName, message = e.Message, inner = e.InnerException?.GetType().FullName,
+                    innerMessage = e.InnerException?.Message, sqlState = postgres?.SqlState, constraint = postgres?.ConstraintName
+                });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls };
+    }
+
+    private static async Task DuplicatedCall<T>(DocumentStore store, string op, JsonNode node) where T : notnull
+    {
+        var tenant = node["tenant"]?.GetValue<string>();
+        var documents = (node["documents"]?.AsArray() ?? [])
+            .Select(d => store.Serializer.FromJson<T>(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(d!.GetValue<string>()))))
+            .ToList();
+
+        if (op == "bulk")
+        {
+            await Bulk(store, tenant, documents, Enum.Parse<Weasel.Core.BulkInsertMode>(node["mode"]!.GetValue<string>()), 1000);
+            return;
+        }
+
+        await using var session = tenant == null ? store.LightweightSession() : store.LightweightSession(tenant);
+        switch (op)
+        {
+            case "store": foreach (var d in documents) session.Store(d); break;
+            case "insert": foreach (var d in documents) session.Insert(d); break;
+            case "update": foreach (var d in documents) session.Update(d); break;
+            case "patch": DuplicatedPatch(session, Guid.Parse(node["id"]!.GetValue<string>()), node["patch"]!.GetValue<string>()); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+
+        await session.SaveChangesAsync();
+    }
+
+    // The named patches of #42, each on InteropDuplicated; DuplicatedFieldInteropTests applies the same ones on the JVM.
+    private static void DuplicatedPatch(IDocumentSession session, Guid id, string patch)
+    {
+        var p = session.Patch<InteropDuplicated>(id);
+        switch (patch)
+        {
+            // members of several kinds at once: a string, a number, a nested object, an array and a nullable number
+            case "several":
+                p.Set(x => x.Name, "patched").Increment(x => x.Number, 5).Set(x => x.Main, new InteropPart("swapped", 9))
+                    .Append(x => x.Tags!, "more").Delete(x => x.MaybeNumber);
+                break;
+            case "shade": p.Set(x => x.Shade, InteropShade.Blue); break;
+            case "happened-at": p.Set(x => x.HappenedAt, new DateTime(2027, 1, 2, 3, 4, 5, DateTimeKind.Utc)); break;
+            // a member that is not duplicated: no column moves
+            default: throw new ArgumentException($"Unknown patch '{patch}'");
+        }
     }
 
     /// <summary>

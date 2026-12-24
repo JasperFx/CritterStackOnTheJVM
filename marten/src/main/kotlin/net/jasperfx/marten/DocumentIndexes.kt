@@ -17,6 +17,51 @@ enum class TenancyScope {
     PER_TENANT,
 }
 
+/** What a unique index is over: Marten's `UniqueIndexType`. */
+enum class UniqueIndexType {
+    /** The members as they are read out of the stored document: a [ComputedIndex] named `<table>_uidx_<members>`. Marten's `Computed`. */
+    COMPUTED,
+
+    /**
+     * The members' own columns: each member becomes a duplicated field ([DocumentMapping.Builder.duplicate]) and
+     * the index is a [DocumentIndex] over the columns, named `<table>_idx_<columns joined by _>`. Marten's
+     * `DuplicatedField`.
+     */
+    DUPLICATED_FIELD,
+}
+
+/**
+ * The settings of a duplicated field, handed to the callback of [DocumentMapping.Builder.duplicate]: what Marten's
+ * `Duplicate(expression, pgType, dbType, configure, notNull, partOfPrimaryKey)` takes, without `dbType` and
+ * `partOfPrimaryKey`, which are not ported.
+ */
+class DuplicatedFieldOptions internal constructor() {
+    internal var pgType: String? = null
+    internal var notNull: Boolean = false
+    internal var index: java.util.function.Consumer<DocumentIndex>? = null
+
+    /**
+     * The column's type, in place of the one the member's type gives: Marten's `pgType`. **This is SQL**, written
+     * into the table's definition and into the cast that fills the column from the stored document, so it is text
+     * the application writes in its configuration. A list becomes an array column with `varchar[]`, `text[]`,
+     * `integer[]` and the like.
+     */
+    fun pgType(value: String): DuplicatedFieldOptions {
+        require(value.isNotBlank()) { "The column type of a duplicated field must not be blank" }
+        pgType = value
+        return this
+    }
+
+    /** The column is `NOT NULL`: Marten's `notNull`. A document whose member is null is then refused by the server. */
+    fun notNull(): DuplicatedFieldOptions = notNull(true)
+
+    /** [notNull], or back to a column that takes nulls. */
+    fun notNull(value: Boolean): DuplicatedFieldOptions { notNull = value; return this }
+
+    /** Configure the index every duplicated field gets on its column: Marten's `configure` callback. */
+    fun index(configure: java.util.function.Consumer<DocumentIndex>): DuplicatedFieldOptions { index = configure; return this }
+}
+
 /**
  * An index on columns of a document table: Marten's `DocumentIndex` (#42). The store makes one for
  * [DocumentMapping.Builder.ginIndexJsonData], [DocumentMapping.Builder.ginIndexJsonDataMember],
@@ -46,6 +91,9 @@ class DocumentIndex internal constructor(private val tableName: String, internal
         this.name = Identifier.of(unquote(name))
         return this
     }
+
+    /** The derived name again, whatever name was given: what Marten's `AddUniqueIndex` does with no index name. */
+    internal fun useDerivedName() = resetName()
 
     override fun deriveIndexName(): String = PostgresqlIdentifier.shorten(tableName + "_idx_" + own.joinToString("_"))
 
@@ -170,9 +218,29 @@ internal sealed class IndexDeclaration {
     /** [DocumentMapping.Builder.index]. */
     class Computed(val memberPaths: List<String>, val configure: java.util.function.Consumer<ComputedIndex>?) : IndexDeclaration()
 
-    /** [DocumentMapping.Builder.uniqueIndex], and `@UniqueIndex`: Marten's `AddUniqueIndex` with a computed index. */
-    class Unique(val memberPaths: List<String>, val indexName: String?, val tenancyScope: TenancyScope, val method: net.jasperfx.weasel.tables.IndexMethod) :
-        IndexDeclaration()
+    /** [DocumentMapping.Builder.uniqueIndex], and `@UniqueIndex`: Marten's `AddUniqueIndex`, computed or over duplicated fields. */
+    class Unique(
+        val memberPaths: List<String>,
+        val indexName: String?,
+        val tenancyScope: TenancyScope,
+        val method: net.jasperfx.weasel.tables.IndexMethod,
+        val indexType: UniqueIndexType = UniqueIndexType.COMPUTED,
+    ) : IndexDeclaration()
+
+    /**
+     * [DocumentMapping.Builder.duplicate], and `@DuplicateField`: a member kept in a column of its own, with the
+     * index Marten adds on that column. [subClass] is the class of a hierarchy the member belongs to, or null for
+     * the document type. [updatesExisting] is false for the annotation, whose settings a field that is already
+     * duplicated keeps (Marten's `DuplicateField(memberName, …)`).
+     */
+    class Duplicate(
+        val subClass: Class<*>?,
+        val memberPath: String,
+        val pgType: String?,
+        val notNull: Boolean,
+        val updatesExisting: Boolean,
+        val configure: java.util.function.Consumer<DocumentIndex>?,
+    ) : IndexDeclaration()
 
     /** [DocumentMapping.Builder.ginIndexJsonData]. */
     class GinData(val configure: java.util.function.Consumer<DocumentIndex>?) : IndexDeclaration()

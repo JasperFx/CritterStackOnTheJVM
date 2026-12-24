@@ -35,6 +35,12 @@ internal abstract class PatchActions<T : Any>(
 ) : PatchExpression<T> {
     private val actions = ArrayList<String>(4)
 
+    /**
+     * The stored paths the actions change, for the duplicated fields that must follow (#42): Marten's
+     * `collectModifiedPaths`, every action's path, the destinations of a `duplicate` and the new name of a `rename`.
+     */
+    protected val modifiedPaths: MutableSet<String> = LinkedHashSet(4)
+
     val isEmpty: Boolean get() = actions.isEmpty()
 
     /** The actions as the one `jsonb` array `mt_jsonb_patch` takes. */
@@ -80,6 +86,7 @@ internal abstract class PatchActions<T : Any>(
         out.append("{\"type\":\"").append(type).append("\",\"path\":").append(serializer.toJson(storedPath))
         if (more != null) out.more()
         actions.add(out.append('}').toString())
+        modifiedPaths.add(storedPath)
         return this
     }
 
@@ -96,6 +103,7 @@ internal abstract class PatchActions<T : Any>(
         if (destinations.isEmpty()) throw IllegalArgumentException("At least one destination must be given")
         val targets = arrayOfNulls<String>(destinations.size)
         for (i in destinations.indices) targets[i] = path(destinations[i]).stored
+        for (target in targets) modifiedPaths.add(target!!)
         return add("duplicate", path(path).stored) { append(",\"targets\":").append(serializer.toJson(targets)) }
     }
 
@@ -170,6 +178,7 @@ internal abstract class PatchActions<T : Any>(
         val cut = stored.lastIndexOf('.')
         // the stored path of the value today: the new member's parent, then the old name; `to` is the new last name
         val from = if (cut < 0) name(oldName) else stored.substring(0, cut + 1) + name(oldName)
+        modifiedPaths.add(stored)
         return add("rename", from) { append(",\"to\":").append(serializer.toJson(stored.substring(cut + 1))) }
     }
 

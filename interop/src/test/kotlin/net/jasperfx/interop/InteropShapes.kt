@@ -52,6 +52,32 @@ object InteropShapes {
     /** [INDEXES] with enums stored as their names, which changes how an enum member is indexed. */
     const val INDEXES_STRING_ENUMS = "indexes-string-enums"
 
+    /**
+     * Duplicated fields (#42): one duplicated field for each kind of member a column can hold, on a plain table, a
+     * conjoined table, a hierarchy and a type duplicated by annotations alone. The documents and their fields are in
+     * `DuplicatedFixtures.kt`, the twins of `DuplicatedFixtures.cs`.
+     */
+    const val DUPLICATED = "duplicated"
+    /** [DUPLICATED] with enums stored as their names, in the documents and in the columns. */
+    const val DUPLICATED_STRING_ENUMS = "duplicated-string-enums"
+    /**
+     * [DUPLICATED] with the two settings of duplicated fields changed: enums as integers in the documents and as
+     * names in the columns, and a `DateTime` column that keeps its time zone.
+     */
+    const val DUPLICATED_OTHER_SETTINGS = "duplicated-other-settings"
+    /** [DUPLICATED] with enums as names in the documents and as integers in the columns. */
+    const val DUPLICATED_INTEGERS_UNDER_STRING_ENUMS = "duplicated-integers-under-string-enums"
+
+    /**
+     * [DUPLICATED_OTHER_SETTINGS] with a duplicated field on `CreatedOn`, a time with no zone, in a
+     * `timestamp with time zone` column. A shape of the .NET harness only, and no parity shape: the JVM refuses the
+     * configuration when the store is built, and the harness measures what Marten does with such a write.
+     */
+    const val DUPLICATED_LOCAL_TIME_WITH_ZONE = "duplicated-local-time-with-zone"
+
+    /** The four duplicated-field shapes. */
+    val duplicated: List<String> = listOf(DUPLICATED, DUPLICATED_STRING_ENUMS, DUPLICATED_OTHER_SETTINGS, DUPLICATED_INTEGERS_UNDER_STRING_ENUMS)
+
     /** Marten 10's default-on event features, each turned off on its own: shape name to the option it turns off. */
     val defaultOnFeaturesOff: Map<String, String> = linkedMapOf(
         "no-bigint-events" to "Events.EnableBigIntEvents",
@@ -64,7 +90,7 @@ object InteropShapes {
     /** The shapes the schema parity checks run on. */
     val parity: List<String> =
         listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
-            INDEXES, INDEXES_STRING_ENUMS)
+            INDEXES, INDEXES_STRING_ENUMS) + duplicated
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix
@@ -93,10 +119,16 @@ object JvmStoreSchema {
      * operations run on, with the default mapping. The numeric ids of #38 are not among them: two shapes of
      * their own register them, as in `Shapes.cs`, so that every other shape is a store with no `mt_hilo`.
      */
-    fun optionsFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource): StoreOptions =
+    fun optionsFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource, duplicatedOwnerNotNull: Boolean = true): StoreOptions =
         StoreOptions.builder(dataSource)
             .databaseSchemaName(schema)
             .also { options ->
+                serializationFor(shape, options)
+                if (shape in InteropShapes.duplicated) {
+                    DuplicatedShapes.configure(options, duplicatedOwnerNotNull, localTimes = shape != InteropShapes.DUPLICATED_OTHER_SETTINGS)
+                } else if (shape == InteropShapes.DUPLICATED_LOCAL_TIME_WITH_ZONE) {
+                    DuplicatedShapes.configure(options, duplicatedOwnerNotNull)
+                }
                 when (shape) {
                     InteropShapes.NUMERIC_IDS -> options.registerDocumentType(InteropCounter::class.java)
                         .registerDocumentType(InteropTally::class.java)
@@ -105,10 +137,7 @@ object JvmStoreSchema {
                         .registerDocumentType(InteropParcel::class.java)
                     // #42: the index documents, as IndexShapes.Configure in IndexFixtures.cs
                     InteropShapes.INDEXES -> IndexShapes.configure(options)
-                    InteropShapes.INDEXES_STRING_ENUMS -> {
-                        options.serialization { it.enumStorage(EnumStorage.AS_STRING) }
-                        IndexShapes.configure(options)
-                    }
+                    InteropShapes.INDEXES_STRING_ENUMS -> IndexShapes.configure(options)
                 }
             }
             .registerDocumentType(InteropUser::class.java)
@@ -142,7 +171,8 @@ object JvmStoreSchema {
             .events { events ->
                 when (shape) {
                     InteropShapes.DEFAULT, InteropShapes.NUMERIC_IDS, InteropShapes.NUMERIC_IDS_OUTSIDE_THE_SCHEMA,
-                    InteropShapes.INDEXES, InteropShapes.INDEXES_STRING_ENUMS -> {}
+                    InteropShapes.INDEXES, InteropShapes.INDEXES_STRING_ENUMS, in InteropShapes.duplicated,
+                    InteropShapes.DUPLICATED_LOCAL_TIME_WITH_ZONE -> {}
                     InteropShapes.METADATA -> events.enableAllMetadata()
                     InteropShapes.STRING_STREAMS -> events.streamIdentity(StreamIdentity.AS_STRING)
                     InteropShapes.CONJOINED -> events.tenancyStyle(TenancyStyle.CONJOINED)
@@ -154,6 +184,20 @@ object JvmStoreSchema {
                 }
             }
             .build()
+
+    /**
+     * The serializer's settings and the duplicated fields' own for [shape], as its .NET shape sets them: the enum
+     * storage of the serializer, of the duplicated fields, and whether a duplicated `DateTime` drops its time zone.
+     */
+    fun serializationFor(shape: String, options: StoreOptions.Builder) {
+        when (shape) {
+            InteropShapes.INDEXES_STRING_ENUMS, InteropShapes.DUPLICATED_STRING_ENUMS -> options.serialization { it.enumStorage(EnumStorage.AS_STRING) }
+            InteropShapes.DUPLICATED_OTHER_SETTINGS, InteropShapes.DUPLICATED_LOCAL_TIME_WITH_ZONE ->
+                options.duplicatedFieldEnumStorage(EnumStorage.AS_STRING).duplicatedFieldUseTimestampWithoutTimeZoneForDateTime(false)
+            InteropShapes.DUPLICATED_INTEGERS_UNDER_STRING_ENUMS ->
+                options.serialization { it.enumStorage(EnumStorage.AS_STRING) }.duplicatedFieldEnumStorage(EnumStorage.AS_INTEGER)
+        }
+    }
 
     fun storeFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource): DocumentStore =
         DocumentStore.forOptions(optionsFor(shape, schema, dataSource))

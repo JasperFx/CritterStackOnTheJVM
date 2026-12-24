@@ -170,8 +170,9 @@ A class carrying both tenancy annotations is refused (`InvalidDocumentException`
 members are under "Metadata". There are no marker interfaces (`ISoftDeleted`, `ITracked`, `ITenanted`, `IVersioned`):
 an annotation on the member says what an interface says in .NET. The annotations of an index (`@GinIndexed`,
 `@IndexedLastModified`, `@IndexedCreatedAt`, `@IndexedTenantId`, `@UniqueIndex`) and the mapping's index
-declarations are in [INDEXES.md](INDEXES.md) (#42); those of a duplicated field and a foreign key come with the
-work that builds what they configure.
+declarations are in [INDEXES.md](INDEXES.md) (#42), with those of a duplicated field (`@DuplicateField`,
+`duplicate`, a unique index over duplicated fields); those of a foreign key come with the work that builds what they
+configure.
 
 ### Policies (#36)
 
@@ -888,8 +889,8 @@ filter to such a query: [RAW_SQL.md](RAW_SQL.md).
 
 Queries, and with them the soft-delete filters, delete and undo-delete by a predicate, a query narrowed to a
 sub-class, a patch by a where clause and a patched list element named by a predicate ([PATCHING.md](PATCHING.md));
-duplicated fields (with the statement that refreshes them after a patch), foreign keys and the search indexes
-(#42's next pushes; indexes are in [INDEXES.md](INDEXES.md)); partitioning (by `mt_deleted`,
+foreign keys and the search indexes (#42's next pushes; indexes and duplicated fields are in
+[INDEXES.md](INDEXES.md)); partitioning (by `mt_deleted`,
 by tenant);
 SQL fragments inside a typed query; `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns
 or statements.

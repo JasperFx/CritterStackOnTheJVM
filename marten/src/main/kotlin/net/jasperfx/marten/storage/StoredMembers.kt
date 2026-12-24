@@ -2,6 +2,7 @@ package net.jasperfx.marten.storage
 
 import net.jasperfx.marten.EnumStorage
 import net.jasperfx.marten.InvalidDocumentException
+import net.jasperfx.marten.MemberStep
 import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.SqlText
@@ -93,7 +94,14 @@ internal class StoredMember(
      * wraps a string is read as text and keeps its case, as Marten's string value types do.
      */
     val isString: Boolean,
+    /** How each part of the path is read from an instance, in order (#42's duplicated fields). */
+    val steps: List<MemberStep> = emptyList(),
 ) {
+    /**
+     * This member as an index sees it once it is a duplicated field: Marten's `DuplicatedField`, whose locators are
+     * its column. [column] is the column's name as SQL writes it.
+     */
+    fun asColumn(column: String): StoredMember = StoredMember(path, names, storedNames, type, kind, pgType, column, column, isString, steps)
 
     /**
      * What a computed index is over: Marten's `ComputedIndex.buildColumns`, which takes the raw locator of anything
@@ -113,7 +121,14 @@ internal class StoredMember(
  *
  * A member whose type has no twin Marten can index is refused, with the member and the type named.
  */
-internal class StoredMembers(private val serializer: StoreSerializer, storeSchema: String) {
+internal class StoredMembers(
+    internal val serializer: StoreSerializer,
+    storeSchema: String,
+    /** How a duplicated enum is held: Marten's `Advanced.DuplicatedFieldEnumStorage`, the serializer's unless the store says otherwise. */
+    internal val duplicatedFieldEnumStorage: EnumStorage = serializer.enumStorage,
+    /** Marten's `Advanced.DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime`. */
+    internal val duplicatedFieldUseTimestampWithoutTimeZoneForDateTime: Boolean = true,
+) {
     private val schema: Identifier = Identifier.of(storeSchema)
 
     /**
@@ -157,7 +172,7 @@ internal class StoredMembers(private val serializer: StoreSerializer, storeSchem
             StoredMemberKind.DICTIONARY -> { raw = text; typed = json }
         }
         return StoredMember(path, steps.map { it.name }, steps.map { it.storedName }, last.type, kind, pgType, raw, typed,
-            kind == StoredMemberKind.STRING && last.declared.rawClass == String::class.java)
+            kind == StoredMemberKind.STRING && last.declared.rawClass == String::class.java, steps)
     }
 
     /**
@@ -175,10 +190,10 @@ internal class StoredMembers(private val serializer: StoreSerializer, storeSchem
         return steps.map { it.storedName }
     }
 
-    private fun cast(locator: String, pgType: String): String =
+    internal fun cast(locator: String, pgType: String): String =
         SqlText().append("CAST(").appendFragment(locator).append(" as ").appendFragment(pgType).append(")").toString()
 
-    private fun immutable(function: String, locator: String): String =
+    internal fun immutable(function: String, locator: String): String =
         SqlText().appendIdentifier(schema).append(".").appendFragment(function).append("(").appendFragment(locator).append(")").toString()
 
     /** The kind of a member whose written type is [type], or null for a type Marten has no way to read. */
@@ -248,7 +263,10 @@ internal class StoredMembers(private val serializer: StoreSerializer, storeSchem
         }
     }
 
-    private fun describe(type: JavaType): String = type.toCanonical()
+    internal fun describe(type: JavaType): String = type.toCanonical()
+
+    /** The element of a collection or an array member, as it is written. */
+    internal fun elementOf(type: JavaType): JavaType = serializer.written(type.contentType)
 
     private companion object {
         /** The column type Weasel gives the .NET twin of each scalar a member is cast to: constants, read only. */

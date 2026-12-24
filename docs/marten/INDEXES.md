@@ -6,8 +6,10 @@ and have Marten's names and Marten's definitions, so a .NET store and a JVM stor
 
 The reference is Marten 10.7.0 (`src/Marten/Schema/DocumentIndex.cs`, `ComputedIndex.cs`, `DocumentMapping.cs`,
 `MartenRegistry.cs`, `StoreOptions.MemberFactory.cs`, the `Linq/Members` classes) and its tests, listed under
-"Marten's tests". Issue #42 is built in four pushes; this document covers the first, indexes, and grows with the
-others: duplicated fields, foreign keys and the schema side of the search indexes.
+"Marten's tests". Issue #42 is built in four pushes; this document covers the first two, indexes and duplicated
+fields ("Duplicated fields" below; `src/Marten/Schema/DuplicatedField.cs`, `DuplicatedFieldColumn.cs`,
+`DuplicateFieldAttribute.cs` and the binder in `src/Marten/Internal/Storage`), and grows with the others: foreign
+keys and the schema side of the search indexes.
 
 ```java
 StoreOptions.builder(dataSource)
@@ -79,8 +81,8 @@ and on a member (a field, a getter or a record component):
 
 Members annotated with the same `indexName` make one index over all of them, in the order the class declares them;
 a member with no `indexName` makes an index of its own. The settings of the first member of a group are the
-group's. Marten's `IsConcurrent` on the attribute is never read there and is not on the annotation; `IndexType`
-comes with duplicated fields.
+group's. Marten's `IsConcurrent` on the attribute is never read there and is not on the annotation. `indexType`
+(`COMPUTED`, the default, or `DUPLICATED_FIELD`) says what the index is over: see "Duplicated fields".
 
 As everywhere, a mapping's indexes come from the store's policies, then the class's annotations, then
 `document(type, …)`, and each adds to what came before.
@@ -173,10 +175,229 @@ A GIN index on a member is `USING gin ((data -> 'lines') jsonb_path_ops)` for an
 whole-document one `USING gin (data jsonb_path_ops)`. Declaring the whole-document index twice gives one index
 (marten#6017); declaring it beside member indexes keeps them all.
 
+## Duplicated fields
+
+A duplicated field is a member kept in a column of its own beside the stored document: Marten's `DuplicatedField`.
+Every write of a document fills the column from the document, so SQL (and, later, a query) can read, index and
+constrain the value without going into the JSON. The column has Marten's name and Marten's type, and it gets an
+index.
+
+```java
+StoreOptions.builder(dataSource)
+    .document(Order.class, m -> m
+        .duplicate("customerId")                                    // customer_id uuid, mt_doc_order_idx_customer_id
+        .duplicate("reference", f -> f.pgType("text").notNull())    // reference text NOT NULL
+        .duplicate("tags", f -> f.pgType("text[]").index(i -> i.setMethod(IndexMethod.GIN)))
+        .duplicate("address.city")                                  // addresscity varchar: see "The column"
+        .uniqueIndex(UniqueIndexType.DUPLICATED_FIELD, "customerId", "reference"))
+    .build();
+```
+
+### The declarations
+
+| JVM | Marten | |
+|---|---|---|
+| `duplicate(path)` | `Duplicate(x => x.Member)` | the column, and an index on it |
+| `duplicate(path, f -> …)` | `Duplicate(x => x.Member, pgType, dbType, configure, notNull, partOfPrimaryKey)` | `f.pgType(type)`, `f.notNull()` / `f.notNull(boolean)`, `f.index(i -> …)`, Marten's `configure` |
+| `duplicate(subClass, path)`, `duplicate(subClass, path, f -> …)` | `Duplicate<TSub>(x => x.Member, …)` | a member of a sub-class of the hierarchy, in the hierarchy's one table |
+| `uniqueIndex(UniqueIndexType.DUPLICATED_FIELD, paths…)`, `uniqueIndex(UniqueIndexType, TenancyScope, paths…)` | `UniqueIndex(UniqueIndexType.DuplicatedField, …)` | each member becomes a duplicated field, and one unique index is over their columns |
+| `uniqueIndexNamed(name, UniqueIndexType, paths…)`, `uniqueIndexNamed(name, UniqueIndexType, TenancyScope, paths…)` | `UniqueIndex(UniqueIndexType.DuplicatedField, name, tenancyScope, …)` | the same under a given name |
+| `@DuplicateField(pgType, notNull, indexMethod, indexName, indexSortOrder)` on a member | `[DuplicateField(PgType, NotNull, IndexMethod, IndexName, IndexSortOrder)]` | |
+| `@UniqueIndex(indexType = UniqueIndexType.DUPLICATED_FIELD, …)` on a member | `[UniqueIndex(IndexType = UniqueIndexType.DuplicatedField, …)]` | members with one `indexName` make one index |
+| `StoreOptions.Builder.duplicatedFieldEnumStorage(EnumStorage)` | `Advanced.DuplicatedFieldEnumStorage` | how a duplicated enum is held; the serializer's storage unless set |
+| `StoreOptions.Builder.duplicatedFieldUseTimestampWithoutTimeZoneForDateTime(boolean)` | `Advanced.DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime` | true by default |
+
+- `dbType` (the Npgsql parameter type) and `partOfPrimaryKey` are **not ported**. The first has no meaning on the JVM:
+  a value is bound as the column's type. The second belongs to partitioning, which is not in the plan.
+- **`pgType` is SQL written in configuration**, like a predicate: it goes into the table's definition and into the
+  cast that fills the column, as it is.
+- A member declared twice is one column, as in Marten: a later `duplicate` gives it its column type when it names
+  one, and its nullability whether it names it or not. A unique index over duplicated fields declared after
+  `duplicate(path, f -> f.notNull())` takes `NOT NULL` off the column again, because Marten's `UniqueIndex`
+  duplicates each member anew with no settings (measured against Marten 10.7.0).
+- The members come from the store's policies, then the annotations, then `document(type, …)`, like the indexes.
+
+### The column
+
+**The name** is Marten's `DuplicatedField.ColumnName`: the names the member is **stored** under, joined with
+nothing between them, then split at each capital and at the first digit of a run, in lower case, joined by `_`.
+
+| Member | Stored as | Column |
+|---|---|---|
+| `userName` | `userName` | `user_name` |
+| `UserName` (.NET), or `userName` with `@JsonProperty("UserName")` | `UserName` | `user_name` |
+| `time2` | `time2` | `time_2` |
+| `address.city`, under the JVM's default names | `address`, `city` | `addresscity` |
+| `Address.City` (.NET), or the same with `@JsonProperty` | `Address`, `City` | `address_city` |
+| `status.statusType` | `status`, `statusType` | `statusstatus_type` |
+| a member stored as `st` (`@JsonProperty("st")`) | `st` | `st` |
+
+So the column follows the stored names where an index's name follows the declared ones, and **a nested member's
+column has an underscore between its steps only when the stored names start with a capital**. That is Marten's
+rule applied to the JVM's default names, and it is what a .NET store on camel-case names gives. A JVM store
+sharing a schema with a .NET store has the .NET stored names anyway (`@JsonProperty`, or a casing that gives them,
+#31), and then the columns are the same. A column whose name is a reserved word (`offset`) is quoted wherever it is
+written, as in Marten.
+
+**The type** is the one Marten 10.7.0 gives the member's .NET twin, and `f.pgType(…)` replaces it:
+
+| JVM member | .NET twin | Column type | |
+|---|---|---|---|
+| `String` | `string` | `varchar` | parity |
+| `char` | `char` | `text` | parity |
+| `boolean` | `bool` | `boolean` | parity |
+| `byte`, `short` | `sbyte`, `short` | `smallint` | parity (`short`) |
+| `int` | `int` | `integer` | parity |
+| `long` | `long` | `bigint` | parity |
+| `float` | `float` | `real` | parity |
+| `double` | `double` | `double precision` | parity |
+| `BigDecimal`, `BigInteger` | `decimal`, `BigInteger` | `decimal` (the catalog's `numeric`) | parity (`BigDecimal`) |
+| `UUID` | `Guid` | `uuid` | parity |
+| an enum | an enum | `integer`, or `varchar` when the duplicated-field enum storage is `AS_STRING` | parity, both |
+| `Instant`, `LocalDateTime` | `DateTime` | `timestamp without time zone`, or `timestamp with time zone` when the setting is false | parity, both |
+| `OffsetDateTime`, `ZonedDateTime` | `DateTimeOffset` | `timestamp with time zone` | parity (`OffsetDateTime`) |
+| `LocalDate` | `DateOnly` | `date` | parity |
+| `LocalTime` | `TimeOnly` | `time without time zone` | parity |
+| `Duration` | `TimeSpan` | `interval` | parity |
+| an array of the above (`String[]`, `int[]`, `UUID[]`) | `T[]` | `<element type>[]`: `varchar[]`, `integer[]`, `uuid[]` | parity (those three) |
+| a `List`, `Set` or other collection of the above | `List<T>`, `HashSet<T>` | `jsonb`, holding the member's JSON; an array column when `pgType` names one (`text[]`) | parity, both |
+| a member of a nested class | the same | the member's own type | parity |
+| a type written as one bare value (`@JsonValue`, a Kotlin value class) | a value type registered with `RegisterValueType` | the type of the value it wraps | parity |
+
+- A member that may hold nothing (`Optional<T>`, a boxed type, a Kotlin `T?`) has its `T`'s column, and a null
+  member, or a member behind a null parent, leaves the column null.
+- **Refused**, when the store is built, with the type and the member named: a class of the application's, a list of
+  them, a `Map`, a `URI`, a wrapper that is not written as one bare value (Marten refuses the same members), a
+  `byte[]`, and a JDK type with no .NET twin. The four shapes Marten 10.7.0 accepts and builds broken are refused
+  too: "Where the JVM differs".
+- The duplicated columns come after the table's metadata columns, in the order the members were first declared,
+  and before `mt_doc_type`, `mt_deleted` and `mt_deleted_at`, as Marten places them.
+
+### What a write puts into the column
+
+`store`, `insert`, `update` and a bulk insert in each of its modes read the member from the document object, after
+the document's JSON is made, and send its value: a bound parameter in a session, a field of the copy in a bulk
+insert. Nothing is read back out of the JSON on a write.
+
+| Member | The column holds |
+|---|---|
+| a string, a number, a boolean, a `UUID` | the value |
+| a date, a date and a time, a time of day | the value as Npgsql sends it: "Dates and times, as Npgsql sends them", below |
+| a `char` | the character, as text |
+| an enum | its ordinal, or its name under `AS_STRING` duplicated storage, whatever the serializer writes into the document. With the serializer's own storage, the stored form itself (an `@JsonProperty` on a constant included) |
+| an `Instant` in a `timestamp without time zone` column | its UTC wall clock, which is what the stored text reads as and what Marten's fill gives. Marten 10.7.0 refuses this write |
+| an `OffsetDateTime` in a `timestamp with time zone` column | the instant, whatever its offset. Marten 10.7.0 refuses an offset that is not zero |
+| a `LocalDateTime` in a `timestamp with time zone` column | nothing: the field is refused when the store is built. A time with no zone has no instant, so the column would hold the zone of whichever JVM wrote the document. Marten 10.7.0 builds the schema and refuses the write |
+| a `Duration` | whole days and the rest in microseconds, cut toward zero: the parts Npgsql sends for a `TimeSpan` |
+| an array, or a collection with an array column | a PostgreSQL array of the elements, a null element as `NULL` |
+| a collection in the `jsonb` column | the member's JSON, as the document holds it |
+
+- A session binds a scalar as the column's own type. An array, an interval, a JSON list and a column type the
+  store has no writer for (one named by `pgType`, such as `citext`) travel as text behind `CAST(? as <type>)`, so
+  the server converts them. A value never becomes part of the statement.
+- **A bulk insert writes binary `COPY` data, which converts nothing**, so it has a writer for each column type of
+  the table above and their arrays (`BinaryCopy` in `weasel`). A type with a column type the store has no writer
+  for is refused by `bulkInsert` at the call with an `IllegalArgumentException` naming the member and the type;
+  such documents go through a session.
+- A value the column's type cannot hold (a `pgType("integer")` on a `String` member) fails the write with an
+  `IllegalArgumentException` that names the member, the column type and the value's class, never the value.
+
+#### Dates and times, as Npgsql sends them
+
+A column both runtimes write holds one value for one document only if the JVM sends what Npgsql sends, and for two
+kinds of value pgJDBC alone would send something else. Both are converted in one place, `NpgsqlMoments`
+(`.storage`, internal), which `store`, `insert`, `update`, a bulk insert and the fill all go through (the lead's
+calls on the node, 2026-12-24; measured against Marten 10.7.0's `Store` by the interop harness).
+
+- **.NET's two extremes are infinity.** 0001-01-01, at 00:00:00, is `-infinity`, and 9999-12-31, at
+  23:59:59.9999999, is `infinity`, in a `date`, a `timestamp` and a `timestamp with time zone` column. Npgsql sends
+  `DateOnly.MinValue`, `DateTime.MinValue`, `DateTimeOffset.MinValue` and the three `MaxValue`s so, and
+  `DateOnly.MinValue` is what a .NET member nobody set holds: most rows a .NET store wrote have `-infinity` in such
+  a column. Exactly those two values and no others; one tick after the earliest is a time like any other.
+- **A time is cut to microseconds as Npgsql cuts its ticks.** A .NET time has seven digits of a second and
+  PostgreSQL keeps six. Npgsql divides the ticks since 2000-01-01, PostgreSQL's epoch, by ten: after 2000 the
+  seventh digit is dropped, and a time before 2000 that has one moves up to the next microsecond. A time of day
+  and a duration lose the digit, a negative duration toward zero. pgJDBC alone rounds to the nearest microsecond.
+  The eighth and ninth digits of a Java time are dropped first: a .NET store reads no more than seven, so they are
+  in no value it writes.
+- **Java's own extremes are not .NET's and are not mapped.** `LocalDate.MIN`, `LocalDateTime.MAX`,
+  `OffsetDateTime.MIN` and every other value outside what PostgreSQL holds (4713 BC to 294276 AD for a time, to
+  5874897 AD for a date) fail the write with an `IllegalArgumentException` that names the member and the column
+  type and never the value. pgJDBC alone sends some of them as infinity. `Instant.MIN` and `Instant.MAX` fail
+  earlier: they are outside what a date and a time of the JDK hold, so the serializer cannot write the document.
+
+**What the query nodes own.** A parameter compared with a duplicated `date`, `timestamp`,
+`timestamp with time zone`, `time` or `interval` column has to go through the same functions before it is bound:
+a query for 0001-01-01 bound as that date finds no row, because the rows hold `-infinity`, and a time bound with
+its seventh digit rounded finds no row for about half of the times a .NET clock gives. Npgsql cuts a .NET query's
+parameter the same way, so the column's value is the one an equality finds from either runtime.
+
+### The fill: a new column, and a patch
+
+Two things change a row without a document object in hand, and both fill the column from the stored document with
+SQL, `"column" = <the member read out of data as the column's type>`: Marten's `UpdateSqlFragment`.
+
+- **A column added to a table that has rows** is filled in the same migration (`alter table … add column …;
+  update <table> set "column" = …;`), Marten's `DuplicatedFieldColumn` (its `Bug_1002`). A change of the column's
+  type drops the column and adds it again, filled. A `NOT NULL` column cannot be added to a table with rows, in
+  Marten or here.
+- **A patch** (#39) is followed, in the same composite, by `update <table> as d set "column" = … where <the
+  patch's rows>` for the duplicated fields whose stored path the patch may have changed: the member itself, a
+  parent of it, or something under it (marten#5295). A patch that touches no duplicated member sends nothing more.
+
+The expressions are Marten 10.7.0's, printed by Marten itself and compared in
+`the_fill_of_each_kind_is_martens_selector`, for every kind but a date, a time and a duration. Those are read by
+Marten's function too, behind what makes the result the value a write gives ("Dates and times, as Npgsql sends
+them", above):
+
+| Member | The fill |
+|---|---|
+| `String`, an enum held as its stored name | `data ->> 'Name'` |
+| a number, a boolean, a `UUID`, a `char`, an enum held as its stored integer | `CAST(data ->> 'Number' as integer)` (the column's type) |
+| `Instant`, `LocalDateTime` | `<schema>.mt_immutable_timestamp(<cut>)`, in the `CASE` below |
+| `OffsetDateTime`, `ZonedDateTime` | `<schema>.mt_immutable_timestamptz(<cut>)`, in the `CASE` below |
+| `LocalDate` | `CASE <schema>.mt_immutable_date(data ->> 'Day') WHEN DATE '0001-01-01' THEN DATE '-infinity' WHEN DATE '9999-12-31' THEN DATE 'infinity' ELSE … END` |
+| `LocalTime` | `<schema>.mt_immutable_time(<cut>)` |
+| `Duration` | `CAST(<cut> as interval)` |
+| an array column | `CAST(ARRAY(SELECT jsonb_array_elements_text(CAST(data ->> 'Tags' as jsonb))) as varchar[])` |
+| a collection in `jsonb` | `CAST(data ->> 'Numbers' as jsonb)` |
+| a nested member | the same behind `data -> 'Main' ->> 'Name'` |
+
+`<cut>` is the stored text with the digits after the sixth of a second taken off,
+`regexp_replace(data ->> 'CreatedOn', '(\.[0-9]{6})[0-9]+', '\1')`. A date and a time is read in
+
+```sql
+CASE WHEN <typed> = TIMESTAMP '0001-01-01 00:00:00' AND data ->> 'CreatedOn' !~ '\.[0-9]*[1-9]' THEN TIMESTAMP '-infinity'
+     WHEN <typed> = TIMESTAMP '9999-12-31 23:59:59.999999' AND data ->> 'CreatedOn' ~ '\.9999999' THEN TIMESTAMP 'infinity'
+     WHEN <typed> < TIMESTAMP '2000-01-01 00:00:00' AND data ->> 'CreatedOn' ~ '\.[0-9]{6}[1-9]' THEN <typed> + INTERVAL '1 microsecond'
+     ELSE <typed> END
+```
+
+with `TIMESTAMPTZ` and `+00` on the constants for a `timestamp with time zone` column. An array of dates or times
+gets the same, element by element. Every part is a constant or a locator the store wrote; no value of a document
+is in the statement.
+
+In these cases, and in three more, Marten's expression gives another value than Marten's own write of the same
+document, and there the JVM's fill gives what a write gives ("Where the JVM differs", and the finding in
+`interop/README.md`). One more difference between a fill and a write is Marten's and is kept: for an array column,
+a document whose member is null is filled with an empty array (`{}`) where a write leaves the column null.
+
+### The indexes on the columns
+
+- `duplicate` adds a `DocumentIndex` on the column, `<table>_idx_<column>`, btree. `f.index(i -> …)` is Marten's
+  `configure`: the method, the sort order, `isUnique`, a mask, a predicate, a name.
+- A unique index over duplicated fields is the index on those columns: `<table>_idx_<columns joined by _>` (no
+  `_uidx_`, as in Marten), or the name given. Under `TenancyScope.PER_TENANT` `tenant_id` is its last column.
+  When an index on exactly those columns is there already (the one `duplicate` made), that index is made unique
+  and takes the name, as Marten's `AddUniqueIndex` does.
+- **A computed index over a duplicated member is over the column**, as in Marten: `index(List.of("name", "note"))`
+  with `name` duplicated is `((name), (data ->> 'note'))`, and a casing wraps the column (`upper(name)`).
+- A write a unique index refuses is the `DocumentAlreadyExistsException` of "A unique index refuses a write".
+
 ## SQL written in configuration
 
-`predicate`, `mask`, `collation`, `customMethod`, `tableSpace` and the storage parameters are **SQL written by the
-application in its configuration**. The store puts them into the index definition as they are, as Marten does. They
+`predicate`, `mask`, `collation`, `customMethod`, `tableSpace`, the storage parameters and a duplicated field's
+`pgType` are **SQL written by the application in its configuration**. The store puts them into the index definition as they are, as Marten does. They
 are code, in the same sense as the mapping itself: never build one from a request or from stored data.
 
 **Write a predicate as PostgreSQL prints it.** The migration compares the declared definition with what the catalog
@@ -184,13 +405,16 @@ holds, and PostgreSQL stores a predicate in its own words: `(data ->> 'number'):
 `((data ->> 'number'::text))::integer > 10`. The comparison takes away the parentheses, the spacing and `::text`,
 and nothing else, so `::int` is read as a change at every migration and the index is dropped and created again;
 `::integer` is not. Marten 10.7.0 does the same: its own check reports an update for an index a .NET store
-declared with `::int` (measured by the interop harness, which now declares `::integer` on both sides).
+declared with `::int` (measured by the interop harness, which now declares `::integer` on both sides; filed as
+JasperFx/weasel#965).
 
 Nothing else in an index definition is the application's text, and nothing at all is a document's value. A
 definition is made of the table's and the schema's names (identifiers, quoted when they need it), the column names
 and operators written in this codebase, a column type from the table above, and the stored names of the members,
 which come from the document class and its annotations and are written as escaped literals (#1). An index is built
-when the store is, before any document exists.
+when the store is, before any document exists. The same holds for a duplicated field: its column is an identifier, its
+fill is made of stored names and an enum's constants as escaped literals, and a document's value reaches the column
+only as a bound parameter or as copy data.
 
 ## A unique index refuses a write
 
@@ -217,11 +441,12 @@ Two things about weasel's comparison, both as Weasel's code reads:
 - An index read from the catalog is held in the comparison's form, the parentheses around an expression gone. Its
   DDL is for comparing, and PostgreSQL does not take it as a statement. So the rollback half of a migration that
   drops a computed index, which is written from what was read, is not runnable for that index *(inferred from the
-  code, in weasel and in Weasel; not run)*.
+  code, in weasel and in Weasel; not run; filed to check as JasperFx/weasel#967)*.
 - An index that names the default tablespace (`tableSpace = "pg_default"`) is read as changed at every migration:
   the comparison removes the clause and leaves a space behind. Marten's own test of it
   (`Bug_2983…do_not_recreate_index_if_not_changed`) has its assertion commented out. Leave the default tablespace
-  unnamed. *(Measured on the JVM; inferred for .NET.)*
+  unnamed. *(Measured on the JVM; inferred for .NET; filed to check as JasperFx/weasel#966. Left as Weasel has it,
+  the lead's call.)*
 
 ## With a .NET store on the same schema
 
@@ -243,12 +468,33 @@ For the names to agree, the JVM member must split into the same words as the .NE
 `OwnerId`), or the index takes an explicit name on both sides. For the definitions to agree, the stored names must
 (`@JsonProperty`, or a casing that gives the same names, #31) and so must the enum storage.
 
+**Duplicated fields** are checked on four more shapes, `duplicated`, `duplicated-string-enums`,
+`duplicated-other-settings` and `duplicated-integers-under-string-enums` (`DuplicatedFixtures.cs` and its twin
+`DuplicatedFixtures.kt`): six document types, of which one has a duplicated field for each kind of member a column
+can hold (25 columns; 24 with `DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime` off, where a time with no
+zone has no column), under the serializer's two enum storages, each with the duplicated fields' enum storage the
+same and the other, and once with that setting off.
+
+- The four shapes are parity shapes: every column's name, type and nullability and every index on a column are
+  compared in both directions, as the indexes above are.
+- A document written by either runtime leaves the same values in its duplicated columns through `store`,
+  `insert`, `update` and a bulk insert, and a patch from either runtime refreshes the same columns
+  (`DuplicatedFieldInteropTests`), in a schema either created. Among the documents on every path: one at .NET's
+  earliest date and time, one at the latest, and times with a seventh digit before and after 2000.
+- A unique index over duplicated fields refuses the same writes from either runtime.
+- The columns the JVM's migration fills in a table with rows hold what .NET Marten's `Store`, `Insert` and
+  `Update` write for the same documents.
+
+For the column names to agree the stored names must: a column is named from the stored names, so a JVM store on
+its default names beside a .NET store on its default names would name every duplicated column differently
+(`ownerid` beside `owner_id`), and the two would add each other's columns at every migration.
+
 **`Id_Then_TenantId` is not ported** (Marten's `TenancyOrdering` of a conjoined table's primary key). A .NET store
 configured with it cannot share a schema with a JVM store: each would migrate the other's primary key.
 
 ## Where the JVM differs from Marten 10.7.0
 
-None of these changes a name, a column type or an index definition.
+None of these changes a name, a column type or an index definition of a configuration that works in Marten.
 
 | | Marten 10.7.0 | The JVM |
 |---|---|---|
@@ -260,6 +506,45 @@ None of these changes a name, a column type or an index definition.
 | `[UniqueIndex(IsConcurrent = …)]` | accepted and never read | not on the annotation; `isConcurrent` is set in a callback |
 | A member type with no twin | does not arise | refused when the store is built |
 | `TenancyOrdering.Id_Then_TenantId` | an option | not ported |
+| `Duplicate(…, dbType, partOfPrimaryKey)`, `[DuplicateField(DbType = …)]` | options | not ported: the Npgsql parameter type has no meaning here, and `partOfPrimaryKey` belongs to partitioning |
+| A bulk insert of a duplicated field whose column type the store has no writer for | Npgsql converts the value | refused at the call, naming the member and the type; a session writes it |
+| A value the column's type cannot hold | the driver's error | `IllegalArgumentException` naming the member, the column type and the value's class |
+| An `Instant` (a `DateTime` of Kind Utc) duplicated into `timestamp without time zone`, the default | the write fails: `InvalidUtcDateTimeUsageException`, Npgsql takes no UTC `DateTime` for the column (measured) | written as its UTC wall clock, which is what Marten's fill of the column gives |
+| An `OffsetDateTime` whose offset is not zero, in `timestamp with time zone` | the write fails: `InvalidCastException`, "Cannot write DateTimeOffset with Offset=02:00:00, only offset 0 (UTC) is supported" (measured) | written as the instant, which is what Marten's fill gives |
+| A `LocalDateTime` (a `DateTime` of Kind Unspecified) duplicated into `timestamp with time zone` | the schema is built, and the write fails: `InvalidCastException`, "Cannot write DateTime with Kind=Unspecified, only UTC is supported" (measured) | `InvalidDocumentException` when the store is built, naming the member and the two ways out: an `Instant` or `OffsetDateTime` member, or a column with no time zone |
+| A bulk insert of a document with a duplicated `string[]` (a `varchar[]` column) | fails in each mode with 42804, "binary data has array element type 25 (text) instead of expected 1043 (character varying)"; `Store` writes the same document (measured) | written, with the column's element type |
+| One of Java's own extremes (`LocalDate.MIN`, `LocalDateTime.MAX`) in a duplicated member | does not arise | `IllegalArgumentException` at the write; pgJDBC alone would send some as infinity |
+
+**Duplicated fields Marten 10.7.0 builds broken, refused here when the store is built.** The table-structure rule is
+about configurations that work in Marten; each of these gives a schema that cannot be applied or an object that
+can never hold a value, so there is no structure to match (the lead's call on the node, 2026-12-24). What Marten
+does was printed by Marten 10.7.0 itself; the finding is in `interop/README.md`, and upstream it is
+JasperFx/marten#6443.
+
+| Declaration | Marten 10.7.0 | The JVM |
+|---|---|---|
+| a duplicated field on the id (`Duplicate(x => x.Id)`) | a second column named `id` in the table's definition, which PostgreSQL refuses | `InvalidDocumentException`: the id has its column |
+| `Index(x => x.Name)` and then `Duplicate(x => x.Name)` | two indexes named `mt_doc_x_idx_name`, one computed over the column and one on it; the migration fails. The other order throws when the index is declared | `InvalidDocumentException` in either order, saying that a duplicated member is indexed through its column |
+| a duplicated field on a `byte[]` | a `smallint[]` column filled from a JSON array, though both runtimes store a `byte[]` as one Base64 string | `InvalidDocumentException` |
+| `GinIndexJsonDataMember(x => x.Part.Name)` on a duplicated nested member | an index over `data -> 'Part' -> 'PartName'`, a path no stored document has, named `…_idx_part_partname_gin`: it indexes nothing | `InvalidDocumentException`, whose message says what Marten builds and why the JVM does not |
+
+**Fills that give another value than a write, corrected here.** In each, Marten's expression for the column
+(`UpdateSqlFragment`, used when a column is added to a table with rows and after a patch) disagrees with what
+Marten's own `Store`, `Insert`, `Update` and bulk insert put into the column for the same document. The JVM's fill
+gives the value its writes give, which is the value Marten's writes give (measured by the interop harness: the
+JVM's migration fills a column, and the rows equal rows .NET Marten stores, inserts and updates). The first four
+are JasperFx/marten#6444 upstream.
+
+| Case | Marten 10.7.0's fill | The JVM's fill |
+|---|---|---|
+| an enum, the serializer writing integers and `DuplicatedFieldEnumStorage = AsString` | `CAST(data ->> 'Shade' as varchar)`: the integer's text, `'1'`, where a write stores `'Green'` | `CAST(CASE data ->> 'Shade' WHEN '0' THEN 'Red' WHEN '1' THEN 'Green' … END as varchar)` |
+| an enum, the serializer writing names and `DuplicatedFieldEnumStorage = AsInteger` | `"shade" = data ->> 'Shade'`: text into an `integer` column, which PostgreSQL refuses (42804) | `CAST(CASE data ->> 'Shade' WHEN 'Red' THEN 0 WHEN 'Green' THEN 1 … END as integer)` |
+| an `Instant` (.NET's UTC `DateTime`) with `DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime = false` | `mt_immutable_timestamp(…)` into a `timestamp with time zone` column: the offset is dropped and the result read in the session's time zone | `mt_immutable_timestamptz(…)`, which reads the stored offset |
+| a `List<T>` in the `jsonb` column Marten picks | `CAST(data ->> 'Numbers' as jsonb)`, the member's JSON. Marten's `Store` fails: 42804, the binder sends an array (measured) | the member's JSON on every path |
+| a date or a time at one of .NET's two extremes | Marten's function reads the stored text, `0001-01-01`, where a write stores `-infinity` (measured) | the `CASE` that gives the two infinities |
+| a time with a seventh digit of a second | PostgreSQL rounds the stored text to the nearest microsecond, where a write cuts the ticks toward 2000-01-01 (measured) | Marten's function over the text cut to six digits, and a microsecond added to a time before 2000 that had a seventh |
+
+An enum array or list held in another storage than the serializer's gets the same `CASE`, per element.
 
 ## Choices for the maintainer
 
@@ -271,10 +556,26 @@ None of these changes a name, a column type or an index definition.
   instead.
 - **An index over a `byte[]`** is accepted because Marten accepts it. It could be refused, since it cannot hold a
   row.
+- **`dbType` and `partOfPrimaryKey`** of a duplicated field are left out, as agreed on the node.
+- **The four refusals and the five corrected fills** of duplicated fields, above: each could instead follow Marten
+  10.7.0 to the letter. They read as Marten defects, and the finding in `interop/README.md` is written so that it
+  can be filed upstream.
+- **Three writes Marten 10.7.0 refuses**: a UTC time into a column with no zone and an offset time that is not at
+  zero are written here, each as the value Marten's own fill gives; a time with no zone into a column with one is
+  refused earlier, when the store is built. And **a bulk insert of a `string[]`**, which Marten's fails, is written.
+- **Dates and times follow Npgsql, not pgJDBC**: 0001-01-01 and 9999-12-31 are stored as the two infinities and a
+  time is cut, not rounded, to microseconds, so that a column holds what a .NET store's write leaves. A JVM store
+  that never shares a schema would see the same rows with plain pgJDBC values; this is one rule for both cases.
+- **A nested member's column name under the JVM's default names** (`addresscity`) is Marten's rule applied to
+  stored names that start in lower case. A store that wants `address_city` stores .NET's names
+  (`@JsonProperty`, or a casing). The alternative is a naming rule of the JVM's own, which would differ from what a
+  .NET store on camel-case names creates.
+- **The declaration names** `duplicate`, `DuplicatedFieldOptions`, `@DuplicateField`, `UniqueIndexType` and the two
+  store settings are provisional with the rest.
 
 ## Marten's tests
 
-The index tests of Marten 10.7.0 that this push takes: 30 files, 74 tests. "Ported" tests are in
+The index tests of Marten 10.7.0 that the first push takes: 30 files, 74 tests. "Ported" tests are in
 `DocumentIndexTests` (`:marten:test`) under Marten's names. "Ported, read by SQL": Marten's test reads through
 LINQ, and the JVM reads the same rows with SQL, since there is no query model; the query through the index is the
 query nodes'.
@@ -313,20 +614,20 @@ query nodes'.
 | `nested_member_paths_walk_the_arrow_chain` | ported | |
 | **`Indexes/unique_indexes`** | | |
 | `example_using_a_single_property_computed_unique_index` | ported | |
-| `example_using_a_single_property_duplicate_field_unique_index` | not yet | duplicated fields, the second push of #42 |
+| `example_using_a_single_property_duplicate_field_unique_index` | ported | in `DocumentDuplicatedFieldTests`, with the index and the column asserted |
 | `example_using_a_multiple_properties_computed_unique_index` | ported | |
-| `example_using_a_multiple_properties_duplicate_field_unique_index` | not yet | duplicated fields |
-| `example_using_a_per_tenant_scoped_unique_index` | ported | |
+| `example_using_a_multiple_properties_duplicate_field_unique_index` | ported | the same |
+| `example_using_a_per_tenant_scoped_unique_index` | ported | twice: the computed index of the sample in `DocumentIndexTests`, the one over duplicated fields in `DocumentDuplicatedFieldTests` |
 | `unique_index_without_any_property_should_not_add_unique_index` | ported | refused where the index is declared, with Marten's message |
 | **`Indexes/UniqueIndexTests`** | | |
 | `given_two_documents_with_the_same_value_for_unique_field_with_multiple_properties_when_created_then_throws_exception` | ported | |
-| `given_two_documents_with_the_same_value_for_unique_field_with_single_property_when_created_then_throws_exception` | not yet | its index is on a duplicated field |
+| `given_two_documents_with_the_same_value_for_unique_field_with_single_property_when_created_then_throws_exception` | ported | in `DocumentDuplicatedFieldTests`: its index is on a duplicated field |
 | `given_two_events_…_with_multiple_properties_when_inline_transformation_is_applied_then_throws_exception` | not ported | an inline projection; with the projection nodes |
 | `given_two_events_…_with_single_property_when_inline_transformation_is_applied_then_throws_exception` | not ported | the same |
 | **`MultiTenancy/UniqueIndexMultiTenantTests`** | | |
 | `given_two_documents_for_different_tenants_succeeds_using_attribute` | ported | |
 | `given_two_documents_with_the_same_value_for_unique_field_with_single_property_for_different_tenants_succeeds_using_computed_index` | ported | |
-| `given_two_documents_…_for_different_tenants_succeeds_using_duplicated_field` | not yet | duplicated fields |
+| `given_two_documents_…_for_different_tenants_succeeds_using_duplicated_field` | ported | in `DocumentDuplicatedFieldTests`; the refusals Marten's test lets pass unasserted are asserted |
 | **`Configuration/ignoring_indexes_on_document_table`** | | |
 | `index_is_ignored_on_document_table` | ported | as `an_ignored_index_in_the_database_is_left_alone` |
 | `ignore_index_through_configuration` | ported | |
@@ -338,7 +639,7 @@ query nodes'.
 | `Bug_2917_index_on_DateOnly.do_not_rebuild_index_for_times` | ported | |
 | `Bug_3019_gist_gin_index_on_arrays.can_build_index` | ported | |
 | `Bug_3266_allow_for_decimal_indexes.do_not_rebuild_index` | ported | |
-| `Bug_3430_warn_when_indexes_are_too_big` (2 tests) | not yet | its index is on a duplicated field |
+| `Bug_3430_warn_when_indexes_are_too_big` (2 tests) | ported, as one | `get_useful_warning_from_apply_all_changes`: the JVM refuses the name when the store is built, so the second test (`…_from_ensure_storage_exists`) is the same one |
 | `Bug_4224_unique_index_on_mixed_case_table.should_not_fail_on_second_migration_with_unique_index` | not ported | the table is a projection's; with the projection nodes |
 | `Bug_2893`, `Bug_2914`, `Bug_2916` (3 tests) | not yet | full-text and ngram indexes, the fourth push of #42 |
 | **`DocumentDbTests/Bugs/Indexes`** | | |
@@ -350,20 +651,68 @@ query nodes'.
 | `Bug_953….can_ensure_storage_with_index_id_greater_than_63_bytes` | ported | the JVM refuses when the store is built |
 | `Bug_960….can_work_after_adding_a_new_index_and_dropping_an_existing_one` | ported | and the indexes the table then has are asserted, which Marten's test leaves out |
 | `document_table_primary_key_name_length` (4 tests) | ported | and two such types are in the interop index shapes |
-| `Bug_1018…`, `Bug_1982…`, `Bug_772…` (5 tests) | not yet | their indexes are on duplicated fields |
+| `Bug_1018…`, `Bug_1982…`, `Bug_772…` (5 tests) | ported | in `DocumentDuplicatedFieldTests` |
 | `Bug_237_duplicate_indexing_Tests.save` | not yet | a foreign key, the third push of #42 |
 | `Bug_2914…`, `Bug_3173…`, `Bug_3708…` (4 tests) | not yet | full-text and ngram indexes |
 | **Elsewhere** | | |
 | `Bug_1061….string_enum_serialization_does_not_work_with_ginindexjsondata` | ported, read by SQL | the containment by SQL; the LINQ form is `query-where-order`'s |
 | `Bug_1821….schema_validation_should_succeed_when_document_has_index` and its `_to_upper`, `_to_lower` | ported | |
 | `Bug_1821….schema_validation_should_succeed_when_document_has_foreign_key` | not yet | foreign keys |
-| `Bug_3499….index_keeps_getting_recreated` | not yet | a duplicated field |
-| `Bug_PR_2277….can_upsert_deleted_record_with_unique_key` | not yet | a duplicated field |
+| `Bug_3499….index_keeps_getting_recreated` | ported | in `DocumentDuplicatedFieldTests` |
+| `Bug_PR_2277….can_upsert_deleted_record_with_unique_key` | ported | in `DocumentDuplicatedFieldTests` |
+
+### Duplicated fields
+
+The duplicated-field tests of Marten 10.7.0 that the second push takes: 25 files, 94 tests, of which 66 are
+ported (the six store and load tests of the two `duplicated_value_type_field_operations` files as three, and the
+two bulk loading tests each with its asynchronous twin), in
+`DocumentDuplicatedFieldTests` (`:marten:test`) under Marten's names. The thirteen tests the table above listed as
+waiting for duplicated fields are ported there too.
+
+| Marten's test | State | Reason, and who owns it |
+|---|---|---|
+| **`Indexes/duplicated_field`** | | |
+| `can_insert_document_with_duplicated_field_with_DuplicatedFieldEnumStorage_set_to_string`, `…_with_not_null_constraint`, `…_with_null_constraint`, `can_bulk_insert_document_with_duplicated_field_with_null_constraint` | ported | |
+| `use_the_default_pg_type_for_the_member_type_if_not_overridden`, `creates_btree_index_for_the_member`, `can_override_index_type_and_name_on_the_attribute`, `can_override_index_sort_order_on_the_attribute`, `can_override_field_type_selection_on_the_attribute`, `can_override_with_MartenRegistry` | ported | |
+| `duplicate_and_search_off_of_deep_accessor_by_number`, `…_by_enum`, `…_by_date` | ported, read by SQL | the query through the column is `query-where-order`'s |
+| `Bug_1931_duplicated_deep_enum_field_with_string_storage`, `…_with_int_storage` | ported, read by SQL | the same |
+| **`CoreTests/Storage/Identification/closed_shape_duplicated_fields_tests`** | | |
+| `duplicated_column_round_trips_via_query`, `duplicated_column_can_filter_via_index_friendly_predicate`, `null_member_value_writes_DBNull_to_the_column`, `duplicated_enum_member_is_written_as_string_when_AsString`, `duplicated_column_named_after_reserved_keyword_is_quoted_on_write` | ported, read by SQL | |
+| `only_for_searching_columns_are_not_written_by_save` | ported | |
+| **`Bugs/DuplicatedFields`** | | |
+| `Bug_1155_null_duplicate_fields` (7 tests) | ported, read by SQL | the null-check through LINQ is `query-where-order`'s |
+| `Bug_1841….let_it_work`, `Bug_2169….there_should_be_no_error`, `Bug_931….can_create_for_array`, `….can_create_for_list`, `Bug_957….works_just_fine_on_the_first_cut`, `Bug_986….can_insert_new_docs` | ported | |
+| `Bug_PR_3702….can_create_array_duplicate_column_on_a_list_field` | ported, read by SQL | |
+| `Bug_2283….cannot_query_on_duplicated_datetime_field`, `….can_query_on_duplicated_datetimeoffset_field` | with the query nodes | a LINQ comparison on the column: `query-where-order` |
+| `Bug_4916….subclass_query_on_a_duplicated_field_round_trips` | ported, read by SQL | |
+| `Bug_4916…` (3 more tests) | with the query nodes | which column a sub-class query uses: `query-where-order` |
+| `Bug_5777….subclass_query_on_nested_duplicated_fields_round_trips` | ported, read by SQL | |
+| `Bug_5777…` (5 more tests) | with the query nodes | the same |
+| **Elsewhere** | | |
+| `Bugs/BulkInsert/Bug_1975….can_bulk_insert` | ported | |
+| `Bugs/BulkInsert/Bug_1975….can_bulk_insert_sync` | not ported | the JVM has one `bulkInsert`, with no asynchronous twin |
+| `Writing/bulk_loading.load_with_small_batch_and_duplicated_data_field`, `….load_with_small_batch_and_duplicated_fields` | ported, read by SQL | deferred by #40 ([BULK_INSERT.md](BULK_INSERT.md)); the two `…_async` twins are the same tests here, the JVM has one blocking path |
+| `Bugs/BulkInsert/Bug_382….load_with_batch_larger_than_batch_size_and_overwrite_existing_on_empty_database` | ported | with its duplicated field; #40 ported it without |
+| `Bugs/Schema/Bug_1002….update_patch_should_not_contain_double_semicolon` | ported | the migration's SQL, and the rows it fills |
+| `Bugs/Schema/Bug_127….does_not_recreate_the_table` | ported | |
+| `Bugs/Schema/Bug_1011…` (2 tests) | not ported | they override `dbType`, the Npgsql parameter type, which is not ported |
+| `LinqTests/Internals/DuplicatedFieldTests` (12 of 13 tests) | ported | the column, the nullability and the fill of each kind, with every row of its theories |
+| `LinqTests/Internals/DuplicatedFieldTests.sql_locator_with_custom_column_name` | not ported | it sets `ColumnName` on the field object, which no declaration reaches, in Marten's registry or here |
+| `PatchingTests/Patching/Bug_5295_patch_updates_duplicated_columns` (5 tests) | ported, read by SQL | the rule #39 deferred to this node |
+| `ValueTypeTests/StrongTypedId/` and `VogenIds/duplicated_value_type_field_operations`: `store_a_document_smoke_test`, `load_document`, `load_many` | ported, once | a Kotlin value class and a `@JsonValue` wrapper stand for both libraries |
+| the same files: `use_in_LINQ_where_clause`, `use_in_LINQ_duplicatedDoc_clause`, `use_in_LINQ_select_clause` | with the query nodes | `query-where-order`, `query-select-projections` |
+| `LinqTests/Bugs/…/Bug_2198…` (2 tests), `Bug_3151…` (3 tests) | with the query nodes | LINQ on duplicated columns: `query-where-order` |
+| `Marten.NodaTime.Testing/Bug_2307….reproduction` | not ported | NodaTime and Newtonsoft's `JObject` have no JVM twin |
+
+The bulk loading tests #40 left to this node are the ones above that bulk-insert a type with duplicated fields
+(`can_bulk_insert_document_with_duplicated_field_with_null_constraint`, `Bug_1975`, the two `bulk_loading` tests,
+`Bug_382`) and `when_bulk_inserting_and_field_is_null_due_to_nesting`; `bulk_insert_fills_every_column_in_each_mode`,
+the JVM's own, runs every column type through each of the four modes.
 
 Not in #42 at all, with their owners: the tests of a query through an index or a duplicated field and
 `DocumentIndexUsageCompliance` (the query nodes), `NgramSearchTests`, `NgramRankTests` and `full_text_rank_ordering`
 (the search operators), `partitioning_and_foreign_keys` and `partitioning_documents_on_duplicate_fields` (no
-partitioning node), and the event store's own indexes.
+partitioning node; `partOfPrimaryKey` goes with it), and the event store's own indexes.
 
 ## What is measured
 
@@ -374,3 +723,8 @@ partitioning node), and the event store's own indexes.
 | The JVM's own | the same class | an explicit name over the derived one, the derived names, the annotations, declarations made twice, policies, a global unique index under `startIndexesByTenantId`, the refusals when the store is built, the unique violation with its type and id |
 | The Java path | `:marten-javac-it:test`, `PlainJavaIndexTests` | javac only: every builder method and every annotation, on a bean and a record |
 | Interop | `:interop:test`, `SchemaParityTests` on `indexes` and `indexes-string-enums`; `IndexInteropTests` | "With a .NET store on the same schema", above |
+| Marten's duplicated fields | a second console on Marten 10.7.0, outside the repository | the column, the index and the fill expression of a duplicated field on every member kind and option, under both enum storages and both timestamp settings: the tables under "Duplicated fields" |
+| Marten's duplicated-field tests | `:marten:test`, `DocumentDuplicatedFieldTests`, schema `documents_duplicated_fields` | the tests ported by name (the table above) |
+| The JVM's own duplicated-field tests | the same class | every member kind through `store`, `insert`, `update`, a bulk insert in each mode and a patch; the column names under both kinds of stored names; the two settings; the fill of a new column against a write, kind by kind; the refusals when the store is built, a `LocalDateTime` in a `timestamp with time zone` column among them; a bulk insert of a column type with no writer; .NET's two extremes as infinity, a tick beside each as a time, and Java's own extremes refused, on every write path, in the fill and after a patch; the fill against the write, by SQL, over 47 fractions of a second around a microsecond and around 2000-01-01, for `timestamp`, `timestamp with time zone`, `time` and `interval`, with the write checked against Npgsql's arithmetic written out |
+| The binary copy's writers | `:weasel:test`, `BinaryCopyTests` | each column type a duplicated field can have, copied and read back, nulls included; an infinite date and timestamp, alone and in an array |
+| Interop, duplicated fields | `:interop:test`, `SchemaParityTests` on the four `duplicated*` shapes; `DuplicatedFieldInteropTests` | "With a .NET store on the same schema", above; what Npgsql sends for .NET's extremes and for a seventh digit of a second, against the JVM's store, insert, update, bulk insert and fill; the writes Marten 10.7.0 refuses, with their errors (`interop/README.md`, finding 8) |

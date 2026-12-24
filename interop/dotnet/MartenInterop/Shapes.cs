@@ -119,6 +119,40 @@ public static class Shapes
             o.UseSystemTextJsonForSerialization(EnumStorage.AsString);
             IndexShapes.Configure(o);
         }),
+
+        // Duplicated fields (#42): one duplicated field for each kind of member a column can hold, on a plain table, a
+        // conjoined table, a hierarchy and a type duplicated by attributes alone. Four times, for the two enum
+        // storages of the serializer and the two of the duplicated fields, and once with DateTime columns that keep
+        // their time zone.
+        new("duplicated", "The duplicated-field documents of DuplicatedFixtures.cs, with enums stored as integers.", DuplicatedShapes.Configure),
+        new("duplicated-string-enums", "The duplicated-field documents under UseSystemTextJsonForSerialization(EnumStorage.AsString).", o =>
+        {
+            o.UseSystemTextJsonForSerialization(EnumStorage.AsString);
+            DuplicatedShapes.Configure(o);
+        }),
+        new("duplicated-other-settings",
+            "The duplicated-field documents with enums stored as integers, Advanced.DuplicatedFieldEnumStorage = AsString and Advanced.DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime = false.", o =>
+        {
+            o.Advanced.DuplicatedFieldEnumStorage = EnumStorage.AsString;
+            o.Advanced.DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime = false;
+            DuplicatedShapes.Configure(o, localTimes: false);
+        }),
+        // Not a parity shape: the JVM refuses this configuration when the store is built. It is here so that the
+        // harness can measure what Marten does with a DateTime of Kind Unspecified in a timestamp with time zone column.
+        new("duplicated-local-time-with-zone",
+            "duplicated-other-settings with a duplicated field on CreatedOn, a DateTime with no zone, in a timestamp with time zone column.", o =>
+        {
+            o.Advanced.DuplicatedFieldEnumStorage = EnumStorage.AsString;
+            o.Advanced.DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime = false;
+            DuplicatedShapes.Configure(o);
+        }),
+        new("duplicated-integers-under-string-enums",
+            "The duplicated-field documents under UseSystemTextJsonForSerialization(EnumStorage.AsString) with Advanced.DuplicatedFieldEnumStorage = AsInteger.", o =>
+        {
+            o.UseSystemTextJsonForSerialization(EnumStorage.AsString);
+            o.Advanced.DuplicatedFieldEnumStorage = EnumStorage.AsInteger;
+            DuplicatedShapes.Configure(o);
+        }),
     ];
 
     /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>

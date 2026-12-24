@@ -11,7 +11,11 @@ import java.lang.reflect.Proxy
 import java.nio.charset.StandardCharsets
 import java.sql.Connection
 import java.sql.SQLException
+import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.util.UUID
 
 /**
@@ -221,6 +225,126 @@ class BinaryCopyTests {
 
         assertEquals(0, failure.suppressed.size)
         assertEquals(0L, c.one("select count(*) from copy_dates"))
+        c.rollback()
+    }
+
+    // ---- #42: the column types of a duplicated field
+
+    @Test
+    fun numbers_times_and_intervals_arrive_as_their_columns_hold_them() = inTransaction { c ->
+        c.run("create temporary table copy_more (s smallint, r real, d double precision, ts timestamp, tz timestamptz, t time, iv interval)")
+
+        val copy = BinaryCopy.begin(c, "COPY copy_more (s, r, d, ts, tz, t, iv) FROM STDIN BINARY")
+        copy.startRow(7)
+        copy.writeShort(Short.MIN_VALUE); copy.writeFloat(1.5f); copy.writeDouble(-2.25)
+        copy.writeTimestamp(LocalDateTime.of(2026, 12, 24, 10, 11, 12, 123_456_000)); copy.writeTimestampTz(Instant.parse("2026-12-24T10:11:12.654321Z"))
+        copy.writeTime(LocalTime.of(23, 59, 58, 999_999_000)); copy.writeInterval(14, 3, 3_723_000_004L)
+        copy.startRow(7)
+        copy.writeShort(7); copy.writeFloat(Float.MAX_VALUE); copy.writeDouble(Double.MIN_VALUE)
+        copy.writeTimestamp(LocalDateTime.of(1999, 12, 31, 23, 59, 59)); copy.writeTimestampTz(Instant.parse("1970-01-01T00:00:00Z"))
+        copy.writeTime(LocalTime.MIDNIGHT); copy.writeInterval(0, -2, -1_000_000L)
+        assertEquals(2L, copy.complete())
+
+        val all = "select concat_ws('|', s::text, r::text, d::text, ts::text, (tz at time zone 'UTC')::text, t::text, iv::text) from copy_more"
+        assertEquals("-32768|1.5|-2.25|2026-12-24 10:11:12.123456|2026-12-24 10:11:12.654321|23:59:58.999999|1 year 2 mons 3 days 01:02:03.000004",
+            c.one("$all where s < 0")) // sql-gate: a constant of this test
+        assertEquals("7|3.4028235e+38|5e-324|1999-12-31 23:59:59|1970-01-01 00:00:00|00:00:00|-2 days -00:00:01", c.one("$all where s = 7")) // sql-gate: a constant of this test
+    }
+
+    @Test
+    fun a_numeric_arrives_with_its_digits_and_its_scale() = inTransaction { c ->
+        c.run("create temporary table copy_numerics (at integer, n numeric)")
+        val values = listOf("0", "0.00", "1", "-1", "12345.678", "0.0001", "0.00001234", "10000", "100000000", "9999.9999", "10000.0001", "-0.5",
+            "123456789012345678901234567890.123456789", "-99999999999999999999.00000000000000000001", "1.10", "0.1000000")
+
+        val copy = BinaryCopy.begin(c, "COPY copy_numerics (at, n) FROM STDIN BINARY")
+        for ((i, value) in values.withIndex()) { copy.startRow(2); copy.writeInt(i); copy.writeNumeric(BigDecimal(value)) }
+        // a negative scale is a whole number
+        copy.startRow(2); copy.writeInt(values.size); copy.writeNumeric(BigDecimal("1E+3"))
+        assertEquals(values.size + 1L, copy.complete())
+
+        c.createStatement().use { st ->
+            st.executeQuery("select at, n::text from copy_numerics order by at").use { rs ->
+                for (value in values) { assertTrue(rs.next()); assertEquals(value, rs.getString(2), "the numeric $value") }
+                assertTrue(rs.next()); assertEquals("1000", rs.getString(2))
+            }
+        }
+    }
+
+    @Test
+    fun an_array_arrives_with_its_elements_its_nulls_and_its_emptiness() = inTransaction { c ->
+        c.run("create temporary table copy_arrays (at integer, t text[], v varchar[], i integer[], l bigint[], u uuid[], b boolean[], ts timestamp[], n numeric[])")
+        val id = UUID.fromString("0f8fad5b-d9cb-469f-a165-70867728950e")
+
+        val copy = BinaryCopy.begin(c, "COPY copy_arrays (at, t, v, i, l, u, b, ts, n) FROM STDIN BINARY")
+        copy.startRow(9)
+        copy.writeInt(1)
+        var mark = copy.beginArray(BinaryCopy.OID_TEXT, 3, true); copy.writeText("a,b"); copy.writeNull(); copy.writeText("say \"hi\" {x}"); copy.endArray(mark)
+        mark = copy.beginArray(BinaryCopy.OID_VARCHAR, 1, false); copy.writeText("only"); copy.endArray(mark)
+        mark = copy.beginArray(BinaryCopy.OID_INTEGER, 3, false); copy.writeInt(1); copy.writeInt(-2); copy.writeInt(3); copy.endArray(mark)
+        mark = copy.beginArray(BinaryCopy.OID_BIGINT, 2, false); copy.writeLong(Long.MAX_VALUE); copy.writeLong(0L); copy.endArray(mark)
+        mark = copy.beginArray(BinaryCopy.OID_UUID, 1, false); copy.writeUuid(id); copy.endArray(mark)
+        mark = copy.beginArray(BinaryCopy.OID_BOOLEAN, 2, false); copy.writeBoolean(true); copy.writeBoolean(false); copy.endArray(mark)
+        mark = copy.beginArray(BinaryCopy.OID_TIMESTAMP, 1, false); copy.writeTimestamp(LocalDateTime.of(2026, 1, 2, 3, 4, 5)); copy.endArray(mark)
+        mark = copy.beginArray(BinaryCopy.OID_NUMERIC, 2, false); copy.writeNumeric(BigDecimal("1.50")); copy.writeNumeric(BigDecimal("-20")); copy.endArray(mark)
+        copy.startRow(9)
+        copy.writeInt(2)
+        mark = copy.beginArray(BinaryCopy.OID_TEXT, 0, false); copy.endArray(mark)
+        copy.writeNull()
+        mark = copy.beginArray(BinaryCopy.OID_INTEGER, 0, false); copy.endArray(mark)
+        repeat(5) { copy.writeNull() }
+        assertEquals(2L, copy.complete())
+
+        val all = "select concat_ws('|', t::text, v::text, i::text, l::text, u::text, b::text, ts::text, n::text) from copy_arrays"
+        assertEquals("{\"a,b\",NULL,\"say \\\"hi\\\" {x}\"}|{only}|{1,-2,3}|{9223372036854775807,0}|{0f8fad5b-d9cb-469f-a165-70867728950e}|{t,f}|" +
+            "{\"2026-01-02 03:04:05\"}|{1.50,-20}", c.one("$all where at = 1")) // sql-gate: a constant of this test
+        assertEquals("{}|{}", c.one("$all where at = 2")) // sql-gate: a constant of this test
+        assertEquals(true, c.one("select v is null and cardinality(t) = 0 and array_length(i, 1) is null from copy_arrays where at = 2"))
+    }
+
+    @Test
+    fun an_array_of_another_element_type_is_refused_by_the_server() {
+        Db.connect().use { c ->
+            c.run("create temporary table copy_strict_arrays (t text[])")
+            c.autoCommit = false
+            val copy = BinaryCopy.begin(c, "COPY copy_strict_arrays (t) FROM STDIN BINARY")
+            copy.startRow(1)
+            val mark = copy.beginArray(BinaryCopy.OID_VARCHAR, 1, false); copy.writeText("x"); copy.endArray(mark)
+
+            val failure = assertThrows(SQLException::class.java) { copy.complete() }
+            assertEquals("42804", failure.sqlState, "a varchar[] is not a text[] to a binary copy")
+            c.rollback()
+        }
+    }
+
+    /** #42: Npgsql sends .NET's earliest and latest date and time as infinity, so a column a .NET store also writes takes them from a copy too. */
+    @Test
+    fun an_infinite_date_and_an_infinite_timestamp_arrive_as_infinity() = inTransaction { c ->
+        c.run("create temporary table copy_infinity (n integer, d date, ts timestamp, tz timestamptz, ds date[])")
+
+        val copy = BinaryCopy.begin(c, "COPY copy_infinity (n, d, ts, tz, ds) FROM STDIN BINARY")
+        copy.startRow(5)
+        copy.writeInt(1); copy.writeDateInfinity(true); copy.writeTimestampInfinity(true); copy.writeTimestampInfinity(true)
+        var mark = copy.beginArray(BinaryCopy.OID_DATE, 2, false); copy.writeDateInfinity(false); copy.writeDate(LocalDate.of(2026, 12, 24)); copy.endArray(mark)
+        copy.startRow(5)
+        copy.writeInt(2); copy.writeDateInfinity(false); copy.writeTimestampInfinity(false); copy.writeTimestampInfinity(false)
+        mark = copy.beginArray(BinaryCopy.OID_DATE, 1, false); copy.writeDateInfinity(true); copy.endArray(mark)
+        assertEquals(2L, copy.complete())
+
+        val all = "select concat_ws('|', d::text, ts::text, tz::text, ds::text, isfinite(d)::text, isfinite(ts)::text, isfinite(tz)::text) from copy_infinity"
+        assertEquals("infinity|infinity|infinity|{-infinity,2026-12-24}|false|false|false", c.one("$all where n = 1")) // sql-gate: a constant of this test
+        assertEquals("-infinity|-infinity|-infinity|{infinity}|false|false|false", c.one("$all where n = 2")) // sql-gate: a constant of this test
+    }
+
+    @Test
+    fun a_time_outside_what_postgresql_holds_is_refused_before_it_is_sent() = Db.connect().use { c ->
+        c.run("create temporary table copy_times (ts timestamp)")
+        c.autoCommit = false
+        val copy = BinaryCopy.begin(c, "COPY copy_times (ts) FROM STDIN BINARY")
+        copy.startRow(1)
+
+        val failure = assertThrows(IllegalArgumentException::class.java) { copy.writeTimestamp(LocalDateTime.MAX) }
+        copy.cancel(failure)
         c.rollback()
     }
 }

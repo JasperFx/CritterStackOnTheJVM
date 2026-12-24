@@ -247,7 +247,7 @@ difference either way.
 | A dictionary key that holds a `.` | accepted, and silently reaches nothing (above) | refused when the action is added |
 | A wrong path | cannot be written | refused when the action is added (the table above) |
 | A value | serialized when the action is added | the same, as the runtime class of the value |
-| Duplicated fields | refreshed by a second statement after the patch (marten#5295) | the JVM has no duplicated fields yet; `document-indexes-search` adds them and this statement with them |
+| Duplicated fields | refreshed by a second statement after the patch (marten#5295) | the same statement, in the same composite, for the duplicated fields whose stored path the patch may have changed (#42, [INDEXES.md](INDEXES.md), "The fill"). Where Marten's expression gives another value than its write (an enum held in another storage than the serializer's, an `Instant` in a `timestamp with time zone` column), the JVM's gives the write's |
 | A patch by a where clause, and one patch over many documents | `Patch<T>(x => …)`, `Patch<T>(ISqlFragment)` | deferred to `query-where-order` |
 | A list element named by a predicate | `AppendIfNotExists`, `InsertIfNotExists`, `Remove` with a predicate | deferred to `query-where-order` |
 | The identity map | untouched | untouched, and pinned by tests |

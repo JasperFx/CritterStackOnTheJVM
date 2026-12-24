@@ -110,6 +110,20 @@ class StoreOptions private constructor(b: Builder) {
     val hiloSequenceDefaults: HiloSettings = b.hiloSequenceDefaults
 
     /**
+     * How an enum is held in a duplicated field's column (#42): Marten's `Advanced.DuplicatedFieldEnumStorage`. The
+     * serializer's enum storage unless it was set: an integer column for [EnumStorage.AS_INTEGER], a `varchar` one
+     * holding the constant's name for [EnumStorage.AS_STRING].
+     */
+    val duplicatedFieldEnumStorage: EnumStorage = b.duplicatedFieldEnumStorage ?: serialization.enumStorage
+
+    /**
+     * Whether a duplicated `Instant` or `LocalDateTime` (.NET's `DateTime`) is a `timestamp without time zone`
+     * column (the default, true) or a `timestamp with time zone` one: Marten's
+     * `Advanced.DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime` (#42).
+     */
+    val duplicatedFieldUseTimestampWithoutTimeZoneForDateTime: Boolean = b.duplicatedFieldUseTimestampWithoutTimeZoneForDateTime
+
+    /**
      * The document types the application registered, each with its mapping, in registration order: Marten's
      * `Schema.For<T>()` and `RegisterDocumentType<T>()`. A type that is not here is mapped the first time a session
      * uses it ([DocumentStore.mappingFor]), by the policies and its annotations alone.
@@ -182,10 +196,15 @@ class StoreOptions private constructor(b: Builder) {
         for (mapping in documentMappings) builder.documents[mapping.documentType] = mapping.toBuilder()
         builder.policies.addAll(documentPolicies)
         builder.hiloSequenceDefaults = hiloSequenceDefaults
+        builder.duplicatedFieldEnumStorage = explicitDuplicatedFieldEnumStorage
+        builder.duplicatedFieldUseTimestampWithoutTimeZoneForDateTime = duplicatedFieldUseTimestampWithoutTimeZoneForDateTime
         builder.listeners.addAll(listeners)
         builder.correlationSource = correlationSource
         return builder
     }
+
+    // Kept apart from duplicatedFieldEnumStorage so that toBuilder() with another serializer setting still follows it
+    private val explicitDuplicatedFieldEnumStorage: EnumStorage? = b.duplicatedFieldEnumStorage
 
     // Kept apart from applyChangesLockId so that toBuilder().storeName(other) still derives the other store's id
     private val explicitLockId: Int? = b.applyChangesLockId
@@ -214,6 +233,8 @@ class StoreOptions private constructor(b: Builder) {
         internal val documents: MutableMap<Class<*>, DocumentMapping.Builder<*>> = LinkedHashMap()
         internal val policies: MutableList<DocumentPolicy> = ArrayList()
         internal var hiloSequenceDefaults: HiloSettings = HiloSettings.Builder().build()
+        internal var duplicatedFieldEnumStorage: EnumStorage? = null
+        internal var duplicatedFieldUseTimestampWithoutTimeZoneForDateTime: Boolean = true
         internal var observer: StoreObserver = StoreObserver.NONE
         internal var migrationLogger: MigrationLogger = MigrationLogger.DEFAULT
         internal val listeners: MutableList<DocumentSessionListener> = ArrayList()
@@ -346,6 +367,21 @@ class StoreOptions private constructor(b: Builder) {
             val settings = hiloSequenceDefaults.toBuilder()
             configure.accept(settings)
             hiloSequenceDefaults = settings.build()
+            return this
+        }
+
+        /**
+         * Hold a duplicated enum as its integer or as its name, whatever the serializer writes into the document:
+         * Marten's `Advanced.DuplicatedFieldEnumStorage`. Not set, it follows the serializer.
+         */
+        fun duplicatedFieldEnumStorage(value: EnumStorage): Builder { duplicatedFieldEnumStorage = value; return this }
+
+        /**
+         * False makes the column of a duplicated `Instant` or `LocalDateTime` a `timestamp with time zone`: Marten's
+         * `Advanced.DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime`. True by default.
+         */
+        fun duplicatedFieldUseTimestampWithoutTimeZoneForDateTime(value: Boolean): Builder {
+            duplicatedFieldUseTimestampWithoutTimeZoneForDateTime = value
             return this
         }
 

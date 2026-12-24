@@ -3,6 +3,8 @@ package plainjava;
 import net.jasperfx.marten.ComputedIndex;
 import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.marten.DocumentStore;
+import net.jasperfx.marten.DuplicateField;
+import net.jasperfx.marten.EnumStorage;
 import net.jasperfx.marten.GinIndexed;
 import net.jasperfx.marten.IndexedCreatedAt;
 import net.jasperfx.marten.IndexedLastModified;
@@ -11,6 +13,7 @@ import net.jasperfx.marten.MultiTenanted;
 import net.jasperfx.marten.StoreOptions;
 import net.jasperfx.marten.TenancyScope;
 import net.jasperfx.marten.UniqueIndex;
+import net.jasperfx.marten.UniqueIndexType;
 import net.jasperfx.weasel.DocumentAlreadyExistsException;
 import net.jasperfx.weasel.tables.IndexMethod;
 import net.jasperfx.weasel.tables.SortOrder;
@@ -35,7 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * #42, the Java path: plain Java (javac, no Kotlin compiler) declares indexes on a document type. Every form is a
  * method of the mapping builder taking member names as strings, or an annotation; an index is configured through its
- * setters and {@code named}; a bean and a record are indexed alike.
+ * setters and {@code named}; a bean and a record are indexed alike. A duplicated field is declared the same two ways,
+ * and the two store settings for them are builder methods.
  */
 class PlainJavaIndexTests {
     private static final String SCHEMA = "plain_java_indexes";
@@ -105,6 +109,17 @@ class PlainJavaIndexTests {
         return ds;
     }
 
+    /** Duplicated fields by annotation: a column each, the second with a type, a constraint and an index of its own. */
+    public record Parcel(
+        UUID id,
+        @DuplicateField String carrier,
+        @DuplicateField(pgType = "text", notNull = true, indexMethod = IndexMethod.HASH, indexName = "parcels_by_code", indexSortOrder = SortOrder.ASC) String code,
+        @UniqueIndex(indexType = UniqueIndexType.DUPLICATED_FIELD) String tracking,
+        Grade grade,
+        Depot depot,
+        List<String> labels) {
+    }
+
     @BeforeAll
     static void buildTheStore() throws SQLException {
         try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
@@ -131,6 +146,16 @@ class PlainJavaIndexTests {
                 .ignoreIndex("made_by_the_dba"))
             .registerDocumentType(Waybill.class)
             .registerDocumentType(Badge.class)
+            .duplicatedFieldEnumStorage(EnumStorage.AS_STRING)
+            .duplicatedFieldUseTimestampWithoutTimeZoneForDateTime(true)
+            .document(Parcel.class, mapping -> mapping
+                .duplicate("grade")
+                .duplicate("depot.city", field -> field.notNull(false).index(index -> index.named("parcels_by_city")))
+                .duplicate("labels", field -> field.pgType("text[]").index(index -> index.setMethod(IndexMethod.GIN)))
+                .uniqueIndex(UniqueIndexType.DUPLICATED_FIELD, "carrier", "code")
+                .uniqueIndex(UniqueIndexType.DUPLICATED_FIELD, TenancyScope.GLOBAL, "grade", "code")
+                .uniqueIndexNamed("one_parcel_per_city", UniqueIndexType.DUPLICATED_FIELD, "depot.city", "tracking")
+                .uniqueIndexNamed("one_label_set", UniqueIndexType.DUPLICATED_FIELD, TenancyScope.GLOBAL, "labels"))
             .buildStore();
         store.getStorage().applyAllConfiguredChangesToDatabase();
     }
@@ -192,5 +217,32 @@ class PlainJavaIndexTests {
             south.store(new Badge(UUID.randomUUID(), "B-7"));
             assertTrue(assertThrows(DocumentAlreadyExistsException.class, south::saveChanges).getMessage().contains("Badge"));
         }
+    }
+
+    @Test
+    void duplicated_fields_declared_in_java_are_columns_every_write_fills() throws SQLException {
+        assertEquals(new TreeSet<>(List.of(
+                "mt_doc_plainjavaindextests_parcel_idx_carrier", "mt_doc_plainjavaindextests_parcel_idx_carrier_code",
+                "mt_doc_plainjavaindextests_parcel_idx_grade", "mt_doc_plainjavaindextests_parcel_idx_grade_code",
+                "mt_doc_plainjavaindextests_parcel_idx_tracking", "one_label_set", "one_parcel_per_city", "parcels_by_city", "parcels_by_code",
+                "pkey_mt_doc_plainjavaindextests_parcel_id")),
+            indexesOf("mt_doc_plainjavaindextests_parcel"));
+
+        Depot depot = new Depot();
+        depot.city = "Lyon";
+        Parcel stored = new Parcel(UUID.randomUUID(), "post", "P-1", "T-1", Grade.PREMIUM, depot, List.of("fragile", "cold"));
+        Parcel copied = new Parcel(UUID.randomUUID(), "rail", "P-2", "T-2", Grade.STANDARD, null, List.of());
+        try (DocumentSession session = store.lightweightSession()) {
+            session.store(stored);
+            session.saveChanges();
+        }
+        store.bulkInsert(List.of(copied));
+
+        List<String> rows = new ArrayList<>();
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement();
+             ResultSet rs = statement.executeQuery("select concat_ws('|', carrier, code, tracking, grade, depotcity, labels::text) from " + SCHEMA + ".mt_doc_plainjavaindextests_parcel order by code")) { // sql-gate: constants of this test
+            while (rs.next()) rows.add(rs.getString(1));
+        }
+        assertEquals(List.of("post|P-1|T-1|PREMIUM|Lyon|{fragile,cold}", "rail|P-2|T-2|STANDARD|{}"), rows);
     }
 }

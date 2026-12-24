@@ -1,8 +1,10 @@
 package net.jasperfx.marten
 
+import net.jasperfx.internal.ClassLookup
 import net.jasperfx.internal.KeyLookup
 import net.jasperfx.marten.json.StoreMapper
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Type
 
@@ -76,13 +78,18 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
      */
     private val membersByType = KeyLookup<JavaType, Map<String, PathMember>>()
 
-    private class PathMember(val storedName: String, val type: JavaType)
+    private class PathMember(val storedName: String, val type: JavaType, val accessor: AnnotatedMember?)
 
     private fun membersOf(type: JavaType): Map<String, PathMember> = membersByType.computeIfAbsent(type) {
         val members = HashMap<String, PathMember>()
         val description = mapper._serializationContext().introspectBeanDescription(type)
         for (property in description.findProperties()) {
-            if (property.couldSerialize()) members[property.internalName] = PathMember(property.name, property.primaryType)
+            if (property.couldSerialize()) {
+                val accessor = property.accessor
+                // read by reflection for a duplicated field (#42), as the serializer itself reads it
+                accessor?.fixAccess(true)
+                members[property.internalName] = PathMember(property.name, property.primaryType, accessor)
+            }
         }
         members
     }
@@ -156,8 +163,9 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
                 }
             }
             val member = membersOf(at)[part] ?: throw IllegalArgumentException(unknownMember(type, path, part, at, false))
+            val owner = at.rawClass
             at = written(member.type)
-            steps.add(MemberStep(part, member.storedName, at, member.type))
+            steps.add(MemberStep(part, member.storedName, at, member.type, owner, member.accessor))
         }
         return steps
     }
@@ -183,6 +191,40 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
             current = next
         }
         return current
+    }
+
+    /** How a value of a class is turned into what is written for it, by class: null-object [NOT_WRAPPED] for a class written as itself. */
+    private val unwrappers = ClassLookup<java.util.function.Function<Any, Any?>>()
+
+    /**
+     * What is written for [value], as a value: [value] itself, or what is inside an `Optional`, a Kotlin value class
+     * or a class that names its JSON form with `@JsonValue`. The twin of [written], which says the same of a type.
+     * A duplicated field binds it into its column (#42).
+     */
+    internal fun unwrapped(value: Any?): Any? {
+        var current = value
+        // a wrapper of a wrapper is followed to its end; the bound stops a value that holds itself
+        for (depth in 0 until 8) {
+            val at = current ?: return null
+            if (at is java.util.Optional<*>) { current = at.orElse(null); continue }
+            val unwrap = unwrappers.computeIfAbsent(at.javaClass) { unwrapperOf(it) }
+            if (unwrap === NOT_WRAPPED) return at
+            current = unwrap.apply(at)
+        }
+        return current
+    }
+
+    private fun unwrapperOf(type: Class<*>): java.util.function.Function<Any, Any?> {
+        if (type.isEnum || type.isArray || type.isPrimitive || type.name.startsWith("java.") || type.name.startsWith("kotlin.") ||
+            Collection::class.java.isAssignableFrom(type) || Map::class.java.isAssignableFrom(type) || Enum::class.java.isAssignableFrom(type)) return NOT_WRAPPED
+        if (type.isAnnotationPresent(JvmInline::class.java)) {
+            val field = type.declaredFields.firstOrNull { !java.lang.reflect.Modifier.isStatic(it.modifiers) } ?: return NOT_WRAPPED
+            field.isAccessible = true
+            return java.util.function.Function { field.get(it) }
+        }
+        val accessor = mapper._serializationContext().introspectBeanDescription(mapper.constructType(type)).findJsonValueAccessor() ?: return NOT_WRAPPED
+        accessor.fixAccess(true)
+        return java.util.function.Function { accessor.getValue(it) }
     }
 
     private fun unknownMember(type: Class<*>, path: String, part: String, at: JavaType, afterKey: Boolean): String {
@@ -260,9 +302,29 @@ internal enum class MemberKind {
 
 /**
  * One part of a member path resolved by [StoreSerializer.memberSteps]: a member, the name it is stored under, the
- * type of what is written for it ([type]) and the type the class declares it with ([declared]).
+ * type of what is written for it ([type]), the type the class declares it with ([declared]) and how it is read.
  */
-internal class MemberStep(val name: String, val storedName: String, val type: JavaType, val declared: JavaType)
+internal class MemberStep(
+    val name: String,
+    val storedName: String,
+    val type: JavaType,
+    val declared: JavaType,
+    /** The class the member was found on. */
+    val owner: Class<*>,
+    private val accessor: AnnotatedMember?,
+) {
+    /**
+     * The member's value in [instance], as the serializer reads it. Null when [instance] is not of the class that
+     * has the member (a row of a hierarchy's other class), as Marten's duplicated-field binder answers.
+     */
+    fun read(instance: Any): Any? {
+        if (!owner.isInstance(instance)) return null
+        return accessor?.getValue(instance)
+    }
+}
+
+/** What [StoreSerializer.unwrapped] holds for a class that is written as itself. */
+private val NOT_WRAPPED: java.util.function.Function<Any, Any?> = java.util.function.Function { it }
 
 /** A member path resolved against a document type by [StoreSerializer.memberPath]. */
 internal class MemberPath(

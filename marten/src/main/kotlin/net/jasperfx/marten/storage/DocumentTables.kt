@@ -9,6 +9,7 @@ import net.jasperfx.marten.DocumentMapping
 import net.jasperfx.marten.IndexDeclaration
 import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.marten.MetadataColumn
+import net.jasperfx.marten.UniqueIndexType
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.SqlText
 import net.jasperfx.weasel.schema.PostgresqlIdentifier
@@ -61,8 +62,9 @@ internal object DocumentTables {
      * an [InvalidDocumentException], which is when the store is built for a registered type.
      */
     fun tableFor(mapping: DocumentMapping<*>, members: StoredMembers): Table {
-        val table = columnsOf(mapping)
-        for (index in indexesFor(mapping, members)) {
+        val duplicated = DuplicatedFields.resolve(mapping, members)
+        val table = columnsOf(mapping, duplicated)
+        for (index in indexesFor(mapping, members, duplicated)) {
             val name = index.name.value
             if (table.hasIndex(name)) throw InvalidDocumentException(
                 "${mapping.documentType.name} has two indexes named '$name'. Declare the index once, or give the second a name of its own") // sql-gate: an exception's message, not SQL
@@ -79,7 +81,7 @@ internal object DocumentTables {
      * The table's columns and key, with the indexes that come with a column: the hierarchy's and the soft delete's.
      * For a mapping that declares no index it is the whole table.
      */
-    fun columnsOf(mapping: DocumentMapping<*>): Table {
+    fun columnsOf(mapping: DocumentMapping<*>, duplicated: List<DuplicatedField> = emptyList()): Table {
         val table = Table(mapping.tableName)
         if (mapping.tenancyStyle == TenancyStyle.CONJOINED) {
             table.addColumn(TENANT_ID, "varchar").defaultValueByString(StorageConstants.DEFAULT_TENANT_ID).asPrimaryKey()
@@ -103,6 +105,14 @@ internal object DocumentTables {
         if (mapping.useNumericRevisions) {
             if (mapping.revisionIsInt) table.addColumn(VERSION, "integer").notNull().defaultValue(0)
             else table.addColumn(VERSION, "bigint").notNull().defaultValue(0L)
+        }
+        // Marten's DocumentTable: the duplicated fields follow the metadata columns, in the order declared
+        for (field in duplicated) {
+            // Marten 10.7.0 adds the second column, and its table cannot be created
+            if (table.hasColumn(field.columnName)) throw InvalidDocumentException(
+                "${mapping.documentType.name} cannot have a duplicated field on '${field.member.path}': its column would be '${field.columnName}', " + // sql-gate: an exception's message, not SQL
+                    "and the table has a column of that name already. A member that is a column of its own (the id) needs no duplicate")
+            table.addColumn(field.toColumn())
         }
         if (mapping.isHierarchy) {
             table.addIndex(indexName(mapping, DOCUMENT_TYPE), DOCUMENT_TYPE)
@@ -130,14 +140,36 @@ internal object DocumentTables {
      * The indexes declared on [mapping], in the order declared: what Marten's `DocumentMapping.Indexes` holds once
      * its attributes and its `Schema.For<T>()` calls have run, with Marten's rules for a second declaration.
      */
-    private fun indexesFor(mapping: DocumentMapping<*>, members: StoredMembers): List<IndexDefinition> {
+    private fun indexesFor(mapping: DocumentMapping<*>, members: StoredMembers, duplicated: List<DuplicatedField>): List<IndexDefinition> {
         val type = mapping.documentType
         val table = mapping.tableName.name.value
         val out = ArrayList<IndexDefinition>()
+        val fields = duplicated.associateBy { DuplicatedFields.keyOf(it.member) }
+
+        /** The member a computed index is over: its column once the member is duplicated, as Marten's query member is its `DuplicatedField`. */
+        fun indexed(path: String, purpose: String): StoredMember {
+            val member = members.find(type, path, purpose)
+            val field = fields[DuplicatedFields.keyOf(member)] ?: return member
+            return member.asColumn(field.column.sql)
+        }
+
+        /** Marten's `AddIndex(columns)`: the index over these columns that is there already, or a new one. */
+        fun onColumns(columns: List<String>, declared: String): DocumentIndex {
+            out.firstOrNull { it is DocumentIndex && it.columns == columns }?.let { return it as DocumentIndex }
+            val index = DocumentIndex(table, columns)
+            // Marten 10.7.0 adds the second index (index() and then duplicate() of one member), and its migration fails
+            val name = index.name.value
+            if (out.any { it.name.value.equals(name, ignoreCase = true) }) throw InvalidDocumentException(
+                "Document type ${type.name} already has an index named '$name', and $declared makes one of that name over the column. " + // sql-gate: an exception's message, not SQL
+                    "A duplicated member is indexed through its column: remove the index() over it, or give that index its own name " +
+                    "with index(member, i -> i.named(\"...\"))")
+            out.add(index)
+            return index
+        }
         for (declaration in mapping.indexDeclarations) {
             when (declaration) {
                 is IndexDeclaration.Computed -> {
-                    val index = ComputedIndex(table, declaration.memberPaths.map { members.find(type, it, "an index") }, mapping.startIndexesByTenantId)
+                    val index = ComputedIndex(table, declaration.memberPaths.map { indexed(it, "an index") }, mapping.startIndexesByTenantId)
                     declaration.configure?.accept(index)
                     index.derivedNameTooLong()?.let { throw InvalidDocumentException("${type.name}: $it") }
                     // marten#6019: a second index of the same name is refused where it is declared, not in a migration
@@ -148,8 +180,24 @@ internal object DocumentTables {
                             "with index(member, i -> i.named(\"...\"))")
                     out.add(index)
                 }
-                is IndexDeclaration.Unique -> {
-                    val index = ComputedIndex(table, declaration.memberPaths.map { members.find(type, it, "a unique index") }, mapping.startIndexesByTenantId)
+                is IndexDeclaration.Duplicate -> {
+                    val member = members.find(declaration.subClass ?: type, declaration.memberPath, "a duplicated field")
+                    val field = fields.getValue(DuplicatedFields.keyOf(member))
+                    val index = onColumns(listOf(field.columnName), "duplicate(\"${declaration.memberPath}\")")
+                    declaration.configure?.accept(index)
+                }
+                is IndexDeclaration.Unique -> if (declaration.indexType == UniqueIndexType.DUPLICATED_FIELD) {
+                    // Marten's AddUniqueIndex over duplicated fields: the index on those columns, made unique, under the name given or the derived one
+                    val columns = declaration.memberPaths.map { path ->
+                        fields.getValue(DuplicatedFields.keyOf(members.find(type, path, "a unique index over duplicated fields"))).columnName
+                    }
+                    val index = onColumns(columns, "the unique index over " + declaration.memberPaths.joinToString(", "))
+                    if (declaration.indexName != null) index.named(declaration.indexName) else index.useDerivedName()
+                    index.method = declaration.method
+                    index.isUnique = true
+                    index.tenancyScope = declaration.tenancyScope
+                } else {
+                    val index = ComputedIndex(table, declaration.memberPaths.map { indexed(it, "a unique index") }, mapping.startIndexesByTenantId)
                     index.method = declaration.method
                     declaration.indexName?.let(index::named)
                     index.isUnique = true
@@ -171,6 +219,11 @@ internal object DocumentTables {
                 }
                 is IndexDeclaration.GinMember -> {
                     val stored = members.storedNames(type, declaration.memberPath, "a GIN index")
+                    // Marten 10.7.0 names a duplicated member by its joined names, so its index is over a path no document has
+                    if (stored.size > 1 && fields.values.any { it.member.storedNames == stored }) throw InvalidDocumentException(
+                        "${type.name} cannot have a GIN index on '${declaration.memberPath}' while that member is a duplicated field: Marten 10.7.0 " + // sql-gate: an exception's message, not SQL
+                            "builds this index over data -> '${stored.dropLast(1).joinToString("' -> '")}' -> '${stored.joinToString("")}', a path no stored document has, " + // sql-gate: an exception's message, not SQL
+                            "so it would index nothing. Index the duplicated column, or do not duplicate the member")
                     val index = DocumentIndex(table, WHOLE_DOCUMENT)
                     index.method = IndexMethod.GIN
                     // the stored names are the document class's, written as escaped literals; `?` stands for the column

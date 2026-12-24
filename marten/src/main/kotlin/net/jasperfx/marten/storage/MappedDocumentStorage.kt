@@ -137,7 +137,12 @@ internal class MappedDocumentStorage<T : Any>(
     private val sequence: HiloIdSequence? = null,
     /** The store's own schema, where its system functions are: `mt_jsonb_patch` is called there, whatever schema the table is in. */
     storeSchema: String = mapping.tableName.schema.value,
+    /** How SQL reads the members of the store's documents (#42); null for a storage built apart from a store, which makes its own. */
+    members: StoredMembers? = null,
 ) : DocumentStorage<T> {
+    /** The duplicated fields (#42), in the order of their columns: every write fills them from the document. */
+    private val duplicated: List<DuplicatedField> =
+        if (mapping.indexDeclarations.isEmpty()) emptyList() else DuplicatedFields.resolve(mapping, members ?: StoredMembers(serializer, storeSchema))
     private val identity = mapping.identity
     private val conjoined = mapping.tenancyStyle == TenancyStyle.CONJOINED
     private val mode: ConcurrencyMode = when {
@@ -232,7 +237,7 @@ internal class MappedDocumentStorage<T : Any>(
     private class SubClassPatch(val sql: String, val aliases: Array<String>)
 
     /** The `COPY` statements of this table and its row (#40). */
-    private val bulkLoader = DocumentBulkLoader(mapping, serializer, ::emptySessionMembers)
+    private val bulkLoader = DocumentBulkLoader(mapping, serializer, ::emptySessionMembers, duplicated)
 
     override val documentType: Class<T> get() = mapping.documentType
     override val featureType: Class<*> get() = mapping.documentType
@@ -330,6 +335,7 @@ internal class MappedDocumentStorage<T : Any>(
         if (writesLastModifiedBy) sql.append(", last_modified_by = excluded.last_modified_by")
         if (writesHeaders) sql.append(", headers = excluded.headers")
         if (softDeletes) sql.append(", mt_deleted = excluded.mt_deleted, mt_deleted_at = excluded.mt_deleted_at")
+        for (field in duplicated) sql.append(", ").appendQuotedIdentifier(field.column).append(" = excluded.").appendQuotedIdentifier(field.column)
         if (numeric) {
             sql.append(", mt_version = CASE WHEN ? = 0 THEN d.mt_version + 1 ELSE ? END")
             if (guarded) sql.append(" where ? = 0 or d.mt_version < ?")
@@ -351,6 +357,7 @@ internal class MappedDocumentStorage<T : Any>(
         if (writesLastModifiedBy) sql.append(", last_modified_by")
         if (writesHeaders) sql.append(", headers")
         if (softDeletes) sql.append(", mt_deleted, mt_deleted_at")
+        for (field in duplicated) sql.append(", ").appendQuotedIdentifier(field.column)
     }
 
     /** The values of [writtenColumns]: a parameter each, but the server's time and the two soft-delete columns, which a write resets. */
@@ -363,6 +370,7 @@ internal class MappedDocumentStorage<T : Any>(
         if (writesLastModifiedBy) sql.append(", ?")
         if (writesHeaders) sql.append(", ?::jsonb")
         if (softDeletes) sql.append(", false, null")
+        for (field in duplicated) sql.append(", ").appendFragment(field.placeholder)
     }
 
     /**
@@ -376,6 +384,8 @@ internal class MappedDocumentStorage<T : Any>(
         if (writesCausationId) builder.bindString(session.causationId)
         if (writesLastModifiedBy) builder.bindString(session.lastModifiedBy)
         if (writesHeaders) builder.bindString(session.headersJson())
+        // read after the document's JSON was made, so a member the session stamps is in the column as it is in the JSON
+        for (field in duplicated) field.bind(builder, document)
     }
 
     /**
@@ -453,6 +463,7 @@ internal class MappedDocumentStorage<T : Any>(
         if (writesLastModifiedBy) sql.append(", last_modified_by = ?")
         if (writesHeaders) sql.append(", headers = ?::jsonb")
         if (softDeletes) sql.append(", mt_deleted = false, mt_deleted_at = null")
+        for (field in duplicated) sql.append(", ").appendQuotedIdentifier(field.column).append(" = ").appendFragment(field.placeholder)
         if (numeric) sql.append(", mt_version = d.mt_version + 1") else if (hasVersionColumn) sql.append(", \"mt_version\" = ?")
         sql.append(" where d.id = ?")
         if (conjoined) sql.append(" and d.tenant_id = ?")
@@ -486,6 +497,11 @@ internal class MappedDocumentStorage<T : Any>(
         if (writesCorrelationId) sql.append(", correlation_id = ?")
         if (writesCausationId) sql.append(", causation_id = ?")
         if (writesLastModifiedBy) sql.append(", last_modified_by = ?")
+        return patchedRows(sql, typeAliases).toString()
+    }
+
+    /** The rows a patch by id reaches: the `where` of [buildPatch], and of the statement that refreshes the duplicated fields after it. */
+    private fun patchedRows(sql: SqlText, typeAliases: Int): SqlText {
         sql.append(" where d.id = ?")
         if (conjoined) sql.append(" and d.tenant_id = ?")
         if (softDeletes) sql.append(" and d.mt_deleted = False")
@@ -497,7 +513,34 @@ internal class MappedDocumentStorage<T : Any>(
             }
             sql.append(")")
         }
-        return sql.toString()
+        return sql
+    }
+
+    /** The stored path of each duplicated field, beside it: what a patch's paths are compared with. */
+    private val duplicatedPaths: List<String> = duplicated.map { it.member.storedNames.joinToString(".") }
+
+    /**
+     * Marten's `PatchOperation.applyUpdates` (marten#5295): the statement that follows a patch and fills, from the
+     * patched document, the duplicated fields whose member the patch touched. A field is touched when its stored
+     * path is one of [modifiedPaths], lies under one, or has one under it. Null when the patch touches none.
+     */
+    private fun buildPatchRefresh(modifiedPaths: Set<String>, typeAliases: Int): String? {
+        var sql: SqlText? = null
+        for (i in duplicated.indices) {
+            val path = duplicatedPaths[i]
+            if (modifiedPaths.none { pathsOverlap(path, it) }) continue
+            if (sql == null) sql = SqlText().append("update ").appendIdentifier(mapping.tableName).append(" as d set ") else sql.append(", ")
+            sql.appendFragment(duplicated[i].updateFragment)
+        }
+        return if (sql == null) null else patchedRows(sql, typeAliases).toString()
+    }
+
+    /** Marten's `pathsOverlap`: the same path, or one a prefix of the other up to a `.`. */
+    private fun pathsOverlap(fieldPath: String, patchPath: String): Boolean {
+        if (fieldPath.length == patchPath.length) return fieldPath == patchPath
+        val shorter = if (fieldPath.length < patchPath.length) fieldPath else patchPath
+        val longer = if (fieldPath.length < patchPath.length) patchPath else fieldPath
+        return longer.startsWith(shorter) && longer[shorter.length] == '.'
     }
 
     /** Marten's `SubClassMapping.Aliases`: the sub-class's own alias and those of the sub-classes that extend it. */
@@ -798,6 +841,14 @@ internal class MappedDocumentStorage<T : Any>(
             if (writesCorrelationId) builder.bindString(session.correlationId)
             if (writesCausationId) builder.bindString(session.causationId)
             if (writesLastModifiedBy) builder.bindString(session.lastModifiedBy)
+            bindId(builder, id)
+            if (conjoined) builder.bindString(tenantId)
+            if (aliases != null) for (alias in aliases) builder.bindString(alias)
+            if (duplicated.isEmpty()) return
+            // the duplicated fields the patch touched, filled from the document as the patch left it: a second statement of this operation
+            val refresh = buildPatchRefresh(modifiedPaths, aliases?.size ?: 0) ?: return
+            builder.startNewCommand()
+            builder.appendTemplate(refresh) // sql-gate: written by SqlText from the mapping's table name, the duplicated fields' own fragments (member names as escaped literals, column types from configuration) and literals
             bindId(builder, id)
             if (conjoined) builder.bindString(tenantId)
             if (aliases != null) for (alias in aliases) builder.bindString(alias)

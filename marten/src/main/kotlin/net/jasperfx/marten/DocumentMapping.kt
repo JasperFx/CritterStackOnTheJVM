@@ -452,10 +452,70 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
         fun uniqueIndexNamed(indexName: String, tenancyScope: TenancyScope, vararg memberPaths: String): Builder<T> =
             declareUnique(indexName, tenancyScope, IndexMethod.BTREE, memberPaths.asList())
 
-        internal fun declareUnique(indexName: String?, tenancyScope: TenancyScope, method: IndexMethod, memberPaths: List<String>): Builder<T> {
+        /**
+         * [uniqueIndex] of the kind [indexType]: Marten's `UniqueIndex(UniqueIndexType.DuplicatedField, x => x.A)`.
+         * [UniqueIndexType.DUPLICATED_FIELD] duplicates each member into its column ([duplicate]) and makes the
+         * unique index over the columns, named `<table>_idx_<columns joined by _>`.
+         */
+        fun uniqueIndex(indexType: UniqueIndexType, vararg memberPaths: String): Builder<T> =
+            declareUnique(null, TenancyScope.GLOBAL, IndexMethod.BTREE, memberPaths.asList(), indexType)
+
+        /** [uniqueIndex] of the kind [indexType] with its [tenancyScope]: under [TenancyScope.PER_TENANT] `tenant_id` is the index's last column. */
+        fun uniqueIndex(indexType: UniqueIndexType, tenancyScope: TenancyScope, vararg memberPaths: String): Builder<T> =
+            declareUnique(null, tenancyScope, IndexMethod.BTREE, memberPaths.asList(), indexType)
+
+        /** [uniqueIndexNamed] of the kind [indexType]: Marten's `UniqueIndex(indexType, "name", x => x.A)`. */
+        fun uniqueIndexNamed(indexName: String, indexType: UniqueIndexType, vararg memberPaths: String): Builder<T> =
+            declareUnique(indexName, TenancyScope.GLOBAL, IndexMethod.BTREE, memberPaths.asList(), indexType)
+
+        /** [uniqueIndexNamed] of the kind [indexType] with its [tenancyScope]: Marten's `UniqueIndex(indexType, indexName, tenancyScope, …)`. */
+        fun uniqueIndexNamed(indexName: String, indexType: UniqueIndexType, tenancyScope: TenancyScope, vararg memberPaths: String): Builder<T> =
+            declareUnique(indexName, tenancyScope, IndexMethod.BTREE, memberPaths.asList(), indexType)
+
+        internal fun declareUnique(
+            indexName: String?,
+            tenancyScope: TenancyScope,
+            method: IndexMethod,
+            memberPaths: List<String>,
+            indexType: UniqueIndexType = UniqueIndexType.COMPUTED,
+        ): Builder<T> {
             // Marten's message, for its InvalidOperationException
             require(memberPaths.isNotEmpty()) { "Unique index on ${documentType.name} requires at least one property/field" }
-            indexes.add(IndexDeclaration.Unique(java.util.List.copyOf(memberPaths), indexName?.takeIf { it.isNotBlank() }, tenancyScope, method))
+            indexes.add(IndexDeclaration.Unique(java.util.List.copyOf(memberPaths), indexName?.takeIf { it.isNotBlank() }, tenancyScope, method, indexType))
+            return this
+        }
+
+        /**
+         * Keep the member [memberPath] names in a column of its own beside the document, with an index on it:
+         * Marten's `Duplicate(x => x.Member)`, a duplicated field (#42). Every write of a document fills the column
+         * from the document: `store`, `insert`, `update`, bulk insert and a patch that touches the member.
+         *
+         * The path is the member's name as the class declares it, or the names down to a member of a nested object
+         * (`address.city`), checked when the store is built. The column is named for the names the member is stored
+         * under, split at their capitals and joined by `_` (`userName` is `user_name`), and its type is the one
+         * Marten gives the member's .NET twin; `docs/marten/INDEXES.md` has the table. The index is named
+         * `<table>_idx_<column>`.
+         */
+        fun duplicate(memberPath: String): Builder<T> = declareDuplicate(null, memberPath, null)
+
+        /** [duplicate], with the column's type, its nullability and its index set through [configure]. */
+        fun duplicate(memberPath: String, configure: Consumer<DuplicatedFieldOptions>): Builder<T> = declareDuplicate(null, memberPath, configure)
+
+        /**
+         * [duplicate] for a member of [subClass], a class of this type's hierarchy: Marten's `Duplicate<TSub>(x =>
+         * x.Member)`. A row of another class of the hierarchy holds null in the column.
+         */
+        fun duplicate(subClass: Class<out T>, memberPath: String): Builder<T> = declareDuplicate(subClass, memberPath, null)
+
+        /** [duplicate] for a member of [subClass], with its settings. */
+        fun duplicate(subClass: Class<out T>, memberPath: String, configure: Consumer<DuplicatedFieldOptions>): Builder<T> =
+            declareDuplicate(subClass, memberPath, configure)
+
+        private fun declareDuplicate(subClass: Class<*>?, memberPath: String, configure: Consumer<DuplicatedFieldOptions>?): Builder<T> {
+            require(memberPath.isNotBlank()) { "A duplicated field on ${documentType.name} needs a member" }
+            val options = DuplicatedFieldOptions()
+            configure?.accept(options)
+            indexes.add(IndexDeclaration.Duplicate(subClass?.takeIf { it != documentType }, memberPath, options.pgType, options.notNull, true, options.index))
             return this
         }
 
@@ -648,7 +708,15 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             }
             for (group in unique.values) {
                 val first = group[0].second
-                declareUnique(first.indexName, first.tenancyScope, first.indexMethod, group.map { it.first })
+                declareUnique(first.indexName, first.tenancyScope, first.indexMethod, group.map { it.first }, first.indexType)
+            }
+            // Marten's [DuplicateField]: the column, and its index with the annotation's method, name and sort order
+            for ((member, annotation) in DocumentMembers.allAnnotated(documentType, DuplicateField::class.java)) {
+                indexes.add(IndexDeclaration.Duplicate(null, member, annotation.pgType.ifEmpty { null }, annotation.notNull, false) { index ->
+                    index.method = annotation.indexMethod
+                    if (annotation.indexName.isNotEmpty()) index.named(annotation.indexName)
+                    index.sortOrder = annotation.indexSortOrder
+                })
             }
             // Marten's member attributes, and the JVM's own for the columns Marten maps through ITracked
             for ((column, annotation) in MEMBER_ANNOTATIONS) {

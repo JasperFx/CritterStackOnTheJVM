@@ -39,6 +39,20 @@ class SqlText(capacity: Int = 128) {
 
     fun appendIdentifier(name: DbObjectName): SqlText { sb.append(name.sql); return this }
 
+    /**
+     * A name in double quotes whether it needs them or not, with any `"` in it doubled: for a statement that is
+     * written as another runtime writes it (`"mt_version" = …`). It names what [appendIdentifier] names.
+     */
+    fun appendQuotedIdentifier(identifier: Identifier): SqlText {
+        sb.append('"')
+        for (c in identifier.value) {
+            if (c == '"') sb.append('"')
+            sb.append(c)
+        }
+        sb.append('"')
+        return this
+    }
+
     /** As [CommandBuilder.appendEscapedLiteral]: the named escape hatch, escaped like `quote_literal`. */
     fun appendEscapedLiteral(value: String): SqlText { sb.append(SqlLiterals.quoteLiteral(value)); return this }
 
