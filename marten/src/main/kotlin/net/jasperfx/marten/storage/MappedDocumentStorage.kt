@@ -37,16 +37,33 @@ import java.util.UUID
  * per-document functions (marten#4404 removed `mt_upsert_`, `mt_insert_`, `mt_update_` and `mt_overwrite_`), and a
  * schema Marten 10 created holds none. Keyed by the document type, as Marten keys it.
  */
-internal class DocumentFeature(val mapping: DocumentMapping<*>, migrator: Migrator, members: StoredMembers) : FeatureSchemaBase(mapping.alias, migrator) {
-    /** The table with its indexes (#42). Building it checks every member an index is declared over. */
-    val table = DocumentTables.tableFor(mapping, members)
+internal class DocumentFeature(
+    val mapping: DocumentMapping<*>,
+    migrator: Migrator,
+    members: StoredMembers,
+    references: DocumentReferences,
+) : FeatureSchemaBase(mapping.alias, migrator) {
+    /** The table with its indexes and foreign keys (#42). Building it checks every member one is declared over. */
+    val table = DocumentTables.tableFor(mapping, members, references)
+
+    /**
+     * The document types this type's foreign keys point at, each once, without the type itself: Marten's
+     * `DocumentMapping.ReferencedTypes`. Their tables are created first and their documents written first.
+     */
+    val referencedTypes: List<Class<*>> = table.foreignKeys.filterIsInstance<net.jasperfx.marten.DocumentForeignKey>()
+        .map { it.referenceDocumentType }.filter { it != mapping.documentType }.distinct()
 
     override val storageType: Class<*> get() = mapping.documentType
 
     override fun schemaObjects(): Iterable<SchemaObject> = listOf(table)
 
-    /** Marten's `DocumentSchema.DependentTypes`: the `mt_immutable_*` helpers come first. */
-    override fun dependentTypes(): List<Class<*>> = listOf(SystemFunctionsFeature::class.java)
+    /** Marten's `DocumentSchema.DependentTypes`: the `mt_immutable_*` helpers come first, then the referenced types. */
+    override fun dependentTypes(): List<Class<*>> =
+        if (referencedTypes.isEmpty()) SYSTEM_FUNCTIONS else SYSTEM_FUNCTIONS + referencedTypes
+
+    private companion object {
+        val SYSTEM_FUNCTIONS: List<Class<*>> = java.util.List.of(SystemFunctionsFeature::class.java)
+    }
 }
 
 /** The columns a load selects for the member mapped to them, after the document type and the version, in Marten's order. */
@@ -831,6 +848,7 @@ internal class MappedDocumentStorage<T : Any>(
         private val sql: String,
         private val aliases: Array<String>?,
     ) : PatchActions<S>(type, serializer), DocumentPatch<S> {
+        override val patchedType: Class<S> get() = documentType
         private val tenantId = session.tenantId
         private val version: UUID? = if (hasVersionColumn && !numeric) SequentialGuid.nextPostgresOrder() else null
 

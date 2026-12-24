@@ -59,29 +59,36 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
      * another type has, which Marten reports as ambiguous aliases.
      */
     @Synchronized
-    fun addDocument(mapping: DocumentMapping<*>, members: StoredMembers) {
+    fun addDocument(mapping: DocumentMapping<*>, members: StoredMembers, references: DocumentReferences): DocumentFeature {
         val other = documentTables.get(mapping.tableName)
         if (other != null && other != mapping.documentType) throw InvalidDocumentException(
             "${mapping.documentType.name} and ${other.name} would both be stored in ${mapping.tableName.qualifiedName}: give one of them another alias")
         // built before anything is recorded: a mapping whose indexes name a member it does not have leaves nothing behind
-        val feature = DocumentFeature(mapping, migrator, members)
+        val feature = DocumentFeature(mapping, migrator, members, references)
         documentTables.put(mapping.tableName, mapping.documentType)
         documents.put(mapping.documentType, feature)
+        return feature
     }
+
+    /** The document types the foreign keys of [type]'s table point at; none for a type with no table of its own. */
+    fun referencedTypes(type: Class<*>): List<Class<*>> = documents.get(type)?.referencedTypes ?: emptyList()
 
     /** The mapping of every document type this database has a table for, registered or mapped at first use. */
     fun documentMappings(): List<DocumentMapping<*>> = documents.values().map { it.mapping }
 
     /**
      * Marten's `AllActiveFeatures`: the system functions, the application's own objects (left out while nothing is
-     * registered, marten StorageFeatures.HasRuntimeStorageFor), the documents by alias, `mt_hilo` while a document
-     * type has a numeric id (Marten's `SequenceIsRequired`), then the event store.
+     * registered, marten StorageFeatures.HasRuntimeStorageFor), the documents by alias with each one after the
+     * documents its foreign keys point at (Marten's `TopologicalSort` over `ReferencedTypes`), `mt_hilo` while a
+     * document type has a numeric id (Marten's `SequenceIsRequired`), then the event store.
      */
     override fun buildFeatureSchemas(): List<FeatureSchema> {
         val features = ArrayList<FeatureSchema>()
         features.add(systemFunctions)
         if (options.extendedSchemaObjects.isNotEmpty()) features.add(extended)
-        features.addAll(documents.values().sortedBy { it.mapping.alias })
+        val byAlias = documents.values().sortedBy { it.mapping.alias }
+        if (byAlias.none { it.referencedTypes.isNotEmpty() }) features.addAll(byAlias)
+        else features.addAll(TopologicalOrder.sort(byAlias) { feature -> feature.referencedTypes.mapNotNull(documents::get) })
         features.add(deadLetterEvents)
         if (documents.values().any { it.mapping.hasNumericId }) features.add(hilo)
         features.add(eventStore)
@@ -141,6 +148,26 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
         val findings = createConnection().use { StartupChecks.read(it, options) }
         StartupChecks.assertPassed(findings, options)
         startupChecked = true
+    }
+}
+
+/**
+ * JasperFx's `TopologicalSort`: the items of a list, each after every item it depends on, in a depth-first walk of
+ * the list in its order. An item the list does not hold and another depends on is placed too, as JasperFx places it.
+ * An item met again while it is being placed (a ring) is left where the walk found it; the store refuses a ring of
+ * document types before one can get here.
+ */
+internal object TopologicalOrder {
+    fun <T> sort(source: Iterable<T>, dependencies: (T) -> Iterable<T>): List<T> {
+        val sorted = ArrayList<T>()
+        val visited = HashSet<T>()
+        fun visit(item: T) {
+            if (!visited.add(item)) return
+            for (dependency in dependencies(item)) visit(dependency)
+            sorted.add(item)
+        }
+        for (item in source) visit(item)
+        return sorted
     }
 }
 

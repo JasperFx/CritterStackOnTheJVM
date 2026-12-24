@@ -194,6 +194,10 @@ internal class UniqueUserByColumns(
  * The rest is the JVM's own: every member kind through every write path, the SQL that fills a column against what
  * a write puts into it, the shapes that are refused, and the declarations.
  */
+/** `Bug_237_duplicate_indexing_Tests`: Marten's `Issue` and `User`, cut to the member the test names. */
+internal class Bug237User(var id: UUID = UUID.randomUUID())
+internal class Bug237Issue(var id: UUID = UUID.randomUUID(), var assigneeId: UUID? = null)
+
 class DocumentDuplicatedFieldTests : OneOffConfigurationsContext(SCHEMA) {
     private fun configured(type: Class<*>): Table {
         val name = store.mappingFor(type).tableName.qualifiedName
@@ -1964,6 +1968,25 @@ class DocumentDuplicatedFieldTests : OneOffConfigurationsContext(SCHEMA) {
             configured(Doc1018::class.java).indexes.map { it.name.value }.sorted())
         assertEquals("CREATE UNIQUE INDEX mt_doc_doc1018_idx_field_1_field_2 ON documents_duplicated_fields.mt_doc_doc1018 USING btree (field_1, field_2);",
             ddl(Doc1018::class.java, "mt_doc_doc1018_idx_field_1_field_2"))
+    }
+
+    /**
+     * `Bug_237_duplicate_indexing_Tests.save`: a member that is duplicated and then made a foreign key has one column
+     * and one index, and a document is stored.
+     */
+    @Test
+    fun save() {
+        storeOptions { it.document(Bug237Issue::class.java) { m -> m.duplicate("assigneeId").foreignKey("assigneeId", Bug237User::class.java) } }
+
+        store.lightweightSession().use { s ->
+            s.store(Bug237Issue())
+            s.saveChanges()
+        }
+
+        val table = configured(Bug237Issue::class.java)
+        assertEquals(listOf("mt_doc_bug237issue_idx_assignee_id"), table.indexes.map { it.name.value })
+        assertEquals(1, table.columns.count { it.name == "assignee_id" })
+        assertEquals(listOf("mt_doc_bug237issue_assignee_id_fkey"), table.foreignKeys.map { it.name.value })
     }
 
     /** `Bug_1982_custom_index_with_include`: an index of the database's own, with an INCLUDE clause, does not stop the next migration. */

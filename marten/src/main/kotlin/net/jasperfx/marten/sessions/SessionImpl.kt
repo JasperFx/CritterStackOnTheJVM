@@ -671,6 +671,8 @@ internal open class SessionImpl(
         core.unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }
         if (!core.hasPendingWork) return
         val unitOfWork = core.unitOfWork
+        // Marten's UnitOfWork.Sort: a referenced document is written before the ones that reference it (#42)
+        OperationOrder.sort(unitOfWork, core.store.documents)
         unitOfWork.build()
         core.requestCount += unitOfWork.pageCount
         try {

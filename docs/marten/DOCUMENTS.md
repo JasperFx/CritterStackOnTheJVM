@@ -171,8 +171,7 @@ members are under "Metadata". There are no marker interfaces (`ISoftDeleted`, `I
 an annotation on the member says what an interface says in .NET. The annotations of an index (`@GinIndexed`,
 `@IndexedLastModified`, `@IndexedCreatedAt`, `@IndexedTenantId`, `@UniqueIndex`) and the mapping's index
 declarations are in [INDEXES.md](INDEXES.md) (#42), with those of a duplicated field (`@DuplicateField`,
-`duplicate`, a unique index over duplicated fields); those of a foreign key come with the work that builds what they
-configure.
+`duplicate`, a unique index over duplicated fields) and of a foreign key (`@ForeignKey`, `foreignKey`).
 
 ### Policies (#36)
 
@@ -889,7 +888,7 @@ filter to such a query: [RAW_SQL.md](RAW_SQL.md).
 
 Queries, and with them the soft-delete filters, delete and undo-delete by a predicate, a query narrowed to a
 sub-class, a patch by a where clause and a patched list element named by a predicate ([PATCHING.md](PATCHING.md));
-foreign keys and the search indexes (#42's next pushes; indexes and duplicated fields are in
+the search indexes (#42's last push; indexes, duplicated fields and foreign keys are in
 [INDEXES.md](INDEXES.md)); partitioning (by `mt_deleted`,
 by tenant);
 SQL fragments inside a typed query; `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns

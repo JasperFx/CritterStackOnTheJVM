@@ -1,8 +1,19 @@
 package net.jasperfx.marten.compliance.fixture
 
 import net.jasperfx.marten.DocumentSession
+import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.QuerySession
 import net.jasperfx.marten.StoreOptions
+import net.jasperfx.marten.compliance.ComplianceFkAuthor
+import net.jasperfx.marten.compliance.ComplianceFkBoard
+import net.jasperfx.marten.compliance.ComplianceFkCard
+import net.jasperfx.marten.compliance.ComplianceFkComment
+import net.jasperfx.marten.compliance.ComplianceFkInvoice
+import net.jasperfx.marten.compliance.ComplianceFkIssue
+import net.jasperfx.marten.compliance.ComplianceFkNoteCard
+import net.jasperfx.marten.compliance.ComplianceFkProfile
+import net.jasperfx.marten.compliance.ComplianceFkTaskCard
+import net.jasperfx.weasel.schema.CascadeAction
 import net.jasperfx.marten.compliance.model.ComplianceArchivable
 import net.jasperfx.marten.compliance.model.ComplianceAuditedNote
 import net.jasperfx.marten.compliance.model.ComplianceBus
@@ -167,5 +178,80 @@ class CompliancePatchingFixture : StoreFixture("compliance_patching") {
             .registerDocumentType(ComplianceWidget::class.java)
             .document(ComplianceShipment::class.java) { it.useOptimisticConcurrency(true) }
             .document(ComplianceArchivable::class.java) { it.softDeleted() }
+    }
+}
+
+/**
+ * `DocumentForeignKeyCompliance`'s configuration: the schema `compliance_foreign_keys` with the author, the issue
+ * that references it and the comment that references it with a cascading delete (C#: `AddForeignKey<ComplianceFkIssue,
+ * ComplianceFkAuthor>(nameof(ComplianceFkIssue.AuthorId))` and the same for the comment with `cascadeDeletes: true`).
+ */
+class ComplianceForeignKeysFixture : StoreFixture("compliance_foreign_keys") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.registerDocumentType(ComplianceFkAuthor::class.java)
+            .document(ComplianceFkIssue::class.java) { it.foreignKey("authorId", ComplianceFkAuthor::class.java) }
+            .document(ComplianceFkComment::class.java) {
+                it.foreignKey("authorId", ComplianceFkAuthor::class.java) { key -> key.onDelete = CascadeAction.CASCADE }
+            }
+    }
+}
+
+/** The identity configuration: `compliance_foreign_keys_identity`, the profile's id is its key to the author, cascading. */
+class ComplianceForeignKeysIdentityFixture : StoreFixture("compliance_foreign_keys_identity") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.registerDocumentType(ComplianceFkAuthor::class.java)
+            .document(ComplianceFkProfile::class.java) {
+                it.foreignKey("id", ComplianceFkAuthor::class.java) { key -> key.onDelete = CascadeAction.CASCADE }
+            }
+    }
+}
+
+/** The hierarchy configuration: `compliance_foreign_keys_hierarchy`, the card with two sub-classes and two keys. */
+class ComplianceForeignKeysHierarchyFixture : StoreFixture("compliance_foreign_keys_hierarchy") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.registerDocumentType(ComplianceFkAuthor::class.java)
+            .registerDocumentType(ComplianceFkBoard::class.java)
+            .document(ComplianceFkCard::class.java) {
+                it.addSubClass(ComplianceFkTaskCard::class.java).addSubClass(ComplianceFkNoteCard::class.java)
+                    .foreignKey("authorId", ComplianceFkAuthor::class.java)
+                    .foreignKey("boardId", ComplianceFkBoard::class.java)
+            }
+    }
+}
+
+/**
+ * The external configuration: `compliance_foreign_keys_external`, the invoice's `customerCode` is a key to
+ * `compliance_fk_customers(code)`, a table the store does not own and this fixture creates before the store is used
+ * (C#: `AddExternalForeignKey<ComplianceFkInvoice>(nameof(ComplianceFkInvoice.CustomerCode), ExternalTableName, "code")`).
+ */
+class ComplianceForeignKeysExternalFixture : StoreFixture("compliance_foreign_keys_external") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.document(ComplianceFkInvoice::class.java) { it.foreignKey("customerCode", null, EXTERNAL_TABLE_NAME, "code") }
+    }
+
+    override fun initialize(store: DocumentStore) {
+        dataSource().connection.use { conn ->
+            conn.createStatement().use { statement ->
+                statement.execute("create schema if not exists compliance_foreign_keys_external")
+                statement.execute("create table if not exists compliance_foreign_keys_external.compliance_fk_customers (code integer primary key)")
+            }
+        }
+    }
+
+    /** C#'s `InsertExternalRowsAsync(ExternalTableName, …)`: the rows a reference may point at, each once. */
+    fun insertExternalRows(vararg codes: Int) {
+        dataSource().connection.use { conn ->
+            conn.prepareStatement("insert into compliance_foreign_keys_external.compliance_fk_customers (code) values (?) on conflict do nothing").use { ps ->
+                for (code in codes) {
+                    ps.setInt(1, code)
+                    ps.executeUpdate()
+                }
+            }
+        }
+    }
+
+    companion object {
+        /** C#'s `DocumentForeignKeyCompliance.ExternalTableName`. */
+        const val EXTERNAL_TABLE_NAME: String = "compliance_fk_customers"
     }
 }

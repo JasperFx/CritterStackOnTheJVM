@@ -973,6 +973,10 @@ class DocumentIndexTests : OneOffConfigurationsContext("documents_indexes") {
     @Test
     fun schema_validation_should_succeed_when_document_has_index_to_lower() = validates { m -> m.index("name") { i -> i.casing = ComputedIndex.Casings.LOWER } }
 
+    /** `…schema_validation_should_succeed_when_document_has_foreign_key`: a key from the type to itself. */
+    @Test
+    fun schema_validation_should_succeed_when_document_has_foreign_key() = validates { m -> m.foreignKey("parentId", Bug1821Document::class.java) }
+
     private fun validates(configure: java.util.function.Consumer<net.jasperfx.marten.DocumentMapping.Builder<Bug1821Document>>) {
         storeOptions { it.autoCreate(AutoCreate.ALL).document(Bug1821Document::class.java, configure) }
         store.storage.applyAllConfiguredChangesToDatabase(AutoCreate.ALL)

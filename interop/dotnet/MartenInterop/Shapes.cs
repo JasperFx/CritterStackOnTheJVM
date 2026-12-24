@@ -153,6 +153,13 @@ public static class Shapes
             o.Advanced.DuplicatedFieldEnumStorage = EnumStorage.AsInteger;
             DuplicatedShapes.Configure(o);
         }),
+
+        // Foreign keys (#42): a key of each kind, on single-tenanted and conjoined types, on a hierarchy and to a
+        // table no store owns (interop_external.customers, which the JVM tests create before either runtime's schema).
+        new("foreign-keys", "The foreign key documents of ForeignKeyFixtures.cs.", ForeignKeyShapes.Configure),
+        // Not a parity shape: the JVM refuses this configuration when the store is built. It is here so that the
+        // harness can record what Marten builds for a key to a sub-class, and what a write with the key set does.
+        new("foreign-key-to-sub-class", "A hierarchy, and a document with a foreign key to a sub-class of it.", ForeignKeyShapes.ConfigureKeyToSubClass),
     ];
 
     /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>

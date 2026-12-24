@@ -250,4 +250,38 @@ internal sealed class IndexDeclaration {
 
     /** An index on a metadata column: `mt_last_modified`, `mt_created_at` or `tenant_id`. */
     class OnColumn(val column: MetadataColumn, val configure: java.util.function.Consumer<DocumentIndex>?) : IndexDeclaration()
+
+    /**
+     * [DocumentMapping.Builder.foreignKey] to a document type, and `@ForeignKey`: Marten's `ForeignKey<TReference>`.
+     * The member becomes a duplicated field unless it is the id, the column gets a foreign key to [referenceType]'s
+     * table and an index.
+     */
+    class DocumentKey(
+        val memberPath: String,
+        val referenceType: Class<*>,
+        val configureKey: java.util.function.Consumer<DocumentForeignKey>?,
+        val configureIndex: java.util.function.Consumer<DocumentIndex>?,
+        /**
+         * Whether the type was stored with conjoined tenancy when the key was declared, which is when Marten's
+         * `AddForeignKey` builds the key and decides whether `tenant_id` is part of it. Null while that is not
+         * known: the declaration was made on a builder that had not been told, and the answer is what the policies
+         * and the annotations say ([DocumentMapping.Builder.overlay]).
+         */
+        val conjoinedWhenDeclared: Boolean?,
+    ) : IndexDeclaration() {
+        fun declaredUnder(tenancy: net.jasperfx.events.TenancyStyle): DocumentKey =
+            DocumentKey(memberPath, referenceType, configureKey, configureIndex, tenancy == net.jasperfx.events.TenancyStyle.CONJOINED)
+    }
+
+    /**
+     * [DocumentMapping.Builder.foreignKey] to a table that is not a document's: Marten's `ForeignKey(expression,
+     * schemaName, tableName, columnName)`. The member becomes a duplicated field, with a key and no index.
+     */
+    class ExternalKey(
+        val memberPath: String,
+        val schemaName: String?,
+        val tableName: String,
+        val columnName: String,
+        val configure: java.util.function.Consumer<net.jasperfx.weasel.tables.ForeignKey>?,
+    ) : IndexDeclaration()
 }

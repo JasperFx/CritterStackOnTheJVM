@@ -28,6 +28,8 @@ class SchemaParityTests {
     @BeforeAll
     fun createTheDotnetSchemas() {
         DotnetHarness.assumeAvailable()
+        // the table the foreign key shape points at outside every store's schema
+        Db.connect().use { conn -> ForeignKeyShapes.ensureExternalTable(conn) }
         for (shape in InteropShapes.parity) DotnetHarness.run("create-schema", shape, InteropShapes.schemaFor(shape))
     }
 

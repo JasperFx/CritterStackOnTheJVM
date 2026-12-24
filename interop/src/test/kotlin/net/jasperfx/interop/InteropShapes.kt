@@ -7,6 +7,7 @@ import net.jasperfx.marten.EnumStorage
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.schema.SchemaObject
+import net.jasperfx.weasel.tables.Table
 import javax.sql.DataSource
 
 /**
@@ -75,6 +76,18 @@ object InteropShapes {
      */
     const val DUPLICATED_LOCAL_TIME_WITH_ZONE = "duplicated-local-time-with-zone"
 
+    /**
+     * Foreign keys (#42): a key of each kind, on single-tenanted and conjoined types, on a hierarchy and to a table no
+     * store owns. The documents and their keys are in `ForeignKeyFixtures.kt`, the twins of `ForeignKeyFixtures.cs`.
+     */
+    const val FOREIGN_KEYS = "foreign-keys"
+
+    /**
+     * A foreign key to a sub-class of a hierarchy. A shape of the console only, and no parity shape: the JVM refuses
+     * the configuration, and the harness records what Marten builds for it.
+     */
+    const val FOREIGN_KEY_TO_SUB_CLASS = "foreign-key-to-sub-class"
+
     /** The four duplicated-field shapes. */
     val duplicated: List<String> = listOf(DUPLICATED, DUPLICATED_STRING_ENUMS, DUPLICATED_OTHER_SETTINGS, DUPLICATED_INTEGERS_UNDER_STRING_ENUMS)
 
@@ -90,7 +103,7 @@ object InteropShapes {
     /** The shapes the schema parity checks run on. */
     val parity: List<String> =
         listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
-            INDEXES, INDEXES_STRING_ENUMS) + duplicated
+            INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix
@@ -138,6 +151,8 @@ object JvmStoreSchema {
                     // #42: the index documents, as IndexShapes.Configure in IndexFixtures.cs
                     InteropShapes.INDEXES -> IndexShapes.configure(options)
                     InteropShapes.INDEXES_STRING_ENUMS -> IndexShapes.configure(options)
+                    // #42: the foreign key documents, as ForeignKeyShapes.Configure in ForeignKeyFixtures.cs
+                    InteropShapes.FOREIGN_KEYS -> ForeignKeyShapes.configure(options)
                 }
             }
             .registerDocumentType(InteropUser::class.java)
@@ -172,7 +187,7 @@ object JvmStoreSchema {
                 when (shape) {
                     InteropShapes.DEFAULT, InteropShapes.NUMERIC_IDS, InteropShapes.NUMERIC_IDS_OUTSIDE_THE_SCHEMA,
                     InteropShapes.INDEXES, InteropShapes.INDEXES_STRING_ENUMS, in InteropShapes.duplicated,
-                    InteropShapes.DUPLICATED_LOCAL_TIME_WITH_ZONE -> {}
+                    InteropShapes.DUPLICATED_LOCAL_TIME_WITH_ZONE, InteropShapes.FOREIGN_KEYS -> {}
                     InteropShapes.METADATA -> events.enableAllMetadata()
                     InteropShapes.STRING_STREAMS -> events.streamIdentity(StreamIdentity.AS_STRING)
                     InteropShapes.CONJOINED -> events.tenancyStyle(TenancyStyle.CONJOINED)
@@ -202,5 +217,11 @@ object JvmStoreSchema {
     fun storeFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource): DocumentStore =
         DocumentStore.forOptions(optionsFor(shape, schema, dataSource))
 
-    fun objectsFor(shape: String, schema: String): List<SchemaObject> = storeFor(shape, schema).storage.allObjects()
+    fun objectsFor(shape: String, schema: String): List<SchemaObject> {
+        val objects = storeFor(shape, schema).storage.allObjects()
+        // what the store's own migration does before it reads or writes a table (weasel's post-processing, Weasel's
+        // `applyPostProcessingIfAny`): a foreign key is widened to the whole primary key of the table it references
+        for (o in objects) if (o is Table) o.postProcess(objects)
+        return objects
+    }
 }

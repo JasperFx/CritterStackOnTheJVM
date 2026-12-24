@@ -102,6 +102,15 @@ class UnitOfWork(val paging: PagingOptions = PagingOptions(), val cache: Composi
     }
 
     /**
+     * Put the operations in the order of [comparator], before the unit of work is built. The sort is stable:
+     * operations the comparator calls equal keep the order they were added in.
+     */
+    fun sortWith(comparator: Comparator<StorageOperation>) {
+        check(!built) { "already built" }
+        ops.sortWith(comparator)
+    }
+
+    /**
      * Back to before [build], keeping the operations and what they rented: a session whose commit failed keeps its
      * pending work, and may add to it, eject from it and try again. An operation's [StorageOperation.configureCommand]
      * then runs again, which it must allow (see there).

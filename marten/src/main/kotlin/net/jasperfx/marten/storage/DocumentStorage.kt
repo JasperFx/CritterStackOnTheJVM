@@ -327,9 +327,51 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
     private val members = StoredMembers(serializer, database.options.databaseSchemaName, database.options.duplicatedFieldEnumStorage,
         database.options.duplicatedFieldUseTimestampWithoutTimeZoneForDateTime)
 
+    // The types whose mappings are being added, outermost first, for a ring of foreign keys: Marten's building list.
+    // Read and written under [creation] or by the constructor.
+    private val building = ArrayList<Class<*>>(2)
+
+    /** True once a document type of the store has a foreign key to another: a session then orders what it writes. */
+    @Volatile var hasDocumentReferences: Boolean = false
+        private set
+
+    private val references = DocumentReferences { from, type, path -> referenceFor(from, type, path) }
+
     init {
-        for (mapping in database.options.documentMappings) add(mapping)
+        // a type another one's foreign key points at was added with it
+        for (mapping in database.options.documentMappings) if (storages.get(mapping.documentType) == null) add(mapping)
     }
+
+    /**
+     * The mapping a foreign key of [from] on [memberPath] points at: Marten's `Storage.MappingFor(referenceType)`.
+     * A type that is not a document type yet becomes one here, with its table, before [from]'s.
+     */
+    private fun referenceFor(from: DocumentMapping<*>, type: Class<*>, memberPath: String): DocumentMapping<*> = synchronized(creation) {
+        from.subClasses.firstOrNull { it.documentType == type }?.let { subClassReference(from, type, memberPath, from.documentType) }
+        val known = storages.get(type)
+        if (known is SubClassDocumentStorage<*, *>) subClassReference(from, type, memberPath, known.identityType)
+        if (known != null) return (known as? MappedDocumentStorage<*>)?.mapping ?: throw InvalidDocumentException(
+            "${from.documentType.name} cannot have a foreign key on '$memberPath' to ${type.name}: it is stored by ${known.javaClass.name}, which has no document table") // sql-gate: an exception's message, not SQL
+        // Marten's message
+        if (type in building) throw InvalidDocumentException(
+            "Cyclic dependency between documents detected. The types are: " + building.joinToString(", ") { it.name })
+        val registered = database.options.documentMappings
+        registered.firstOrNull { root -> root.subClasses.any { it.documentType == type } }?.let { subClassReference(from, type, memberPath, it.documentType) }
+        @Suppress("UNCHECKED_CAST")
+        val mapping = (registered.firstOrNull { it.documentType == type } ?: database.options.mappingForUnregistered(unclaimed(type as Class<Any>))) as DocumentMapping<Any>
+        (add(mapping) as MappedDocumentStorage<*>).mapping
+    }
+
+    /**
+     * A key to a class of a hierarchy. Marten 10.7.0 gives the sub-class a mapping and a table of its own for the
+     * key to point at, and stores the sub-class's documents in the hierarchy's table, so the key refuses every write.
+     */
+    private fun subClassReference(from: DocumentMapping<*>, type: Class<*>, memberPath: String, root: Class<*>): Nothing = throw InvalidDocumentException(
+        "${from.documentType.name} cannot have a foreign key on '$memberPath' to ${type.name}: that class is stored in the document hierarchy of " + // sql-gate: an exception's message, not SQL
+            "${root.name}, in its table, and has no table of its own for a key to point at. Reference ${root.name}")
+
+    /** The document types the foreign keys of [type]'s table point at: Marten's `GetTypeDependencies`, by table. */
+    fun referencedTypes(type: Class<*>): List<Class<*>> = database.referencedTypes(type)
 
     /** Register [storage] for its document type, replacing any earlier one. For a storage that is not a mapping's. */
     fun register(storage: DocumentStorage<*>) {
@@ -390,8 +432,9 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
      * without this the document would silently get a table of its own.
      */
     private fun <T : Any> unclaimed(type: Class<T>): Class<T> {
-        for (storage in storages.values()) {
-            val mapping = (storage as? MappedDocumentStorage<*>)?.mapping ?: continue
+        // the registered mappings too: one of them may not be added yet while another's foreign key is resolved
+        val mappings = storages.values().mapNotNull { (it as? MappedDocumentStorage<*>)?.mapping } + database.options.documentMappings
+        for (mapping in mappings) {
             if (mapping.isHierarchy && mapping.documentType != type && mapping.documentType.isAssignableFrom(type)) throw InvalidDocumentException(
                 "Unknown subclass type ${type.name} for the document hierarchy of ${mapping.documentType.name}. Add it to the hierarchy " +
                     "(addSubClass), or register it as a document type of its own to give it its own table")
@@ -400,12 +443,19 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
     }
 
     private fun <T : Any> add(mapping: DocumentMapping<T>): DocumentStorage<T> {
-        database.addDocument(mapping, members)
-        val storage = MappedDocumentStorage(mapping, serializer, if (mapping.hasNumericId) database.sequences.sequenceFor(mapping) else null,
-            database.options.databaseSchemaName, members)
-        storages.put(mapping.documentType, storage)
-        for (subClass in mapping.subClasses) addSubClass(subClass.documentType, storage)
-        return storage
+        building.add(mapping.documentType)
+        try {
+            val feature = database.addDocument(mapping, members, references)
+            val storage = MappedDocumentStorage(mapping, serializer, if (mapping.hasNumericId) database.sequences.sequenceFor(mapping) else null,
+                database.options.databaseSchemaName, members)
+            storages.put(mapping.documentType, storage)
+            for (subClass in mapping.subClasses) addSubClass(subClass.documentType, storage)
+            if (feature.referencedTypes.isNotEmpty()) hasDocumentReferences = true
+            return storage
+        } finally {
+            // a mapping that could not be added takes its type back out, or its next attempt reads as a ring
+            building.remove(mapping.documentType)
+        }
     }
 
     @Suppress("UNCHECKED_CAST")

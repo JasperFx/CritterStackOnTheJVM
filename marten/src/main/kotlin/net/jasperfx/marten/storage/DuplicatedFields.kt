@@ -534,10 +534,27 @@ internal object DuplicatedFields {
                         if (existing == null) pending[keyOf(member)] = Pending(member, null, false) else existing.notNull = false
                     }
                 }
+                // Marten's AddForeignKey: the id is its own column, any other member is duplicated with no settings
+                is IndexDeclaration.DocumentKey -> if (!isId(mapping, declaration.memberPath)) {
+                    val member = members.find(type, declaration.memberPath, "a foreign key")
+                    val existing = pending[keyOf(member)]
+                    if (existing == null) pending[keyOf(member)] = Pending(member, null, false) else existing.notNull = false
+                }
+                is IndexDeclaration.ExternalKey -> {
+                    val member = members.find(type, declaration.memberPath, "a foreign key")
+                    val existing = pending[keyOf(member)]
+                    if (existing == null) pending[keyOf(member)] = Pending(member, null, false) else existing.notNull = false
+                }
                 else -> {}
             }
         }
         return pending.values.map { build(type, it, members) }
+    }
+
+    /** True when [path] names the document's id, or a member of it: Marten's `members.Contains(IdMember)`. */
+    fun isId(mapping: DocumentMapping<*>, path: String): Boolean {
+        val id = mapping.identity.memberName
+        return path == id || path.startsWith(id + ".")
     }
 
     /** One field per member: the names the classes declare, down the path. */

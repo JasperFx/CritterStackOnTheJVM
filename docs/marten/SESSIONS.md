@@ -108,7 +108,11 @@ Raw SQL that reads (a query by SQL, the advanced SQL calls, a stream, the next v
 1. Nothing pending: return. No round trip, no connection, no listener call.
 2. Every listener's `beforeSaveChanges(session)`. A listener may queue more work. An exception stops the save:
    nothing is sent and the pending work is kept.
-3. The pending operations are built into one composite statement and sent.
+3. The pending operations are built into one composite statement and sent, in the order they were queued, unless
+   two of the document types written are joined by a foreign key: then the deletes go first (a referencing type
+   before the type it references), then the operations that name no document type, then the other writes (a
+   referenced type before the type that references it), the operations of one table keeping their order
+   ([INDEXES.md](INDEXES.md), "The order of the writes"; Marten's `UnitOfWork.Sort`).
 4. The commit.
 5. Every listener's `afterCommit(session, changeSet)`.
 6. The unit of work is empty again.

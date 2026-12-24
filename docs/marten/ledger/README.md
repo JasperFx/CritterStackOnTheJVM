@@ -11,6 +11,7 @@ with `#` is a comment. `--check` fails on a line that matches nothing or names a
 | `facts.tsv` | fact the script cannot settle by itself (`*` for every fact of a suite) | suite, fact, status, node or reason or JVM test (`-` for none), detail |
 | `capabilities.tsv` | capability flag whose gated facts carry a standing note | capability, note |
 | `axes.tsv` | fixture axis value, or scope decision that no shared fact tests | axis member (`-` when not an axis), value, state (`runs`, `deferred`, `out-of-scope`), node or reason, note |
+| `ahead.tsv` | suite JasperFx added after the pinned release, ported all the same | suite, the JasperFx tag its facts are read at (`git show`; the checkout stays where it is), the node that ports it, note |
 
 The order of `nodes.tsv` matters: a fact that uses what several nodes provide goes to the last of them. When a
 node's issue is filed, put its number in the second field. Work that has no plan node yet may sit on a placeholder row

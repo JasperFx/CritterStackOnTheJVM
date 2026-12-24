@@ -14,6 +14,9 @@ import java.math.BigInteger
  * queues the second.
  */
 internal interface DocumentPatch<T : Any> : PatchExpression<T>, StorageOperation {
+    /** The type the patch was asked for, for the order of a session's writes (#42). */
+    val patchedType: Class<T>
+
     /** True until an action is added: a session leaves an empty patch out of its save (marten#6361). */
     val isEmpty: Boolean
 }

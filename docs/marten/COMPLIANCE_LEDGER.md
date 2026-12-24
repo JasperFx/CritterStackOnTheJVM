@@ -2583,3 +2583,31 @@ Node: `stream-lifecycle`.
 | `upcasting_applies_in_fetch_for_writing` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |
 | `upcasting_applies_in_async_daemon_projections` | deferred | `stream-lifecycle` | gated by `SupportsAsyncDaemon`, `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |
 | `a_typed_append_of_the_old_event_type_does_not_shadow_the_upcaster` | deferred | `stream-lifecycle` | gated by `SupportsUpcasting`; The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1 |
+
+## Suites ported ahead of the pin
+
+These suites are not in JasperFx 3.35.0, the release every count above is taken at. Each was added by a
+later release and is ported at the tag named here; the pin and the counts above do not move with them.
+The lines are in `docs/marten/ledger/ahead.tsv`.
+
+### DocumentForeignKeyCompliance
+
+At JasperFx tag `v3.38.1`: 15 facts, 15 ported. Node: `document-indexes-search`. The suite first shipped in JasperFx 3.36.0; v3.38.1 is the release Marten 10.7.0 pins, so it is the suite Marten 10.7.0 runs.
+
+| Fact | State | Where |
+|---|---|---|
+| `a_document_with_no_reference_is_unconstrained` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `a_reference_to_an_existing_document_is_accepted` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `a_reference_to_a_missing_document_is_refused` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `a_reference_can_move_to_another_existing_document` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `a_reference_can_be_cleared` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `moving_a_reference_to_a_missing_document_is_refused` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `deleting_the_referencing_document_leaves_the_referenced_one` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `deleting_a_referenced_document_is_refused_by_default` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `deleting_a_referenced_document_cascades_when_the_key_says_so` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `inserts_are_ordered_so_a_reference_never_precedes_its_document` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `deletes_are_ordered_so_a_document_outlives_its_references` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `the_identity_can_be_the_foreign_key` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `sub_classes_referencing_two_documents_are_written_after_both` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `a_reference_to_an_existing_external_row_is_accepted` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |
+| `a_reference_to_a_missing_external_row_is_refused` | ported | `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt` |

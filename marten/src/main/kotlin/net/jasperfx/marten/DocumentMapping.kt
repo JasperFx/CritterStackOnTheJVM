@@ -520,6 +520,75 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
         }
 
         /**
+         * The member holds the id of a document of [referenceType], and the database enforces it: Marten's
+         * `ForeignKey<TReference>(x => x.Member)` (#42).
+         *
+         * The member is kept in a column of its own, as [duplicate] keeps it, unless it is the document's id, which
+         * is its own column. The column gets a foreign key to the other type's table, named
+         * `<table>_<column>_fkey`, and an index, named `<table>_idx_<column>`. When both types are stored with
+         * conjoined tenancy the key is over `tenant_id` and the column: say [multiTenanted] before the key, as
+         * Marten decides it where the key is declared. [referenceType] may be this type itself. It becomes a
+         * document type of the store if it is not one already, and its table is created first.
+         *
+         * A session's writes are put in an order the keys allow: see `docs/marten/INDEXES.md`, "Foreign keys".
+         */
+        fun foreignKey(memberPath: String, referenceType: Class<*>): Builder<T> = declareForeignKey(memberPath, referenceType, null, null)
+
+        /** [foreignKey], with the key's cascade actions and its name set through [configureKey]. */
+        fun foreignKey(memberPath: String, referenceType: Class<*>, configureKey: Consumer<DocumentForeignKey>): Builder<T> =
+            declareForeignKey(memberPath, referenceType, configureKey, null)
+
+        /** [foreignKey], with the key set through [configureKey] and the column's index through [configureIndex]. Either may be null. */
+        fun foreignKey(
+            memberPath: String,
+            referenceType: Class<*>,
+            configureKey: Consumer<DocumentForeignKey>?,
+            configureIndex: Consumer<DocumentIndex>?,
+        ): Builder<T> = declareForeignKey(memberPath, referenceType, configureKey, configureIndex)
+
+        private fun declareForeignKey(
+            memberPath: String,
+            referenceType: Class<*>,
+            configureKey: Consumer<DocumentForeignKey>?,
+            configureIndex: Consumer<DocumentIndex>?,
+        ): Builder<T> {
+            require(memberPath.isNotBlank()) { "A foreign key on ${documentType.name} needs a member" }
+            indexes.add(IndexDeclaration.DocumentKey(memberPath, referenceType, configureKey, configureIndex, tenancyStyle?.let { it == TenancyStyle.CONJOINED }))
+            return this
+        }
+
+        /**
+         * The member holds a key of a row of a table that is not a document's: Marten's `ForeignKey(x => x.Member,
+         * schemaName, tableName, columnName)`. The member is kept in a column of its own, with a foreign key named
+         * `<table>_<column>_fkey` to [columnName] of that table and no index. [schemaName] null is this type's
+         * schema. The store neither creates nor changes the other table: it has to be there before this type's.
+         */
+        fun foreignKey(memberPath: String, schemaName: String?, tableName: String, columnName: String): Builder<T> =
+            declareExternalKey(memberPath, schemaName, tableName, columnName, null)
+
+        /** [foreignKey] to a table that is not a document's, with the key's cascade actions and its name set through [configure]. */
+        fun foreignKey(
+            memberPath: String,
+            schemaName: String?,
+            tableName: String,
+            columnName: String,
+            configure: Consumer<net.jasperfx.weasel.tables.ForeignKey>,
+        ): Builder<T> = declareExternalKey(memberPath, schemaName, tableName, columnName, configure)
+
+        private fun declareExternalKey(
+            memberPath: String,
+            schemaName: String?,
+            tableName: String,
+            columnName: String,
+            configure: Consumer<net.jasperfx.weasel.tables.ForeignKey>?,
+        ): Builder<T> {
+            require(memberPath.isNotBlank()) { "A foreign key on ${documentType.name} needs a member" }
+            require(tableName.isNotBlank() && columnName.isNotBlank()) { "A foreign key on ${documentType.name} needs the table and the column it points at" }
+            indexes.add(IndexDeclaration.ExternalKey(memberPath, schemaName?.takeIf { it.isNotBlank() }, tableName, columnName, configure))
+            return this
+        }
+
+        /**
          * A GIN index on the whole document, with `jsonb_path_ops`: Marten's `GinIndexJsonData()`. It serves
          * containment (`data @> …`). Named `<table>_idx_data`.
          */
@@ -656,8 +725,12 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             return type
         }
 
-        /** Take every setting [other] made; what it left alone stays as it is here. */
-        internal fun overlay(other: Builder<T>) {
+        /**
+         * Take every setting [other] made; what it left alone stays as it is here. [declaredUnder] is the tenancy
+         * the type had before [other]'s settings, for a foreign key [other] declared before it said anything about
+         * tenancy; null leaves such a key undecided.
+         */
+        internal fun overlay(other: Builder<T>, declaredUnder: TenancyStyle? = null) {
             other.alias?.let { alias = it }
             other.databaseSchemaName?.let { databaseSchemaName = it }
             other.idMember?.let { idMember = it }
@@ -671,7 +744,10 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             metadataEnabled.putAll(other.metadataEnabled)
             metadataMembers.putAll(other.metadataMembers)
             for ((type, alias) in other.subClasses) if (alias != null || type !in subClasses) subClasses[type] = alias
-            indexes.addAll(other.indexes)
+            for (declaration in other.indexes) {
+                indexes.add(if (declaredUnder != null && declaration is IndexDeclaration.DocumentKey && declaration.conjoinedWhenDeclared == null)
+                    declaration.declaredUnder(declaredUnder) else declaration)
+            }
             ignoredIndexes.addAll(other.ignoredIndexes)
             other.startIndexesByTenantId?.let { startIndexesByTenantId = it }
             other.deletedAtIndex?.let { deletedAtIndex = it }
@@ -717,6 +793,10 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
                     if (annotation.indexName.isNotEmpty()) index.named(annotation.indexName)
                     index.sortOrder = annotation.indexSortOrder
                 })
+            }
+            // Marten's [ForeignKey]: the key, and the index on its column
+            for ((member, annotation) in DocumentMembers.allAnnotated(documentType, ForeignKey::class.java)) {
+                indexes.add(IndexDeclaration.DocumentKey(member, annotation.value.java, null, null, tenancyStyle == TenancyStyle.CONJOINED))
             }
             // Marten's member attributes, and the JVM's own for the columns Marten maps through ITracked
             for ((column, annotation) in MEMBER_ANNOTATIONS) {
@@ -805,7 +885,7 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             for (i in policies.indices.reversed()) policies[i].apply(settings)
             settings.hiloFromPolicy = settings.hilo != null
             settings.applyAnnotations()
-            settings.overlay(explicit)
+            settings.overlay(explicit, settings.tenancyStyle ?: TenancyStyle.SINGLE)
             return DocumentMapping(settings, Builder(explicit.documentType).also { it.overlay(explicit) }, storeSchema)
         }
     }

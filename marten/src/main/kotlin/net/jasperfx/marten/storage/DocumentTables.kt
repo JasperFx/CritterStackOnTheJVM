@@ -4,6 +4,7 @@ import net.jasperfx.events.StorageConstants
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.ComputedIndex
 import net.jasperfx.marten.DeleteStyle
+import net.jasperfx.marten.DocumentForeignKey
 import net.jasperfx.marten.DocumentIndex
 import net.jasperfx.marten.DocumentMapping
 import net.jasperfx.marten.IndexDeclaration
@@ -12,7 +13,9 @@ import net.jasperfx.marten.MetadataColumn
 import net.jasperfx.marten.UniqueIndexType
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.SqlText
+import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.schema.PostgresqlIdentifier
+import net.jasperfx.weasel.tables.ForeignKey
 import net.jasperfx.weasel.tables.IndexDefinition
 import net.jasperfx.weasel.tables.IndexMethod
 import net.jasperfx.weasel.tables.Table
@@ -40,6 +43,15 @@ import net.jasperfx.weasel.tables.Table
  * The order is Marten's (`DocumentTable`). The key is named `pkey_mt_doc_<alias>_<columns>`, weasel's default, and a
  * name over 63 characters ends in a hash of the whole name, as Marten's does (`PostgresqlIdentifier.Shorten`).
  */
+/**
+ * Finds the mapping a foreign key points at (#42): Marten's `StoreOptions.Storage.MappingFor(referenceType)`. The
+ * store's registry answers, so a referenced type that is not a document type yet becomes one, and a ring of types
+ * that reference each other is refused.
+ */
+internal fun interface DocumentReferences {
+    fun mappingOf(from: DocumentMapping<*>, referenceType: Class<*>, memberPath: String): DocumentMapping<*>
+}
+
 internal object DocumentTables {
     const val ID = "id"
     const val DATA = "data"
@@ -61,9 +73,17 @@ internal object DocumentTables {
      * [members], the store's: a path that names no member, or a member whose type cannot be indexed, fails here with
      * an [InvalidDocumentException], which is when the store is built for a registered type.
      */
-    fun tableFor(mapping: DocumentMapping<*>, members: StoredMembers): Table {
+    fun tableFor(mapping: DocumentMapping<*>, members: StoredMembers, references: DocumentReferences): Table {
         val duplicated = DuplicatedFields.resolve(mapping, members)
         val table = columnsOf(mapping, duplicated)
+        for (key in foreignKeysFor(mapping, members, duplicated, references)) {
+            // Marten 10.7.0 adds the second key (the annotation and the mapping naming one member), and its migration fails
+            val name = key.name.value
+            if (table.foreignKeys.any { it.name.value == name }) throw InvalidDocumentException(
+                "${mapping.documentType.name} has two foreign keys named '$name'. Declare the key once (by @ForeignKey or by foreignKey(), not both), " + // sql-gate: an exception's message, not SQL
+                    "or give the second a name of its own with foreignKey(member, type, key -> key.named(\"...\"))")
+            table.foreignKeys.add(key)
+        }
         for (index in indexesFor(mapping, members, duplicated)) {
             val name = index.name.value
             if (table.hasIndex(name)) throw InvalidDocumentException(
@@ -135,6 +155,54 @@ internal object DocumentTables {
         table.primaryKeyName = PostgresqlIdentifier.shorten("pkey_" + mapping.tableName.name.value + "_" + table.primaryKeyColumns.joinToString("_"))
         return table
     }
+
+    /**
+     * The foreign keys declared on [mapping], in the order declared: what Marten's `DocumentMapping.ForeignKeys`
+     * holds, after `DocumentTable` has put `tenant_id` first in each key of a conjoined document.
+     */
+    private fun foreignKeysFor(
+        mapping: DocumentMapping<*>,
+        members: StoredMembers,
+        duplicated: List<DuplicatedField>,
+        references: DocumentReferences,
+    ): List<ForeignKey> {
+        if (mapping.indexDeclarations.none { it is IndexDeclaration.DocumentKey || it is IndexDeclaration.ExternalKey }) return emptyList()
+        val type = mapping.documentType
+        val table = mapping.tableName.name.value
+        val fields = duplicated.associateBy { DuplicatedFields.keyOf(it.member) }
+        val out = ArrayList<ForeignKey>()
+        for (declaration in mapping.indexDeclarations) {
+            when (declaration) {
+                is IndexDeclaration.DocumentKey -> {
+                    val column = keyColumn(mapping, members, fields, declaration.memberPath)
+                    val reference = if (declaration.referenceType == type) mapping else references.mappingOf(mapping, declaration.referenceType, declaration.memberPath)
+                    val key = DocumentForeignKey(column, mapping, reference, declaration.conjoinedWhenDeclared ?: (mapping.tenancyStyle == TenancyStyle.CONJOINED))
+                    declaration.configureKey?.accept(key)
+                    out.add(key)
+                }
+                is IndexDeclaration.ExternalKey -> {
+                    val column = fields.getValue(DuplicatedFields.keyOf(members.find(type, declaration.memberPath, "a foreign key"))).columnName
+                    // Marten's name for it; PostgreSQL clips a longer one, and so does the key
+                    val key = ForeignKey(table + "_" + column + "_fkey")
+                    key.linkedTable = DbObjectName(
+                        declaration.schemaName?.let(Identifier::of) ?: mapping.tableName.schema, Identifier.of(declaration.tableName))
+                    key.columnNames = listOf(column)
+                    key.linkedNames = listOf(declaration.columnName)
+                    declaration.configure?.accept(key)
+                    out.add(key)
+                }
+                else -> {}
+            }
+        }
+        // Marten's DocumentTable: tenant_id leads the key of a conjoined document
+        for (key in out) (key as? DocumentForeignKey)?.moveTenantIdFirst()
+        return out
+    }
+
+    /** The column a key to a document type is on: `id` for the id member, else the member's duplicated column. */
+    private fun keyColumn(mapping: DocumentMapping<*>, members: StoredMembers, fields: Map<String, DuplicatedField>, path: String): String =
+        if (DuplicatedFields.isId(mapping, path)) ID
+        else fields.getValue(DuplicatedFields.keyOf(members.find(mapping.documentType, path, "a foreign key"))).columnName
 
     /**
      * The indexes declared on [mapping], in the order declared: what Marten's `DocumentMapping.Indexes` holds once
@@ -234,6 +302,13 @@ internal object DocumentTables {
                     declaration.configure?.accept(index)
                     out.add(index)
                 }
+                // Marten's ForeignKey<TReference> and [ForeignKey]: AddIndex(ColumnNames[0]), then the index callback
+                is IndexDeclaration.DocumentKey -> {
+                    val index = onColumns(listOf(keyColumn(mapping, members, fields, declaration.memberPath)), "foreignKey(\"${declaration.memberPath}\")")
+                    declaration.configureIndex?.accept(index)
+                }
+                // Marten's ForeignKey(expression, schemaName, tableName, columnName): the column and the key, no index
+                is IndexDeclaration.ExternalKey -> {}
                 is IndexDeclaration.OnColumn -> {
                     val column = when (declaration.column) {
                         MetadataColumn.LAST_MODIFIED -> LAST_MODIFIED

@@ -75,6 +75,7 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `sql-calls` | Raw SQL that reads (#41): each query through `QueryAsync<T>(sql, …)` (also with another placeholder character, or one anonymous object for a named parameter), `AdvancedSql.QueryAsync<T>`, `AdvancedSql.QueryAsync<T, long>` or `AdvancedSql.StreamAsync<T>`, on a lightweight, an identity-map or a query session, for a tenant or none; answers with the rows in Marten's order (the class it built, the id, a member, the members it fills from a column) or the failure with its SQLSTATE. Then draws the next value of each sequence it is given, by name or by object name |
 | `index-calls` | Writes against the index shapes' documents (#42), each call one session and one commit of one document or of several, in a tenant or in the default one, through `Store`, `Insert` or `Update`; answers with the exception a unique index raises, its SQLSTATE and the index PostgreSQL names |
 | `duplicated-calls` | Writes against the duplicated-field shapes' documents (#42), each call one session and one commit, or one bulk insert: `Store`, `Insert`, `Update`, `BulkInsertAsync` in a named mode, or a named patch, in a tenant or in the default one. A document arrives as the JSON a store keeps for it and is read with Marten's own serializer. Answers with the exception a call raises, PostgreSQL's SQLSTATE and the constraint under it |
+| `foreign-key-calls` | Writes against the foreign key shapes' documents (#42), each call one session and one commit of its steps in the order given, in a tenant or in the default one: a step is a `Store`, an `Insert`, an `Update` or a `Delete` by id of one document. Answers with the exception a key raises, its SQLSTATE and the constraint PostgreSQL names |
 | `serialize-matrix` | What Marten's serializer writes, as text, for the fixture of every supported member type (#31): the event and the document. No database |
 | `write-matrix` | Writes that fixture through Marten's session: one event on a new stream and one document |
 | `read-matrix` | Reads fixture events and documents through Marten, whoever wrote them, and says whether each holds the fixture's values |
@@ -98,6 +99,8 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `indexes`, `indexes-string-enums` | The default, with the eight index documents of `IndexFixtures.cs` (#42, `docs/marten/INDEXES.md`) and their 51 indexes: `InteropIndexed` (one index for each kind of member, with casing, a sort order, a predicate, explicit names, two multi-member indexes, two unique ones, the whole-document GIN index and two on members, and the indexes on `mt_last_modified` and `mt_created_at`), `InteropTenantIndexed` (conjoined: global and per-tenant indexes, the index on `tenant_id`), `InteropTenantFirstIndexed` (conjoined with `StartIndexesByTenantId`), `InteropIndexedAnimal` (a hierarchy), two types indexed by attributes alone, and two with no index whose primary key names run past 63 characters (65, and 73 under conjoined tenancy), which Marten ends in a hash. The second shape stores enums as strings, which changes how an enum member is indexed. `InteropSeat`, a wrapper written as a bare number, is registered with `RegisterValueType` |
 | `duplicated`, `duplicated-string-enums`, `duplicated-other-settings`, `duplicated-integers-under-string-enums` | The default, with the six duplicated-field documents of `DuplicatedFixtures.cs` (#42, `docs/marten/INDEXES.md`): `InteropDuplicated` (one duplicated field for each kind of member a column can hold: 25 columns, 24 under `duplicated-other-settings`, with an index callback, a `NOT NULL` column, a list with `pgType: "text[]"`, two nested members, a value type, and a computed index over a duplicated member and one that is not), `InteropDuplicatedList` (a `List<int>` in the `jsonb` column Marten picks), `InteropDuplicatedLetter` (a `char`), `InteropDuplicatedTenant` (conjoined, with a unique index over a duplicated field within a tenant), `InteropDuplicatedAnimal` with `InteropDuplicatedDog` (a hierarchy, with `Duplicate<TSub>`) and `InteropDuplicatedAnnotated` (`[DuplicateField]` and `[UniqueIndex(IndexType = DuplicatedField)]` alone). Four times: the serializer's enums as integers and as names, each with the duplicated fields' enum storage the same and the other (`Advanced.DuplicatedFieldEnumStorage`), and `duplicated-other-settings` also with `Advanced.DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime = false`, where `CreatedOn`, a `DateTime` with no zone, has no duplicated field: the JVM refuses a `LocalDateTime` in a `timestamp with time zone` column when the store is built |
 | `duplicated-local-time-with-zone` | `duplicated-other-settings` with that field on `CreatedOn`. A shape of the console only, and no parity shape: it is there to measure what Marten does with such a write (finding 8) |
+| `foreign-keys` | The default, with the fourteen foreign key documents of `ForeignKeyFixtures.cs` (#42, `docs/marten/INDEXES.md`, "Foreign keys") and their fourteen keys: `InteropFkBook` (a plain key, one with cascade actions, a name of its own and a hash index, one to a string id, one on a nested member, and one to `interop_external.customers(code)`, a table no store owns), `InteropFkProfile` (the id is the key, cascading), `InteropFkCategory` (a key to itself), `InteropFkAnnotated` (`[ForeignKey]`), four conjoined types (the tenant in the key, a name of its own, a referenced type that is not conjoined, a key declared before `MultiTenanted()`, and a generated name over 63 characters), and a hierarchy referenced by its root whose root holds a key |
+| `foreign-key-to-sub-class` | A hierarchy and a document with a foreign key to a sub-class of it. A shape of the console only, and no parity shape: the JVM refuses the configuration, and the harness records what Marten builds for it (finding 9) |
 
 | `json-camel`, `json-camel-string-enums`, `json-snake-string-enums` | The serializer settings a .NET store shares JSON with a JVM store under (#31): `UseSystemTextJsonForSerialization` with `Casing.CamelCase`, with `Casing.CamelCase` and `EnumStorage.AsString`, and with `Casing.SnakeCase` and `EnumStorage.AsString`. The JVM store's names are the JVM's own (`taskId`), so no shape has Marten's default casing here. They also register `MemberTypesRecorded` and `MemberTypesDocument`, the fixture of every supported member type (`MemberTypes.cs`). Not schema parity shapes: the event store's schema is the default's |
 
@@ -115,7 +118,7 @@ and the five opt-in metadata columns).
 For patching (#39) it registers `InteropPatched`, the document the patch operations run on (numbers of each kind, a
 nested object, an array, lists and dictionaries), with the default mapping.
 `JvmStoreSchema.optionsFor` registers the same fifteen types with the same mappings, so every schema check covers
-their tables, on all ten parity shapes and in both directions. The numeric ids of #38 are not in the baseline: the
+their tables, on every parity shape and in both directions. The numeric ids of #38 are not in the baseline: the
 two shapes above register them, on both sides, so every other shape stays a store with no `mt_hilo`. Where .NET reads a marker interface the JVM twin carries
 the member annotation.
 
@@ -137,6 +140,7 @@ the member annotation.
 | **Raw SQL that reads, both directions** (#41) | `RawSqlInteropTests` | **Live**, in one schema .NET created, through the console's `sql-calls` (`docs/marten/RAW_SQL.md`). Each side writes half of the documents of a plain table, a conjoined table with a string id, a hierarchy, a soft-deleted type and a type with a Guid version. **The same text and values on both sides,** on a lightweight, an identity-map and a query session: fragments (a `where`, capitals, a bare condition, an `order by`, the table's alias), another placeholder character, a named parameter, a whole select, a `with`, scalars, and the advanced calls (documents, a document beside a count, a stream, a scalar); the rows are equal by class, id, member and the members read from a column. **Pinned for Marten:** no tenant, soft-delete or class filter on a query by SQL; a sub-class asked for over another class's row fails; advanced SQL reads `id, data, …` on a lightweight and an identity-map session and `data, …` on a query session, where the JVM reads either on each. **Sequences:** both sides draw from one sequence in turn, by name and by object name, one of them with a name that needs quotes |
 | **Indexes, both directions** (#42) | `SchemaParityTests`, `IndexInteropTests` | **Live** (`docs/marten/INDEXES.md`). **The definitions:** the two index shapes are parity shapes, so every one of their 51 indexes is compared both ways with the rest of the schema: the JVM store's objects against a schema .NET created, and Marten's own migration against a schema the JVM created and one it applied. The check that weasel writes a schema again from what it read leaves these two shapes out: an index read from the catalog is held in the comparison's form, which PostgreSQL does not take as a statement for an expression. **Unique indexes:** in a schema .NET created and in one the JVM created, a write one runtime's unique index refuses is refused when the other runtime makes it, for a lower-cased index with an explicit name, an index over two members with its derived name, an update into a taken value, an index within a tenant and one across tenants; .NET raises `JasperFx.DocumentAlreadyExistsException` and the JVM `DocumentAlreadyExistsException`, each over 23505 on the same index. Two documents of one save that share a unique value are refused by both |
 | **Duplicated fields, both directions** (#42) | `SchemaParityTests`, `DuplicatedFieldInteropTests` | **Live** (`docs/marten/INDEXES.md`, "Duplicated fields"). **The columns and their indexes:** the four duplicated-field shapes are parity shapes, so every column's name, type and nullability and every index is compared both ways. **Every write path:** in a schema .NET created and in one the JVM created, under each of the four shapes, a full document, a sparse one and five at .NET's two extremes and with a seventh digit of a second, written by .NET Marten and by the JVM through `store`, `insert`, `update` and a bulk insert in three modes, leave the same values in every duplicated column (`tags` apart in the rows a bulk insert copies, which Marten's cannot write); so does a patch, in the columns it refreshes. **Fractions of a second:** 28 times around a microsecond and around 2000-01-01 hold the same values after Marten's `Store` and after the JVM's, and the value is Npgsql's cut of the ticks. **Writes Marten refuses:** a list in `jsonb`, a UTC time in a column with no zone, a time with no zone in a column with one, an offset that is not zero, and a bulk insert of a `string[]`, each recorded with its error. **A hierarchy, a conjoined table and annotations:** the same, and a unique index over duplicated fields refuses the same writes from either runtime, each with its `DocumentAlreadyExistsException`. **The fill:** the JVM's migration adds the columns to a table with rows, and the rows it filled equal rows .NET Marten stores, inserts and updates, the extremes and the fractions included (finding 8) |
+| **Foreign keys, both directions** (#42) | `SchemaParityTests`, `ForeignKeyInteropTests` | **Live** (`docs/marten/INDEXES.md`, "Foreign keys"). **The constraints:** `foreign-keys` is a parity shape, so every key's name, columns, referenced table and cascade actions, every column a key adds and every index on one are compared both ways with the rest of the schema. **The same writes refused:** in a schema either runtime created, a reference to a document that is not there (stored, inserted or moved by an update), a delete of a referenced document, a reference to another tenant's document between two conjoined types, a reference to a missing row of a table no store owns, and the same for a key on the id, on a nested member, to a string id, to the type itself, to a hierarchy's root and declared by attribute: Marten raises `MartenCommandException` and the JVM `CommandException`, each over 23503 on the same constraint. **The same writes made:** a cascading delete from either runtime removes the other's documents, and a save handed over in an order the keys would refuse (the referencing document first; the referenced document deleted first; a sub-class before the document its root's key names) is saved by both |
 | **Every supported member type, both directions** (#31) | `MemberTypeRoundTripTests` | **Live**, under four pairs of settings that give both sides the same names (`MemberTypeShapes`: a default JVM store with a .NET store on camel case, with enums as integers and as strings; both on camel case; both on snake case with enums as strings), for a Kotlin class and a Java record with no annotation on a member. The enums carry their .NET names (declared so in Kotlin, `@JsonProperty` on each constant in Java), because .NET stores `InProgress` for a string enum and for a dictionary key. Then: the raw JSON of the two serializers is the same token for token; the JVM reads what .NET wrote into both twins and writes it back the same; .NET reads what the JVM wrote and finds its own fixture's values; and `data::text` of the event and document rows the JVM wrote equals that of the rows .NET wrote. Two probes of values only the JVM can hold: nine fraction digits in a date-time, and nesting deeper than 64 |
 
 The fifteen document tables are the store's own (#34, #36, #37, #39; `docs/marten/DOCUMENTS.md`). Marten 10 creates no
@@ -185,7 +189,7 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
 
 ## Findings
 
-All eight are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
+All nine are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
 into `build/spike-results/` on every run. Anything not measured is marked *(inferred)*.
 
 ### 1. Can a JVM store in the default append mode run beside a .NET store in Rich append mode?
@@ -449,7 +453,8 @@ fill gives the written value in each case: Marten's function over the text cut t
 for the two infinities and for a time before 2000 that had a seventh digit.
 
 **Writes Marten 10.7.0 refuses.** Each is a declaration Marten accepts and builds a schema for. The JVM's side is
-in `docs/marten/INDEXES.md`.
+in `docs/marten/INDEXES.md`. Upstream, the three date and time rows are JasperFx/marten#6446 and the `string[]` row
+is JasperFx/marten#6447; the `List<int>` row is part of JasperFx/marten#6444.
 
 | Configuration | The write | Marten 10.7.0 |
 |---|---|---|
@@ -470,3 +475,59 @@ the same names; the JVM sends a date and a time as Npgsql does, so no setting is
 declarations above are not ones to share: the JVM refuses them when the store is built. Where Marten's fill
 disagrees with Marten's write, the JVM's fill gives the written value, so a column the JVM filled and one Marten
 filled differ until the documents are written again.
+
+### 9. What does a foreign key need for both runtimes to build the same constraint and refuse the same writes?
+
+Measured by `SchemaParityTests` on the shape `foreign-keys` and by `ForeignKeyInteropTests` (#42), against Marten
+10.7.0, on PostgreSQL latest and 15.
+
+**The same stored names and the same aliases.** A key's column is the member's duplicated field, so it is named
+from the stored names (finding 8), and the constraint is named after the table and that column:
+`<table>_<column>_fkey`. The referenced table is the referenced type's alias. With both the same, the fourteen keys
+of the shape (a plain key; cascade actions, a name of its own and a hash index; a string id; a nested member; a
+table no store owns, in another schema; a key on the id; a key to the type itself; a key by attribute; conjoined
+types; a hierarchy referenced by its root, whose root holds a key) are the same constraints in a schema either
+runtime created, with the same columns and the same indexes: each runtime's migration against the other's schema is
+empty.
+
+**A key's tenancy is decided where it is declared.** Marten builds the key inside `ForeignKey<T>()`, with the
+referencing mapping's tenancy at that moment. Between two conjoined types the key is
+`(tenant_id, <column>) → (tenant_id, id)`, named `<table>_tenant_id_<column>_fkey`. Declared **before**
+`MultiTenanted()` in the same `Schema.For<T>()` chain, the key keeps the name with no tenant in it, and Weasel
+widens it to the referenced table's whole primary key when the tables are put together:
+`(<column>, tenant_id) → (id, tenant_id)`. The JVM does both the same (`InteropFkLateTenantChild` in the shape), so
+the order of the two calls must be the same on both sides, or the two stores rename the constraint at every
+migration. A generated name over 63 characters ends in the same hash on both sides.
+
+**The same writes are refused, by an exception neither runtime names.** A reference to a document that is not
+there (stored, inserted, or moved there by an update), a delete of a referenced document, a reference to another
+tenant's document between conjoined types and a reference to a missing row of an outside table fail the save in
+both: Marten with `Marten.Exceptions.MartenCommandException`, the JVM with weasel's `CommandException`, each over
+PostgreSQL's 23503 naming the same constraint. A cascading delete made by either removes the other's documents.
+
+**Both order a save by the keys.** A save that stores a document before the one it references, deletes a
+referenced document before the ones that reference it, or stores a sub-class before the document its root's key
+names is saved by both runtimes, in a schema either created. The JVM orders by table where Marten orders by class
+(`docs/marten/INDEXES.md`, "Where the JVM differs"); no save in the checks tells the two apart.
+
+**A fifth declaration Marten 10.7.0 accepts and builds broken: a key to a sub-class of a hierarchy.**
+`Schema.For<InteropFkAnimal>().AddSubClass<InteropFkDog>()` and
+`Schema.For<InteropFkTag>().ForeignKey<InteropFkDog>(x => x.DogId)` (the console's shape
+`foreign-key-to-sub-class`), measured:
+
+| | Marten 10.7.0 |
+|---|---|
+| The constraint | `mt_doc_interopfktag_dog_id_fkey`: `FOREIGN KEY (dog_id) REFERENCES mt_doc_interopfkdog(id)` |
+| The referenced table | `mt_doc_interopfkdog` is created, a table of the sub-class's own. No document is stored in it: a dog is stored in `mt_doc_interopfkanimal` |
+| `Store` of a dog | accepted |
+| `Store` of a tag that references that dog | `Marten.Exceptions.MartenCommandException`, 23503 on `mt_doc_interopfktag_dog_id_fkey` |
+| `Store` of a tag with no reference | accepted |
+
+So every write with the key set is refused. The JVM refuses the declaration when the store is built
+(`InvalidDocumentException` naming the member, the sub-class and the root to reference in its place), whichever of
+the two types is registered first; a key to the root is Marten's, and a sub-class's document is referenced through
+it.
+
+**What the documentation can say.** A .NET store and a JVM store keep a foreign key the same when they store the
+same names, give the referenced type the same alias and declare the key and the tenancy in the same order. A key to
+a sub-class is not a declaration to share: reference the root.

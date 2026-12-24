@@ -63,6 +63,7 @@ public static class Program
                 "sql-calls" => await SqlCalls(options),
                 "index-calls" => await IndexCalls(options),
                 "duplicated-calls" => await DuplicatedCalls(options),
+                "foreign-key-calls" => await ForeignKeyCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -769,6 +770,84 @@ public static class Program
             case "store": session.Store(document); break;
             case "insert": session.Insert(document); break;
             case "update": session.Update(document); break;
+            default: throw new ArgumentException($"Unknown op '{op}'");
+        }
+    }
+
+    // #42: writes against the foreign key shape's documents. Each call is one session and one commit of its steps, in
+    // the order given: a step stores, inserts, updates or deletes one document. A call answers with the exception a
+    // key raised, its SQLSTATE and the constraint PostgreSQL names.
+    private static async Task<object> ForeignKeyCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var calls = new List<object>();
+        foreach (var node in request["calls"]?.AsArray() ?? [])
+        {
+            var tenant = node!["tenant"]?.GetValue<string>();
+            try
+            {
+                await using var session = tenant == null ? store.LightweightSession() : store.LightweightSession(tenant);
+                foreach (var d in node["steps"]!.AsArray())
+                {
+                    var op = d!["op"]!.GetValue<string>();
+                    var kind = d["kind"]!.GetValue<string>();
+                    var id = Guid.Parse(d["id"]!.GetValue<string>());
+                    Guid? Reference(string name) => d[name] == null ? null : Guid.Parse(d[name]!.GetValue<string>());
+                    switch (kind)
+                    {
+                        case "author":
+                            ForeignKeyStep(session, op, id, new InteropFkAuthor { Id = id, Name = d["name"]?.GetValue<string>() ?? "" });
+                            break;
+                        case "book":
+                            ForeignKeyStep(session, op, id, new InteropFkBook
+                            {
+                                Id = id, AuthorId = Reference("authorId"), EditorId = Reference("editorId"), SeriesId = d["seriesId"]?.GetValue<string>(),
+                                CustomerCode = d["customerCode"]?.GetValue<int>(), Origin = new InteropFkOrigin { PublisherId = Reference("publisherId") }
+                            });
+                            break;
+                        case "profile": ForeignKeyStep(session, op, id, new InteropFkProfile { Id = id }); break;
+                        case "category": ForeignKeyStep(session, op, id, new InteropFkCategory { Id = id, ParentId = Reference("parentId") }); break;
+                        case "annotated": ForeignKeyStep(session, op, id, new InteropFkAnnotated { Id = id, AuthorId = Reference("authorId") }); break;
+                        case "tenant-parent": ForeignKeyStep(session, op, id, new InteropFkTenantParent { Id = id }); break;
+                        case "tenant-child":
+                            ForeignKeyStep(session, op, id, new InteropFkTenantChild { Id = id, ParentId = Reference("parentId"), OtherParentId = Reference("otherParentId") });
+                            break;
+                        case "tenant-note": ForeignKeyStep(session, op, id, new InteropFkTenantNote { Id = id, AuthorId = Reference("authorId") }); break;
+                        case "late-tenant-child": ForeignKeyStep(session, op, id, new InteropFkLateTenantChild { Id = id, ParentId = Reference("parentId") }); break;
+                        case "long-tenant-child":
+                            ForeignKeyStep(session, op, id, new InteropFkLongTenantChildDocument { Id = id, LongParentId = Reference("longParentId") });
+                            break;
+                        // a sub-class, stored as the hierarchy's root type, as an application does
+                        case "dog": ForeignKeyStep<InteropFkAnimal>(session, op, id, new InteropFkDog { Id = id, OwnerId = Reference("ownerId"), Name = "Rex" }); break;
+                        case "leash": ForeignKeyStep(session, op, id, new InteropFkLeash { Id = id, AnimalId = Reference("animalId") }); break;
+                        case "tag": ForeignKeyStep(session, op, id, new InteropFkTag { Id = id, DogId = Reference("dogId") }); break;
+                        default: throw new ArgumentException($"Unknown kind '{kind}'");
+                    }
+                }
+
+                await session.SaveChangesAsync();
+                calls.Add(new { });
+            }
+            catch (Exception e)
+            {
+                var postgres = e as PostgresException ?? e.InnerException as PostgresException;
+                calls.Add(new { error = e.GetType().FullName, message = e.Message, sqlState = postgres?.SqlState, constraint = postgres?.ConstraintName });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls };
+    }
+
+    private static void ForeignKeyStep<T>(IDocumentSession session, string op, Guid id, T document) where T : notnull
+    {
+        switch (op)
+        {
+            case "store": session.Store(document); break;
+            case "insert": session.Insert(document); break;
+            case "update": session.Update(document); break;
+            case "delete": session.Delete<T>(id); break;
             default: throw new ArgumentException($"Unknown op '{op}'");
         }
     }

@@ -5,6 +5,7 @@ import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.marten.DocumentStore;
 import net.jasperfx.marten.DuplicateField;
 import net.jasperfx.marten.EnumStorage;
+import net.jasperfx.marten.ForeignKey;
 import net.jasperfx.marten.GinIndexed;
 import net.jasperfx.marten.IndexedCreatedAt;
 import net.jasperfx.marten.IndexedLastModified;
@@ -14,7 +15,9 @@ import net.jasperfx.marten.StoreOptions;
 import net.jasperfx.marten.TenancyScope;
 import net.jasperfx.marten.UniqueIndex;
 import net.jasperfx.marten.UniqueIndexType;
+import net.jasperfx.weasel.CommandException;
 import net.jasperfx.weasel.DocumentAlreadyExistsException;
+import net.jasperfx.weasel.schema.CascadeAction;
 import net.jasperfx.weasel.tables.IndexMethod;
 import net.jasperfx.weasel.tables.SortOrder;
 import org.junit.jupiter.api.BeforeAll;
@@ -39,7 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * #42, the Java path: plain Java (javac, no Kotlin compiler) declares indexes on a document type. Every form is a
  * method of the mapping builder taking member names as strings, or an annotation; an index is configured through its
  * setters and {@code named}; a bean and a record are indexed alike. A duplicated field is declared the same two ways,
- * and the two store settings for them are builder methods.
+ * and the two store settings for them are builder methods. A foreign key is a builder method naming the member and the
+ * referenced class, or a schema, a table and a column, or an annotation; its callbacks get the key and the index.
  */
 class PlainJavaIndexTests {
     private static final String SCHEMA = "plain_java_indexes";
@@ -120,10 +124,37 @@ class PlainJavaIndexTests {
         List<String> labels) {
     }
 
+    /** Referenced by the keys below: a record and a bean. */
+    public record Carrier(UUID id, String name) {
+    }
+
+    public static class Sender {
+        private UUID id;
+
+        public UUID getId() { return id; }
+        public void setId(UUID id) { this.id = id; }
+    }
+
+    /** Foreign keys: one by annotation, the others declared on the mapping. */
+    public record Consignment(
+        UUID id,
+        @ForeignKey(Carrier.class) UUID carrierId,
+        UUID backupCarrierId,
+        UUID senderId,
+        UUID returnsToId,
+        Integer zoneCode,
+        Integer regionCode) {
+    }
+
     @BeforeAll
     static void buildTheStore() throws SQLException {
         try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
             statement.execute("drop schema if exists " + SCHEMA + " cascade"); // sql-gate: a constant
+            // two tables the store does not own, for the keys that point outside the documents
+            statement.execute("create schema " + SCHEMA); // sql-gate: a constant
+            statement.execute("create table " + SCHEMA + ".zones (code integer primary key)"); // sql-gate: a constant
+            statement.execute("create table " + SCHEMA + ".regions (code integer primary key)"); // sql-gate: a constant
+            statement.execute("insert into " + SCHEMA + ".zones values (1)"); // sql-gate: a constant
         }
         store = StoreOptions.builder(dataSource())
             .databaseSchemaName(SCHEMA)
@@ -156,6 +187,16 @@ class PlainJavaIndexTests {
                 .uniqueIndex(UniqueIndexType.DUPLICATED_FIELD, TenancyScope.GLOBAL, "grade", "code")
                 .uniqueIndexNamed("one_parcel_per_city", UniqueIndexType.DUPLICATED_FIELD, "depot.city", "tracking")
                 .uniqueIndexNamed("one_label_set", UniqueIndexType.DUPLICATED_FIELD, TenancyScope.GLOBAL, "labels"))
+            .document(Consignment.class, mapping -> mapping
+                .foreignKey("backupCarrierId", Carrier.class)
+                .foreignKey("senderId", Sender.class, key -> {
+                    key.setOnDelete(CascadeAction.CASCADE);
+                    key.setOnUpdate(CascadeAction.NO_ACTION);
+                    key.named("consignment_sender");
+                })
+                .foreignKey("returnsToId", Sender.class, key -> key.setOnDelete(CascadeAction.SET_NULL), index -> index.setMethod(IndexMethod.HASH))
+                .foreignKey("zoneCode", null, "zones", "code")
+                .foreignKey("regionCode", SCHEMA, "regions", "code", key -> key.named("consignment_region")))
             .buildStore();
         store.getStorage().applyAllConfiguredChangesToDatabase();
     }
@@ -244,5 +285,63 @@ class PlainJavaIndexTests {
             while (rs.next()) rows.add(rs.getString(1));
         }
         assertEquals(List.of("post|P-1|T-1|PREMIUM|Lyon|{fragile,cold}", "rail|P-2|T-2|STANDARD|{}"), rows);
+    }
+
+    @Test
+    void foreign_keys_declared_in_java_are_the_tables_constraints_and_order_the_writes() throws SQLException {
+        TreeSet<String> keys = new TreeSet<>();
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement();
+             ResultSet rs = statement.executeQuery("select conname || ' ' || pg_get_constraintdef(c.oid) from pg_constraint c where c.contype = 'f' and c.conrelid = 'plain_java_indexes.mt_doc_plainjavaindextests_consignment'::regclass")) {
+            while (rs.next()) keys.add(rs.getString(1));
+        }
+        assertEquals(new TreeSet<>(List.of(
+                "consignment_region FOREIGN KEY (region_code) REFERENCES plain_java_indexes.regions(code)",
+                "consignment_sender FOREIGN KEY (sender_id) REFERENCES plain_java_indexes.mt_doc_plainjavaindextests_sender(id) ON DELETE CASCADE",
+                "mt_doc_plainjavaindextests_consignment_backup_carrier_id_fkey FOREIGN KEY (backup_carrier_id) REFERENCES plain_java_indexes.mt_doc_plainjavaindextests_carrier(id)",
+                "mt_doc_plainjavaindextests_consignment_carrier_id_fkey FOREIGN KEY (carrier_id) REFERENCES plain_java_indexes.mt_doc_plainjavaindextests_carrier(id)",
+                "mt_doc_plainjavaindextests_consignment_returns_to_id_fkey FOREIGN KEY (returns_to_id) REFERENCES plain_java_indexes.mt_doc_plainjavaindextests_sender(id) ON DELETE SET NULL",
+                "mt_doc_plainjavaindextests_consignment_zone_code_fkey FOREIGN KEY (zone_code) REFERENCES plain_java_indexes.zones(code)")),
+            keys);
+        // a key to a document type indexes its column, a key to another table does not
+        assertEquals(new TreeSet<>(List.of(
+                "mt_doc_plainjavaindextests_consignment_idx_backup_carrier_id", "mt_doc_plainjavaindextests_consignment_idx_carrier_id",
+                "mt_doc_plainjavaindextests_consignment_idx_returns_to_id", "mt_doc_plainjavaindextests_consignment_idx_sender_id",
+                "pkey_mt_doc_plainjavaindextests_consignment_id")),
+            indexesOf("mt_doc_plainjavaindextests_consignment"));
+
+        // the consignment is handed over before the documents it references, and the save orders them
+        Carrier carrier = new Carrier(UUID.randomUUID(), "post");
+        Sender sender = new Sender();
+        sender.setId(UUID.randomUUID());
+        Consignment consignment = new Consignment(UUID.randomUUID(), carrier.id(), null, sender.getId(), null, 1, null);
+        try (DocumentSession session = store.lightweightSession()) {
+            session.store(consignment);
+            session.store(carrier);
+            session.store(sender);
+            session.saveChanges();
+        }
+
+        // a reference to a document, or to a row, that is not there is refused: a command exception over 23503
+        for (Consignment broken : List.of(
+                new Consignment(UUID.randomUUID(), UUID.randomUUID(), null, null, null, null, null),
+                new Consignment(UUID.randomUUID(), null, null, null, null, 404, null))) {
+            try (DocumentSession session = store.lightweightSession()) {
+                session.store(broken);
+                CommandException refused = assertThrows(CommandException.class, session::saveChanges);
+                Throwable cause = refused;
+                while (cause != null && !(cause instanceof SQLException)) cause = cause.getCause();
+                assertEquals("23503", ((SQLException) cause).getSQLState());
+            }
+        }
+
+        // the sender's key cascades
+        try (DocumentSession session = store.lightweightSession()) {
+            session.delete(Sender.class, sender.getId());
+            session.saveChanges();
+        }
+        try (DocumentSession session = store.lightweightSession()) {
+            assertEquals(null, session.load(Consignment.class, consignment.id()));
+            assertTrue(session.load(Carrier.class, carrier.id()) != null);
+        }
     }
 }

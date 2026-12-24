@@ -23,6 +23,12 @@ open class ForeignKey(name: String) {
     var onDelete: CascadeAction = CascadeAction.NO_ACTION
     var onUpdate: CascadeAction = CascadeAction.NO_ACTION
 
+    /** Give the constraint this name: Weasel's `Name` setter, for a name the application chose. Never clipped. */
+    fun named(name: String): ForeignKey {
+        this.name = Identifier.of(SchemaUtils.unquote(name))
+        return this
+    }
+
     /** Weasel's `LinkColumns`: one more column pair. */
     fun linkColumns(columnName: String, referencedName: String) {
         columnNames = columnNames + columnName

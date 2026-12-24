@@ -141,6 +141,12 @@ python3 tools/compliance_ledger.py <path to a JasperFx/jasperfx checkout> --chec
 - **Ownership is worked out from the C# source.** A suite belongs to a node (`ledger/suites.tsv`); a fact moves to a
   later node when its body uses something that node provides. `--audit` prints the source line behind every move.
   Read it after moving to a new JasperFx version, and correct a wrong move with a line in `ledger/facts.tsv`.
+- **A suite JasperFx added after the pinned release** is ported at a tag, without moving the pin: a line in
+  `ledger/ahead.tsv` names the suite, the tag and the node. The script reads the suite's facts at that tag
+  (`git show`; nothing is checked out, so the tag must be fetched) and lists them in the ledger's last section,
+  "Suites ported ahead of the pin"; `--check` fails when one is not ported. The one such suite today is
+  `DocumentForeignKeyCompliance` (#42), at v3.38.1, the JasperFx release Marten 10.7.0 pins. The counts at the
+  head of the ledger, and of this page, stay those of the pinned release.
 - The files under `ledger/` are described in [ledger/README.md](ledger/README.md).
 - The build plan assigned suites to nodes by suite name. Where the facts disagree, the ledger records it (the
   "Suites whose facts are not all on the plan's node" table); the plan's node briefs hold the detail of each node.

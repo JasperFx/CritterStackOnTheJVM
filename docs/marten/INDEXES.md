@@ -6,10 +6,10 @@ and have Marten's names and Marten's definitions, so a .NET store and a JVM stor
 
 The reference is Marten 10.7.0 (`src/Marten/Schema/DocumentIndex.cs`, `ComputedIndex.cs`, `DocumentMapping.cs`,
 `MartenRegistry.cs`, `StoreOptions.MemberFactory.cs`, the `Linq/Members` classes) and its tests, listed under
-"Marten's tests". Issue #42 is built in four pushes; this document covers the first two, indexes and duplicated
+"Marten's tests". Issue #42 is built in four pushes; this document covers the first three: indexes, duplicated
 fields ("Duplicated fields" below; `src/Marten/Schema/DuplicatedField.cs`, `DuplicatedFieldColumn.cs`,
-`DuplicateFieldAttribute.cs` and the binder in `src/Marten/Internal/Storage`), and grows with the others: foreign
-keys and the schema side of the search indexes.
+`DuplicateFieldAttribute.cs` and the binder in `src/Marten/Internal/Storage`) and foreign keys ("Foreign keys"
+below). It grows with the last: the schema side of the search indexes.
 
 ```java
 StoreOptions.builder(dataSource)
@@ -394,6 +394,132 @@ a document whose member is null is filled with an empty array (`{}`) where a wri
   with `name` duplicated is `((name), (data ->> 'note'))`, and a casing wraps the column (`upper(name)`).
 - A write a unique index refuses is the `DocumentAlreadyExistsException` of "A unique index refuses a write".
 
+## Foreign keys
+
+A member that holds the id of another document can be a foreign key from the document's table to the other
+type's table, so PostgreSQL refuses a reference to a document that is not there. The reference is Marten 10.7.0's
+`MartenRegistry.ForeignKey`, `DocumentMapping.AddForeignKey`, `DocumentForeignKey`, `ForeignKeyAttribute`,
+`DocumentTable`, `StorageFeatures` and `UnitOfWork.Sort`.
+
+```java
+StoreOptions.builder(dataSource)
+    .document(Issue.class, m -> m
+        .foreignKey("assigneeId", User.class)                         // mt_doc_issue_assignee_id_fkey
+        .foreignKey("reporterId", User.class,
+            key -> key.setOnDelete(CascadeAction.CASCADE))            // the key's cascade actions and its name
+        .foreignKey("projectId", Project.class,
+            key -> key.named("issue_project"),
+            index -> index.setMethod(IndexMethod.HASH))               // the index on the column
+        .foreignKey("customerCode", "crm", "customers", "code"))      // a table the store does not own
+    .build();
+```
+
+### The declarations
+
+| Declaration | Marten |
+|---|---|
+| `foreignKey(path, type)`, `foreignKey(path, type, key -> …)`, `foreignKey(path, type, key -> …, index -> …)` | `ForeignKey<TReference>(x => x.Member, foreignKeyConfiguration, indexConfiguration)` |
+| `foreignKey(path, schemaName, tableName, columnName)`, `foreignKey(path, schemaName, tableName, columnName, key -> …)` | `ForeignKey(x => x.Member, schemaName, tableName, columnName, foreignKeyConfiguration)` |
+| `@ForeignKey(Other.class)` on the member | `[ForeignKey(typeof(Other))]` |
+
+- **The member is duplicated**, as by `duplicate(path)` with nothing else said: a column of the member's type
+  (`assignee_id uuid`), nullable, written by every write path and filled by a migration ("Duplicated fields"
+  above). A member that is already a duplicated field shares its column and keeps its type; a `notNull()` it had
+  is taken off, as Marten takes it off. **The id is the exception:** a key on the id member is on the `id` column,
+  and nothing is duplicated (a profile keyed by the id of the user it belongs to).
+- **A key to a document type also indexes the column**: `<table>_idx_<column>`, btree, the index `duplicate` would
+  make, which the second callback configures. A key on the id gets `<table>_idx_id` beside the primary key, as in
+  Marten. A key to another table gets no index.
+- **The referenced type becomes a document type of the store** if nobody registered it, with the default mapping,
+  and its table is created before the referencing one.
+- **A key to another table** names the schema (null for the documents' own schema), the table and the column. The
+  three are identifiers; the store neither creates nor migrates that table, and it must exist before the document
+  table is created.
+- The key callback gets the key itself: `onDelete` and `onUpdate` (`CascadeAction`), and `named(…)` for a name of
+  the application's.
+
+### The constraint: Marten's name and definition
+
+| Shape | Name | Definition |
+|---|---|---|
+| a key to a document type | `<table>_<column>_fkey` | `FOREIGN KEY(<column>) REFERENCES <schema>.mt_doc_<other>(id)` |
+| a key on the id | `<table>_id_fkey` | `FOREIGN KEY(id) REFERENCES <schema>.mt_doc_<other>(id)` |
+| both types conjoined | `<table>_tenant_id_<column>_fkey` | `FOREIGN KEY(tenant_id, <column>) REFERENCES <schema>.mt_doc_<other>(tenant_id, id)` |
+| one of the two conjoined | `<table>_<column>_fkey` | `FOREIGN KEY(<column>) REFERENCES <schema>.mt_doc_<other>(id)` when the referencing type is the conjoined one; see below for the other case |
+| a key to the type itself | `<table>_<column>_fkey` | `… REFERENCES <schema>.<table>(id)` |
+| a key to another table | `<table>_<column>_fkey` | `FOREIGN KEY(<column>) REFERENCES <schema>.<table>(<column given>)` |
+| with cascade actions | | `…(id)ON DELETE CASCADE` and `ON UPDATE SET NULL`, each on its own line, as Weasel writes them |
+
+- The column in the name is the duplicated column's name, which comes from the **stored** names (`assigneeId` is
+  `assignee_id`; a nested member under the JVM's default names is `partinnersize`, and `part_inner_size` when the
+  stored names are .NET's).
+- A generated name over the store's `nameDataLength` (63) ends in a hash of the whole name, as Marten's does
+  (marten#5672, `PostgresqlIdentifier.Shorten`). A name given with `named(…)` is kept as it is, under conjoined
+  tenancy too.
+- **Between two conjoined types the key includes the tenant**, `tenant_id` first, so a document can only reference
+  a document of its own tenant. The index on the column stays on the column alone.
+- **Marten builds the key where it is declared, with the tenancy the type has at that moment**, and the JVM does
+  the same so that the name agrees in every order of the calls. Policies and annotations come before the
+  registry's calls in both runtimes, so `allDocumentsAreMultiTenanted()` and `@MultiTenanted` always count; inside
+  one `document(type, m -> …)`, say `multiTenanted()` before `foreignKey(…)`. A key declared before it keeps the
+  name without `tenant_id`, and its columns are widened to the referenced table's whole primary key when the tables
+  are put together (Weasel's `TryToCorrectForLink`): `FOREIGN KEY(<column>, tenant_id) REFERENCES …(id, tenant_id)`.
+  Measured on both sides: the interop shape holds one such key, and each runtime's migration against the other's
+  schema is empty.
+- **A conjoined type cannot be referenced from a type that is not**: the referenced table's primary key is
+  `(tenant_id, id)`, the referencing table has no `tenant_id`, and the key cannot be made
+  (`InvalidForeignKeyException`, Weasel's, when the store's tables are put together). *(Measured on the JVM;
+  inferred for .NET from Weasel's source.)*
+- A key to the **root of a hierarchy** is a key to the hierarchy's table, and sub-classes of the root may be
+  referenced through it. A key to a **sub-class** is refused: see "Where the JVM differs".
+
+### The order of the tables
+
+The store creates and migrates a referenced table before the table that references it: the document types are put
+in order by alias, then sorted by their keys (Marten's `TopologicalSort` over `ReferencedTypes`), whatever order
+they were registered in. A type created at first use (`AutoCreate`) has its referenced types created first.
+
+**A ring of keys is refused** when the store is built: `InvalidDocumentException`, "Cyclic dependency between
+documents detected. The types are: …", Marten's message (Marten throws `InvalidOperationException`). A key from a
+type to itself is not a ring.
+
+### The order of the writes
+
+`saveChanges()` sends its operations in the order the session was given them, unless **two or more of the document
+tables it writes are joined by a key**. Then, and only then, the operations are sorted, as Marten's
+`UnitOfWork.Sort` sorts them:
+
+1. **Deletes first**, the referencing types before the types they reference.
+2. **Operations that name no document type** (`queueSqlCommand`, `queueOperation`), where Marten puts its SQL
+   command.
+3. **Every other write** (`store`, `insert`, `update`, a patch), the referenced types before the types that
+   reference them.
+
+The sort is stable: operations of one rank keep the order the session was given them in. The types are ordered
+from the ones in the unit of work, in the order they first appear, each after what it references; a type with no
+key to or from the others keeps that place.
+
+So a valid change set is never refused for the order it was handed over in: a document may be stored before the
+one it references, and a referenced document may be deleted before the ones that reference it, in the same save.
+What the order does not do: it does not order the documents of **one table** (a tree stored child first is
+refused; store the parent first, as in Marten), and since a delete always goes before a write, deleting a document
+and storing it again in one save stores it.
+
+When nothing is sorted the cost is one read of a flag: a store with no key between its document types never looks
+at the operations.
+
+### A write the key refuses
+
+PostgreSQL refuses the statement with SQLSTATE 23503, and the save fails with weasel's `CommandException`, the twin
+of Marten's `MartenCommandException`: there is no named exception for it in either runtime. Nothing of the save is
+committed. The cause chain holds PostgreSQL's error, which names the constraint.
+
+### Migration
+
+A key is part of the table: created with it (after the table and its indexes), added to a table that exists,
+dropped and added again when its definition changes, and dropped when its declaration goes. A key the store
+declares on a table whose rows break it fails the migration, as in PostgreSQL.
+
 ## SQL written in configuration
 
 `predicate`, `mask`, `collation`, `customMethod`, `tableSpace`, the storage parameters and a duplicated field's
@@ -489,6 +615,25 @@ For the column names to agree the stored names must: a column is named from the 
 its default names beside a .NET store on its default names would name every duplicated column differently
 (`ownerid` beside `owner_id`), and the two would add each other's columns at every migration.
 
+**Foreign keys** are checked on one more shape, `foreign-keys` (`ForeignKeyFixtures.cs` and its twin
+`ForeignKeyFixtures.kt`): fourteen document types and fourteen keys. One table holds a plain key, a key with both
+cascade actions, a name of its own and a hash index, a key to a string id, a key on a nested member and a key to a
+table no store owns (in another schema); the others hold a key on the id, a key to the type itself, a key declared
+by annotation, the four conjoined cases (both conjoined, a name of its own, a referenced type that is not conjoined,
+a key declared before the type was made conjoined) with a generated name over 63 characters, and a hierarchy that is
+referenced by its root and whose root holds a key.
+
+- It is a parity shape: every constraint's name, columns, referenced table and columns and cascade actions, every
+  column a key adds and every index on one are compared in both directions.
+- A key refuses the same writes from either runtime, in a schema either created (`ForeignKeyInteropTests`): Marten
+  raises `MartenCommandException` and the JVM `CommandException`, each over 23503 on the same constraint.
+- A cascading delete made by either runtime removes the other's documents.
+- A save handed over in an order the keys would refuse is saved by both.
+
+For the constraint and column names to agree the stored names must, as for a duplicated field: a key's column is
+the duplicated field's column, and the constraint is named after it. The referenced type's alias must be the same
+on both sides, since it is the referenced table.
+
 **`Id_Then_TenantId` is not ported** (Marten's `TenancyOrdering` of a conjoined table's primary key). A .NET store
 configured with it cannot share a schema with a JVM store: each would migrate the other's primary key.
 
@@ -510,12 +655,15 @@ None of these changes a name, a column type or an index definition of a configur
 | A bulk insert of a duplicated field whose column type the store has no writer for | Npgsql converts the value | refused at the call, naming the member and the type; a session writes it |
 | A value the column's type cannot hold | the driver's error | `IllegalArgumentException` naming the member, the column type and the value's class |
 | An `Instant` (a `DateTime` of Kind Utc) duplicated into `timestamp without time zone`, the default | the write fails: `InvalidUtcDateTimeUsageException`, Npgsql takes no UTC `DateTime` for the column (measured) | written as its UTC wall clock, which is what Marten's fill of the column gives |
-| An `OffsetDateTime` whose offset is not zero, in `timestamp with time zone` | the write fails: `InvalidCastException`, "Cannot write DateTimeOffset with Offset=02:00:00, only offset 0 (UTC) is supported" (measured) | written as the instant, which is what Marten's fill gives |
+| An `OffsetDateTime` whose offset is not zero, in `timestamp with time zone` | the write fails: `InvalidCastException`, "Cannot write DateTimeOffset with Offset=02:00:00, only offset 0 (UTC) is supported" (measured; JasperFx/marten#6446, which notes the two other date-time refusals too) | written as the instant, which is what Marten's fill gives |
 | A `LocalDateTime` (a `DateTime` of Kind Unspecified) duplicated into `timestamp with time zone` | the schema is built, and the write fails: `InvalidCastException`, "Cannot write DateTime with Kind=Unspecified, only UTC is supported" (measured) | `InvalidDocumentException` when the store is built, naming the member and the two ways out: an `Instant` or `OffsetDateTime` member, or a column with no time zone |
-| A bulk insert of a document with a duplicated `string[]` (a `varchar[]` column) | fails in each mode with 42804, "binary data has array element type 25 (text) instead of expected 1043 (character varying)"; `Store` writes the same document (measured) | written, with the column's element type |
+| A bulk insert of a document with a duplicated `string[]` (a `varchar[]` column) | fails in each mode with 42804, "binary data has array element type 25 (text) instead of expected 1043 (character varying)"; `Store` writes the same document (measured; JasperFx/marten#6447) | written, with the column's element type |
 | One of Java's own extremes (`LocalDate.MIN`, `LocalDateTime.MAX`) in a duplicated member | does not arise | `IllegalArgumentException` at the write; pgJDBC alone would send some as infinity |
+| A ring of foreign keys between document types | `InvalidOperationException`, "Cyclic dependency between documents detected. The types are: …", at the first use of one of the types | `InvalidDocumentException` with the same message, when the store is built |
+| The operations of one save, when they are sorted for their keys | ordered by document class: a root and a sub-class of it are two types with no key between them, so their operations can change places | ordered by table: the operations on one table keep the order the session was given them in, whatever classes they are. Two writes of one table are never moved against each other in Marten either when they are of one class, and a row of a hierarchy's table does not care which class wrote it |
+| An operation that names no document type, in a save that is sorted | Marten's own SQL command sorts before every write and after the deletes; another `IStorageOperation` by its `DocumentType` | `queueSqlCommand` and `queueOperation` alike sort where Marten's SQL command does |
 
-**Duplicated fields Marten 10.7.0 builds broken, refused here when the store is built.** The table-structure rule is
+**Declarations Marten 10.7.0 builds broken, refused here when the store is built.** The table-structure rule is
 about configurations that work in Marten; each of these gives a schema that cannot be applied or an object that
 can never hold a value, so there is no structure to match (the lead's call on the node, 2026-12-24). What Marten
 does was printed by Marten 10.7.0 itself; the finding is in `interop/README.md`, and upstream it is
@@ -527,6 +675,12 @@ JasperFx/marten#6443.
 | `Index(x => x.Name)` and then `Duplicate(x => x.Name)` | two indexes named `mt_doc_x_idx_name`, one computed over the column and one on it; the migration fails. The other order throws when the index is declared | `InvalidDocumentException` in either order, saying that a duplicated member is indexed through its column |
 | a duplicated field on a `byte[]` | a `smallint[]` column filled from a JSON array, though both runtimes store a `byte[]` as one Base64 string | `InvalidDocumentException` |
 | `GinIndexJsonDataMember(x => x.Part.Name)` on a duplicated nested member | an index over `data -> 'Part' -> 'PartName'`, a path no stored document has, named `…_idx_part_partname_gin`: it indexes nothing | `InvalidDocumentException`, whose message says what Marten builds and why the JVM does not |
+| a foreign key to a sub-class of a hierarchy (`Schema.For<Probe>().AddSubClass<SubProbe>()` and `Schema.For<Other>().ForeignKey<SubProbe>(x => x.Id)`) | `ALTER TABLE probe.mt_doc_other ADD CONSTRAINT mt_doc_other_id_fkey FOREIGN KEY(id) REFERENCES probe.mt_doc_subprobe(id)`, and a table `mt_doc_subprobe` of the sub-class's own, in which no document is ever stored: the sub-class's documents are in the root's table. Measured by interop on a second pair of types: with a dog stored (a sub-class, in the root's table), `Store` of a document that references that dog fails with `MartenCommandException` over 23503 on the key; a document with no reference is stored | `InvalidDocumentException` naming the member, the sub-class and the root to reference in its place, whichever of the two types is registered first. A key to the root is Marten's, and a sub-class's document is referenced through it |
+
+Three more declarations of a foreign key are refused when the store is built, each a table Marten 10.7.0 would
+build with two objects of one name *(inferred from Marten's source; not printed)*: the same member made a key
+twice, `@ForeignKey` on a member and `foreignKey(…)` of the same member (two constraints of one name), and a key
+to another table on the id member (a second `id` column, as with `Duplicate(x => x.Id)`).
 
 **Fills that give another value than a write, corrected here.** In each, Marten's expression for the column
 (`UpdateSqlFragment`, used when a column is added to a table with rows and after a patch) disagrees with what
@@ -562,7 +716,8 @@ An enum array or list held in another storage than the serializer's gets the sam
   can be filed upstream.
 - **Three writes Marten 10.7.0 refuses**: a UTC time into a column with no zone and an offset time that is not at
   zero are written here, each as the value Marten's own fill gives; a time with no zone into a column with one is
-  refused earlier, when the store is built. And **a bulk insert of a `string[]`**, which Marten's fails, is written.
+  refused earlier, when the store is built (JasperFx/marten#6446). And **a bulk insert of a `string[]`**, which
+  Marten's fails, is written (JasperFx/marten#6447).
 - **Dates and times follow Npgsql, not pgJDBC**: 0001-01-01 and 9999-12-31 are stored as the two infinities and a
   time is cut, not rounded, to microseconds, so that a column holds what a .NET store's write leaves. A JVM store
   that never shares a schema would see the same rows with plain pgJDBC values; this is one rule for both cases.
@@ -572,6 +727,19 @@ An enum array or list held in another storage than the serializer's gets the sam
   .NET store on camel-case names creates.
 - **The declaration names** `duplicate`, `DuplicatedFieldOptions`, `@DuplicateField`, `UniqueIndexType` and the two
   store settings are provisional with the rest.
+- **A foreign key to a sub-class is refused** (the lead's call on the node, 2026-12-24), where Marten 10.7.0
+  builds a key to a table that stays empty. The other reading, a key to the root's table, would be a definition a
+  .NET store with the same configuration does not build.
+- **The order of the writes is by table**, where Marten's is by class. A save Marten accepts is accepted here; the
+  difference shows only in the order of two operations on one hierarchy's table.
+- **A ring of keys is an `InvalidDocumentException`** when the store is built, with Marten's message, where
+  Marten throws `InvalidOperationException` at first use.
+- **A violated key has no named exception**, as in Marten: weasel's `CommandException` over 23503. A
+  `ForeignKeyViolationException` would be the JVM's own.
+- **The tenancy at the declaration decides the key**, as in Marten, so the order of `multiTenanted()` and
+  `foreignKey(…)` inside one `document(type, …)` matters. The JVM could instead always decide from the finished
+  mapping, which would differ from Marten for a key declared first.
+- **The declaration names** `foreignKey`, `@ForeignKey` and `DocumentForeignKey` are provisional with the rest.
 
 ## Marten's tests
 
@@ -652,12 +820,12 @@ query nodes'.
 | `Bug_960….can_work_after_adding_a_new_index_and_dropping_an_existing_one` | ported | and the indexes the table then has are asserted, which Marten's test leaves out |
 | `document_table_primary_key_name_length` (4 tests) | ported | and two such types are in the interop index shapes |
 | `Bug_1018…`, `Bug_1982…`, `Bug_772…` (5 tests) | ported | in `DocumentDuplicatedFieldTests` |
-| `Bug_237_duplicate_indexing_Tests.save` | not yet | a foreign key, the third push of #42 |
+| `Bug_237_duplicate_indexing_Tests.save` | ported | in `DocumentDuplicatedFieldTests`: a member duplicated and made a foreign key has one column and one index |
 | `Bug_2914…`, `Bug_3173…`, `Bug_3708…` (4 tests) | not yet | full-text and ngram indexes |
 | **Elsewhere** | | |
 | `Bug_1061….string_enum_serialization_does_not_work_with_ginindexjsondata` | ported, read by SQL | the containment by SQL; the LINQ form is `query-where-order`'s |
 | `Bug_1821….schema_validation_should_succeed_when_document_has_index` and its `_to_upper`, `_to_lower` | ported | |
-| `Bug_1821….schema_validation_should_succeed_when_document_has_foreign_key` | not yet | foreign keys |
+| `Bug_1821….schema_validation_should_succeed_when_document_has_foreign_key` | ported | |
 | `Bug_3499….index_keeps_getting_recreated` | ported | in `DocumentDuplicatedFieldTests` |
 | `Bug_PR_2277….can_upsert_deleted_record_with_unique_key` | ported | in `DocumentDuplicatedFieldTests` |
 
@@ -709,6 +877,43 @@ The bulk loading tests #40 left to this node are the ones above that bulk-insert
 `Bug_382`) and `when_bulk_inserting_and_field_is_null_due_to_nesting`; `bulk_insert_fills_every_column_in_each_mode`,
 the JVM's own, runs every column type through each of the four modes.
 
+### Foreign keys
+
+The foreign key tests of Marten 10.7.0 that the third push takes: 14 files and 43 tests, all ported, in
+`DocumentForeignKeyTests` and `SessionOperationOrderingTests` (`:marten:test`) under Marten's names, and the shared
+suite `DocumentForeignKeyCompliance` (15 facts, below).
+
+| Marten's test | State | Reason, and who owns it |
+|---|---|---|
+| **`DocumentDbTests/ForeignKeys/configuring_foreign_key_fields`** (7 tests) | ported | |
+| **`CoreTests/ForeignKeys/foreign_keys`**: `throws_exception_on_cyclic_dependency`, `non_standard_id_can_be_a_foreign_key` | ported | the ring is an `InvalidDocumentException`, when the store is built |
+| **`DocumentDbTests/Bugs/ForeignKeys`** | | |
+| `Bug_1416….use_the_correct_naming` | ported | |
+| `Bug_1779….half_null_comparison`, `….fully_null_comparison` | ported, read by SQL | the null comparison through LINQ is `query-where-order`'s |
+| `Bug_274….save` | ported | |
+| `Bug_5672_custom_foreign_key_name_under_conjoined_tenancy` (6 tests) | ported | |
+| `Bug_628….can_reference_itself_as_an_fk`, `Bug_961….can_build_the_fk_correctly` | ported | |
+| **Elsewhere** | | |
+| `Bugs/SelfForeignKeyBugs.unitofwork_sort_doesnt_break_self_foreign_keys` | ported | |
+| `Bugs/SubClassForeignKeyBugs` (2 tests) | ported | |
+| `Bugs/bug_1338_Validate_Null_ForeignKeyDefinition_ReferenceDocumenType` (2 tests) | ported | |
+| `Bugs/Querying/Bug_553….should_create_an_index_for_the_fk` | ported | |
+| `Bugs/Bug_1872_concurrent_creation_of_document_mappings.try_to_make_it_crash` | ported | twenty threads ask for the storage of the two types and of a third |
+| `SessionMechanics/UnitOfWork_Operation_Ordering_Tests` (15 tests) | ported | in `SessionOperationOrderingTests`. `upsert_followed_by_delete_should_order_correctly` deletes by id where Marten's uses `DeleteWhere`, a delete by a where clause, which is `query-where-order`'s |
+| `Marten.Testing/Examples/ForeignKeyExamples` | not ported | three documentation samples with no assertion; each declaration is in this document's sample and in `PlainJavaIndexTests` |
+| `CoreTests/Bugs/Serialization/Bug_1258_cannot_derive_updates_for_objects` | not ported | dirty tracking, which the JVM does not have |
+| `DocumentDbTests/BinaryDocuments/binary_documents` (the test with a key) | with binary serialization | a later phase |
+| `EventSourcingTests/Bugs/Aggregation/Bug_1781_inline_projection_foreign_key_constraint_failure` (2 tests) | with the projection nodes | a key between two inline snapshots |
+| `EventSourcingTests/Bugs/Bug_5044_natural_key_foreign_key_guard` | with the event store nodes | the natural key table's own key |
+
+**The shared suite.** `DocumentForeignKeyCompliance` (JasperFx.Events.ComplianceTests, jasperfx#1488) is ported at
+the JasperFx tag **v3.38.1**, the release Marten 10.7.0 pins and so the suite Marten 10.7.0 runs; it first shipped
+in 3.36.0. That is ahead of the 3.35.0 the compliance ledger is pinned to, and the pin does not move for it: the
+ledger lists the suite in a section of its own ("Suites ported ahead of the pin", from `ledger/ahead.tsv`), read
+at that tag. It is ported whole, 15 facts under their names, in
+`marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt`, with its four
+configurations as four fixtures in the schemas the C# configurations name.
+
 Not in #42 at all, with their owners: the tests of a query through an index or a duplicated field and
 `DocumentIndexUsageCompliance` (the query nodes), `NgramSearchTests`, `NgramRankTests` and `full_text_rank_ordering`
 (the search operators), `partitioning_and_foreign_keys` and `partitioning_documents_on_duplicate_fields` (no
@@ -727,4 +932,10 @@ partitioning node; `partOfPrimaryKey` goes with it), and the event store's own i
 | Marten's duplicated-field tests | `:marten:test`, `DocumentDuplicatedFieldTests`, schema `documents_duplicated_fields` | the tests ported by name (the table above) |
 | The JVM's own duplicated-field tests | the same class | every member kind through `store`, `insert`, `update`, a bulk insert in each mode and a patch; the column names under both kinds of stored names; the two settings; the fill of a new column against a write, kind by kind; the refusals when the store is built, a `LocalDateTime` in a `timestamp with time zone` column among them; a bulk insert of a column type with no writer; .NET's two extremes as infinity, a tick beside each as a time, and Java's own extremes refused, on every write path, in the fill and after a patch; the fill against the write, by SQL, over 47 fractions of a second around a microsecond and around 2000-01-01, for `timestamp`, `timestamp with time zone`, `time` and `interval`, with the write checked against Npgsql's arithmetic written out |
 | The binary copy's writers | `:weasel:test`, `BinaryCopyTests` | each column type a duplicated field can have, copied and read back, nulls included; an infinite date and timestamp, alone and in an array |
+| Marten's foreign keys | the first console on Marten 10.7.0 | the column, the index, the constraint and the order of the tables for a key to a document (a Guid, an `int` and a string id), with cascade actions and a name, on the id, on a nested member, to the type itself, between conjoined and single-tenanted types in each combination, to a sub-class, to another table, and by attribute: the table under "The constraint" |
+| Marten's foreign key tests | `:marten:test`, `DocumentForeignKeyTests`, schema `documents_foreign_keys`; `SessionOperationOrderingTests`, schema `sessions_operation_ordering` | the tests ported by name (the table above) |
+| The JVM's own foreign key tests | the same two classes | each kind of key against Marten's printed definition; the callbacks; the tenancy at the declaration; a key to another table, with and without a schema; a referenced type nobody registered; the order of the tables whatever the order of registration; a key on a duplicated member; the refused write and what it leaves; the refusals when the store is built; a key added by a migration to a table with rows; where each kind of operation lands in a sorted save, read from the statements sent, and that nothing moves without a key |
+| The shared suite | `:marten:test`, `DocumentForeignKeyCompliance`, schemas `compliance_foreign_keys*` | the 15 facts |
 | Interop, duplicated fields | `:interop:test`, `SchemaParityTests` on the four `duplicated*` shapes; `DuplicatedFieldInteropTests` | "With a .NET store on the same schema", above; what Npgsql sends for .NET's extremes and for a seventh digit of a second, against the JVM's store, insert, update, bulk insert and fill; the writes Marten 10.7.0 refuses, with their errors (`interop/README.md`, finding 8) |
+| Interop, foreign keys | `:interop:test`, `SchemaParityTests` on `foreign-keys`; `ForeignKeyInteropTests` | "With a .NET store on the same schema", above: the fourteen constraints both ways, the key declared before `MultiTenanted()` among them; the same writes refused over 23503 on the same constraint; a cascading delete; a save in an order the keys would refuse; and what Marten 10.7.0 builds for a key to a sub-class, with what a write then does (`interop/README.md`, finding 9) |
+| The Java path, foreign keys | `:marten-javac-it:test`, `PlainJavaIndexTests` | javac only: every `foreignKey` overload and `@ForeignKey` on a record, the constraints as PostgreSQL prints them, a save ordered by the keys, a refused write, a cascade |
