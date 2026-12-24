@@ -5,6 +5,7 @@ import net.jasperfx.documents.DocumentSessionOperations
 import net.jasperfx.weasel.StorageOperation
 import java.sql.Connection
 import java.time.Duration
+import java.util.UUID
 
 /** What a session remembers of the documents it loads and stores: Marten's `DocumentTracking`, without dirty tracking. */
 enum class DocumentTracking {
@@ -35,7 +36,11 @@ enum class ConcurrencyChecks {
     /** The default. */
     ENABLED,
 
-    /** The session's writes skip their version checks. */
+    /**
+     * The session's writes skip their version checks: `store` overwrites whatever version or revision is stored
+     * (Marten's overwrite statement, which writes the next numeric revision), and `update` no longer looks at the
+     * Guid version. The calls that name a version or a revision keep their check.
+     */
     DISABLED,
 }
 
@@ -163,6 +168,13 @@ interface QuerySession : AutoCloseable {
     /** True when a document of [type] with [id] is stored: Marten's `CheckExistsAsync`. One round trip, reading no document. */
     fun <T : Any> checkExists(type: Class<T>, id: Any): Boolean
 
+    /**
+     * The Guid version this session knows for [document], or null: Marten's `VersionFor`. A session knows the version
+     * of a document it loaded, or wrote and saved, when the type is stored with optimistic concurrency; it is the
+     * version the session's next write of that document expects. Nothing is read from the database.
+     */
+    fun versionFor(document: Any): UUID?
+
     /** A batch of reads sent as one composite in one round trip: Marten's `CreateBatchQuery`. */
     fun createBatchQuery(): QueryBatch
 
@@ -215,6 +227,30 @@ interface DocumentSession : QuerySession, DocumentSessionOperations {
 
     /** [update] for a collection of documents. */
     fun update(documents: Collection<*>)
+
+    /**
+     * Queue an insert-or-replace of [document] that goes through only while the stored Guid version is [version]:
+     * Marten's `UpdateExpectedVersion`. For a type stored with optimistic concurrency; any other type is refused
+     * here. The save fails with a `ConcurrencyException` when another version is stored, and then writes nothing. A
+     * document that is not stored yet is inserted.
+     */
+    fun updateExpectedVersion(document: Any, version: UUID)
+
+    /**
+     * Queue an insert-or-replace of [document] at the numeric [revision]: Marten's `UpdateRevision`. For a type
+     * stored with numeric revisions; any other type is refused here. The revision is written as given, and only
+     * over a lower stored one (or as a new document's first); 0 writes the next revision. The save fails with a
+     * `ConcurrencyException` when the stored revision is [revision] or higher, and then writes nothing.
+     *
+     * [store] does the same with the revision the document's own [Version] member holds.
+     */
+    fun updateRevision(document: Any, revision: Long)
+
+    /**
+     * [updateRevision] that leaves the stored document alone when its revision is [revision] or higher, without
+     * failing the save: Marten's `TryUpdateRevision`.
+     */
+    fun tryUpdateRevision(document: Any, revision: Long)
 
     /**
      * Queue the deletion of [document], by its id: Marten's `Delete(T)`. Deleting a document that is not stored does

@@ -97,7 +97,9 @@ class StoreOptions private constructor(b: Builder) {
 
     /**
      * The conventions applied to every document type's mapping, in the order they were added: Marten's
-     * `Policies.ForAllDocuments` and `Policies.OnDocuments`. A type's annotations and its own settings win over them.
+     * `Policies.ForAllDocuments` and `Policies.OnDocuments`. They are applied last added first, as Marten applies
+     * them, so of two that set the same value the one added first wins. A type's annotations and its own settings
+     * win over them.
      */
     val documentPolicies: List<DocumentPolicy> = java.util.List.copyOf(b.policies)
 
@@ -271,9 +273,9 @@ class StoreOptions private constructor(b: Builder) {
         }
 
         /**
-         * Add a convention for every document type's mapping: Marten's `Policies.OnDocuments(policy)`. Policies run
-         * in the order they were added, so a later one wins over an earlier one; a type's annotations and its own
-         * [document] settings win over every policy. (Marten runs the policy added last first.)
+         * Add a convention for every document type's mapping: Marten's `Policies.OnDocuments(policy)`. The policy
+         * added last runs first, as in Marten, so of two policies that set the same value the one added first wins;
+         * a type's annotations and its own [document] settings win over every policy.
          */
         fun documentPolicy(value: DocumentPolicy): Builder { policies += value; return this }
 
@@ -289,6 +291,13 @@ class StoreOptions private constructor(b: Builder) {
          * ones the application maps with `singleTenanted()`: Marten's `Policies.AllDocumentsAreMultiTenanted()`.
          */
         fun allDocumentsAreMultiTenanted(): Builder = documentPolicy(DocumentPolicy { mapping -> mapping.multiTenanted() })
+
+        /**
+         * Every document type is stored with optimistic concurrency on its Guid version, except the ones stored with
+         * numeric revisions: Marten's `Policies.AllDocumentsEnforceOptimisticConcurrency()`.
+         */
+        fun allDocumentsEnforceOptimisticConcurrency(): Builder =
+            documentPolicy(DocumentPolicy { mapping -> mapping.useOptimisticConcurrency(true) })
 
         fun observer(value: StoreObserver): Builder { observer = value; return this }
 

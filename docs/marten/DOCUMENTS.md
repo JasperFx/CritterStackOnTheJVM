@@ -1,4 +1,4 @@
-# Document storage: mapping, table, the session calls and id assignment (#34, #36)
+# Document storage: mapping, table, the session calls, id assignment and versions (#34, #36, #37)
 
 A mapped document type has a table with Marten's names and layout. A session loads it by id, and stores, inserts,
 updates and deletes it through the unit of work's one composite. This is the storage an application's own documents
@@ -122,15 +122,17 @@ type that was never registered is mapped by the first two alone, at its first us
 | `databaseSchemaName(name)` | the store's schema | `DatabaseSchemaName` |
 | `identity(memberName)` | found, see below | `IdMember` |
 | `useNumericRevisions(true)` | off: the Guid version | `UseNumericRevisions` |
+| `useOptimisticConcurrency(true)` (#37) | off: nothing is checked | `UseOptimisticConcurrency` |
+| `versionMember(memberName)` (#37) | the member annotated `@Version`, if any | `Metadata(m => m.Version.MapTo(…))`, `m.Revision.MapTo(…)` |
 | `multiTenanted()` / `singleTenanted()` / `tenancyStyle(…)` | single | `MultiTenanted()`, `SingleTenanted()` |
 
 The table is `<schema>.mt_doc_<alias>`. An alias is lower-cased, as Marten does. Two types that would share a table
 are refused when the second is mapped (`InvalidDocumentException`, Marten's ambiguous aliases). A generic class has
 one mapping, because its type arguments are erased on the JVM.
 
-### Annotations (#36)
+### Annotations (#36, #37)
 
-For what needs no member reference: the alias, the schema and the tenancy. They are Java annotations in
+For the alias, the schema, the tenancy and the version. They are Java annotations in
 `net.jasperfx.marten`, kept at run time, and are read from the document class itself, never from a superclass (two
 types sharing an alias would share a table).
 
@@ -140,10 +142,13 @@ types sharing an alias would share a table).
 | `@DatabaseSchemaName("archive")` | `[DatabaseSchemaName]` | `databaseSchemaName` |
 | `@MultiTenanted` | `[MultiTenanted]` | conjoined tenancy |
 | `@SingleTenanted` | `[SingleTenanted]` | single tenancy, whatever a policy says |
+| `@UseOptimisticConcurrency` (#37) | `[UseOptimisticConcurrency]` | optimistic concurrency on the Guid version |
+| `@Version` on a member (#37) | `[Version]`, and the `IVersioned`, `IRevisioned` and `ILongVersioned` interfaces | the version member: a `UUID` is optimistic concurrency, an `int` or a `long` numeric revisions |
 
 A class carrying both tenancy annotations is refused (`InvalidDocumentException`). The id member's annotation is
-`@Identity`, below. Member-level annotations (an index, a duplicated field, a metadata member) wait for the issues
-that build what they configure; none of them is here.
+`@Identity`, below, and the version member's `@Version`, under "Versions and optimistic concurrency". The other
+member-level annotations (an index, a duplicated field, a metadata member) wait for the work that builds what they
+configure.
 
 ### Policies (#36)
 
@@ -152,13 +157,15 @@ that build what they configure; none of them is here.
 | `forAllDocuments(m -> …)` | `Policies.ForAllDocuments` | a lambda over every type's `DocumentMapping.Builder`; it reads the type from `m.getDocumentType()` |
 | `documentPolicy(policy)` | `Policies.OnDocuments` | a `DocumentPolicy` object (a Java functional interface, Marten's `IDocumentPolicy`) |
 | `allDocumentsAreMultiTenanted()` | `Policies.AllDocumentsAreMultiTenanted` | conjoined tenancy for every type but the ones annotated `@SingleTenanted` or mapped with `singleTenanted()` |
+| `allDocumentsEnforceOptimisticConcurrency()` (#37) | `Policies.AllDocumentsEnforceOptimisticConcurrency` | optimistic concurrency for every type but the ones with numeric revisions |
 
 - A policy sets values on a mapping's builder and keeps nothing about the types it has seen: it is applied to the
   registered types when the options are built, to an unregistered type at its first use, and again when the options
   are copied (`toBuilder()`), which keeps the policies.
-- **Policies run in the order they were added, so a later policy wins over an earlier one.** Marten inserts each new
-  policy at the front of its list, so there the policy added *first* wins. The JVM's order is the one a reader of the
-  options expects; it only shows when two policies set the same value.
+- **Of two policies that set the same value, the one added first wins** (#37; #36 had it the other way round). Marten
+  puts each new policy in front of the earlier ones (`_policies.Insert(0, policy)`), so the policy added last runs
+  first and the one added first has the last word. A shorthand is a policy like any other and takes its place in
+  that order. It only shows when two policies set the same value.
 - `StoreOptions.documentPolicies` lists them.
 
 **The alias and JVM names.** The alias comes from the class name, and the rule is Marten's. A .NET type and its JVM
@@ -233,7 +240,7 @@ follows the compiled class:
 | `mt_last_modified` | `timestamp with time zone`, default `transaction_timestamp()` | always |
 | `mt_version` | `uuid`, not null, a random default | the default: Marten's Guid version |
 | `mt_dotnet_type` | `varchar` | always |
-| `mt_version` | `bigint`, not null, default 0 | numeric revisions; after `mt_dotnet_type`, where Marten puts it |
+| `mt_version` | `bigint` or `integer`, not null, default 0 | numeric revisions; after `mt_dotnet_type`, where Marten puts it. `integer` when the revision is held in an `int` member (Marten's `IRevisioned`), `bigint` for a `long` member or none (#37) |
 
 The primary key is `pkey_mt_doc_<alias>_id`, or `pkey_mt_doc_<alias>_tenant_id_id` under conjoined tenancy
 (`tenant_id` leads: Marten's `TenantId_Then_Id`, which adds no index of its own).
@@ -268,8 +275,8 @@ select d.data from <table> as d where d.id = any(?::uuid[])       -- ::varchar[]
 Each is one statement; a batched query puts any number of them in one composite and one round trip. A conjoined
 document is read in the session's tenant only, and the default tenant is a tenant like any other.
 
-`mt_version` is not read: nothing in a session uses it yet. Reading the revision onto a member, or keeping it for a
-concurrency check, belongs to the metadata and versioning work of `documents-core`.
+`mt_version` is read beside the document (`select d.data, d.mt_version …`) when the type is stored with optimistic
+concurrency or has a version member, and not otherwise: see "Versions and optimistic concurrency".
 
 ## The upsert
 
@@ -297,13 +304,113 @@ where ? = 0 or d.mt_version < ?
   is stored as it is at the save.
 - `mt_last_modified` is the server's `transaction_timestamp()`, as in Marten.
 
-**No statement returns rows.** Marten's ends in `returning id` (or `returning mt_version`) and reads the row back;
-here the affected-row count says the same thing (1, or 0 when the revision guard refused), so a save's composite
-reads no result set. A later node that writes the new revision back onto the document adds `returning mt_version`;
-that changes a statement, not the table.
+**A statement returns a row only where the store needs one.** Marten's ends in `returning id` (or
+`returning mt_version`) and reads the row back; here the affected-row count says the same thing (1, or 0 when a
+guard refused), so a save's composite reads no result set. The one exception (#37) is a numeric revision with a
+settable version member: its statements end in `returning mt_version`, which is how the revision that was stored
+reaches the document. A projected snapshot, whose revision is named by the caller, keeps the form with no row.
 
 **Not built:** Marten's `UseVersionFromMatchingStream`, where the revision of a single-stream snapshot is read from
 `mt_streams` inside the statement. It belongs to inline aggregation. The table is the same either way.
+
+## Versions and optimistic concurrency (#37)
+
+A document table has one `mt_version` column, and a mapping says what it is (Marten's `ConcurrencyMode`):
+
+| Mode | Set by | `mt_version` | What a write checks |
+|---|---|---|---|
+| off (the default) | nothing | `uuid`, a new value at every write | nothing |
+| optimistic concurrency | `useOptimisticConcurrency(true)`, `@UseOptimisticConcurrency`, a `UUID` version member, `allDocumentsEnforceOptimisticConcurrency()` | `uuid`, a new value at every write | the stored version is the one expected |
+| numeric revisions | `useNumericRevisions(true)`, an `int` or `long` version member | `bigint` or `integer` | a revision other than 0 is above the stored one |
+
+The two are never on together: turning one on turns the other off (Marten: an explicit optimistic concurrency clears
+numeric revisions), and a version member of the other kind is refused when the mapping is built
+(`InvalidDocumentException`).
+
+### The version member
+
+`@Version` on a member, or `versionMember("etag")` in the mapping, names the member that holds the version. Its type
+says which kind: a `UUID` is the Guid version of optimistic concurrency, an `int` or a `long` the numeric revision;
+any other type is refused. Marten's marker interfaces (`IVersioned`, `IRevisioned`, `ILongVersioned`) have no JVM
+counterpart: the annotation does their work.
+
+- **At a load** the member gets the stored `mt_version`, whatever the JSON holds. A settable member (a Kotlin `var`,
+  a Java setter, a public field) is set after the document is built. A read-only member (a record component, a
+  Kotlin `val`) gets it through the constructor: the value is put into the JSON under the member's name before the
+  document is built. A read-only member that is not serialized cannot be given a value and is refused when the type
+  is first used.
+- **After a save** a settable member holds the version that was stored: the new Guid, or the revision the statement
+  returned. A read-only member is left alone and the document is never copied; `session.versionFor(document)` has
+  the new Guid version.
+- **Only after the commit.** The member and the session's versions change once the transaction has committed, so a
+  save that fails leaves the documents as they were, and so does a save whose transaction a caller rolls back
+  (joined transactions). Marten sets the member when it binds the command.
+
+### Optimistic concurrency
+
+```sql
+insert … on conflict ([tenant_id, ]id) do update set … where d.mt_version = ?       -- store
+update <table> as d set … where d.id = ? [and d.tenant_id = ?] and d.mt_version = ?  -- update
+```
+
+The version a write expects is fixed when the document is handed to the session (Marten's `storeEntity`):
+
+1. the version the document's own member holds, when it has a member and the member is not empty; else
+2. the version the session knows for that id: the one it loaded, or the one its last save wrote; else
+3. none, which no stored row matches.
+
+So a document loaded in one session can be stored through another when it carries its version in a member, and
+without a member only the session that loaded it can store it. A document that is not stored yet is inserted whatever
+is expected. A refused write changes no row and fails the save with a `ConcurrencyException`; the unit of work rolls
+back and stays pending.
+
+- `session.versionFor(document)` is the Guid version the session knows, or null: Marten's `VersionFor`. It reads
+  nothing from the database. A session for another tenant (`forTenant`) keeps its own versions, since the same id is
+  another document there.
+- `session.updateExpectedVersion(document, version)` stores over that version and no other: Marten's
+  `UpdateExpectedVersion`.
+- `update` carries the same guard, so an optimistic `update` of a document that is not stored fails with a
+  `ConcurrencyException`, as in Marten: the statement cannot tell a missing row from a changed one.
+- An immutable document keeps the version it was loaded with, so after a save it is stale: load it again, or copy it
+  with `session.versionFor(document)` as its version.
+
+### Numeric revisions
+
+The statements are under "The upsert". What names the revision:
+
+| Call | Revision |
+|---|---|
+| `store(document)` | the document's version member when it is not 0 (Marten: "`Store()` is `UpdateRevision(entity, Version)`"), else the next one |
+| `updateRevision(document, revision)` | the one named, whatever the member holds: Marten's `UpdateRevision` |
+| `tryUpdateRevision(document, revision)` | the same, and a refused write leaves the stored document alone without failing the save: Marten's `TryUpdateRevision` |
+| `insert(document)` | 1 |
+| `update(document)` | the next one |
+
+A revision other than 0 is written as given, on a new document too, and only over a lower stored one. Storing a
+loaded document back with the revision it was loaded at is therefore refused: name the next revision, or 0.
+
+### A session with its checks off
+
+`SessionOptions.concurrencyChecks(ConcurrencyChecks.DISABLED)`: `store` uses Marten's overwrite statement, the upsert
+without its guard. It writes a new Guid version, or the next numeric revision whatever the document carries, and
+still writes it back. `update` drops the Guid version guard. The calls that name a version or a revision keep their
+check.
+
+### What a refused write says
+
+`ConcurrencyException` (in `weasel`, JasperFx's exception) carries `documentType` and `id`. Its message is JasperFx's
+`Optimistic concurrency check failed for <type> #<id>`, followed for a numeric revision by a sentence on what a
+revision means. It never holds a version, a revision or any other bound value.
+
+### Where the JVM differs from Marten 10.7.0
+
+| | Marten | JVM |
+|---|---|---|
+| When the new version reaches the document | when the command is bound, before it is sent | after the commit |
+| `update` in a session with its checks off | still guarded by the Guid version, so it fails for a document the session never loaded | not guarded |
+| `updateRevision` on a type without numeric revisions, `updateExpectedVersion` on a type without optimistic concurrency | the argument is ignored | refused at the call (`IllegalArgumentException`) |
+| A Guid version member on a type without optimistic concurrency | possible (`Metadata.Version.MapTo`) | a `UUID` version member makes the type optimistically concurrent |
+| Marker interfaces | `IVersioned`, `IRevisioned`, `ILongVersioned` | none; `@Version` |
 
 ## What is measured
 
@@ -320,7 +427,9 @@ that changes a statement, not the table.
 | Id assignment (#36) | `:marten:test`, `DocumentIdAssignmentTests` | assigned at the call and only to a settable member holding the empty value; the read-only member's refusal and its message; no copy; `update` never assigns |
 | A queued operation joins the commit (#36) | `:marten:test`, `QueuedOperationTests` | the JVM's own seam: the statement rides the composite, `postprocess` may fail the save, it is sent once, a save listener may queue one |
 | The id kinds (#36) | `:marten:test`, `DocumentIdKindsTests` | on real tables: a day in a `date` column through every session call, bare, wrapped and per tenant, the years 1 to 9999 and the refusal outside them; a value class id, non-null and nullable, assigned through its mangled setter and written as the bare value; an id of another type refused by every call that takes one |
-| Annotations and policies (#36) | `:marten:test`, `DocumentPoliciesTests` | no database; Marten's `document_policies` tests under their names, the order of the three layers, a later policy winning, the four annotations and the refusal of both tenancy annotations |
+| Annotations and policies (#36, #37) | `:marten:test`, `DocumentPoliciesTests` | no database; Marten's `document_policies` tests under their names and with its own policy (optimistic concurrency), the order of the three layers, of two policies that set the same value the first added winning, the annotations and the refusal of both tenancy annotations |
+| Versions and optimistic concurrency (#37) | `:marten:test`, `DocumentVersioningTests` | the mapping with no database; on real tables the `integer` and `bigint` revision columns, the version read into a settable and a read-only member, written back after the commit and not after a failed save, `versionFor` with no round trip, the calls that name a version or a revision, a session with its checks off, the guard per tenant, and the refusal's message |
+| The compliance suites (#37) | `:marten:test`, `net.jasperfx.marten.compliance` | `NumericRevisionCompliance` (9 facts), `GuidOptimisticConcurrencyCompliance` (10) and seven facts of `DocumentConjoinedTenancyCompliance`, each in its own schema |
 | Initial data and reset (#36) | `:marten-test:test`, `ResetAllDataTests` | a fixture's initial data is stored once, `resetAllData()` empties the documents and the events and stores it again |
 | The compliance suites (#36) | `:marten:test`, `net.jasperfx.marten.compliance` | eight suites of JasperFx.Events.ComplianceTests, 59 facts, each in its own schema; every other fact of those suites has a row in the ledger saying which node ports it |
 | The Java path of #36 | `:marten-javac-it:test`, `PlainJavaDocumentCallsTests` | javac only: the annotations (a second schema, created by the store), a policy class and a lambda, the session calls with varargs and a collection, a `LocalDate` id, and a reset to initial data |
@@ -341,6 +450,6 @@ that row out until the versioned calls exist.
 
 ## Left for the next document issues
 
-The versioned operations and `session.concurrencyChecks`; metadata members (version, revision, last modified, tenant id, the optional columns);
-the member-level annotations; soft delete; hierarchies; indexes and duplicated fields; queries; numeric ids and their sequences;
+Metadata members other than the version (last modified, tenant id, the optional columns) and their annotations;
+soft delete; hierarchies (the rest of #37); indexes and duplicated fields; queries; numeric ids and their sequences;
 `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns or statements.

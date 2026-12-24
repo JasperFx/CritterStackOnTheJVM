@@ -14,7 +14,17 @@ class CommandException(
 
 /** Domain failures an operation adds to the failure list instead of throwing (baseline §2.4). */
 open class DomainException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
-class ConcurrencyException(message: String) : DomainException(message)
+/**
+ * A write was refused by an optimistic concurrency check: JasperFx's `ConcurrencyException`. [documentType] and [id]
+ * are set when a document's version or revision guard raised it. The message names the type and the id, and never a
+ * version, a revision or any other bound value.
+ */
+class ConcurrencyException(message: String, val documentType: Class<*>?, val id: Any?) : DomainException(message) {
+    constructor(message: String) : this(message, null, null)
+
+    /** JasperFx's message: `Optimistic concurrency check failed for <type> #<id>`. */
+    constructor(documentType: Class<*>, id: Any) : this("Optimistic concurrency check failed for ${documentType.name} #$id", documentType, id)
+}
 /**
  * An insert of an id that is already stored: JasperFx's `DocumentAlreadyExistsException`. [documentType] and [id] are
  * set when a document session raised it.

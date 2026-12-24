@@ -34,6 +34,16 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
     /** [fromJson] over UTF-8 bytes. */
     fun <T> fromJson(json: ByteArray, type: Class<T>): T = mapper.readValue(json, type)
 
+    /**
+     * [fromJson] with the member stored under the JSON name [member] given [value] first: how a column's value
+     * reaches a member the store cannot set, through the document's constructor.
+     */
+    internal fun <T> fromJson(json: String, type: Class<T>, member: String, value: Any?): T {
+        val tree = mapper.readTree(json) as tools.jackson.databind.node.ObjectNode
+        if (value == null) tree.putNull(member) else tree.set(member, mapper.valueToTree<tools.jackson.databind.JsonNode>(value))
+        return mapper.treeToValue(tree, type)
+    }
+
     /** [fromJson] for a type with type arguments (`List<Order>`): Marten's `FromJson(Type, …)`. */
     fun fromJson(json: String, type: Type): Any? = mapper.readValue(json, mapper.constructType(type))
 

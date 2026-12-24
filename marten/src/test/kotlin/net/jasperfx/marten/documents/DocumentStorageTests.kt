@@ -46,8 +46,8 @@ internal class Shadow { internal data class User(val id: UUID = UUID.randomUUID(
 class DocumentStorageTests : StoreContext<DocumentStorageFixture>(DocumentStorageFixture::class.java) {
     private val schema get() = fixture.schemaName
 
-    /** The internal store at a revision: the public calls that name a revision are the next document issue. */
-    private fun DocumentSession.storeAt(document: Any, revision: Long) = (this as SessionImpl).storeDocument(document, revision)
+    /** Store at a revision the caller names: 0 is the next one. */
+    private fun DocumentSession.storeAt(document: Any, revision: Long) = updateRevision(document, revision)
 
     private fun save(document: Any, tenant: String? = null, revision: Long = 0L) {
         val session = if (tenant == null) store.lightweightSession() else store.lightweightSession(tenant)

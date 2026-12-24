@@ -330,4 +330,5 @@ session's internal `storeDocument`. What is left for document storage:
 
 - the public `store`, `insert`, `update` and `delete` on `DocumentSession`, on top of `storeDocument` and
   `DocumentOperation` (which already reports inserted, updated and deleted documents to the change set);
-- the versioned operations that read `session.concurrencyChecks`.
+- the versioned operations that read `session.concurrencyChecks`: built in #37, see "Versions and optimistic
+  concurrency" in `DOCUMENTS.md`.

@@ -108,6 +108,12 @@ still to be built to the rules above:
   configuration names: `ComplianceDocumentsFixture` (`compliance_documents`), `ComplianceIdentityAssignmentFixture`
   (`compliance_identity_assignment`). A suite that adds something to the store (two commit listeners, say) declares
   its own fixture in its own file, and may share the schema of another: the tables are the same.
+- **The #37 configurations:** `ComplianceRevisionsFixture` (`compliance_revisions`), `ComplianceConcurrencyFixture`
+  (`compliance_concurrency`) and `ComplianceConjoinedDocumentsFixture` (`compliance_conjoined_docs`). A C# document
+  that says what it is with a marker interface (`IRevisioned`, `IVersioned`) carries `@Version` on that member on
+  the JVM, which has no marker interfaces; C#'s `MapVersionTo` is `versionMember(name)`, `UseOptimisticConcurrency`
+  and `UseNumericRevisions` keep their names, and `Conjoined<T>()` is `multiTenanted()`. The base also has
+  `lightweightSession(tenantId)`, `querySession(tenantId)` and `shouldNotBeNull(value)` (Shouldly's).
 - **Every fact starts with no documents:** the base runs `store.advanced.clean.deleteAllDocuments()` before each
   fact, C#'s `CleanDocumentDataAsync()`.
 - **The suite's documents** (`ComplianceWidget`, `ComplianceGadget`, `ComplianceCoupon`, …) are in

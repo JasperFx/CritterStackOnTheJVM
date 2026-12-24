@@ -15,7 +15,10 @@ import net.jasperfx.marten.QueryBatch
 import net.jasperfx.marten.QuerySession
 import net.jasperfx.marten.SessionOptions
 import net.jasperfx.marten.StoreSerializer
+import net.jasperfx.marten.storage.AfterCommit
 import net.jasperfx.marten.storage.DocumentStorage
+import net.jasperfx.marten.storage.StorageSession
+import net.jasperfx.marten.storage.VersionTracker
 import net.jasperfx.weasel.BatchedQuery
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.QueryHandler
@@ -150,6 +153,9 @@ internal class SessionCore(
     ).also { it.addAll(store.options.listeners); it.addAll(options.listeners) }
 
     private var unitOfWorkField: UnitOfWork? = null
+
+    /** True once a queued write has something to do after its commit ([AfterCommit]): saves without one never look. */
+    var hasAfterCommitWork: Boolean = false
     private var batchField: BatchedQuery? = null
 
     /** The session's unit of work, created at the first write: a session that only reads never has one. */
@@ -200,9 +206,14 @@ internal open class SessionImpl(
     final override val tenantId: String,
     private val identityMap: IdentityMap,
     private val parent: SessionImpl?,
-) : DocumentSession {
+) : DocumentSession, StorageSession {
     /** The session this one was opened from with `forTenant`, or itself. */
     protected val root: SessionImpl get() = parent ?: this
+
+    /** The Guid versions this session loaded and wrote for its tenant: Marten's `Versions`. */
+    final override val versions: VersionTracker = VersionTracker()
+
+    final override val checksConcurrency: Boolean get() = core.options.concurrencyChecks == ConcurrencyChecks.ENABLED
 
     final override val store: DocumentStore get() = core.store
     final override val serializer: StoreSerializer get() = core.store.serializer
@@ -261,7 +272,7 @@ internal open class SessionImpl(
         val key = storage.identityKey(id)
         val tracked = trackedDocuments(type)
         tracked?.get(key)?.let { return type.cast(it) }
-        val capture = Capture(storage.loadHandler(key, tenantId))
+        val capture = Capture(storage.loadHandler(key, this))
         core.batch.enlist(capture)
         core.read()
         val document = capture.value ?: return null
@@ -274,7 +285,7 @@ internal open class SessionImpl(
         core.assertOpen()
         val storage = core.store.documents.storageFor(type)
         val request = LoadManyRequest(type, storage, ids, trackedDocuments(type), core)
-        val handler = request.handler(tenantId) ?: return request.result()
+        val handler = request.handler(this) ?: return request.result()
         core.batch.enlist(handler)
         core.read()
         return request.result()
@@ -283,8 +294,15 @@ internal open class SessionImpl(
     final override fun <T : Any> checkExists(type: Class<T>, id: Any): Boolean {
         core.assertOpen()
         val storage = core.store.documents.storageFor(type)
-        return read(storage.existsHandler(storage.identityKey(id), tenantId)) == true
+        return read(storage.existsHandler(storage.identityKey(id), this)) == true
     }
+
+    final override fun versionFor(document: Any): UUID? {
+        core.assertOpen()
+        return versionOf(document)
+    }
+
+    private fun <T : Any> versionOf(document: T): UUID? = core.store.documents.storageFor(document.javaClass).versionFor(document, this)
 
     /** Run one [handler] now, in one round trip: the command pipeline's load. */
     fun <T> read(handler: QueryHandler<T>): T? {
@@ -345,17 +363,41 @@ internal open class SessionImpl(
      * Queue an upsert of [document] and, where the session keeps an identity map for its type, make it the map's
      * instance for its id. The seam the public `store` of document storage builds on.
      */
-    fun <T : Any> storeDocument(document: T, revision: Long = 0L) {
+    fun <T : Any> storeDocument(document: T) {
         assertWritable()
         val type = document.javaClass
         val storage = core.store.documents.storageFor(type)
         val id = storage.assignIdentity(document)
-        added(type, document, id, ChangeKind.UPDATED, storage.upsert(document, tenantId, revision))
+        added(type, document, id, ChangeKind.UPDATED, storage.upsert(document, this))
     }
+
+    /** [storeDocument] at a numeric [revision] the caller names: `updateRevision` and `tryUpdateRevision`. */
+    private fun <T : Any> storeAtRevision(document: T, revision: Long, ignoreConcurrencyViolation: Boolean) {
+        assertWritable()
+        val type = document.javaClass
+        val storage = core.store.documents.storageFor(type)
+        val id = storage.assignIdentity(document)
+        added(type, document, id, ChangeKind.UPDATED, storage.upsert(document, this, revision, ignoreConcurrencyViolation))
+    }
+
+    private fun <T : Any> storeExpecting(document: T, version: UUID) {
+        assertWritable()
+        val type = document.javaClass
+        val storage = core.store.documents.storageFor(type)
+        val id = storage.assignIdentity(document)
+        added(type, document, id, ChangeKind.UPDATED, storage.upsert(document, this, version))
+    }
+
+    final override fun updateExpectedVersion(document: Any, version: UUID) = storeExpecting(document, version)
+
+    final override fun updateRevision(document: Any, revision: Long) = storeAtRevision(document, revision, false)
+
+    final override fun tryUpdateRevision(document: Any, revision: Long) = storeAtRevision(document, revision, true)
 
     /** Queue [operation] for [document], make the document the identity map's instance for its id, and tell the listeners. */
     private fun added(type: Class<*>, document: Any, id: Any, kind: ChangeKind, operation: StorageOperation) {
         core.unitOfWork.add(DocumentOperation(type, document, id, kind, operation))
+        if (operation is AfterCommit) core.hasAfterCommitWork = true
         trackedDocuments(type)?.put(id, document)
         if (core.listeners.isNotEmpty()) core.documentAdded(id, document)
     }
@@ -364,7 +406,7 @@ internal open class SessionImpl(
         val type = document.javaClass
         val storage = core.store.documents.storageFor(type)
         val id = storage.assignIdentity(document)
-        added(type, document, id, ChangeKind.INSERTED, storage.insert(document, tenantId))
+        added(type, document, id, ChangeKind.INSERTED, storage.insert(document, this))
     }
 
     private fun <T : Any> updateDocument(document: T) {
@@ -372,7 +414,7 @@ internal open class SessionImpl(
         val storage = core.store.documents.storageFor(type)
         // an update never assigns: a document with no id is not stored, so there is nothing to update
         val id = storage.requireIdentity(document)
-        added(type, document, id, ChangeKind.UPDATED, storage.update(document, tenantId))
+        added(type, document, id, ChangeKind.UPDATED, storage.update(document, this))
     }
 
     private fun document(candidate: Any?): Any = candidate ?: throw IllegalArgumentException("A document is null")
@@ -420,16 +462,18 @@ internal open class SessionImpl(
         val type = document.javaClass
         val storage = core.store.documents.storageFor(type)
         val id = storage.identity(document)
-        core.unitOfWork.add(DocumentOperation(type, document, id, ChangeKind.DELETED, storage.delete(id, tenantId)))
+        core.unitOfWork.add(DocumentOperation(type, document, id, ChangeKind.DELETED, storage.delete(id, this)))
         identityMap.find(type)?.remove(id)
+        versions.clear(type, id)
     }
 
     final override fun <T : Any> delete(type: Class<T>, id: Any) {
         assertWritable()
         val storage = core.store.documents.storageFor(type)
         val key = storage.identityKey(id)
-        core.unitOfWork.add(DocumentOperation(type, null, key, ChangeKind.DELETED, storage.delete(key, tenantId)))
+        core.unitOfWork.add(DocumentOperation(type, null, key, ChangeKind.DELETED, storage.delete(key, this)))
         identityMap.find(type)?.remove(key)
+        versions.clear(type, key)
     }
 
     final override fun queueOperation(operation: StorageOperation) {
@@ -454,13 +498,18 @@ internal open class SessionImpl(
         core.assertOpen()
         val type = document.javaClass
         val storage = core.store.documents.find(type)
-        if (storage != null) identityMap.find(type)?.remove(storage.identity(document))
+        if (storage != null) {
+            val id = storage.identity(document)
+            identityMap.find(type)?.remove(id)
+            versions.clear(type, id)
+        }
         if (core.hasPendingWork) core.unitOfWork.removeIf { it is DocumentOperation && it.document === document }
     }
 
     final override fun ejectAllOfType(type: Class<*>) {
         core.assertOpen()
         identityMap.remove(type)
+        versions.clearAll(type)
         if (core.hasPendingWork) core.unitOfWork.removeIf { it is DocumentOperation && it.documentType == type }
     }
 
@@ -499,6 +548,13 @@ internal open class SessionImpl(
         } catch (e: Throwable) {
             unitOfWork.rewind()
             throw e
+        }
+        if (core.hasAfterCommitWork) {
+            core.hasAfterCommitWork = false
+            // the versions a write put reach the documents and the session only now that they are stored
+            val written = ArrayList<AfterCommit>()
+            for (operation in unitOfWork.operations) ((operation as? DocumentOperation)?.inner as? AfterCommit)?.let(written::add)
+            core.lifetime.afterCommit { for (i in written.indices) written[i].committed() }
         }
         if (listeners.isEmpty()) {
             unitOfWork.reset()
@@ -580,9 +636,9 @@ internal class LoadManyRequest<T : Any>(
     }
 
     /** The handler that reads what the identity map does not hold, or null when it holds everything. */
-    fun handler(tenantId: String): QueryHandler<List<T>>? {
+    fun handler(session: StorageSession): QueryHandler<List<T>>? {
         if (missing.isEmpty()) return null
-        return Capture(storage.loadManyHandler(missing, tenantId)).also { capture = it }
+        return Capture(storage.loadManyHandler(missing, session)).also { capture = it }
     }
 
     /** After the read: map hits first, then what was loaded, each loaded document entered into the identity map. */
@@ -628,7 +684,7 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
 
             override fun enlist(batch: BatchedQuery) {
                 held = session.trackedDocumentsFor(type)?.get(key)?.let(type::cast)
-                if (held == null) batch.enlist(Capture(storage.loadHandler(key, session.tenantId)).also { capture = it })
+                if (held == null) batch.enlist(Capture(storage.loadHandler(key, session)).also { capture = it })
             }
 
             override fun complete() {
@@ -656,7 +712,7 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
             override fun enlist(batch: BatchedQuery) {
                 val r = LoadManyRequest(type, storage, requested, session.trackedDocumentsFor(type), session.core)
                 request = r
-                r.handler(session.tenantId)?.let(batch::enlist)
+                r.handler(session)?.let(batch::enlist)
             }
 
             override fun complete() = result.complete(request!!.result())

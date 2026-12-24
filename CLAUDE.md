@@ -124,17 +124,29 @@ let's keep a separate test run for the migrations and low level database executi
   `DocumentAlreadyExistsException` and an update of a missing one with `NonExistentDocumentException`, decided by
   the affected-row count. The store assigns an id only to a settable member holding the empty value, at the call,
   and only a `UUID` (bare or wrapped) is generated; a read-only member with an empty id fails the call
-  (`DocumentIdRequiredException`), and a document is never copied. Calls that name a revision are the next
-  document issue.
+  (`DocumentIdRequiredException`), and a document is never copied. The calls that name a version or a revision
+  are #37's, below.
 - **Id kinds, annotations and policies (#36, `docs/marten/DOCUMENTS.md`):** an id is a `UUID`, a `String`, a day
   (`LocalDate` in a `date` column, Marten's `DateOnly` id; never generated, and 0001-01-01 counts as not set) or a
   type wrapping one of them. A Kotlin `@JvmInline value class` id is erased: the mapping is the underlying type's,
   and a session takes the id as the value class or as what it wraps. An id of another type is refused with
   `DocumentIdTypeMismatchException`. A mapping's settings come from the store's policies (`forAllDocuments`,
-  `documentPolicy(DocumentPolicy)`, `allDocumentsAreMultiTenanted()`; in the order added, a later one wins), then
+  `documentPolicy(DocumentPolicy)`, `allDocumentsAreMultiTenanted()`; applied last added first, as Marten applies
+  them, so of two policies that set the same value the one added first wins, #37), then
   the class's annotations (`@DocumentAlias`, `@DatabaseSchemaName`, `@MultiTenanted`, `@SingleTenanted`), then
   `document(type, …)`: each wins over the one before, as in Marten. Reset-all-data and the initial-data sets
   (`InitialData`, `StoreData`, `StoreFixture.initialData()`) are in `marten-test`, not in `StoreOptions`.
+- **Versions and optimistic concurrency (#37, `docs/marten/DOCUMENTS.md`):** a mapping is unguarded (the default),
+  optimistically concurrent on its Guid version (`useOptimisticConcurrency`, `@UseOptimisticConcurrency`,
+  `allDocumentsEnforceOptimisticConcurrency()`) or on numeric revisions, never both. `@Version` on a member, or
+  `versionMember(name)`, names the member that holds the version, and its type decides: a `UUID` is optimistic
+  concurrency, an `int` an `integer` revision column (Marten's `IRevisioned`), a `long` a `bigint` one; there are no
+  marker interfaces. A load reads `mt_version` into the member (a read-only one through the constructor), and a
+  save writes the new one onto a settable member only after the commit. The expected Guid version is the document's
+  own member when set, else what the session loaded or last wrote (`versionFor`, which reads nothing). `store`
+  takes a non-zero revision member as the revision; `updateExpectedVersion`, `updateRevision` and
+  `tryUpdateRevision` name one. A session with its checks off (`ConcurrencyChecks.DISABLED`) overwrites. A refused
+  write is a `ConcurrencyException` naming the type and the id, never a bound value.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
 - **Store-owned outbox:** planned, but after the early waves, which focus on storage and persistence first. When built it copies Wolverine's design with a single commit; see "Framework integration" below for how outboxes join the unit of work.

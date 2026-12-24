@@ -40,9 +40,8 @@ internal class RevisionsForPolicyTypes : DocumentPolicy {
  * Policies and annotations on a document mapping (#36). No database.
  *
  * The first five tests are ports of Marten's `document_policies`
- * (marten `src/DocumentDbTests/Configuration/document_policies.cs`), under its names. Marten's policy there turns on
- * optimistic concurrency, which belongs to the next document issue: numeric revisions stand in for it, as another
- * setting a policy turns on and a type turns off. The rest are the JVM's own.
+ * (marten `src/DocumentDbTests/Configuration/document_policies.cs`), under its names, with Marten's own policy:
+ * optimistic concurrency for every document (#37). The rest are the JVM's own.
  */
 class DocumentPoliciesTests {
     private fun options(configure: (StoreOptions.Builder) -> Unit): StoreOptions =
@@ -54,22 +53,22 @@ class DocumentPoliciesTests {
 
     private val martens = options {
         it.registerDocumentType(PolicyTarget::class.java)
-        it.document(PolicyUser::class.java) { m -> m.useNumericRevisions(false) }
-        it.forAllDocuments { m -> m.useNumericRevisions(true) }
+        it.document(PolicyUser::class.java) { m -> m.useOptimisticConcurrency(false) }
+        it.forAllDocuments { m -> m.useOptimisticConcurrency(true) }
     }
 
     // ---------------------------------------------------------------- Marten's document_policies
 
     @Test
     fun applies_to_all_document_types_that_are_not_otherwise_configured() {
-        assertTrue(martens.mappingFor(PolicyTarget::class.java).useNumericRevisions)
+        assertTrue(martens.mappingFor(PolicyTarget::class.java).useOptimisticConcurrency)
         // never registered: mapped at its first use, by the same policy
-        assertTrue(martens.mappingFor(PolicyIssue::class.java).useNumericRevisions)
+        assertTrue(martens.mappingFor(PolicyIssue::class.java).useOptimisticConcurrency)
     }
 
     @Test
     fun can_be_overridden_by_explicits() {
-        assertFalse(martens.mappingFor(PolicyUser::class.java).useNumericRevisions)
+        assertFalse(martens.mappingFor(PolicyUser::class.java).useOptimisticConcurrency)
     }
 
     @Test
@@ -117,15 +116,45 @@ class DocumentPoliciesTests {
     }
 
     @Test
-    fun policies_run_in_the_order_they_were_added_so_a_later_one_wins() {
+    fun of_two_policies_that_set_the_same_value_the_one_added_first_wins() {
+        // Marten puts each new policy in front of the earlier ones (StoreOptions: `_policies.Insert(0, policy)`), so
+        // the one added last runs first and the one added first has the last word
         val options = options {
-            it.forAllDocuments { m -> m.alias("first").useNumericRevisions(true) }
-            it.forAllDocuments { m -> m.alias("second") }
+            it.forAllDocuments { m -> m.alias("first") }
+            it.forAllDocuments { m -> m.alias("second").useNumericRevisions(true) }
         }
 
         val mapping = options.mappingFor(PolicyIssue::class.java)
-        assertEquals("second", mapping.alias)
-        assertTrue(mapping.useNumericRevisions, "what the later policy left alone stays")
+        assertEquals("first", mapping.alias)
+        assertTrue(mapping.useNumericRevisions, "what the first policy left alone stays the later one's")
+    }
+
+    @Test
+    fun a_shorthand_is_a_policy_like_any_other_and_takes_its_place_in_the_order() {
+        val firstWins = options {
+            it.forAllDocuments { m -> m.useOptimisticConcurrency(false) }
+            it.allDocumentsEnforceOptimisticConcurrency()
+        }
+        assertFalse(firstWins.mappingFor(PolicyIssue::class.java).useOptimisticConcurrency)
+
+        val shorthandFirst = options {
+            it.allDocumentsEnforceOptimisticConcurrency()
+            it.forAllDocuments { m -> m.useOptimisticConcurrency(false) }
+        }
+        assertTrue(shorthandFirst.mappingFor(PolicyIssue::class.java).useOptimisticConcurrency)
+    }
+
+    @Test
+    fun every_document_is_optimistically_concurrent_except_the_ones_with_numeric_revisions() {
+        val options = options {
+            it.allDocumentsEnforceOptimisticConcurrency()
+            it.document(PolicyUser::class.java) { m -> m.useNumericRevisions(true) }
+        }
+
+        assertTrue(options.mappingFor(PolicyTarget::class.java).useOptimisticConcurrency)
+        val revisioned = options.mappingFor(PolicyUser::class.java)
+        assertTrue(revisioned.useNumericRevisions)
+        assertFalse(revisioned.useOptimisticConcurrency, "the two share mt_version: the type's own choice wins")
     }
 
     @Test

@@ -6,8 +6,6 @@ import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.projections.Identity
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Field
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 import java.time.LocalDate
 import java.util.UUID
 
@@ -155,7 +153,7 @@ internal class DocumentIdentity<T : Any> private constructor(
                 if (named != null) "${type.name} has no member '$named' to use as its id"
                 else "${type.name} has no id member: name a field, record component or getter 'id', annotate one with @Identity, " +
                     "or name it in the mapping")
-            val declared = box(member.type)
+            val declared = DocumentMembers.box(member.type)
             val direct = columnTypeOf(declared)
             if (direct != null) return DocumentIdentity(type, member.name, declared, direct, member.read, member.write, null, null)
 
@@ -167,8 +165,6 @@ internal class DocumentIdentity<T : Any> private constructor(
             return DocumentIdentity(type, member.name, declared, wrapped.column, member.read, member.write, wrapped.unwrap, wrapped.wrap)
         }
 
-        private class Member(val name: String, val type: Class<*>, val read: (Any) -> Any?, val write: ((Any, Any?) -> Unit)?)
-
         private class Wrapped(val column: IdColumnType, val unwrap: (Any) -> Any?, val wrap: ((Any) -> Any)?)
 
         private fun columnTypeOf(type: Class<*>): IdColumnType? = when (type) {
@@ -178,92 +174,14 @@ internal class DocumentIdentity<T : Any> private constructor(
             else -> null
         }
 
-        private fun box(type: Class<*>): Class<*> = when (type) {
-            Int::class.javaPrimitiveType -> Int::class.javaObjectType
-            Long::class.javaPrimitiveType -> Long::class.javaObjectType
-            else -> type
-        }
+        /** The member named in the mapping; else one annotated [Identity]; else one called `id`, whatever its case. */
+        private fun findMember(type: Class<*>, named: String?): DocumentMember? =
+            if (named != null) DocumentMembers.named(type, named)
+            else DocumentMembers.annotated(type, Identity::class.java) ?: DocumentMembers.called(type, "id")
 
-        private fun findMember(type: Class<*>, named: String?): Member? {
-            val fields = instanceFields(type)
-            val getters = type.methods.filter { it.parameterCount == 0 && !Modifier.isStatic(it.modifiers) && it.returnType != Void.TYPE && it.declaringClass != Any::class.java }
-            val components = if (type.isRecord) type.recordComponents.toList() else emptyList()
+        private fun instanceFields(type: Class<*>): List<Field> = DocumentMembers.instanceFields(type)
 
-            if (named != null) {
-                components.firstOrNull { it.name == named }?.let { return ofMethod(named, it.accessor) }
-                getters.firstOrNull { propertyName(it) == named || it.name == named }?.let { return ofMethod(named, it) }
-                return fields.firstOrNull { it.name == named }?.let(::ofField)
-            }
-
-            components.firstOrNull { it.isAnnotationPresent(Identity::class.java) || it.accessor.isAnnotationPresent(Identity::class.java) }
-                ?.let { return ofMethod(it.name, it.accessor) }
-            getters.firstOrNull { it.isAnnotationPresent(Identity::class.java) }?.let { return ofMethod(propertyName(it), it) }
-            fields.firstOrNull { it.isAnnotationPresent(Identity::class.java) }?.let { return preferGetter(it, getters) }
-
-            components.firstOrNull { it.name.equals("id", ignoreCase = true) }?.let { return ofMethod(it.name, it.accessor) }
-            getters.firstOrNull { propertyName(it).equals("id", ignoreCase = true) }?.let { return ofMethod(propertyName(it), it) }
-            return fields.firstOrNull { it.name.equals("id", ignoreCase = true) }?.let(::ofField)
-        }
-
-        /** A Kotlin property annotated on its field is read through its getter when it has a public one. */
-        private fun preferGetter(field: Field, getters: List<Method>): Member =
-            getters.firstOrNull { propertyName(it) == field.name && it.returnType == field.type }?.let { ofMethod(field.name, it) } ?: ofField(field)
-
-        /**
-         * `getId` is the property `id`; any other method is named as it is (`id()`). Kotlin mangles the accessors of a
-         * property whose type is a value class (`getId-<hash>`): what follows the `-` is not part of the name.
-         */
-        private fun propertyName(getter: Method): String {
-            val name = getter.name.substringBefore('-')
-            return if (name.length > 3 && name.startsWith("get") && name[3].isUpperCase()) name[3].lowercaseChar() + name.substring(4) else name
-        }
-
-        /** Every instance field, the type's own first, then its superclasses'. */
-        private fun instanceFields(type: Class<*>): List<Field> {
-            val out = ArrayList<Field>()
-            var c: Class<*>? = type
-            while (c != null && c != Any::class.java) {
-                for (f in c.declaredFields) if (!Modifier.isStatic(f.modifiers) && !f.isSynthetic) out.add(f)
-                c = c.superclass
-            }
-            return out
-        }
-
-        private fun ofMethod(name: String, method: Method): Member {
-            open(method, method.declaringClass)
-            return Member(name, method.returnType, { target -> method.invoke(target) }, setter(method.declaringClass, name, method.returnType))
-        }
-
-        private fun ofField(field: Field): Member {
-            open(field, field.declaringClass)
-            val write: ((Any, Any?) -> Unit)? = setter(field.declaringClass, field.name, field.type)
-                ?: if (Modifier.isPublic(field.modifiers) && !Modifier.isFinal(field.modifiers)) { target, value -> field.set(target, value) } else null
-            return Member(field.name, field.type, { target -> field.get(target) }, write)
-        }
-
-        /**
-         * `set<Name>(type)` on [owner] or a superclass, whatever its visibility: a Kotlin `var`'s setter, or a Java one.
-         * The setter of a value-class property is `set<Name>-<hash>`.
-         */
-        private fun setter(owner: Class<*>, property: String, type: Class<*>): ((Any, Any?) -> Unit)? {
-            val name = "set" + property.replaceFirstChar { it.uppercaseChar() }
-            var c: Class<*>? = owner
-            while (c != null && c != Any::class.java) {
-                for (m in c.declaredMethods) {
-                    if ((m.name == name || m.name.startsWith("$name-")) && m.parameterCount == 1 && m.parameterTypes[0] == type && !Modifier.isStatic(m.modifiers)) {
-                        if (!m.trySetAccessible()) return null
-                        return { target, value -> m.invoke(target, value) }
-                    }
-                }
-                c = c.superclass
-            }
-            return null
-        }
-
-        private fun open(member: AccessibleObject, owner: Class<*>) {
-            if (!member.trySetAccessible()) throw InvalidDocumentException(
-                "${owner.name} is not open to reflection, so its id cannot be read: export or open its package to the store's module")
-        }
+        private fun open(member: AccessibleObject, owner: Class<*>) = DocumentMembers.open(member, owner)
 
         /**
          * The column type of a type that wraps exactly one `UUID`, `String` or `LocalDate`, with the read that unwraps it and, where

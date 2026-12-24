@@ -24,8 +24,8 @@ row then says what), so a node's count below is what it really has to port.
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 59 | 0 | 1 | 0 | 60 |
-| `documents-versioning-metadata` | 68 | 0 | 0 | 40 | 0 | 40 |
-| `query-where-order` | 100 | 0 | 0 | 142 | 0 | 142 |
+| `documents-versioning-metadata` | 68 | 26 | 0 | 13 | 0 | 39 |
+| `query-where-order` | 100 | 0 | 0 | 143 | 0 | 143 |
 | `query-collections-select` | 72 | 0 | 0 | 72 | 0 | 72 |
 | `query-groupby-join-include` | 55 | 0 | 0 | 55 | 0 | 55 |
 | `event-linq-queries` | 40 | 0 | 0 | 40 | 0 | 40 |
@@ -47,7 +47,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 59 | 0 | 1578 | 1 | 1638 |
+| **Total** | 1638 | 85 | 0 | 1552 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -59,7 +59,7 @@ row then says what), so a node's count below is what it really has to port.
 | `DateOnlyIdDocumentCompliance` | `documents-core` | 7 | `documents-core` 4, `query-where-order` 2, `diagnostics-explorer` 1 |
 | `DcbConjoinedTenancyCompliance` | `dcb-core` | 11 | `dcb-core` 7, `stream-lifecycle` 3, `dcb-queries-projections` 1 |
 | `DcbDateOnlyTagCompliance` | `dcb-core` | 6 | `dcb-core` 5, `dcb-queries-projections` 1 |
-| `DocumentConjoinedTenancyCompliance` | `documents-versioning-metadata` | 13 | `documents-versioning-metadata` 8, `query-where-order` 5 |
+| `DocumentConjoinedTenancyCompliance` | `documents-versioning-metadata` | 13 | `documents-versioning-metadata` 7, `query-where-order` 6 |
 | `DocumentConjoinedTenancyCompliance.OrPredicates` | `documents-versioning-metadata` | 2 | `query-where-order` 2 |
 | `DocumentDeleteCompliance` | `documents-core` | 10 | `documents-core` 5, `query-where-order` 5 |
 | `DocumentHierarchyCompliance` | `documents-versioning-metadata` | 15 | `query-where-order` 8, `documents-versioning-metadata` 7 |
@@ -639,17 +639,17 @@ Node: `documents-versioning-metadata`.
 |---|---|---|---|
 | `every_read_shape_with_no_where_is_scoped_to_the_session_tenant` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
 | `a_tenant_holding_nothing_reads_nothing_through_every_shape` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
-| `load_of_a_shared_id_returns_the_session_tenants_document` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments` |
-| `load_of_another_tenants_id_returns_null` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments` |
+| `load_of_a_shared_id_returns_the_session_tenants_document` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentConjoinedTenancyCompliance.kt | gated by `SupportsConjoinedDocuments` |
+| `load_of_another_tenants_id_returns_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentConjoinedTenancyCompliance.kt | gated by `SupportsConjoinedDocuments` |
 | `the_same_document_id_lives_independently_in_two_tenants` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
 | `updating_in_one_tenant_leaves_the_other_tenants_document_alone` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
-| `writes_through_a_tenant_scope_land_in_that_tenant_and_commit_with_the_session` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; No .NET store declares this yet. Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
-| `update_and_store_objects_through_a_tenant_scope_target_that_tenant` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; No .NET store declares this yet. Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
-| `a_tenant_scope_writes_nothing_unless_the_session_saves` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; No .NET store declares this yet. Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on |
+| `writes_through_a_tenant_scope_land_in_that_tenant_and_commit_with_the_session` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentConjoinedTenancyCompliance.kt | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; Follows Marten (owner, 2026-12-22: ported when Marten turns the flag on). Marten 10.7.0's own compliance fixture declares it, so the facts it gates are ported with #37 |
+| `update_and_store_objects_through_a_tenant_scope_target_that_tenant` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentConjoinedTenancyCompliance.kt | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; Follows Marten (owner, 2026-12-22: ported when Marten turns the flag on). Marten 10.7.0's own compliance fixture declares it, so the facts it gates are ported with #37 |
+| `a_tenant_scope_writes_nothing_unless_the_session_saves` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentConjoinedTenancyCompliance.kt | gated by `SupportsConjoinedDocuments`, `SupportsTenantScopedWrites`; Follows Marten (owner, 2026-12-22: ported when Marten turns the flag on). Marten 10.7.0's own compliance fixture declares it, so the facts it gates are ported with #37 |
 | `deletes_are_scoped_to_the_session_tenant_for_a_shared_id` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
-| `optimistic_concurrency_is_scoped_to_the_tenant_for_a_shared_id` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsOptimisticConcurrency` |
-| `numeric_revisions_are_counted_per_tenant_for_a_shared_id` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsNumericRevisions` |
-| `any_tenant_reads_across_the_boundary_and_tenant_is_one_of_narrows_it` | deferred | `documents-versioning-metadata` | gated by `SupportsConjoinedDocuments`, `SupportsCrossTenantQueries` |
+| `optimistic_concurrency_is_scoped_to_the_tenant_for_a_shared_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentConjoinedTenancyCompliance.kt | gated by `SupportsConjoinedDocuments`, `SupportsOptimisticConcurrency` |
+| `numeric_revisions_are_counted_per_tenant_for_a_shared_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentConjoinedTenancyCompliance.kt | gated by `SupportsConjoinedDocuments`, `SupportsNumericRevisions` |
+| `any_tenant_reads_across_the_boundary_and_tenant_is_one_of_narrows_it` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`, `SupportsCrossTenantQueries`; Set by hand (#37). Reads every tenant's documents through the fixture's query (`QueryAllTenantsAsync`, `TenantIsOneOf`): the query model is not in the document batch |
 
 ## DocumentConjoinedTenancyCompliance.OrPredicates
 
@@ -1360,16 +1360,16 @@ Node: `documents-versioning-metadata`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_versioned_document_can_be_created` | deferred | `documents-versioning-metadata` | gated by `SupportsOptimisticConcurrency` |
-| `a_document_loaded_in_one_session_can_be_stored_through_another` | deferred | `documents-versioning-metadata` | gated by `SupportsOptimisticConcurrency` |
-| `a_stale_instance_is_refused_and_the_winner_stands` | deferred | `documents-versioning-metadata` | gated by `SupportsOptimisticConcurrency` |
-| `a_successful_write_moves_the_instances_own_version_on` | deferred | `documents-versioning-metadata` | gated by `SupportsOptimisticConcurrency` |
-| `a_type_with_no_version_member_is_unguarded` | deferred | `documents-versioning-metadata` | gated by `SupportsOptimisticConcurrency` |
-| `a_mapped_version_member_is_stamped_and_read_back` | deferred | `documents-versioning-metadata` | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
-| `a_mapped_version_document_loaded_in_one_session_can_be_stored_through_another` | deferred | `documents-versioning-metadata` | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
-| `a_stale_mapped_version_is_refused_and_the_winner_stands` | deferred | `documents-versioning-metadata` | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
-| `a_new_instance_with_a_default_mapped_version_still_inserts` | deferred | `documents-versioning-metadata` | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
-| `a_successful_write_moves_the_mapped_member_on` | deferred | `documents-versioning-metadata` | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
+| `a_versioned_document_can_be_created` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsOptimisticConcurrency` |
+| `a_document_loaded_in_one_session_can_be_stored_through_another` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsOptimisticConcurrency` |
+| `a_stale_instance_is_refused_and_the_winner_stands` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsOptimisticConcurrency` |
+| `a_successful_write_moves_the_instances_own_version_on` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsOptimisticConcurrency` |
+| `a_type_with_no_version_member_is_unguarded` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsOptimisticConcurrency` |
+| `a_mapped_version_member_is_stamped_and_read_back` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
+| `a_mapped_version_document_loaded_in_one_session_can_be_stored_through_another` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
+| `a_stale_mapped_version_is_refused_and_the_winner_stands` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
+| `a_new_instance_with_a_default_mapped_version_still_inserts` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
+| `a_successful_write_moves_the_mapped_member_on` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/GuidOptimisticConcurrencyCompliance.kt | gated by `SupportsMappedConcurrencyMember`, `SupportsOptimisticConcurrency` |
 
 ## HighWaterAdvanceCompliance
 
@@ -1837,15 +1837,15 @@ Node: `documents-versioning-metadata`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_new_document_lands_at_revision_one` (in `NumericRevisionComplianceBase`) | deferred | `documents-versioning-metadata` | gated by `SupportsNumericRevisions` |
-| `a_new_document_lands_at_an_explicit_revision` (in `NumericRevisionComplianceBase`) | deferred | `documents-versioning-metadata` | gated by `SupportsNumericRevisions` |
-| `an_explicit_insert_revision_becomes_the_stored_revision` (in `NumericRevisionComplianceBase`) | deferred | `documents-versioning-metadata` | gated by `SupportsNumericRevisions` |
-| `an_auto_revision_increments_the_stored_value` (in `NumericRevisionComplianceBase`) | deferred | `documents-versioning-metadata` | gated by `SupportsNumericRevisions` |
-| `an_explicit_revision_greater_than_the_stored_one_is_accepted` (in `NumericRevisionComplianceBase`) | deferred | `documents-versioning-metadata` | gated by `SupportsNumericRevisions` |
-| `an_explicit_revision_equal_to_the_stored_one_is_refused` (in `NumericRevisionComplianceBase`) | deferred | `documents-versioning-metadata` | gated by `SupportsNumericRevisions` |
-| `an_explicit_revision_below_the_stored_one_is_refused` (in `NumericRevisionComplianceBase`) | deferred | `documents-versioning-metadata` | gated by `SupportsNumericRevisions` |
-| `an_explicit_revision_may_jump_non_contiguously` (in `NumericRevisionComplianceBase`) | deferred | `documents-versioning-metadata` | gated by `SupportsNumericRevisions` |
-| `an_auto_revision_wins_even_when_the_stored_revision_is_far_ahead` (in `NumericRevisionComplianceBase`) | deferred | `documents-versioning-metadata` | gated by `SupportsNumericRevisions` |
+| `a_new_document_lands_at_revision_one` (in `NumericRevisionComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/NumericRevisionCompliance.kt | gated by `SupportsNumericRevisions` |
+| `a_new_document_lands_at_an_explicit_revision` (in `NumericRevisionComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/NumericRevisionCompliance.kt | gated by `SupportsNumericRevisions` |
+| `an_explicit_insert_revision_becomes_the_stored_revision` (in `NumericRevisionComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/NumericRevisionCompliance.kt | gated by `SupportsNumericRevisions` |
+| `an_auto_revision_increments_the_stored_value` (in `NumericRevisionComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/NumericRevisionCompliance.kt | gated by `SupportsNumericRevisions` |
+| `an_explicit_revision_greater_than_the_stored_one_is_accepted` (in `NumericRevisionComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/NumericRevisionCompliance.kt | gated by `SupportsNumericRevisions` |
+| `an_explicit_revision_equal_to_the_stored_one_is_refused` (in `NumericRevisionComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/NumericRevisionCompliance.kt | gated by `SupportsNumericRevisions` |
+| `an_explicit_revision_below_the_stored_one_is_refused` (in `NumericRevisionComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/NumericRevisionCompliance.kt | gated by `SupportsNumericRevisions` |
+| `an_explicit_revision_may_jump_non_contiguously` (in `NumericRevisionComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/NumericRevisionCompliance.kt | gated by `SupportsNumericRevisions` |
+| `an_auto_revision_wins_even_when_the_stored_revision_is_far_ahead` (in `NumericRevisionComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/NumericRevisionCompliance.kt | gated by `SupportsNumericRevisions` |
 
 ## ParkedIdentityCompliance
 

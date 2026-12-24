@@ -2,7 +2,7 @@
 # capability	note
 SupportsBackfills	Marten on .NET excuses this suite until it runs projection backfills (marten#5632). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on.
 SupportsKeepingUnchangedCompositeMembers	Marten on .NET excuses this suite until it keeps unchanged composite members across a rebuild (marten#5247). Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on.
-SupportsTenantScopedWrites	No .NET store declares this yet. Follows Marten (owner, 2026-12-22): stays deferred here and is ported when Marten turns the flag on.
+SupportsTenantScopedWrites	Follows Marten (owner, 2026-12-22: ported when Marten turns the flag on). Marten 10.7.0's own compliance fixture declares it, so the facts it gates are ported with #37.
 SupportsUpcasting	The JVM builds upcasting on the shared JasperFx contract and declares this true: these facts are ported on `stream-lifecycle` (owner, 2026-12-22). Marten's own compliance fixture declared it false at JasperFx 3.34.1.
 SupportsSeveralValuesOfOneTagType	True with tag tables. Skips under the HStore axis, where an event keeps one value per tag type.
 SupportsEventTimestampOverrides	True in the default append mode, where the application supplies timestamps. Skips in the database-timestamp mode (`Quick`).

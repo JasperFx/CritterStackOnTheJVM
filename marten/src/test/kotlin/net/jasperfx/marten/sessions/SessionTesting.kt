@@ -4,6 +4,7 @@ import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.storage.DocumentStorage
+import net.jasperfx.marten.storage.StorageSession
 import net.jasperfx.marten.test.StoreFixture
 import net.jasperfx.marten.test.TestDatabase
 import net.jasperfx.marten.test.TestSchemas
@@ -30,8 +31,9 @@ internal data class TenantNote(val id: UUID = UUID.randomUUID(), var text: Strin
 internal class CountingStorage<T : Any>(private val inner: DocumentStorage<T>) : DocumentStorage<T> by inner {
     val upsertsWritten = AtomicInteger()
 
-    override fun upsert(document: T, tenantId: String): StorageOperation = counted(inner.upsert(document, tenantId))
-    override fun upsert(document: T, tenantId: String, revision: Long): StorageOperation = counted(inner.upsert(document, tenantId, revision))
+    override fun upsert(document: T, session: StorageSession): StorageOperation = counted(inner.upsert(document, session))
+    override fun upsert(document: T, session: StorageSession, revision: Long, ignoreConcurrencyViolation: Boolean): StorageOperation =
+        counted(inner.upsert(document, session, revision, ignoreConcurrencyViolation))
 
     private fun counted(operation: StorageOperation): StorageOperation = object : StorageOperation by operation {
         override fun configureCommand(builder: CommandBuilder) {
