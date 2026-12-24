@@ -15,6 +15,7 @@ import net.jasperfx.marten.compliance.model.ComplianceShipment
 import net.jasperfx.marten.compliance.model.ComplianceTally
 import net.jasperfx.marten.compliance.model.ComplianceTruck
 import net.jasperfx.marten.compliance.model.ComplianceVehicle
+import net.jasperfx.marten.compliance.model.CompliancePatchTarget
 import net.jasperfx.marten.compliance.model.ComplianceWidget
 import net.jasperfx.marten.test.StoreContext
 import net.jasperfx.marten.test.StoreFixture
@@ -152,5 +153,19 @@ class ComplianceHierarchiesFixture : StoreFixture("compliance_hierarchies") {
         options.document(ComplianceVehicle::class.java) {
             it.addSubClass(ComplianceTruck::class.java).addSubClass(ComplianceBus::class.java)
         }
+    }
+}
+
+/**
+ * `PatchingCompliance`'s configuration: the schema `compliance_patching` with the patch target, the widget, the
+ * shipment under optimistic concurrency (C#: `UseOptimisticConcurrency<ComplianceShipment>()`) and the archivable,
+ * soft-deleted (C#: `SoftDeleted<ComplianceArchivable>()`).
+ */
+class CompliancePatchingFixture : StoreFixture("compliance_patching") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.registerDocumentType(CompliancePatchTarget::class.java)
+            .registerDocumentType(ComplianceWidget::class.java)
+            .document(ComplianceShipment::class.java) { it.useOptimisticConcurrency(true) }
+            .document(ComplianceArchivable::class.java) { it.softDeleted() }
     }
 }

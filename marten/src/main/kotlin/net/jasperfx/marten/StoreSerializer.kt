@@ -1,6 +1,8 @@
 package net.jasperfx.marten
 
+import net.jasperfx.internal.KeyLookup
 import net.jasperfx.marten.json.StoreMapper
+import tools.jackson.databind.JavaType
 import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Type
 
@@ -69,6 +71,97 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
     }
 
     /**
+     * The members of each type a member path went through, by their JVM names: read on every patch action and
+     * written once per type, so a [KeyLookup] (#27). Derived from the type and this serializer's settings alone.
+     */
+    private val membersByType = KeyLookup<JavaType, Map<String, PathMember>>()
+
+    private class PathMember(val storedName: String, val type: JavaType)
+
+    private fun membersOf(type: JavaType): Map<String, PathMember> = membersByType.computeIfAbsent(type) {
+        val members = HashMap<String, PathMember>()
+        val description = mapper._serializationContext().introspectBeanDescription(type)
+        for (property in description.findProperties()) {
+            if (property.couldSerialize()) members[property.internalName] = PathMember(property.name, property.primaryType)
+        }
+        members
+    }
+
+    /**
+     * [path] as it is stored for a document of [type] (#39): each part, separated by a `.`, is a member's name as
+     * the class declares it and becomes the name [jsonNames] reports for it; after a member that is a map the next
+     * part is a key, taken as it is written. What follows a member declared as `Object` (`Any`) is taken as written
+     * too, since nothing says what it holds.
+     *
+     * Refused with an [IllegalArgumentException]: a part that names no member, a path that goes through a list
+     * element, an empty part.
+     */
+    internal fun memberPath(type: Class<*>, path: String): MemberPath {
+        if (path.isBlank()) throw IllegalArgumentException("A member path of ${type.name} is empty")
+        val parts = path.split('.')
+        val stored = StringBuilder(path.length + 8)
+        var current: JavaType? = mapper.constructType(type)
+        var afterKey = false
+        for (i in parts.indices) {
+            val part = parts[i]
+            if (part.isEmpty()) throw IllegalArgumentException("'$path' is not a member path of ${type.name}: it has an empty part")
+            val at = current
+            val name: String
+            when {
+                at == null -> name = part
+                at.isMapLikeType -> {
+                    name = part
+                    current = known(at.contentType)
+                    afterKey = true
+                }
+                at.isCollectionLikeType || at.isArrayType -> throw IllegalArgumentException(
+                    "'$path' is not a member path of ${type.name}: '${parts[i - 1]}' is a list, and a path cannot go through a list element")
+                else -> {
+                    val member = membersOf(at)[part] ?: throw IllegalArgumentException(unknownMember(type, path, part, at, afterKey))
+                    name = member.storedName
+                    current = known(member.type)
+                    afterKey = false
+                }
+            }
+            if (i > 0) stored.append('.')
+            stored.append(name)
+        }
+        return MemberPath(stored.toString(), kindOf(current), current?.rawClass?.simpleName ?: "Object")
+    }
+
+    private fun unknownMember(type: Class<*>, path: String, part: String, at: JavaType, afterKey: Boolean): String {
+        val members = membersOf(at).keys.sorted()
+        val owner = at.rawClass.name
+        val why = if (members.isEmpty()) "$owner has no members" else "$owner has no member '$part' (it has ${members.joinToString(", ")})"
+        val key = if (afterKey) ". If '$part' was meant as part of a map key: a key that holds a '.' cannot be named in a path" else ""
+        return "'$path' is not a member path of ${type.name}: $why$key"
+    }
+
+    /** [type] when it says what it holds; null for `Object` and a JSON tree. A reference (`Optional<T>`) is what it refers to. */
+    private fun known(type: JavaType?): JavaType? = when {
+        type == null || type.isJavaLangObject -> null
+        tools.jackson.databind.JsonNode::class.java.isAssignableFrom(type.rawClass) -> null
+        type.isReferenceType -> known(type.referencedType)
+        else -> type
+    }
+
+    private fun kindOf(type: JavaType?): MemberKind {
+        if (type == null) return MemberKind.UNKNOWN
+        if (type.isMapLikeType) return MemberKind.MAP
+        if (type.isCollectionLikeType || type.isArrayType) return MemberKind.COLLECTION
+        val raw = type.rawClass
+        return when {
+            raw == Int::class.javaPrimitiveType || raw == Long::class.javaPrimitiveType || raw == Short::class.javaPrimitiveType ||
+                raw == Byte::class.javaPrimitiveType || raw == Int::class.javaObjectType || raw == Long::class.javaObjectType ||
+                raw == Short::class.javaObjectType || raw == Byte::class.javaObjectType || raw == java.math.BigInteger::class.java ->
+                MemberKind.WHOLE_NUMBER
+            raw == Double::class.javaPrimitiveType || raw == Float::class.javaPrimitiveType || Number::class.java.isAssignableFrom(raw) ->
+                MemberKind.NUMBER
+            else -> MemberKind.OTHER
+        }
+    }
+
+    /**
      * What is stored for [value] as a member's value: its ordinal (an `Int`) or its name as declared (a `String`),
      * by [enumStorage]. An enum that declares its own form (`@JsonValue`, `@JsonProperty` on a constant)
      * reports that form.
@@ -89,3 +182,31 @@ inline fun <reified T> StoreSerializer.fromJson(json: String): T {
     @Suppress("UNCHECKED_CAST")
     return fromJson(json, object : tools.jackson.core.type.TypeReference<T>() {}.type) as T
 }
+
+/** What a member path of a patch ends at, as far as the document type says (#39). */
+internal enum class MemberKind {
+    /** A `byte`, `short`, `int`, `long` or `BigInteger`. */
+    WHOLE_NUMBER,
+
+    /** Any other number. */
+    NUMBER,
+
+    /** A collection or an array. */
+    COLLECTION,
+
+    MAP,
+
+    /** Declared as `Object`: it may hold anything, so nothing is checked. */
+    UNKNOWN,
+
+    OTHER,
+}
+
+/** A member path resolved against a document type by [StoreSerializer.memberPath]. */
+internal class MemberPath(
+    /** The path as the stored JSON has it, `.` between its parts: what `mt_jsonb_patch` takes. */
+    val stored: String,
+    val kind: MemberKind,
+    /** The simple name of the type the path ends at, for a message. */
+    val typeName: String,
+)

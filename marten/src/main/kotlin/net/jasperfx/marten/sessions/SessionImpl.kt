@@ -1,5 +1,7 @@
 package net.jasperfx.marten.sessions
 
+import net.jasperfx.documents.PatchExpression
+import net.jasperfx.marten.storage.DocumentPatch
 import net.jasperfx.documents.DocumentDeletion
 import net.jasperfx.documents.DocumentSaveListener
 import net.jasperfx.events.MetadataContext
@@ -523,6 +525,15 @@ internal open class SessionImpl(
         versions.clear(owner, id)
     }
 
+    final override fun <T : Any> patch(type: Class<T>, id: Any): PatchExpression<T> {
+        assertWritable()
+        val storage = core.store.documents.storageFor(type)
+        // queued now, before it has an action, as Marten queues it: its place in the unit of work is this call's
+        val patch = storage.patch(storage.identityKey(id), this)
+        core.unitOfWork.add(patch)
+        return patch
+    }
+
     final override fun queueOperation(operation: StorageOperation) {
         assertWritable()
         core.unitOfWork.add(operation)
@@ -593,6 +604,8 @@ internal open class SessionImpl(
         val session = root
         val listeners = core.listeners
         for (i in listeners.indices) listeners[i].beforeSaveChanges(session)
+        // a patch nobody added an action to has no statement to write: it is left out, and the rest is saved (marten#6361)
+        core.unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }
         if (!core.hasPendingWork) return
         val unitOfWork = core.unitOfWork
         unitOfWork.build()

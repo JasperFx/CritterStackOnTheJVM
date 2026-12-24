@@ -148,6 +148,8 @@ public static class Shapes
         options.Schema.For<InteropVehicle>().AddSubClass<InteropTruck>().AddSubClass<InteropBus>().AddSubClass<InteropDepot.Trailer>();
         options.Schema.For<InteropTenantArchive>().MultiTenanted().SoftDeleted();
         options.Schema.For<InteropBare>().Metadata(m => m.DisableInformationalFields());
+        // #39: the document the patch operations run on, with the default mapping
+        options.RegisterDocumentType<InteropPatched>();
         options.Schema.For<InteropEverything>().MultiTenanted().SoftDeletedWithIndex().UseNumericRevisions(true)
             .AddSubClass<InteropEverythingChild>()
             .Metadata(m =>

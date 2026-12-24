@@ -25,12 +25,12 @@ row then says what), so a node's count below is what it really has to port.
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 66 | 0 | 1 | 0 | 67 |
 | `documents-versioning-metadata` | 68 | 37 | 0 | 0 | 0 | 37 |
-| `query-where-order` | 100 | 0 | 0 | 143 | 0 | 143 |
+| `query-where-order` | 100 | 0 | 0 | 155 | 0 | 155 |
 | `query-collections-select` | 72 | 0 | 0 | 72 | 0 | 72 |
 | `query-groupby-join-include` | 55 | 0 | 0 | 55 | 0 | 55 |
 | `event-linq-queries` | 40 | 0 | 0 | 40 | 0 | 40 |
 | `document-indexes-search` | 10 | 0 | 0 | 10 | 0 | 10 |
-| `patching` | 63 | 0 | 0 | 63 | 0 | 63 |
+| `patching` ([#39](https://github.com/JasperFx/CritterStackOnTheJVM/issues/39)) | 63 | 51 | 0 | 0 | 0 | 51 |
 | `inline-projections` | 43 | 0 | 0 | 31 | 0 | 31 |
 | `daemon-core` | 93 | 0 | 0 | 113 | 0 | 113 |
 | `daemon-errors` | 58 | 0 | 0 | 55 | 0 | 55 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 103 | 0 | 1534 | 1 | 1638 |
+| **Total** | 1638 | 154 | 0 | 1483 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -78,6 +78,7 @@ row then says what), so a node's count below is what it really has to port.
 | `MultiStreamProjectionCompliance` | `inline-projections` | 14 | `inline-projections` 10, `rebuilds` 3, `daemon-core` 1 |
 | `NaturalKeyCompliance` | `natural-keys` | 27 | `natural-keys` 23, `stream-lifecycle` 4 |
 | `ParkedIdentityCompliance` | `daemon-errors` | 22 | `daemon-errors` 20, `rebuilds` 2 |
+| `PatchingCompliance` | `patching` | 63 | `patching` 51, `query-where-order` 12 |
 | `PendingEventAgeCompliance` | `daemon-core` | 12 | `daemon-core` 10, `stream-lifecycle` 2 |
 | `PendingStreamActionsCompliance` | `event-append-complete` | 9 | `event-append-complete` 8, `documents-core` 1 |
 | `ProjectionValidationCompliance` | `inline-projections` | 7 | `daemon-core` 5, `inline-projections` 2 |
@@ -1887,73 +1888,73 @@ Node: `daemon-errors`.
 
 ## PatchingCompliance
 
-Node: `patching`.
+Node: `patching` ([#39](https://github.com/JasperFx/CritterStackOnTheJVM/issues/39)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `set_an_immediate_property_by_id` | deferred | `patching` | gated by `SupportsPatching` |
-| `set_a_deep_property_by_id` | deferred | `patching` | gated by `SupportsPatching` |
-| `set_an_immediate_property_by_where_clause` | deferred | `patching` | gated by `SupportsPatching` |
-| `set_a_property_by_name` | deferred | `patching` | gated by `SupportsPatching` |
-| `set_a_nested_property_by_name_and_parent` | deferred | `patching` | gated by `SupportsPatching` |
-| `duplicate_to_new_field` | deferred | `patching` | gated by `SupportsPatching` |
-| `duplicate_to_multiple_new_fields` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_int` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_int_with_explicit_increment` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_long` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_double` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_float` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_decimal` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_int_from_dictionary` | deferred | `patching` | theory, 1 rows; gated by `SupportsPatching` |
-| `increment_for_int_from_dictionary_with_guid_key` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_int_with_explicit_increment_from_dictionary` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_long_from_dictionary` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_double_from_dictionary` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_float_from_dictionary` | deferred | `patching` | gated by `SupportsPatching` |
-| `increment_for_decimal_from_dictionary` | deferred | `patching` | gated by `SupportsPatching` |
-| `append_to_a_primitive_array` | deferred | `patching` | gated by `SupportsPatching` |
-| `append_if_not_exists_to_a_primitive_array` | deferred | `patching` | gated by `SupportsPatching` |
-| `append_to_an_empty_array` | deferred | `patching` | gated by `SupportsPatching` |
-| `append_complex_element` | deferred | `patching` | gated by `SupportsPatching` |
-| `append_complex_element_key_value` | deferred | `patching` | gated by `SupportsPatching` |
-| `append_if_not_exists_complex_element` | deferred | `patching` | gated by `SupportsPatching` |
-| `append_if_not_exists_complex_element_key_value` | deferred | `patching` | gated by `SupportsPatching` |
-| `append_if_not_exists_complex_element_by_predicate` | deferred | `patching` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate` |
-| `insert_with_no_index_appends` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_if_not_exists_last_to_a_primitive_array` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_to_a_primitive_array_at_a_certain_position` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_if_not_exists_at_a_certain_position` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_at_the_front_the_middle_and_the_end` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_past_the_end_appends` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_into_an_empty_array` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_into_an_absent_member` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_complex_element` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_if_not_exists_last_complex_element` | deferred | `patching` | gated by `SupportsPatching` |
-| `insert_if_not_exists_last_complex_element_by_predicate` | deferred | `patching` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate` |
-| `rename_shallow_prop` | deferred | `patching` | gated by `SupportsPatching` |
-| `rename_deep_prop` | deferred | `patching` | gated by `SupportsPatching` |
-| `remove_primitive_element` | deferred | `patching` | gated by `SupportsPatching` |
-| `remove_takes_the_first_match_by_default` | deferred | `patching` | gated by `SupportsPatching` |
-| `remove_repeated_primitive_elements` | deferred | `patching` | gated by `SupportsPatching` |
-| `remove_complex_element` | deferred | `patching` | gated by `SupportsPatching` |
-| `remove_complex_element_key` | deferred | `patching` | gated by `SupportsPatching` |
-| `remove_complex_element_by_predicate` | deferred | `patching` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate` |
-| `remove_complex_elements_by_predicate` | deferred | `patching` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate` |
-| `remove_complex_nested_elements_by_predicate` | deferred | `patching` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate` |
-| `delete_redundant_property` | deferred | `patching` | gated by `SupportsPatching` |
-| `delete_redundant_nested_property` | deferred | `patching` | gated by `SupportsPatching` |
-| `delete_existing_property` | deferred | `patching` | gated by `SupportsPatching` |
-| `delete_property_from_many_documents` | deferred | `patching` | gated by `SupportsPatching` |
-| `able_to_chain_patch_operations` | deferred | `patching` | gated by `SupportsPatching` |
-| `patch_by_predicate_touches_every_match` | deferred | `patching` | gated by `SupportsPatching` |
-| `a_patch_commits_with_the_rest_of_the_unit_of_work` | deferred | `patching` | gated by `SupportsPatching` |
-| `a_patch_is_not_visible_until_it_commits` | deferred | `patching` | gated by `SupportsPatching` |
-| `a_patch_moves_the_version` | deferred | `patching` | gated by `SupportsOptimisticConcurrency`, `SupportsPatching` |
-| `a_patch_does_not_reach_a_soft_deleted_document` | deferred | `patching` | gated by `SupportsPatching`, `SupportsSoftDeleteOperators` |
-| `an_empty_patch_by_id_alone_saves_nothing` | deferred | `patching` | gated by `SupportsPatching` |
-| `an_empty_patch_by_filter_alone_saves_nothing` | deferred | `patching` | gated by `SupportsPatching` |
-| `an_empty_patch_beside_other_work_leaves_that_work_to_save` | deferred | `patching` | gated by `SupportsPatching` |
-| `many_empty_patches_interleaved_with_other_work` | deferred | `patching` | gated by `SupportsPatching` |
+| `set_an_immediate_property_by_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `set_a_deep_property_by_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `set_an_immediate_property_by_where_clause` | deferred | `query-where-order` | gated by `SupportsPatching`; Set by hand (#39). Patches by a filter (`PatchWhere(x => x.Color == "Blue")`): a patch by a where clause waits for the member and filter model. No stand-in; the patch by id is ported |
+| `set_a_property_by_name` | deferred | `query-where-order` | gated by `SupportsPatching`; Set by hand (#39). Patches by a filter (`PatchWhere(x => x.Color == "Blue")`, a member set by its stored name): a patch by a where clause waits for the member and filter model. No stand-in; the patch by id is ported |
+| `set_a_nested_property_by_name_and_parent` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `duplicate_to_new_field` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `duplicate_to_multiple_new_fields` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_int` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_int_with_explicit_increment` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_long` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_double` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_float` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_decimal` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_int_from_dictionary` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | theory, 1 rows; gated by `SupportsPatching` |
+| `increment_for_int_from_dictionary_with_guid_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_int_with_explicit_increment_from_dictionary` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_long_from_dictionary` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_double_from_dictionary` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_float_from_dictionary` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `increment_for_decimal_from_dictionary` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `append_to_a_primitive_array` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `append_if_not_exists_to_a_primitive_array` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `append_to_an_empty_array` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `append_complex_element` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `append_complex_element_key_value` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `append_if_not_exists_complex_element` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `append_if_not_exists_complex_element_key_value` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `append_if_not_exists_complex_element_by_predicate` | deferred | `query-where-order` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate`; Set by hand (#39). Names a list element by a predicate (`AppendIfNotExists(…, x => x.Id == child.Id)`): an element predicate waits for the member and filter model. No stand-in; the same action by the element's value is ported |
+| `insert_with_no_index_appends` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_if_not_exists_last_to_a_primitive_array` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_to_a_primitive_array_at_a_certain_position` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_if_not_exists_at_a_certain_position` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_at_the_front_the_middle_and_the_end` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_past_the_end_appends` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_into_an_empty_array` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_into_an_absent_member` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_complex_element` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_if_not_exists_last_complex_element` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `insert_if_not_exists_last_complex_element_by_predicate` | deferred | `query-where-order` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate`; Set by hand (#39). Names a list element by a predicate (`InsertIfNotExists(…, x => x.Id == child.Id)`): an element predicate waits for the member and filter model. No stand-in; the same action by the element's value is ported |
+| `rename_shallow_prop` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `rename_deep_prop` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `remove_primitive_element` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `remove_takes_the_first_match_by_default` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `remove_repeated_primitive_elements` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `remove_complex_element` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `remove_complex_element_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `remove_complex_element_by_predicate` | deferred | `query-where-order` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate`; Set by hand (#39). Names a list element by a predicate (`Remove(x => x.Children, x => x.Id == child.Id)`): an element predicate waits for the member and filter model. No stand-in; the same action by the element's value is ported |
+| `remove_complex_elements_by_predicate` | deferred | `query-where-order` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate`; Set by hand (#39). Names a list element by a predicate (`Remove(x => x.Children, x => x.Id != child.Id)`, every other element): an element predicate waits for the member and filter model. No stand-in; the same action by the element's value is ported |
+| `remove_complex_nested_elements_by_predicate` | deferred | `query-where-order` | gated by `SupportsPatching`, `SupportsPatchingByElementPredicate`; Set by hand (#39). Names a list element by a predicate (`Remove(x => x.NestedObject.Children, x => x.Id == item.Id)`): an element predicate waits for the member and filter model. No stand-in; the same action by the element's value is ported |
+| `delete_redundant_property` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `delete_redundant_nested_property` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `delete_existing_property` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `delete_property_from_many_documents` | deferred | `query-where-order` | gated by `SupportsPatching`; Set by hand (#39). Patches by a filter (`PatchWhere(x => x.Color == "Blue")` over fifteen documents): a patch by a where clause waits for the member and filter model. No stand-in; the patch by id is ported |
+| `able_to_chain_patch_operations` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `patch_by_predicate_touches_every_match` | deferred | `query-where-order` | gated by `SupportsPatching`; Set by hand (#39). Patches by a filter (`PatchWhere(x => x.Number > 0)`): a patch by a where clause waits for the member and filter model. No stand-in; the patch by id is ported |
+| `a_patch_commits_with_the_rest_of_the_unit_of_work` | deferred | `query-where-order` | gated by `SupportsPatching`; Set by hand (#39). Reads its result through a query (a count of `Query<T>()`): the query model is not in the document batch. No stand-in. `DocumentPatchingTests.a_patch_commits_with_the_rest_of_the_unit_of_work` covers what it asserts, read by id |
+| `a_patch_is_not_visible_until_it_commits` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `a_patch_moves_the_version` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsOptimisticConcurrency`, `SupportsPatching` |
+| `a_patch_does_not_reach_a_soft_deleted_document` | deferred | `query-where-order` | gated by `SupportsPatching`, `SupportsSoftDeleteOperators`; Set by hand (#39). Reads its result through a query (the `MaybeDeleted` filter): the query model is not in the document batch. No stand-in. `DocumentPatchingTests.a_patch_does_not_reach_a_soft_deleted_document` covers what it asserts, read by id |
+| `an_empty_patch_by_id_alone_saves_nothing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `an_empty_patch_by_filter_alone_saves_nothing` | deferred | `query-where-order` | gated by `SupportsPatching`; Set by hand (#39). Patches by a filter (`PatchWhere(x => x.Name == "original")` with no action): a patch by a where clause waits for the member and filter model. No stand-in; the patch by id is ported |
+| `an_empty_patch_beside_other_work_leaves_that_work_to_save` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
+| `many_empty_patches_interleaved_with_other_work` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PatchingCompliance.kt | gated by `SupportsPatching` |
 
 ## PendingEventAgeCompliance
 

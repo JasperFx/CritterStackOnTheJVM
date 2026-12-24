@@ -93,3 +93,25 @@ each session test class extends `StoreContext<ItsFixture>`, and the fixtures (`S
 builds a fixture's store before the class's first test, so a test may look at the database before it touches the
 store. `StoreTesting.dropSchema` is `TestSchemas.drop`, and the wire counter of these tests is
 `net.jasperfx.marten.test.WireCounter` (`roundTrips()`, `messages()`), not weasel's.
+
+## For a patch by a where clause, and element predicates (#39 left them for `query-where-order`)
+
+- **Where the patch is.** `storage/DocumentPatch.kt`: `PatchActions` builds Marten's patch items (one JSON object
+  per action, the `type` and keys of `Patching/PatchOperation.cs`) and knows nothing of the row; the inner `Patch` of
+  `MappedDocumentStorage` is the statement. `buildPatch` writes Marten's `update … set data = mt_jsonb_patch(…)`
+  with the metadata columns Marten marks `ShouldUpdatePartials`, then ` where d.id = ?` and the filters of Marten's
+  `FilterDocuments` (tenant, `mt_deleted = False`, the sub-class aliases).
+- **A where clause** replaces only `d.id = ?`: `PatchActions` and the SET list stay. Marten's `PatchExpression` has
+  the same two constructors (an `ISqlFragment` or a filter expression).
+- **An element predicate** is one more key on the patch item: Marten adds `"expression"`, a jsonpath built from the
+  predicate (`PatchOperation` and `mt_jsonb_patch.sql`, the `append_if_not_exists`, `insert_if_not_exists` and
+  `remove` branches).
+- **Member paths** are `StoreSerializer.memberPath(type, path)`: declared names to stored names through Jackson's
+  bean description, cached per type. The query model needs the same resolution; it is internal and returns the
+  stored path, the kind of the member and its type name.
+- **Duplicated fields.** Marten follows a patch with a second statement that refreshes them (marten#5295). It
+  belongs with the duplicated fields themselves.
+- **What cost time.** `jsonb_set` writes only the last part of a path (a `set` below a null parent is silent), and
+  `mt_jsonb_move` / `mt_jsonb_copy` answer SQL null for an absent source, which fails the row on `data`'s not-null.
+  A weasel `OperationPage` cannot hold an operation that writes no statement, so an empty patch is taken out of the
+  unit of work in `saveChanges()`, after the before-save listeners.

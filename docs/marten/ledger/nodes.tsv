@@ -20,7 +20,7 @@ query-collections-select	-	query-where-order	Queries: child collections, select 
 query-groupby-join-include	-	query-collections-select	Queries: group by, joins, Include and batched queries
 event-linq-queries	-	query-where-order,event-reads	Event queries through the query model
 document-indexes-search	-	query-where-order	Documents: indexes, duplicated fields, foreign keys and full-text search
-patching	-	documents-versioning-metadata,query-where-order	Patching
+patching	39	documents-versioning-metadata	Patching: change a stored document in place, by id
 document-numeric-ids	-	documents-versioning-metadata	Documents: int and long ids through HiLo
 documents-green	-	documents-versioning-metadata,query-collections-select,query-groupby-join-include,event-linq-queries,document-indexes-search,patching,documents-core,document-numeric-ids	Document database milestone green locally
 projection-model-port	29	-	jasperfx: the projection and daemon model, database-free

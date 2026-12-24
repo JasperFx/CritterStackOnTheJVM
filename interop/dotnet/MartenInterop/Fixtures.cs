@@ -310,3 +310,50 @@ public class InteropParcel
     public InteropParcelNumber Id { get; set; }
     public string Destination { get; set; } = "";
 }
+
+// The document of #39, registered in Shapes.Baseline: every kind of member a patch reaches.
+
+public class InteropPatchedPart
+{
+    public string Code { get; set; } = "";
+    public int Size { get; set; }
+    public string? Note { get; set; }
+}
+
+/// <summary>A document for the patch operations: numbers of each kind, a nested object, an array, lists and dictionaries.</summary>
+public class InteropPatched
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Alias { get; set; }
+    public int Count { get; set; }
+    public long Total { get; set; }
+    public double Ratio { get; set; }
+    public float Factor { get; set; }
+    public decimal Price { get; set; }
+    public InteropPatchedPart? Part { get; set; }
+    public int[] Numbers { get; set; } = [];
+    public List<string> Tags { get; set; } = [];
+    public List<InteropPatchedPart> Parts { get; set; } = [];
+    public Dictionary<string, int> Scores { get; set; } = new();
+    public Dictionary<string, InteropPatchedPart> PartsByKey { get; set; } = new();
+
+    /// <summary>The document every patch starts from. The JVM harness stores the same content (PatchingInteropTests.seed).</summary>
+    public static InteropPatched Seed(Guid id, bool dottedKey = false) => new()
+    {
+        Id = id,
+        Name = "widget",
+        Alias = null,
+        Count = 6,
+        Total = 13,
+        Ratio = 11.2,
+        Factor = 11.2f,
+        Price = 11.2m,
+        Part = new InteropPatchedPart { Code = "P-1", Size = 5 },
+        Numbers = [1, 2, 3, 2],
+        Tags = ["a", "b"],
+        Parts = [new InteropPatchedPart { Code = "A-1", Size = 1 }, new InteropPatchedPart { Code = "A-2", Size = 2 }],
+        Scores = dottedKey ? new Dictionary<string, int> { ["north.east"] = 1 } : new Dictionary<string, int> { ["north"] = 6 },
+        PartsByKey = new Dictionary<string, InteropPatchedPart> { ["first"] = new() { Code = "K-1", Size = 1 } }
+    };
+}

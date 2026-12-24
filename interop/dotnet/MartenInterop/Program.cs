@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using JasperFx;
 using JasperFx.Events;
 using Marten;
+using Marten.Patching;
 using Npgsql;
 
 namespace MartenInterop;
@@ -57,6 +58,7 @@ public static class Program
                 "read-calls" => await ReadCalls(options),
                 "feature-calls" => await FeatureCalls(options),
                 "numeric-ids" => await NumericIds(options),
+                "patch-calls" => await PatchCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -703,6 +705,138 @@ public static class Program
         }
 
         return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls };
+    }
+
+    /// <summary>
+    /// Marten's patching (#39), each call in a session and a commit of its own, in the order given.
+    /// --in: { "calls": [{ "kind", "op", "id" }], "read": [ids of InteropPatched documents] }. "tenant" opens the
+    /// session for a tenant; "correlationId", "causationId", "user", "headerKey" and "headerValue" are set on the
+    /// session first. Kind "patched" stores the seed document ("seed", "seed-dotted") or applies one named patch to an
+    /// InteropPatched (PatchOf); each other kind applies one fixed patch to a document of its type. A call Marten
+    /// refuses is reported with the exception's type. "documents" answers each id of "read" with the document as
+    /// Marten loads it and its serializer writes it again, or null.
+    /// </summary>
+    private static async Task<object> PatchCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        var calls = new List<object>();
+        foreach (var node in request["calls"]?.AsArray() ?? [])
+        {
+            var kind = node!["kind"]!.GetValue<string>();
+            var op = node["op"]!.GetValue<string>();
+            var id = node["id"]!.GetValue<string>();
+            var tenant = node["tenant"]?.GetValue<string>();
+            try
+            {
+                await using var session = tenant == null ? store.LightweightSession() : store.LightweightSession(tenant);
+                if (node["correlationId"] != null) session.CorrelationId = node["correlationId"]!.GetValue<string>();
+                if (node["causationId"] != null) session.CausationId = node["causationId"]!.GetValue<string>();
+                if (node["user"] != null) session.LastModifiedBy = node["user"]!.GetValue<string>();
+                if (node["headerKey"] != null) session.SetHeader(node["headerKey"]!.GetValue<string>(), node["headerValue"]!.GetValue<string>());
+
+                switch (kind)
+                {
+                    case "patched":
+                        if (op == "seed") session.Store(InteropPatched.Seed(Guid.Parse(id)));
+                        else if (op == "seed-dotted") session.Store(InteropPatched.Seed(Guid.Parse(id), dottedKey: true));
+                        else PatchOf(session.Patch<InteropPatched>(Guid.Parse(id)), op);
+                        break;
+                    case "audit": session.Patch<InteropAudit>(Guid.Parse(id)).Set(x => x.Text, op); break;
+                    case "meter": session.Patch<InteropMeter>(Guid.Parse(id)).Increment(x => x.Reading, 5); break;
+                    case "ledger": session.Patch<InteropLedger>(Guid.Parse(id)).Increment(x => x.Balance, 5); break;
+                    case "contract": session.Patch<InteropContract>(Guid.Parse(id)).Set(x => x.Terms, op); break;
+                    case "archive": session.Patch<InteropArchive>(Guid.Parse(id)).Set(x => x.Title, op); break;
+                    case "note": session.Patch<InteropNote>(id).Set(x => x.Text, op); break;
+                    case "truck": session.Patch<InteropTruck>(Guid.Parse(id)).Increment(x => x.Axles); break;
+                    case "vehicle": session.Patch<InteropVehicle>(Guid.Parse(id)).Set(x => x.Make, op); break;
+                    default: throw new ArgumentException($"Unknown kind '{kind}'");
+                }
+
+                await session.SaveChangesAsync();
+                calls.Add(new { kind, op, id, tenant });
+            }
+            catch (Exception e)
+            {
+                calls.Add(new { kind, op, id, tenant, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        var documents = new Dictionary<string, string?>();
+        await using (var query = store.QuerySession())
+        {
+            foreach (var node in request["read"]?.AsArray() ?? [])
+            {
+                var id = node!.GetValue<Guid>();
+                var document = await query.LoadAsync<InteropPatched>(id);
+                documents[id.ToString()] = document == null ? null : store.Serializer.ToJson(document);
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls, documents };
+    }
+
+    private static InteropPatchedPart NewPart() => new() { Code = "N-1", Size = 9, Note = "new" };
+
+    /// <summary>
+    /// One named patch of an InteropPatched. The JVM harness applies the same patch under the same name with a path
+    /// where this has a member expression (PatchingInteropTests.patchOf): never change what a name means, add a name.
+    /// </summary>
+    private static void PatchOf(IPatchExpression<InteropPatched> patch, string op)
+    {
+        switch (op)
+        {
+            case "set": patch.Set(x => x.Name, "renamed"); break;
+            case "set-deep": patch.Set(x => x.Part!.Size, 10); break;
+            case "set-object": patch.Set(x => x.Part, NewPart()); break;
+            case "set-null": patch.Set<InteropPatchedPart?>(x => x.Part, null); break;
+            case "set-list": patch.Set(x => x.Tags, new List<string> { "x", "y" }); break;
+            case "set-by-name": patch.Set("Legacy", 7); break;
+            case "set-by-name-and-parent": patch.Set("Legacy", x => x.Part, "under the part"); break;
+            case "duplicate": patch.Duplicate(x => x.Name, x => x.Alias!); break;
+            case "duplicate-to-many": patch.Duplicate(x => x.Name, x => x.Alias!, x => x.Part!.Note!); break;
+            case "increment-int": patch.Increment(x => x.Count); break;
+            case "increment-int-by": patch.Increment(x => x.Count, 3); break;
+            case "increment-long": patch.Increment(x => x.Total, 5L); break;
+            case "increment-double": patch.Increment(x => x.Ratio, 2.4); break;
+            case "increment-float": patch.Increment(x => x.Factor, 2.4f); break;
+            case "increment-decimal": patch.Increment(x => x.Price, 2.4m); break;
+            case "increment-dictionary": patch.Increment(x => x.Scores["north"], 2); break;
+            case "increment-absent-key": patch.Increment(x => x.Scores["south"]); break;
+            case "append": patch.Append(x => x.Numbers, 4); break;
+            case "append-object": patch.Append(x => x.Parts, NewPart()); break;
+            case "append-if-not-exists-present": patch.AppendIfNotExists(x => x.Numbers, 3); break;
+            case "append-if-not-exists-absent": patch.AppendIfNotExists(x => x.Numbers, 4); break;
+            case "append-key-value": patch.Append(x => x.PartsByKey, "second", NewPart()); break;
+            case "append-key-value-over-a-key": patch.Append(x => x.PartsByKey, "first", NewPart()); break;
+            case "append-key-value-if-not-exists-present": patch.AppendIfNotExists(x => x.PartsByKey, "first", NewPart()); break;
+            case "append-key-value-if-not-exists-absent": patch.AppendIfNotExists(x => x.PartsByKey, "second", NewPart()); break;
+            case "insert": patch.Insert(x => x.Tags, "c"); break;
+            case "insert-at": patch.Insert(x => x.Tags, "c", 1); break;
+            case "insert-past-the-end": patch.Insert(x => x.Tags, "c", 99); break;
+            case "insert-object": patch.Insert(x => x.Parts, NewPart(), 0); break;
+            case "insert-if-not-exists-present": patch.InsertIfNotExists(x => x.Tags, "a", 1); break;
+            case "insert-if-not-exists-absent": patch.InsertIfNotExists(x => x.Tags, "c", 1); break;
+            case "remove": patch.Remove(x => x.Numbers, 2); break;
+            case "remove-all": patch.Remove(x => x.Numbers, 2, RemoveAction.RemoveAll); break;
+            case "remove-object": patch.Remove(x => x.Parts, new InteropPatchedPart { Code = "A-1", Size = 1 }); break;
+            case "remove-key": patch.Remove(x => x.PartsByKey, "first"); break;
+            case "rename": patch.Rename("Name", x => x.Alias!); break;
+            case "rename-deep": patch.Rename("Code", x => x.Part!.Note!); break;
+            case "delete": patch.Delete(x => x.Alias); break;
+            case "delete-deep": patch.Delete(x => x.Part!.Note); break;
+            case "delete-by-name": patch.Delete("Name"); break;
+            case "delete-by-name-and-parent": patch.Delete("Code", x => x.Part); break;
+            case "chain": patch.Set(x => x.Count, 10).Increment(x => x.Count, 10).Append(x => x.Tags, "z").Delete(x => x.Alias); break;
+            case "empty": break;
+            // measured, not compared: what Marten does with each
+            case "rename-absent": patch.Rename("NeverStored", x => x.Alias!); break;
+            case "duplicate-absent": patch.Delete(x => x.Alias).Duplicate(x => x.Alias!, x => x.Name); break;
+            case "increment-dotted-key": patch.Increment(x => x.Scores["north.east"]); break;
+            case "set-below-null": patch.Set<InteropPatchedPart?>(x => x.Part, null).Set(x => x.Part!.Size, 3); break;
+            default: throw new ArgumentException($"Unknown patch '{op}'");
+        }
     }
 
     /// <summary>Marten's metadata of a stored document, or null: what MetadataForAsync answers.</summary>

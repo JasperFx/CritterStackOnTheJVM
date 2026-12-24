@@ -70,6 +70,7 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `read-documents` | Loads the #34 fixture documents through Marten's session, in the tenant given, with Marten's metadata for each |
 | `append` | Appends to streams in the shape's append mode, one commit per iteration, and reports every outcome |
 | `numeric-ids` | Numeric ids through HiLo (#38), in one store for the whole run, so that it keeps the block it holds between steps: stores new documents with the id left for Marten to assign and answers with the ids, loads by id, and resets a sequence's floor (`Advanced.ResetHiloSequenceFloor`) |
+| `patch-calls` | Marten's patching (#39), each call in a session and a commit of its own: stores the seed `InteropPatched`, applies one named patch to it by id (the console's `PatchOf`: 44 names, each written again with a path in the JVM test), or one fixed patch to a document of another baseline type (an audit, a meter, a ledger, a contract, an archive, a note, a truck, a vehicle), with the session's tenant and tracking values when given; then loads the `InteropPatched` documents it is asked for and answers with each as Marten's serializer writes it again. A call Marten refuses is data in the answer |
 | `serialize-matrix` | What Marten's serializer writes, as text, for the fixture of every supported member type (#31): the event and the document. No database |
 | `write-matrix` | Writes that fixture through Marten's session: one event on a new stream and one document |
 | `read-matrix` | Reads fixture events and documents through Marten, whoever wrote them, and says whether each holds the fixture's values |
@@ -104,7 +105,9 @@ headers column), `InteropVehicle` (a hierarchy of three sub-classes, one of them
 (soft-deleted under conjoined tenancy), `InteropBare` (no informational column) and `InteropEverything`, one table
 with every feature that adds a column (conjoined tenancy, soft delete with its index, numeric revisions, a sub-class
 and the five opt-in metadata columns).
-`JvmStoreSchema.optionsFor` registers the same fourteen types with the same mappings, so every schema check covers
+For patching (#39) it registers `InteropPatched`, the document the patch operations run on (numbers of each kind, a
+nested object, an array, lists and dictionaries), with the default mapping.
+`JvmStoreSchema.optionsFor` registers the same fifteen types with the same mappings, so every schema check covers
 their tables, on all eight parity shapes and in both directions. The numeric ids of #38 are not in the baseline: the
 two shapes above register them, on both sides, so every other shape stays a store with no `mt_hilo`. Where .NET reads a marker interface the JVM twin carries
 the member annotation.
@@ -122,9 +125,10 @@ the member annotation.
 | **The public session calls, both directions** (#36) | `DocumentCallsInteropTests` | **Live**, in one schema .NET created, for a document keyed by a strong-typed id around a Guid and one keyed by a day: .NET loads (`LoadAsync`, `CheckExistsAsync`) what the JVM's `insert` and `update` wrote and finds nothing after its `delete`; the JVM loads what .NET's `Insert` and `Update` wrote and finds nothing after its `Delete`; an insert of an id the other side stored and an update of an id nobody stored are refused on both sides by exceptions of the same names (.NET's are `JasperFx.DocumentAlreadyExistsException` and `Marten.Exceptions.NonExistentDocumentException`); and the `data` column is equal, as jsonb text, whichever side's `store` wrote the row |
 | **The document features, both directions** (#37) | `DocumentFeaturesInteropTests` | **Live**, in one schema .NET created, through the console's `feature-calls`. **A Guid version:** each side reads the other's `mt_version` into its member and updates at it (`updateExpectedVersion` / `UpdateExpectedVersion`), and a store or an update at a stale version is `ConcurrencyException` on both (.NET's is `JasperFx.ConcurrencyException`). **Numeric revisions:** in an `int` member (an `integer` column) and with no member (a `bigint` one, the write at a revision the caller names that #36 left out): `updateRevision` / `UpdateRevision` by one side is the revision the other reads, a revision that is not higher is refused on both, and the `try` form changes nothing on either. **Soft delete:** each side loads by id the row the other marked, with the deletion in its members, each side's store brings it back for the other, and a hard delete removes the row. **Metadata:** the correlation id, causation id, user name and headers of the writing session, `mt_created_at` and `mt_last_modified` are read by the other side into its members and its `metadataFor` / `MetadataForAsync`, and the four tracking columns hold the same text whichever side wrote them. **A hierarchy:** a truck, a bus, a nested trailer and a plain vehicle stored by either side are loaded through the root as their own class by the other, and `mt_doc_type` holds the same alias. **The same id under two tenants** is two documents on both sides, soft-deleted and hard-deleted one tenant at a time |
 | **Numeric ids through HiLo, both runtimes on one schema** (#38) | `NumericIdInteropTests` | **Live**, each test in a schema of its own, through the console's `numeric-ids`. **Interleaved:** a JVM store and two .NET stores store new documents with unassigned ids in turn, for an `int` id, a `long` id in blocks of five and a strong-typed `int` id; no id is issued twice, no block is drawn from by both, and each side loads the other's by id. The ids are checked by the block each falls in, since each store, .NET or JVM, also reserves the block after the one it issues from (the prefetch). **The rows:** `mt_hilo.entity_name` is `InteropCounter`, `interop_tallies` and `InteropBill` in a schema only .NET wrote to and in one only the JVM store wrote to, and a .NET store on `AutoCreate.None` draws from the rows the JVM store made. **A floor reset** by .NET is seen by the JVM store once the block it holds and the one it had prefetched are used up, and one by the JVM store by a .NET store started afterwards. **The objects Marten's schema leaves out** (`numeric-ids-outside-the-schema`): finding 3 below |
+| **Patching, both directions** (#39) | `PatchingInteropTests` | **Live**, in one schema .NET created, through the console's `patch-calls` (`docs/marten/PATCHING.md`). **Every operation:** 44 named patches are each applied by the JVM to a document Marten wrote and by Marten to a document the JVM wrote; the two `data` columns are equal as `jsonb` text, and each store loads both documents and reads what the other reads. **The columns:** a patch by either side writes the session's `correlation_id`, `causation_id` and `last_modified_by`, a new `mt_version` and `mt_last_modified`, and leaves `headers`, `mt_created_at` and `mt_dotnet_type`; a numeric revision goes up by one per patch whichever side patched, and neither side checks a version. **The rows:** neither side reaches a soft-deleted document, another tenant's document with the same id, or a document of another class of the hierarchy. **Measured, finding 4:** a rename or a duplicate of a member the document does not hold fails the save on both sides, and a dictionary key that holds a `.` is silently missed by Marten and refused by the JVM |
 | **Every supported member type, both directions** (#31) | `MemberTypeRoundTripTests` | **Live**, under four pairs of settings that give both sides the same names (`MemberTypeShapes`: a default JVM store with a .NET store on camel case, with enums as integers and as strings; both on camel case; both on snake case with enums as strings), for a Kotlin class and a Java record with no annotation on a member. The enums carry their .NET names (declared so in Kotlin, `@JsonProperty` on each constant in Java), because .NET stores `InProgress` for a string enum and for a dictionary key. Then: the raw JSON of the two serializers is the same token for token; the JVM reads what .NET wrote into both twins and writes it back the same; .NET reads what the JVM wrote and finds its own fixture's values; and `data::text` of the event and document rows the JVM wrote equals that of the rows .NET wrote. Two probes of values only the JVM can hold: nine fraction digits in a date-time, and nesting deeper than 64 |
 
-The fourteen document tables are the store's own (#34, #36, #37; `docs/marten/DOCUMENTS.md`). Marten 10 creates no
+The fifteen document tables are the store's own (#34, #36, #37, #39; `docs/marten/DOCUMENTS.md`). Marten 10 creates no
 per-document function (marten#4404), and neither does the store, so the "nothing .NET created is unknown" half of the
 check holds for every table and function.
 
@@ -170,7 +174,7 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
 
 ## Findings
 
-All three are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
+All four are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
 into `build/spike-results/` on every run. Anything not measured is marked *(inferred)*.
 
 ### 1. Can a JVM store in the default append mode run beside a .NET store in Rich append mode?
@@ -266,3 +270,23 @@ and `InteropParcel`, a strong-typed id around a `long`, with no plain numeric id
 JVM store, gets `mt_hilo` and `mt_get_next_hi` from the JVM store's migration. On its own, and migrated from
 Marten's schema with `AutoCreate.None`, it has no sequence to draw from. That is a question for Marten, not
 something the JVM store works around.
+
+### 4. What does a patch do when the stored document does not fit it?
+
+**Measured: two cases where Marten 10.7.0's patch does something a caller would not expect.**
+`PatchingInteropTests`, written to `build/spike-results/interop-documents.md`.
+
+- **`Rename` of a name the stored document does not hold fails the save.** `mt_jsonb_move` reads the value at the
+  old name and writes what it read; with no such member it answers SQL null, the statement would set `data` to null,
+  and PostgreSQL refuses the row (SQLSTATE 23502, a `MartenCommandException` in .NET). The unit of work rolls back.
+  `Duplicate` of an absent source fails the same way through `mt_jsonb_copy`, in .NET and on the JVM. A member
+  stored as a JSON null counts as held. The JVM store behaves the same, because it has Marten's functions unchanged.
+- **A dictionary key that holds a `.` is silently missed.** `Increment(x => x.Scores["north.east"])` becomes the
+  path `Scores.north.east`, which `mt_jsonb_patch` splits at every `.`. With `Scores` holding the entry `north.east`,
+  Marten raises no error and the document is unchanged. The JVM store refuses such a path when the action is added
+  (`a key that holds a '.' cannot be named in a path`).
+
+**What the documentation can say.** A JVM path cannot name a map key that holds a `.`, and that refusal is
+deliberate. Renaming or duplicating a member that some stored documents do not hold needs those documents fixed
+first, in Marten and here. Whether Marten's functions should treat an absent source as nothing to do is a question
+for Marten.

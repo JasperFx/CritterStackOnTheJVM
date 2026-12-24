@@ -175,6 +175,20 @@ internal interface DocumentStorage<T : Any> {
      */
     fun deleting(document: T) {}
 
+    /**
+     * A patch of the document with [id], with no action yet (#39): Marten's `Patch<T>(id)`. The operation changes
+     * the row with that id that the session may reach: its tenant's on a conjoined table, and only one that is not
+     * soft-deleted. An id that is not stored is not an error.
+     */
+    fun patch(id: Any, session: StorageSession): DocumentPatch<T> = patchAs(documentType, id, session)
+
+    /**
+     * [patch] for a document of [type], this storage's own or a sub-class of its hierarchy: the paths are checked
+     * against [type], and only a row holding a document of that class (or of one of its own sub-classes) is changed.
+     */
+    fun <S : T> patchAs(type: Class<S>, id: Any, session: StorageSession): DocumentPatch<S> =
+        throw UnsupportedOperationException("${documentType.name} is stored by ${javaClass.name}, which does not patch documents")
+
     /** One statement that says whether a document with [id] is stored. */
     fun existsHandler(id: Any, session: StorageSession): QueryHandler<Boolean>
 
@@ -231,6 +245,7 @@ internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType
     override fun hardDelete(id: Any, session: StorageSession): StorageOperation = root.hardDelete(id, session)
     override fun deleting(document: T) = root.deleting(document)
     override fun existsHandler(id: Any, session: StorageSession): QueryHandler<Boolean> = root.existsHandler(id, session)
+    override fun <S : T> patchAs(type: Class<S>, id: Any, session: StorageSession): DocumentPatch<S> = root.patchAs(type, id, session)
     override fun metadataHandler(id: Any, session: StorageSession): QueryHandler<DocumentMetadata> = root.metadataHandler(id, session)
 }
 
@@ -310,7 +325,8 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
 
     private fun <T : Any> add(mapping: DocumentMapping<T>): DocumentStorage<T> {
         database.addDocument(mapping)
-        val storage = MappedDocumentStorage(mapping, serializer, if (mapping.hasNumericId) database.sequences.sequenceFor(mapping) else null)
+        val storage = MappedDocumentStorage(mapping, serializer, if (mapping.hasNumericId) database.sequences.sequenceFor(mapping) else null,
+            database.options.databaseSchemaName)
         storages.put(mapping.documentType, storage)
         for (subClass in mapping.subClasses) addSubClass(subClass.documentType, storage)
         return storage

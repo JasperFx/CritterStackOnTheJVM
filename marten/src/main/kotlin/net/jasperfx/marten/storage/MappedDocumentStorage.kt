@@ -10,6 +10,8 @@ import net.jasperfx.marten.MetadataColumn
 import net.jasperfx.marten.NonExistentDocumentException
 import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.weasel.CommandBuilder
+import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.ConcurrencyException
 import net.jasperfx.weasel.DocumentAlreadyExistsException
 import net.jasperfx.weasel.QueryHandler
@@ -126,6 +128,8 @@ internal class MappedDocumentStorage<T : Any>(
     private val serializer: StoreSerializer,
     /** The HiLo sequence of a numeric id (#38); null for any other id. */
     private val sequence: HiloIdSequence? = null,
+    /** The store's own schema, where its system functions are: `mt_jsonb_patch` is called there, whatever schema the table is in. */
+    storeSchema: String = mapping.tableName.schema.value,
 ) : DocumentStorage<T> {
     private val identity = mapping.identity
     private val conjoined = mapping.tenancyStyle == TenancyStyle.CONJOINED
@@ -212,6 +216,13 @@ internal class MappedDocumentStorage<T : Any>(
     private val deleteSql: String = if (softDeletes) buildSoftDelete() else hardDeleteSql
     private val metadataSql: String = buildMetadataSelect()
     private val existsSql: String = byId(SqlText().append("select exists(select 1 from ")).append(")").toString()
+    private val patchFunction = DbObjectName(Identifier.of(storeSchema), Identifier.of("mt_jsonb_patch"))
+    private val patchSql: String = buildPatch(0)
+
+    /** The patch statement of each sub-class, which adds the classes a row may hold. Written once; never changed. */
+    private val subClassPatches: Map<Class<*>, SubClassPatch> = buildSubClassPatches()
+
+    private class SubClassPatch(val sql: String, val aliases: Array<String>)
 
     override val documentType: Class<T> get() = mapping.documentType
     override val featureType: Class<*> get() = mapping.documentType
@@ -428,6 +439,48 @@ internal class MappedDocumentStorage<T : Any>(
         return sql
     }
 
+    /**
+     * Marten's `PatchOperation` statement (#39): the stored JSON through `mt_jsonb_patch`, and the metadata columns
+     * Marten moves on a partial update (`ShouldUpdatePartials`): a new Guid version or the next revision, the time,
+     * and the session's correlation id, causation id and user name where the table has them. Not the headers, and
+     * not `mt_dotnet_type`. Nothing is checked: a patch has no concurrency guard, in Marten or here.
+     *
+     * The rows it reaches are Marten's `FilterDocuments` for a filter by id: the id, the session's tenant on a
+     * conjoined table, a row that is not soft-deleted, and for a sub-class a row of that class ([typeAliases] of
+     * them, each a parameter).
+     */
+    private fun buildPatch(typeAliases: Int): String {
+        val sql = SqlText().append("update ").appendIdentifier(mapping.tableName).append(" as d set data = ")
+            .appendIdentifier(patchFunction).append("(d.data, ?::jsonb)")
+        if (numeric) sql.append(", mt_version = d.mt_version + 1") else if (hasVersionColumn) sql.append(", \"mt_version\" = ?")
+        if (writesLastModified) sql.append(", \"mt_last_modified\" = transaction_timestamp()")
+        if (writesCorrelationId) sql.append(", correlation_id = ?")
+        if (writesCausationId) sql.append(", causation_id = ?")
+        if (writesLastModifiedBy) sql.append(", last_modified_by = ?")
+        sql.append(" where d.id = ?")
+        if (conjoined) sql.append(" and d.tenant_id = ?")
+        if (softDeletes) sql.append(" and d.mt_deleted = False")
+        if (typeAliases > 0) {
+            sql.append(" and (")
+            for (i in 0 until typeAliases) {
+                if (i > 0) sql.append(" or ")
+                sql.append("d.mt_doc_type = ?")
+            }
+            sql.append(")")
+        }
+        return sql.toString()
+    }
+
+    /** Marten's `SubClassMapping.Aliases`: the sub-class's own alias and those of the sub-classes that extend it. */
+    private fun buildSubClassPatches(): Map<Class<*>, SubClassPatch> {
+        val patches = HashMap<Class<*>, SubClassPatch>()
+        for (subClass in mapping.subClasses) {
+            val aliases = mapping.subClasses.filter { subClass.documentType.isAssignableFrom(it.documentType) }.map { it.alias }.toTypedArray()
+            patches[subClass.documentType] = SubClassPatch(buildPatch(aliases.size), aliases)
+        }
+        return patches
+    }
+
     /** Marten's soft delete: a row that is already deleted is left as it is, with the time of its first delete. */
     private fun buildSoftDelete(): String {
         val sql = SqlText().append("update ").appendIdentifier(mapping.tableName)
@@ -615,6 +668,44 @@ internal class MappedDocumentStorage<T : Any>(
         val guarded = optimistic
         val expected = if (guarded) expectedVersion(document, identity.idOf(document), session) else null
         return Update(document, session, updateSql, guarded, expected)
+    }
+
+    override fun <S : T> patchAs(type: Class<S>, id: Any, session: StorageSession): DocumentPatch<S> {
+        if (type == documentType) return Patch(type, identity.columnValue(id), session, patchSql, null)
+        val subClass = subClassPatches[type] ?: throw IllegalArgumentException(
+            "${type.name} is not stored in the table of ${documentType.name}: it is neither that type nor a sub-class of its hierarchy")
+        return Patch(type, identity.columnValue(id), session, subClass.sql, subClass.aliases)
+    }
+
+    /**
+     * Marten's `PatchOperation`, with the actions of its `PatchExpression<T>`. The new Guid version is made here, so
+     * writing the command twice gives the same command. The session's correlation id, causation id and user name
+     * are read when the command is written, as Marten reads them. Nothing comes back: the affected-row count is not
+     * looked at, and neither the identity map nor the versions the session knows are touched, as in Marten.
+     */
+    private inner class Patch<S : T>(
+        type: Class<S>,
+        private val id: Any,
+        private val session: StorageSession,
+        private val sql: String,
+        private val aliases: Array<String>?,
+    ) : PatchActions<S>(type, serializer), DocumentPatch<S> {
+        private val tenantId = session.tenantId
+        private val version: UUID? = if (hasVersionColumn && !numeric) SequentialGuid.nextPostgresOrder() else null
+
+        override fun configureCommand(builder: CommandBuilder) {
+            builder.appendTemplate(sql) // sql-gate: one of this storage's own statements, written once by SqlText from the mapping's table name, the store's function name and literals
+            builder.bindString(patchSet())
+            if (version != null) builder.bindUuid(version)
+            if (writesCorrelationId) builder.bindString(session.correlationId)
+            if (writesCausationId) builder.bindString(session.causationId)
+            if (writesLastModifiedBy) builder.bindString(session.lastModifiedBy)
+            bindId(builder, id)
+            if (conjoined) builder.bindString(tenantId)
+            if (aliases != null) for (alias in aliases) builder.bindString(alias)
+        }
+
+        override fun toString(): String = "Patch(${documentType.name})"
     }
 
     override fun delete(id: Any, session: StorageSession): StorageOperation = deletion(id, session, deleteSql)

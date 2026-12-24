@@ -78,7 +78,8 @@ object JvmStoreSchema {
      * with its day id, on the defaults. #37 adds eight more: a Guid version and an `int` revision in a member, soft
      * delete with its index, the tracking metadata with the headers column, a hierarchy of three sub-classes (one
      * nested), soft delete under conjoined tenancy, a table with no informational column, and `InteropEverything`,
-     * one table with every feature that adds a column. The numeric ids of #38 are not among them: two shapes of
+     * one table with every feature that adds a column. #39 adds `InteropPatched`, the document the patch
+     * operations run on, with the default mapping. The numeric ids of #38 are not among them: two shapes of
      * their own register them, as in `Shapes.cs`, so that every other shape is a store with no `mt_hilo`.
      */
     fun optionsFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource): StoreOptions =
@@ -109,6 +110,8 @@ object JvmStoreSchema {
             }
             .document(InteropTenantArchive::class.java) { it.multiTenanted().softDeleted() }
             .document(InteropBare::class.java) { it.metadata { m -> m.disableInformationalFields() } }
+            // #39: the document the patch operations run on
+            .registerDocumentType(InteropPatched::class.java)
             .document(InteropEverything::class.java) {
                 it.multiTenanted().softDeletedWithIndex().useNumericRevisions(true).addSubClass(InteropEverythingChild::class.java)
                     .metadata { m ->

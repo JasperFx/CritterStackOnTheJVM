@@ -1,5 +1,6 @@
 package net.jasperfx.marten
 
+import net.jasperfx.documents.PatchExpression
 import net.jasperfx.documents.DocumentChangeSet
 import net.jasperfx.documents.DocumentSessionOperations
 import net.jasperfx.weasel.StorageOperation
@@ -307,6 +308,21 @@ interface DocumentSession : QuerySession, DocumentSessionOperations {
     /** Copied onto the events this session appends, when the store keeps user names: Marten's `LastModifiedBy`. */
     var lastModifiedBy: String?
 
+    /**
+     * A patch of the document of [type] with [id]: a change made to the stored document in place, without loading
+     * it (#39, Marten's `Patch<T>(id)`). Add actions to what comes back; they are applied in the order they were
+     * added, in one statement of this session's unit of work, at the place of this call among the session's other
+     * work. A patch with no action does nothing at the save.
+     *
+     * [id] is any id the type's mapping takes, as `load` takes it. The patch reaches the document of this session's
+     * tenant and never a soft-deleted one, and an id that is not stored is not an error. It checks no version, and
+     * it moves the version, the last-modified time and the session's tracking columns as a write does.
+     *
+     * A document this session holds is not touched: it keeps the state it had, so storing it afterwards writes that
+     * state over the patch (or, for an optimistically concurrent type, is refused).
+     */
+    fun <T : Any> patch(type: Class<T>, id: Any): PatchExpression<T>
+
     /** Set a header copied onto the events this session appends, when the store keeps headers. */
     fun setHeader(key: String, value: Any?)
 
@@ -426,6 +442,9 @@ inline fun <reified T : Any> QuerySession.checkExists(id: Any): Boolean = checkE
 
 /** Queue the deletion of the `T` with [id]. The type argument is required: `session.delete<Invoice>(id)`. */
 inline fun <reified T : Any> DocumentSession.delete(id: Any) = delete(T::class.java, id)
+
+/** `session.patch<Order>(id)`, for Kotlin. Java uses [DocumentSession.patch] with a `Class`. */
+inline fun <reified T : Any> DocumentSession.patch(id: Any): PatchExpression<T> = patch(T::class.java, id)
 
 /** Queue the removal of the row of the `T` with [id], on a soft-deleted type too: `session.hardDelete<Invoice>(id)`. */
 inline fun <reified T : Any> DocumentSession.hardDelete(id: Any) = hardDelete(T::class.java, id)

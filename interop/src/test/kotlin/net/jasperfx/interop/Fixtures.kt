@@ -321,3 +321,29 @@ data class InteropParcelNumber(@JsonProperty("Value") val value: Long)
 
 /** A strong-typed long id, registered with no plain numeric id beside it. */
 class InteropParcel(@JsonProperty("Id") var id: InteropParcelNumber = InteropParcelNumber(0L), @JsonProperty("Destination") var destination: String = "")
+
+// The document of #39: the console's InteropPatched and its part, registered on both sides in the baseline.
+
+class InteropPatchedPart(
+    @JsonProperty("Code") var code: String = "",
+    @JsonProperty("Size") var size: Int = 0,
+    @JsonProperty("Note") var note: String? = null,
+)
+
+/** Every kind of member a patch reaches: numbers of each kind, a nested object, an array, lists and maps. */
+class InteropPatched(
+    @JsonProperty("Id") var id: UUID = NO_ID,
+    @JsonProperty("Name") var name: String = "",
+    @JsonProperty("Alias") var alias: String? = null,
+    @JsonProperty("Count") var count: Int = 0,
+    @JsonProperty("Total") var total: Long = 0L,
+    @JsonProperty("Ratio") var ratio: Double = 0.0,
+    @JsonProperty("Factor") var factor: Float = 0f,
+    @JsonProperty("Price") var price: BigDecimal = BigDecimal.ZERO,
+    @JsonProperty("Part") var part: InteropPatchedPart? = null,
+    @JsonProperty("Numbers") var numbers: IntArray = IntArray(0),
+    @JsonProperty("Tags") var tags: MutableList<String> = ArrayList(),
+    @JsonProperty("Parts") var parts: MutableList<InteropPatchedPart> = ArrayList(),
+    @JsonProperty("Scores") var scores: MutableMap<String, Int> = LinkedHashMap(),
+    @JsonProperty("PartsByKey") var partsByKey: MutableMap<String, InteropPatchedPart> = LinkedHashMap(),
+)
