@@ -1,12 +1,12 @@
-# Document storage: mapping, table, the session calls, id assignment and versions (#34, #36, #37)
+# Document storage: mapping, table, the session calls, id assignment, versions, metadata, soft delete and hierarchies (#34, #36, #37)
 
 A mapped document type has a table with Marten's names and layout. A session loads it by id, and stores, inserts,
 updates and deletes it through the unit of work's one composite. This is the storage an application's own documents
 and a projected snapshot both use, so the table shape fixed in #34 is the one later document work builds on.
 
-The reference is Marten 10 (the table and the upsert as ported at 10.6.0; the insert, the update and the date id
-at 10.7.0, the release the interop harness runs since #36) (`Schema/DocumentMapping.cs`, `Storage/DocumentTable.cs`,
-`Internal/ClosedShape/DocumentStorageDescriptorBuilder.cs`). API names are the JVM's own; database names are
+The reference is Marten 10 (the table and the upsert as ported at 10.6.0; the insert, the update, the date id and
+all of #37 at 10.7.0, the release the interop harness runs since #36) (`Schema/DocumentMapping.cs`,
+`Storage/DocumentTable.cs`, `Internal/ClosedShape/DocumentStorageDescriptorBuilder.cs`, `Schema/SubClassMapping.cs`). API names are the JVM's own; database names are
 Marten's, because a .NET store must be able to share the schema.
 
 ```java
@@ -38,9 +38,11 @@ Kotlin has the same calls (`document(Ledger::class.java) { it.useNumericRevision
 | `store(documents…)` / `store(collection)` | `Store`, `StoreObjects` | the upsert (below) | never fails: it inserts or replaces |
 | `insert(documents…)` / `insert(collection)` | `Insert` | `insert … on conflict (<key>) do nothing` | the id is stored already: `DocumentAlreadyExistsException`, and the stored document is untouched |
 | `update(documents…)` / `update(collection)` | `Update` | `update … set … where id = ?` | the id is not stored: `NonExistentDocumentException` |
-| `delete(document)` | `Delete(T)` | `delete … where id = ?` | not stored: nothing happens |
+| `delete(document)` | `Delete(T)` | `delete … where id = ?`; on a soft-deleted type the update that marks the row (#37) | not stored: nothing happens |
 | `delete(type, id)` | `Delete<T>(id)` | the same; the document is never read | not stored: nothing happens |
+| `hardDelete(document)`, `hardDelete(type, id)` (#37) | `HardDelete` | `delete … where id = ?`, on a soft-deleted type too | not stored: nothing happens |
 | `checkExists(type, id)` (any session) | `CheckExistsAsync` | `select exists(select 1 … where id = ?)`, at once | |
+| `metadataFor(document)` (any session, #37) | `MetadataForAsync` | one `select` of the row's metadata columns, at once | not stored: `null` |
 
 - **One call each, for any mix of types.** The runtime class of each document picks its mapping, so there are no
   separate untyped forms: Marten's `StoreObjects` is `store`. A collection is stored element by element; pass an array
@@ -125,6 +127,9 @@ type that was never registered is mapped by the first two alone, at its first us
 | `useOptimisticConcurrency(true)` (#37) | off: nothing is checked | `UseOptimisticConcurrency` |
 | `versionMember(memberName)` (#37) | the member annotated `@Version`, if any | `Metadata(m => m.Version.MapTo(…))`, `m.Revision.MapTo(…)` |
 | `multiTenanted()` / `singleTenanted()` / `tenancyStyle(…)` | single | `MultiTenanted()`, `SingleTenanted()` |
+| `softDeleted()` / `softDeletedWithIndex()` / `deleteStyle(…)` (#37) | `delete` removes the row | `SoftDeleted()`, `SoftDeletedWithIndex()`, `DeleteStyle` |
+| `metadata(m -> …)` (#37) | Marten 10's columns, below | `Metadata(m => …)`: `m.createdAt().enabled(true)`, `m.correlationId().mapTo("trace")`, `m.disableInformationalFields()` |
+| `addSubClass(type[, alias])` / `addSubClassHierarchy(types…)` / `addSubClassHierarchy()` (#37) | no sub-class: one class per table | `AddSubClass`, `AddSubClassHierarchy` |
 
 The table is `<schema>.mt_doc_<alias>`. An alias is lower-cased, as Marten does. Two types that would share a table
 are refused when the second is mapped (`InvalidDocumentException`, Marten's ambiguous aliases). A generic class has
@@ -132,9 +137,10 @@ one mapping, because its type arguments are erased on the JVM.
 
 ### Annotations (#36, #37)
 
-For the alias, the schema, the tenancy and the version. They are Java annotations in
-`net.jasperfx.marten`, kept at run time, and are read from the document class itself, never from a superclass (two
-types sharing an alias would share a table).
+For the alias, the schema, the tenancy, the version, soft delete and the metadata members. They are Java
+annotations in `net.jasperfx.marten`, kept at run time. The class-level ones are read from the document class itself,
+never from a superclass (two types sharing an alias would share a table); a member-level one is found on a record
+component, a getter or a field, inherited ones included.
 
 | Annotation | Marten | Sets |
 |---|---|---|
@@ -144,11 +150,18 @@ types sharing an alias would share a table).
 | `@SingleTenanted` | `[SingleTenanted]` | single tenancy, whatever a policy says |
 | `@UseOptimisticConcurrency` (#37) | `[UseOptimisticConcurrency]` | optimistic concurrency on the Guid version |
 | `@Version` on a member (#37) | `[Version]`, and the `IVersioned`, `IRevisioned` and `ILongVersioned` interfaces | the version member: a `UUID` is optimistic concurrency, an `int` or a `long` numeric revisions |
+| `@SoftDeleted`, `@SoftDeleted(indexed = true)` (#37) | `[SoftDeleted]`, `[SoftDeleted(Indexed = true)]` | soft delete, and Marten's index on `mt_deleted_at` |
+| `@SoftDeletedMetadata`, `@SoftDeletedAtMetadata` on a member (#37) | `[SoftDeletedMetadata]`, `[SoftDeletedAtMetadata]`, and `ISoftDeleted` | the members that hold `mt_deleted` and `mt_deleted_at` |
+| `@LastModifiedMetadata`, `@CreatedAtMetadata` on a member (#37) | `[LastModifiedMetadata]`, `[CreatedAtMetadata]` | the members that hold `mt_last_modified` and `mt_created_at` |
+| `@TenantIdMetadata` on a member (#37) | `[TenantIdMetadata]`, and `ITenanted` | the member that holds `tenant_id` |
+| `@DocumentTypeMetadata` on a member (#37) | `[DocumentTypeMetadata]` | the member that holds `mt_doc_type` |
+| `@CorrelationIdMetadata`, `@CausationIdMetadata`, `@LastModifiedByMetadata`, `@HeadersMetadata` on a member (#37) | no attribute: `ITracked`, or `Metadata(m => m.CorrelationId.MapTo(…))` | the members that hold `correlation_id`, `causation_id`, `last_modified_by` and `headers`. **The JVM's own names**, in the family of Marten's |
 
 A class carrying both tenancy annotations is refused (`InvalidDocumentException`). The id member's annotation is
-`@Identity`, below, and the version member's `@Version`, under "Versions and optimistic concurrency". The other
-member-level annotations (an index, a duplicated field, a metadata member) wait for the work that builds what they
-configure.
+`@Identity`, below, and the version member's `@Version`, under "Versions and optimistic concurrency"; the metadata
+members are under "Metadata". There are no marker interfaces (`ISoftDeleted`, `ITracked`, `ITenanted`, `IVersioned`):
+an annotation on the member says what an interface says in .NET. The annotations of an index and of a duplicated
+field wait for the work that builds what they configure.
 
 ### Policies (#36)
 
@@ -158,6 +171,8 @@ configure.
 | `documentPolicy(policy)` | `Policies.OnDocuments` | a `DocumentPolicy` object (a Java functional interface, Marten's `IDocumentPolicy`) |
 | `allDocumentsAreMultiTenanted()` | `Policies.AllDocumentsAreMultiTenanted` | conjoined tenancy for every type but the ones annotated `@SingleTenanted` or mapped with `singleTenanted()` |
 | `allDocumentsEnforceOptimisticConcurrency()` (#37) | `Policies.AllDocumentsEnforceOptimisticConcurrency` | optimistic concurrency for every type but the ones with numeric revisions |
+| `allDocumentsSoftDeleted()` (#37) | `Policies.AllDocumentsSoftDeleted` | soft delete for every type |
+| `disableInformationalFields()` (#37) | `Policies.DisableInformationalFields` | no `mt_last_modified`, `mt_dotnet_type` or `mt_version`; a type guarded by its version keeps `mt_version` |
 
 - A policy sets values on a mapping's builder and keeps nothing about the types it has seen: it is applied to the
   registered types when the options are built, to an unregistered type at its first use, and again when the options
@@ -237,16 +252,23 @@ follows the compiled class:
 | `tenant_id` | `varchar`, default `'*DEFAULT*'` | conjoined tenancy; first, and first in the key |
 | `id` | `uuid`, `varchar` or `date` | always; the key |
 | `data` | `jsonb`, not null | always |
-| `mt_last_modified` | `timestamp with time zone`, default `transaction_timestamp()` | always |
-| `mt_version` | `uuid`, not null, a random default | the default: Marten's Guid version |
-| `mt_dotnet_type` | `varchar` | always |
-| `mt_version` | `bigint` or `integer`, not null, default 0 | numeric revisions; after `mt_dotnet_type`, where Marten puts it. `integer` when the revision is held in an `int` member (Marten's `IRevisioned`), `bigint` for a `long` member or none (#37) |
+| `mt_last_modified` | `timestamp with time zone`, default `transaction_timestamp()` | on by default |
+| `mt_version` | `uuid`, not null, a random default | on by default: Marten's Guid version |
+| `mt_dotnet_type` | `varchar` | on by default |
+| `mt_created_at` | `timestamp with time zone`, default `transaction_timestamp()` | opt-in (#37) |
+| `correlation_id`, `causation_id`, `last_modified_by` | `varchar` | opt-in, each by itself (#37) |
+| `headers` | `jsonb` | opt-in (#37) |
+| `mt_version` | `bigint` or `integer`, not null, default 0 | numeric revisions; here, where Marten puts it. `integer` when the revision is held in an `int` member (Marten's `IRevisioned`), `bigint` for a `long` member or none (#37) |
+| `mt_doc_type` | `varchar`, default `'BASE'` | a hierarchy (#37), with the index `mt_doc_<alias>_idx_mt_doc_type` |
+| `mt_deleted` | `boolean`, default `FALSE` | soft delete (#37), with the index `mt_doc_<alias>_idx_mt_deleted` |
+| `mt_deleted_at` | `timestamp with time zone` | soft delete (#37); with `softDeletedWithIndex()`, the index `mt_doc_<alias>_idx_mt_deleted_at` over the deleted rows (`where mt_deleted`) |
 
 The primary key is `pkey_mt_doc_<alias>_id`, or `pkey_mt_doc_<alias>_tenant_id_id` under conjoined tenancy
-(`tenant_id` leads: Marten's `TenantId_Then_Id`, which adds no index of its own).
+(`tenant_id` leads: Marten's `TenantId_Then_Id`, which adds no index of its own). An index name is Marten's
+`DocumentIndex` name, `<table>_idx_<column>`, shortened the way Marten shortens a name PostgreSQL would cut.
 
-`mt_dotnet_type` holds the JVM class name, as `mt_events.mt_dotnet_type` does for an event. Marten never reads it to
-load a document.
+`mt_dotnet_type` holds the JVM class name of the document that was stored (in a hierarchy, the sub-class's), as
+`mt_events.mt_dotnet_type` does for an event. Marten never reads it to load a document.
 
 ### Created and migrated with the store
 
@@ -275,8 +297,13 @@ select d.data from <table> as d where d.id = any(?::uuid[])       -- ::varchar[]
 Each is one statement; a batched query puts any number of them in one composite and one round trip. A conjoined
 document is read in the session's tenant only, and the default tenant is a tenant like any other.
 
-`mt_version` is read beside the document (`select d.data, d.mt_version …`) when the type is stored with optimistic
-concurrency or has a version member, and not otherwise: see "Versions and optimistic concurrency".
+A load selects more than `data` only where something needs it, in Marten's order: `mt_doc_type` for a hierarchy,
+`mt_version` when the type is stored with optimistic concurrency or has a version member, then each metadata column
+that has a member (`tenant_id`, `mt_last_modified`, `mt_created_at`, `correlation_id`, `causation_id`,
+`last_modified_by`, `mt_deleted`, `mt_deleted_at`). See "Versions and optimistic concurrency" and "Metadata".
+
+**A load by id returns a soft-deleted document**, as in Marten: the statement has no `mt_deleted` term, and the
+document's members say that it is deleted. Leaving deleted rows out is a query's, and comes with the query model.
 
 ## The upsert
 
@@ -303,6 +330,10 @@ where ? = 0 or d.mt_version < ?
 - The JSON is written when the command is written, so a document changed between `storeDocument` and `saveChanges()`
   is stored as it is at the save.
 - `mt_last_modified` is the server's `transaction_timestamp()`, as in Marten.
+- **The columns a mapping adds are written by every write** (#37), the upsert, the insert and the update alike:
+  `mt_doc_type` (the alias of the document's class), `correlation_id`, `causation_id`, `last_modified_by` and
+  `headers` (from the session), and `mt_deleted = false`, `mt_deleted_at = null`. `mt_created_at` is never written:
+  its default fills it at the insert. A column that is switched off is left out of the statement.
 
 **A statement returns a row only where the store needs one.** Marten's ends in `returning id` (or
 `returning mt_version`) and reads the row back; here the affected-row count says the same thing (1, or 0 when a
@@ -412,6 +443,126 @@ revision means. It never holds a version, a revision or any other bound value.
 | A Guid version member on a type without optimistic concurrency | possible (`Metadata.Version.MapTo`) | a `UUID` version member makes the type optimistically concurrent |
 | Marker interfaces | `IVersioned`, `IRevisioned`, `ILongVersioned` | none; `@Version` |
 
+## Metadata (#37)
+
+Marten 10's metadata columns, with Marten 10's defaults: `mt_version`, `mt_last_modified` and `mt_dotnet_type` are
+on; `mt_created_at`, `correlation_id`, `causation_id`, `last_modified_by` and `headers` are opt-in, each by itself
+(Marten 10 made the last five opt-in). `tenant_id`, `mt_doc_type` and the two soft-delete columns follow the
+mapping's tenancy, hierarchy and delete style, and cannot be switched by themselves.
+
+```java
+public class Ticket {
+    public UUID id;
+    @CorrelationIdMetadata public String correlationId;     // the annotation also puts the column in the table
+    @LastModifiedByMetadata public String lastModifiedBy;
+    @LastModifiedMetadata public Instant lastModified;
+}
+
+.document(Report.class, m -> m.metadata(md -> {
+    md.createdAt().enabled(true);              // the column, with no member
+    md.correlationId().mapTo("trace");         // a member named here: no annotation on the class
+}))
+```
+
+- **A member turns its column on** (an annotation, or `mapTo`), as in Marten, where setting `Member` sets
+  `Enabled`.
+- **Member types.** A timestamp member is an `Instant` or an `OffsetDateTime`; `correlation_id`, `causation_id`,
+  `last_modified_by`, `tenant_id` and `mt_doc_type` take a `String`; `mt_deleted` a `boolean`; `headers` a `Map`.
+  Another type is refused when the mapping is built, and so is a tenant-id member on a type that is not
+  multi-tenanted, a document-type member outside a hierarchy and a soft-delete member on a type that is not
+  soft-deleted (`InvalidDocumentException`, Marten's checks).
+- **A write** puts the session's `correlationId`, `causationId`, `lastModifiedBy` and headers into the columns the
+  table has, and onto the settable members mapped to them, **before the document is serialized** (Marten's
+  `ApplyToDocument`): the JSON and the columns say the same, and the session wins over what the document carried.
+  A session with no value writes null and clears the member, so a document never keeps the value of an earlier
+  write. A member that cannot hold null (a Kotlin `String`) fails that save with a message saying so: declare it
+  `String?`.
+- **A load** gives each member its column's value: a settable member is set, a read-only one (a record component, a
+  Kotlin `val`) gets it through the constructor, as the version does. A null column leaves the member as the JSON
+  had it, except `mt_deleted_at`, whose null is set. The `headers` member has what the JSON holds: the column is not
+  selected, as in Marten.
+- **`session.metadataFor(document)`** (Marten's `MetadataForAsync`) reads the row in one round trip, whatever the
+  session has loaded, and returns a `DocumentMetadata`: `id`, `currentVersion` or `currentRevision`, `lastModified`,
+  `createdAt`, `dotNetType`, `documentType`, `deleted`, `deletedAt`, `tenantId`, `correlationId`, `causationId`,
+  `lastModifiedBy` and `headers`. A value whose column the table does not have is null (the headers: empty). The
+  statement names the session's tenant on a conjoined table. `null` when the document is not stored. It differs from
+  `versionFor`, which answers from what the session knows and reads nothing.
+- **`disableInformationalFields()`** on a mapping's metadata, or as a policy, drops `mt_last_modified`,
+  `mt_dotnet_type` and `mt_version`. A type guarded by its version (optimistic concurrency or numeric revisions)
+  keeps `mt_version`; Marten's per-document form drops the revision too, which would leave its guard with no column.
+
+## Soft delete (#37)
+
+```java
+.document(Folder.class, m -> m.softDeleted())          // or @SoftDeleted on the class, or allDocumentsSoftDeleted()
+
+session.delete(folder);                // the row stays: mt_deleted = true, mt_deleted_at = now()
+session.hardDelete(folder);            // the row goes
+session.hardDelete(Folder.class, id);
+```
+
+```sql
+update <table> as d set mt_deleted = True, mt_deleted_at = now() where d.id = ? [and d.tenant_id = ?] and d.mt_deleted = False
+```
+
+- **Deleting twice keeps the first time**: the statement leaves a row that is already deleted alone.
+- **`delete(document)` marks the instance at the call**, when it has settable members for the two columns and does
+  not say it is deleted already (Marten sets `ISoftDeleted.Deleted` and `DeletedAt` when the delete is queued). The
+  time on the instance is the JVM's clock; the row's is the server's.
+- **Storing, inserting or updating a soft-deleted document brings it back**: every write puts `mt_deleted = false`
+  and `mt_deleted_at = null`, as Marten's does.
+- **A load by id and `checkExists` see a soft-deleted row**, as in Marten. A document a session soft-deleted leaves
+  its identity map, so a later load reads the row again.
+- **`hardDelete`** on a type that is not soft-deleted is `delete`.
+- Reading only the live rows or only the deleted ones, deleting by a predicate and undoing a delete are a query's:
+  they come with the query model. Partitioning a table by `mt_deleted` (`[SoftDeleted(UsePartitioning = true)]`)
+  comes with partitioning.
+
+## Hierarchies (#37)
+
+A type and its sub-classes in one table, Marten's document hierarchy. The table has `mt_doc_type`, which holds the
+alias of the class each row was stored as, and `BASE` for the hierarchy's own type. The JSON holds no discriminator.
+
+```java
+.document(Vehicle.class, m -> m.addSubClass(Truck.class).addSubClass(Bus.class, "coach"))
+.document(Payment.class, DocumentMapping.Builder::addSubClassHierarchy)   // a sealed type: everything it permits
+```
+
+- **One mapping, the root's.** A sub-class has no mapping and no table of its own: `store.mappingFor(Truck.class)` is
+  refused with a message naming the root. A class registered both as a document and as a sub-class, or as a sub-class
+  of two hierarchies, is refused when the options are built.
+- **The alias** of a sub-class is Marten's (`GetTypeMartenAlias`): the simple name with its camel case split by
+  underscores, in lower case (`BigDog` is `big_dog`), or the one given to `addSubClass`. It is what a .NET store
+  sharing the table must call the same class. Two sub-classes with one alias, and the alias `BASE`, are refused.
+- **Nothing is scanned.** `addSubClassHierarchy()` takes what a sealed type permits (`permittedSubclasses`, and what
+  those permit); Marten's finds the sub-classes in the type's assembly. A type that is not sealed names its
+  sub-classes. An abstract class or an interface is a hierarchy before any sub-class is named, as in Marten.
+- **Writing.** The runtime class of the document picks the storage, as everywhere; a sub-class's storage is the
+  root's (`SubClassDocumentStorage`, Marten's). `mt_doc_type` is written by every write, so storing an id again as
+  another class changes the row's class. **A sub-class nobody registered is refused** ("Unknown subclass type", as
+  Marten says when it is stored through the hierarchy); it is not given a table of its own.
+- **Reading.** `load(Vehicle.class, id)` returns the document as the class its row names. `load(Truck.class, id)`
+  returns it only when the row is a truck: the id of a bus gives null, and `loadMany` through a sub-class leaves the
+  other classes out. The statement is the root's; the class is checked on the document, as Marten does it.
+- **One identity map and one version per id.** An id names one row whatever its class, so an identity session keeps
+  one document per id for the whole hierarchy, and the Guid version a session knows is kept under the root type.
+- **Deleting** by id through any class of the hierarchy removes the row, whatever class it is (Marten's sub-class
+  storage deletes through the root's). `store.advanced.clean.deleteDocumentsByType(Truck.class)` deletes the trucks
+  only.
+- A `@DocumentTypeMetadata` member is given the row's alias at a load.
+
+### Where the JVM differs from Marten 10.7.0 (metadata, soft delete, hierarchies)
+
+| | Marten | JVM |
+|---|---|---|
+| Marker interfaces | `ITracked`, `ISoftDeleted`, `ITenanted` and their policies | none; a member annotation, which also turns the column on |
+| Annotations for the correlation id, the causation id, the user name and the headers | none (`ITracked`, or the fluent mapping) | `@CorrelationIdMetadata`, `@CausationIdMetadata`, `@LastModifiedByMetadata`, `@HeadersMetadata` |
+| A tracking member that cannot hold null, written by a session with no value | set to null | that save fails with a message naming the member |
+| `disableInformationalFields` on a type guarded by its version | the per-document form drops the revision column too | `mt_version` stays |
+| A sub-class nobody registered | stored through the root: refused; stored as itself: a table of its own | refused either way |
+| `AddSubClassHierarchy()` | scans the type's assembly | a sealed type's permitted classes; no scanning |
+| Timestamps | `DateTimeOffset` | `Instant` or `OffsetDateTime` members; `DocumentMetadata` has `Instant` |
+
 ## What is measured
 
 | Check | Where | |
@@ -429,7 +580,11 @@ revision means. It never holds a version, a revision or any other bound value.
 | The id kinds (#36) | `:marten:test`, `DocumentIdKindsTests` | on real tables: a day in a `date` column through every session call, bare, wrapped and per tenant, the years 1 to 9999 and the refusal outside them; a value class id, non-null and nullable, assigned through its mangled setter and written as the bare value; an id of another type refused by every call that takes one |
 | Annotations and policies (#36, #37) | `:marten:test`, `DocumentPoliciesTests` | no database; Marten's `document_policies` tests under their names and with its own policy (optimistic concurrency), the order of the three layers, of two policies that set the same value the first added winning, the annotations and the refusal of both tenancy annotations |
 | Versions and optimistic concurrency (#37) | `:marten:test`, `DocumentVersioningTests` | the mapping with no database; on real tables the `integer` and `bigint` revision columns, the version read into a settable and a read-only member, written back after the commit and not after a failed save, `versionFor` with no round trip, the calls that name a version or a revision, a session with its checks off, the guard per tenant, and the refusal's message |
-| The compliance suites (#37) | `:marten:test`, `net.jasperfx.marten.compliance` | `NumericRevisionCompliance` (9 facts), `GuidOptimisticConcurrencyCompliance` (10) and seven facts of `DocumentConjoinedTenancyCompliance`, each in its own schema |
+| The compliance suites (#37) | `:marten:test`, `net.jasperfx.marten.compliance` | `NumericRevisionCompliance` (9 facts), `GuidOptimisticConcurrencyCompliance` (10), seven facts of `DocumentConjoinedTenancyCompliance`, one of `SoftDeleteCompliance`, three of `DocumentMetadataCompliance` and seven of `DocumentHierarchyCompliance`, each in its own schema; the rest of those suites read through a query or the store diagnostics, and the ledger names the node for each |
+| Metadata (#37) | `:marten:test`, `DocumentMetadataTests` | the mapping with no database (Marten 10's defaults, a member turning its column on, the refusals); on real tables the column types and defaults, the session's values in the columns, on the members and in the JSON, a load into settable and read-only members, a session with no value, `metadataFor` in one round trip counted on the wire, per tenant, with the numeric revision, and created-at standing still while last-modified moves |
+| Soft delete (#37) | `:marten:test`, `DocumentSoftDeleteTests` | the columns and Marten's index names, the partial index as PostgreSQL reports it; delete by id and by document, the instance marked at the call, a second delete keeping the first time, a store and an update bringing the row back, `checkExists`, an immutable type, per tenant, the identity map, `hardDelete` both ways, and a soft delete and a store in one composite |
+| Hierarchies (#37) | `:marten:test`, `DocumentHierarchyTests` | the mapping with no database (aliases, a sealed type, an abstract type, the refusals); on a real table `mt_doc_type` and `mt_dotnet_type` per class, the class read back, a sibling's id giving null through `load`, `loadMany` and a batch, one identity map answering for the whole hierarchy with no round trip, one Guid version per id under conjoined tenancy, an unregistered sub-class refused, and the cleaner deleting one class |
+| The Java path of #37 | `:marten-javac-it:test`, `PlainJavaVersioningTests`, `PlainJavaMetadataTests` | javac only: `@Version` on a record component, a bean's field and by name, the versioned calls, a session with its checks off; metadata annotations on a bean's fields and on record components, `@SoftDeleted` and `softDeleted()`, `hardDelete`, `metadataFor`, a sealed interface and its records in one table, and the two policies |
 | Initial data and reset (#36) | `:marten-test:test`, `ResetAllDataTests` | a fixture's initial data is stored once, `resetAllData()` empties the documents and the events and stores it again |
 | The compliance suites (#36) | `:marten:test`, `net.jasperfx.marten.compliance` | eight suites of JasperFx.Events.ComplianceTests, 59 facts, each in its own schema; every other fact of those suites has a row in the ledger saying which node ports it |
 | The Java path of #36 | `:marten-javac-it:test`, `PlainJavaDocumentCallsTests` | javac only: the annotations (a second schema, created by the store), a policy class and a lambda, the session calls with varargs and a collection, a `LocalDate` id, and a reset to initial data |
@@ -450,6 +605,7 @@ that row out until the versioned calls exist.
 
 ## Left for the next document issues
 
-Metadata members other than the version (last modified, tenant id, the optional columns) and their annotations;
-soft delete; hierarchies (the rest of #37); indexes and duplicated fields; queries; numeric ids and their sequences;
-`UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns or statements.
+Queries, and with them the soft-delete filters, delete and undo-delete by a predicate, and a query narrowed to a
+sub-class; indexes and duplicated fields; numeric ids and their sequences; partitioning (by `mt_deleted`, by tenant);
+raw SQL queries; `UseVersionFromMatchingStream`. None of them changes a column of the table above: each adds columns
+or statements.

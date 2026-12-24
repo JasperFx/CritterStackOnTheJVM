@@ -24,7 +24,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 59 | 0 | 1 | 0 | 60 |
-| `documents-versioning-metadata` | 68 | 26 | 0 | 13 | 0 | 39 |
+| `documents-versioning-metadata` | 68 | 37 | 0 | 0 | 0 | 37 |
 | `query-where-order` | 100 | 0 | 0 | 143 | 0 | 143 |
 | `query-collections-select` | 72 | 0 | 0 | 72 | 0 | 72 |
 | `query-groupby-join-include` | 55 | 0 | 0 | 55 | 0 | 55 |
@@ -42,12 +42,12 @@ row then says what), so a node's count below is what it really has to port.
 | `stream-lifecycle` | 119 | 0 | 0 | 142 | 0 | 142 |
 | `partitioning-tenancy` | 35 | 0 | 0 | 42 | 0 | 42 |
 | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) | 4 | 0 | 0 | 4 | 0 | 4 |
-| `diagnostics-explorer` | 132 | 0 | 0 | 119 | 0 | 119 |
+| `diagnostics-explorer` | 132 | 0 | 0 | 121 | 0 | 121 |
 | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | 0 | 0 | 0 | 5 | 0 | 5 |
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 85 | 0 | 1552 | 1 | 1638 |
+| **Total** | 1638 | 96 | 0 | 1541 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -65,6 +65,7 @@ row then says what), so a node's count below is what it really has to port.
 | `DocumentHierarchyCompliance` | `documents-versioning-metadata` | 15 | `query-where-order` 8, `documents-versioning-metadata` 7 |
 | `DocumentIdentityAssignmentCompliance` | `documents-core` | 6 | `documents-core` 3, `document-numeric-ids` 3 |
 | `DocumentLoadAndStoreCompliance` | `documents-core` | 15 | `documents-core` 13, `query-where-order` 2 |
+| `DocumentMetadataCompliance` | `documents-versioning-metadata` | 5 | `documents-versioning-metadata` 3, `diagnostics-explorer` 2 |
 | `DocumentWriteContractCompliance` | `documents-core` | 15 | `documents-core` 10, `session-exposes-connection` 5 |
 | `EventAppendCompliance` | `event-append-complete` | 11 | `event-append-complete` 10, `event-conjoined-tenancy` 1 |
 | `EventFailureCategoryCompliance` | `event-append-complete` | 6 | `event-append-complete` 5, `fetch-for-writing` 1 |
@@ -92,6 +93,16 @@ row then says what), so a node's count below is what it really has to port.
 | `StrongTypedDocumentIdCompliance` | `documents-core` | 16 | `documents-core` 7, `query-where-order` 5, `document-numeric-ids` 4 |
 | `StrongTypedIdentityCompliance` | `event-append-complete` | 12 | `fetch-for-writing` 8, `aggregation-live-inline` 2, `daemon-core` 2 |
 | `TagValueListingCompliance` | `dcb-core` | 16 | `dcb-core` 15, `stream-lifecycle` 1 |
+
+## Orderings the plan has no edge for
+
+A fact here is owned by a node that does not depend, directly or through other nodes, on a node that
+provides something the fact uses. The plan's milestone order covers each today; an edge would make it
+hold if the order changes.
+
+| Owner | Also needs | Facts |
+|---|---|---|
+| `query-where-order` | `documents-versioning-metadata` | 2 |
 
 ## Fixture axes
 
@@ -653,12 +664,12 @@ Node: `documents-versioning-metadata`.
 
 ## DocumentConjoinedTenancyCompliance.OrPredicates
 
-Node: `documents-versioning-metadata`.
+Node: `query-where-order`. The plan assigned it to `documents-versioning-metadata`. Moved whole (#37): every fact puts the tenant filter around an `or` predicate, and the query model is not in the document batch. No stand-in.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `the_tenant_filter_wraps_an_or_predicate` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
-| `the_tenant_filter_wraps_an_or_predicate_in_a_count` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments`; uses the document query model |
+| `the_tenant_filter_wraps_an_or_predicate` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments` |
+| `the_tenant_filter_wraps_an_or_predicate_in_a_count` | deferred | `query-where-order` | gated by `SupportsConjoinedDocuments` |
 
 ## DocumentDeleteCompliance
 
@@ -683,21 +694,21 @@ Node: `documents-versioning-metadata`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `persist_and_load_subclass` | deferred | `documents-versioning-metadata` | gated by `SupportsDocumentHierarchies` |
-| `persist_and_load_top_level` | deferred | `documents-versioning-metadata` | gated by `SupportsDocumentHierarchies` |
-| `loading_a_subclass_by_another_subclass_id_returns_null` | deferred | `documents-versioning-metadata` | gated by `SupportsDocumentHierarchies` |
-| `load_many_through_the_root_returns_mixed_types` | deferred | `documents-versioning-metadata` | gated by `SupportsDocumentHierarchies` |
-| `querying_the_root_returns_every_subclass_as_its_own_type` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; uses the document query model |
-| `querying_a_subclass_narrows_to_it` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; uses the document query model |
-| `a_predicate_composes_with_the_subclass_narrowing` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; uses the document query model |
-| `an_or_predicate_stays_inside_the_subclass_narrowing` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; uses the document query model |
-| `storing_a_subclass_again_keeps_it_that_subclass` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; uses the document query model |
-| `persist_and_delete_subclass_by_document` | deferred | `documents-versioning-metadata` | gated by `SupportsDocumentHierarchies` |
-| `persist_and_delete_subclass_by_id` | deferred | `documents-versioning-metadata` | gated by `SupportsDocumentHierarchies` |
-| `persist_and_delete_top_level` | deferred | `documents-versioning-metadata` | gated by `SupportsDocumentHierarchies` |
-| `can_delete_all_of_a_subclass` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; uses the document query model |
-| `can_delete_by_subclass` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; uses the document query model |
-| `can_delete_by_the_hierarchy` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; uses the document query model |
+| `persist_and_load_subclass` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentHierarchyCompliance.kt | gated by `SupportsDocumentHierarchies` |
+| `persist_and_load_top_level` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentHierarchyCompliance.kt | gated by `SupportsDocumentHierarchies` |
+| `loading_a_subclass_by_another_subclass_id_returns_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentHierarchyCompliance.kt | gated by `SupportsDocumentHierarchies` |
+| `load_many_through_the_root_returns_mixed_types` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentHierarchyCompliance.kt | gated by `SupportsDocumentHierarchies` |
+| `querying_the_root_returns_every_subclass_as_its_own_type` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; Set by hand (#37). Reads through a query (`Query<T>()` on the root): the query model is not in the document batch. No stand-in |
+| `querying_a_subclass_narrows_to_it` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; Set by hand (#37). Reads through a query (`Query<T>()` on a sub-class): the query model is not in the document batch. No stand-in |
+| `a_predicate_composes_with_the_subclass_narrowing` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; Set by hand (#37). Reads through a query (a predicate on a sub-class): the query model is not in the document batch. No stand-in |
+| `an_or_predicate_stays_inside_the_subclass_narrowing` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; Set by hand (#37). Reads through a query (an `or` predicate on a sub-class): the query model is not in the document batch. No stand-in |
+| `storing_a_subclass_again_keeps_it_that_subclass` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; Set by hand (#37). Reads through a query (a count of the sub-class; `DocumentHierarchyTests` covers the stored class of a row that is stored again): the query model is not in the document batch. No stand-in |
+| `persist_and_delete_subclass_by_document` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentHierarchyCompliance.kt | gated by `SupportsDocumentHierarchies` |
+| `persist_and_delete_subclass_by_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentHierarchyCompliance.kt | gated by `SupportsDocumentHierarchies` |
+| `persist_and_delete_top_level` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentHierarchyCompliance.kt | gated by `SupportsDocumentHierarchies` |
+| `can_delete_all_of_a_subclass` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; Set by hand (#37). Reads through a query (`DeleteWhere` on a sub-class): the query model is not in the document batch. No stand-in |
+| `can_delete_by_subclass` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; Set by hand (#37). Reads through a query (`DeleteWhere` on a sub-class): the query model is not in the document batch. No stand-in |
+| `can_delete_by_the_hierarchy` | deferred | `query-where-order` | gated by `SupportsDocumentHierarchies`; Set by hand (#37). Reads through a query (`DeleteWhere` on the root): the query model is not in the document batch. No stand-in |
 
 ## DocumentIdentityAssignmentCompliance
 
@@ -757,11 +768,11 @@ Node: `documents-versioning-metadata`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_tracked_document_carries_the_sessions_metadata` | deferred | `documents-versioning-metadata` | gated by `SupportsTrackedDocuments` |
-| `the_session_wins_over_values_already_on_the_document` | deferred | `documents-versioning-metadata` | gated by `SupportsTrackedDocuments` |
-| `each_save_restamps_the_tracking_metadata` | deferred | `documents-versioning-metadata` | gated by `SupportsTrackedDocuments` |
-| `created_does_not_move_on_an_update` | deferred | `documents-versioning-metadata` | gated by `SupportsDocumentDiagnostics` |
-| `last_modified_moves_forward_on_an_update` | deferred | `documents-versioning-metadata` | gated by `SupportsDocumentDiagnostics` |
+| `a_tracked_document_carries_the_sessions_metadata` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentMetadataCompliance.kt | gated by `SupportsTrackedDocuments` |
+| `the_session_wins_over_values_already_on_the_document` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentMetadataCompliance.kt | gated by `SupportsTrackedDocuments` |
+| `each_save_restamps_the_tracking_metadata` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentMetadataCompliance.kt | gated by `SupportsTrackedDocuments` |
+| `created_does_not_move_on_an_update` | deferred | `diagnostics-explorer` | gated by `SupportsDocumentDiagnostics`; Set by hand (#37). Reads the timestamps through `IDocumentStoreDiagnostics`, which that node builds. `DocumentMetadataTests.created_does_not_move_on_an_update_and_last_modified_moves_forward` covers what it asserts, through `session.metadataFor` |
+| `last_modified_moves_forward_on_an_update` | deferred | `diagnostics-explorer` | gated by `SupportsDocumentDiagnostics`; Set by hand (#37). Reads the timestamps through `IDocumentStoreDiagnostics`, which that node builds. `DocumentMetadataTests.created_does_not_move_on_an_update_and_last_modified_moves_forward` covers what it asserts, through `session.metadataFor` |
 
 ## DocumentQueryCompliance
 
@@ -2239,27 +2250,27 @@ Node: `documents-versioning-metadata`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_soft_deleted_document_does_not_load_as_live` | deferred | `documents-versioning-metadata` | gated by `SupportsSoftDeleteOperators` |
-| `a_soft_deleted_document_is_excluded_from_query_and_count` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `delete_where_soft_deletes` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `maybe_deleted_returns_live_and_deleted_rows` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `is_deleted_returns_only_deleted_rows` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `deleted_since_and_before_bracket_the_deletion` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `the_soft_deleted_members_are_populated_on_read` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `deleting_an_already_deleted_row_does_not_restamp_it` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `undo_delete_where_restores_and_clears_the_timestamp` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `hard_delete_where_removes_a_soft_deleted_row` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `hard_delete_where_removes_a_live_row_outright` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
+| `a_soft_deleted_document_does_not_load_as_live` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SoftDeleteCompliance.kt | gated by `SupportsSoftDeleteOperators` |
+| `a_soft_deleted_document_is_excluded_from_query_and_count` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (`Query<T>()` and its count): the query model is not in the document batch. No stand-in |
+| `delete_where_soft_deletes` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (`DeleteWhere`, and a query to see it): the query model is not in the document batch. No stand-in |
+| `maybe_deleted_returns_live_and_deleted_rows` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (the `MaybeDeleted` filter): the query model is not in the document batch. No stand-in |
+| `is_deleted_returns_only_deleted_rows` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (the `IsDeleted` filter): the query model is not in the document batch. No stand-in |
+| `deleted_since_and_before_bracket_the_deletion` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (the `DeletedSince` and `DeletedBefore` filters): the query model is not in the document batch. No stand-in |
+| `the_soft_deleted_members_are_populated_on_read` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (the `MaybeDeleted` filter; `DocumentSoftDeleteTests` covers the members at a load by id): the query model is not in the document batch. No stand-in |
+| `deleting_an_already_deleted_row_does_not_restamp_it` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (`DeleteWhere` and the `IsDeleted` filter; `DocumentSoftDeleteTests.deleting_twice_keeps_the_time_of_the_first_delete` covers the delete by id): the query model is not in the document batch. No stand-in |
+| `undo_delete_where_restores_and_clears_the_timestamp` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (`UndoDeleteWhere`): the query model is not in the document batch. No stand-in |
+| `hard_delete_where_removes_a_soft_deleted_row` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (`HardDeleteWhere`): the query model is not in the document batch. No stand-in |
+| `hard_delete_where_removes_a_live_row_outright` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; Set by hand (#37). Reads through a query (`HardDeleteWhere`): the query model is not in the document batch. No stand-in |
 | `an_operator_against_a_type_that_is_not_soft_deleted_is_refused` | deferred | `query-where-order` | theory, 4 rows; gated by `SupportsSoftDeleteOperators`; uses the document query model |
 
 ## SoftDeleteCompliance.OrPredicates
 
-Node: `documents-versioning-metadata`.
+Node: `query-where-order`. The plan assigned it to `documents-versioning-metadata`. Moved whole (#37): every fact puts the soft-delete filter around an `or` predicate, and the query model is not in the document batch. No stand-in.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `the_soft_delete_filter_wraps_an_or_predicate` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
-| `the_soft_delete_filter_wraps_an_or_predicate_in_a_count` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators`; uses the document query model |
+| `the_soft_delete_filter_wraps_an_or_predicate` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators` |
+| `the_soft_delete_filter_wraps_an_or_predicate_in_a_count` | deferred | `query-where-order` | gated by `SupportsSoftDeleteOperators` |
 
 ## StreamArchivingCompliance
 

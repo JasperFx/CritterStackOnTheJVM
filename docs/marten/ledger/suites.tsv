@@ -30,7 +30,7 @@ DcbTagRuleCompliance	dcb-core	-
 DeadLetterCompliance	daemon-errors	-	
 DocumentCommitListenerCompliance	documents-core	-	
 DocumentConjoinedTenancyCompliance	documents-versioning-metadata	-	
-DocumentConjoinedTenancyCompliance.OrPredicates	documents-versioning-metadata	-	
+DocumentConjoinedTenancyCompliance.OrPredicates	query-where-order	documents-versioning-metadata	Moved whole (#37): every fact puts the tenant filter around an `or` predicate, and the query model is not in the document batch. No stand-in.
 DocumentDeleteCompliance	documents-core	-	
 DocumentHierarchyCompliance	documents-versioning-metadata	-	
 DocumentIdentityAssignmentCompliance	documents-core	-	
@@ -102,7 +102,7 @@ SingleStreamRebuildCompliance	rebuilds	-
 SingleTagProjectionCompliance	dcb-queries-projections	-	
 SnapshotLifecycleCompliance	aggregation-live-inline	-	
 SoftDeleteCompliance	documents-versioning-metadata	-	
-SoftDeleteCompliance.OrPredicates	documents-versioning-metadata	-	
+SoftDeleteCompliance.OrPredicates	query-where-order	documents-versioning-metadata	Moved whole (#37): every fact puts the soft-delete filter around an `or` predicate, and the query model is not in the document batch. No stand-in.
 StreamArchivingCompliance	stream-lifecycle	-	
 StreamCompactingCompliance	stream-lifecycle	-	
 StreamIdentityGuardCompliance	event-append-complete	-	

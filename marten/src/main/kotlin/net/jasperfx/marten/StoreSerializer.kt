@@ -35,12 +35,16 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
     fun <T> fromJson(json: ByteArray, type: Class<T>): T = mapper.readValue(json, type)
 
     /**
-     * [fromJson] with the member stored under the JSON name [member] given [value] first: how a column's value
-     * reaches a member the store cannot set, through the document's constructor.
+     * [fromJson] with each member stored under a JSON name in [names] given the value at the same place in [values]
+     * first: how the columns a load reads reach members the store cannot set, through the document's constructor.
+     * [count] is how many of them are filled.
      */
-    internal fun <T> fromJson(json: String, type: Class<T>, member: String, value: Any?): T {
+    internal fun <T> fromJson(json: String, type: Class<T>, names: Array<String?>, values: Array<Any?>, count: Int): T {
         val tree = mapper.readTree(json) as tools.jackson.databind.node.ObjectNode
-        if (value == null) tree.putNull(member) else tree.set(member, mapper.valueToTree<tools.jackson.databind.JsonNode>(value))
+        for (i in 0 until count) {
+            val value = values[i]
+            if (value == null) tree.putNull(names[i]) else tree.set(names[i], mapper.valueToTree<tools.jackson.databind.JsonNode>(value))
+        }
         return mapper.treeToValue(tree, type)
     }
 

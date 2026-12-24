@@ -3,11 +3,16 @@ package net.jasperfx.marten.compliance.fixture
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.QuerySession
 import net.jasperfx.marten.StoreOptions
+import net.jasperfx.marten.compliance.model.ComplianceArchivable
+import net.jasperfx.marten.compliance.model.ComplianceAuditedNote
+import net.jasperfx.marten.compliance.model.ComplianceBus
 import net.jasperfx.marten.compliance.model.ComplianceCoupon
 import net.jasperfx.marten.compliance.model.ComplianceGadget
 import net.jasperfx.marten.compliance.model.ComplianceLedgerEntry
 import net.jasperfx.marten.compliance.model.CompliancePallet
 import net.jasperfx.marten.compliance.model.ComplianceShipment
+import net.jasperfx.marten.compliance.model.ComplianceTruck
+import net.jasperfx.marten.compliance.model.ComplianceVehicle
 import net.jasperfx.marten.compliance.model.ComplianceWidget
 import net.jasperfx.marten.test.StoreContext
 import net.jasperfx.marten.test.StoreFixture
@@ -103,5 +108,42 @@ class ComplianceConjoinedDocumentsFixture : StoreFixture("compliance_conjoined_d
             .document(ComplianceGadget::class.java) { it.multiTenanted() }
             .document(ComplianceShipment::class.java) { it.multiTenanted().useOptimisticConcurrency(true) }
             .document(ComplianceLedgerEntry::class.java) { it.multiTenanted().useNumericRevisions(true) }
+    }
+}
+
+/**
+ * `SoftDeleteCompliance`'s configuration: the schema `compliance_soft_deletes` with the archivable, soft-deleted
+ * (C#: `SoftDeleted<ComplianceArchivable>()`), and the widget, which is not.
+ *
+ * C#'s `LoadExcludesSoftDeletedDocuments` is false here, as in Marten's own fixtures: a load by id returns a
+ * soft-deleted document, with its members saying so.
+ */
+class ComplianceSoftDeletesFixture : StoreFixture("compliance_soft_deletes") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.document(ComplianceArchivable::class.java) { it.softDeleted() }
+            .registerDocumentType(ComplianceWidget::class.java)
+    }
+}
+
+/**
+ * `DocumentMetadataCompliance`'s configuration: the schema `compliance_document_metadata` with the audited note,
+ * whose annotated members turn its tracking columns on (C#: `ITracked`), and the widget.
+ */
+class ComplianceDocumentMetadataFixture : StoreFixture("compliance_document_metadata") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.registerDocumentType(ComplianceAuditedNote::class.java)
+            .registerDocumentType(ComplianceWidget::class.java)
+    }
+}
+
+/**
+ * `DocumentHierarchyCompliance`'s configuration: the schema `compliance_hierarchies` with the vehicle and its two
+ * sub-classes in one table (C#: `AddSubClass<ComplianceVehicle, ComplianceTruck>()` and the same for the bus).
+ */
+class ComplianceHierarchiesFixture : StoreFixture("compliance_hierarchies") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.document(ComplianceVehicle::class.java) {
+            it.addSubClass(ComplianceTruck::class.java).addSubClass(ComplianceBus::class.java)
+        }
     }
 }

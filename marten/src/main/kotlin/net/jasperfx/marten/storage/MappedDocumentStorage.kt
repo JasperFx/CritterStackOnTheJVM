@@ -2,8 +2,11 @@ package net.jasperfx.marten.storage
 
 import net.jasperfx.events.SequentialGuid
 import net.jasperfx.events.TenancyStyle
+import net.jasperfx.marten.DeleteStyle
 import net.jasperfx.marten.DocumentMapping
+import net.jasperfx.marten.DocumentMetadata
 import net.jasperfx.marten.InvalidDocumentException
+import net.jasperfx.marten.MetadataColumn
 import net.jasperfx.marten.NonExistentDocumentException
 import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.weasel.CommandBuilder
@@ -19,6 +22,9 @@ import net.jasperfx.weasel.schema.Migrator
 import net.jasperfx.weasel.schema.SchemaObject
 import org.postgresql.util.ServerErrorMessage
 import java.sql.ResultSet
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 /**
@@ -36,6 +42,12 @@ internal class DocumentFeature(val mapping: DocumentMapping<*>, migrator: Migrat
     /** Marten's `DocumentSchema.DependentTypes`: the `mt_immutable_*` helpers come first. */
     override fun dependentTypes(): List<Class<*>> = listOf(SystemFunctionsFeature::class.java)
 }
+
+/** The columns a load selects for the member mapped to them, after the document type and the version, in Marten's order. */
+private val SELECTED_WITH_A_MEMBER = listOf(
+    MetadataColumn.TENANT_ID, MetadataColumn.LAST_MODIFIED, MetadataColumn.CREATED_AT, MetadataColumn.CORRELATION_ID,
+    MetadataColumn.CAUSATION_ID, MetadataColumn.LAST_MODIFIED_BY, MetadataColumn.SOFT_DELETED, MetadataColumn.SOFT_DELETED_AT,
+)
 
 /** A write's outcome before its commit: nothing to put onto the document or the session. */
 private const val NOTHING = -1L
@@ -88,7 +100,25 @@ internal enum class ConcurrencyMode {
  * says what happened.
  *
  * `mt_last_modified` is the server's `transaction_timestamp()`, as in Marten. `mt_dotnet_type` holds the JVM class
- * name.
+ * name of the document that was stored, which in a hierarchy is the sub-class's.
+ *
+ * **Metadata** (#37, Marten's `DocumentStorageDescriptorBuilder`). Every write puts the session's correlation id,
+ * causation id, user name and headers into the columns the mapping has, and, before the document is serialized, onto
+ * the settable members mapped to them, so the session wins over what the document carried. `mt_created_at` is never
+ * written: its default fills it at the insert. A load selects, beside `data`, each column that has a member
+ * (`headers` excepted: its member has what the JSON holds, as in Marten) and gives the member the column's value,
+ * the way the version member gets its own.
+ *
+ * **Soft delete** (#37). On a soft-deleted type `delete` is `update … set mt_deleted = True, mt_deleted_at = now()
+ * where … and d.mt_deleted = False`, so deleting twice keeps the first time, and [hardDelete] is the `delete`. Every
+ * write puts `mt_deleted = false` and `mt_deleted_at = null`: storing a soft-deleted document again brings it back.
+ * A load by id does not look at `mt_deleted`, as in Marten: it returns a soft-deleted document, with its members
+ * saying so.
+ *
+ * **Hierarchies** (#37). The table of a hierarchy has `mt_doc_type`, which a write fills with the alias of the
+ * document's class (`BASE` for the mapping's own type) and a load reads to choose the class the JSON is turned
+ * into. The JSON holds no discriminator. [SubClassDocumentStorage] is the storage of a sub-class: this one, with a
+ * load that answers only for its own class.
  */
 internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, private val serializer: StoreSerializer) : DocumentStorage<T> {
     private val identity = mapping.identity
@@ -101,21 +131,70 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
     private val numeric = mode == ConcurrencyMode.NUMERIC
     private val optimistic = mode == ConcurrencyMode.OPTIMISTIC
     private val typeName: String = mapping.documentType.name
+    private val hierarchy = mapping.isHierarchy
+    private val softDeletes = mapping.deleteStyle == DeleteStyle.SOFT_DELETE
+
+    /** False only for an unguarded type whose informational fields are switched off: the table has no `mt_version`. */
+    private val hasVersionColumn = mapping.hasMetadata(MetadataColumn.VERSION)
+    private val writesDotNetType = mapping.hasMetadata(MetadataColumn.DOTNET_TYPE)
+    private val writesLastModified = mapping.hasMetadata(MetadataColumn.LAST_MODIFIED)
+    private val writesCorrelationId = mapping.hasMetadata(MetadataColumn.CORRELATION_ID)
+    private val writesCausationId = mapping.hasMetadata(MetadataColumn.CAUSATION_ID)
+    private val writesLastModifiedBy = mapping.hasMetadata(MetadataColumn.LAST_MODIFIED_BY)
+    private val writesHeaders = mapping.hasMetadata(MetadataColumn.HEADERS)
 
     private val versionMember: DocumentMember? = mapping.version
 
-    /** The JSON name of a version member the store cannot set: a load puts the column's value there first. */
-    private val versionJsonName: String? = versionMember?.takeIf { !it.isSettable }?.let { member ->
-        serializer.jsonNames(mapping.documentType)[member.name] ?: throw InvalidDocumentException(
-            "$typeName.${member.name} holds the version, and the store can neither set it (it is read-only) nor supply it through " +
-                "the constructor (it is not part of the stored JSON). Make it settable, or let it be serialized")
-    }
+    // the members a write stamps with the session's values before the document is serialized: Marten's ApplyToDocument
+    private val correlationIdSetter = mapping.member(MetadataColumn.CORRELATION_ID)?.write
+    private val causationIdSetter = mapping.member(MetadataColumn.CAUSATION_ID)?.write
+    private val lastModifiedBySetter = mapping.member(MetadataColumn.LAST_MODIFIED_BY)?.write
+    private val headersSetter = mapping.member(MetadataColumn.HEADERS)?.write
+    private val stamps = correlationIdSetter != null || causationIdSetter != null || lastModifiedBySetter != null || headersSetter != null
+
+    private val deletedMember: DocumentMember? = mapping.member(MetadataColumn.SOFT_DELETED)
+    private val deletedAtMember: DocumentMember? = mapping.member(MetadataColumn.SOFT_DELETED_AT)
 
     /** True when a load reads `mt_version` beside the document. */
     private val selectsVersion = optimistic || versionMember != null
 
     /** True when a numeric write returns the revision it stored, to put it onto the document. */
     private val returnsRevision = numeric && versionMember?.isSettable == true
+
+    /**
+     * One column a load reads beside `data`, and the member that gets its value, if any. The columns come in Marten's
+     * select order: the document type, the version, then the rest.
+     */
+    private class Extra(
+        val column: MetadataColumn,
+        /** The member that gets the value, or null: the type column and the version of a type with no member are read for the storage's own use. */
+        val member: DocumentMember?,
+        /** The JSON name of a member the store cannot set: the value goes into the JSON before the document is built. */
+        val jsonName: String?,
+        /** True when a null column sets the member to null (the deleted-at time); else a null leaves the member alone, as in Marten. */
+        val keepsNull: Boolean,
+    )
+
+    private val extras: Array<Extra> = buildExtras()
+    private val versionSlot: Int = extras.indexOfFirst { it.column == MetadataColumn.VERSION }
+    private val overlays: Int = extras.count { it.jsonName != null }
+
+    private fun buildExtras(): Array<Extra> {
+        val jsonNames: Map<String, String> by lazy(LazyThreadSafetyMode.NONE) { serializer.jsonNames(mapping.documentType) }
+        fun extra(column: MetadataColumn, always: Boolean): Extra? {
+            val member = mapping.member(column)
+            if (member == null) return if (always) Extra(column, null, null, false) else null
+            val jsonName = if (member.isSettable) null else jsonNames[member.name] ?: throw InvalidDocumentException(
+                "$typeName.${member.name} holds ${column.columnName}, and the store can neither set it (it is read-only) nor supply it " +
+                    "through the constructor (it is not part of the stored JSON). Make it settable, or let it be serialized")
+            return Extra(column, member, jsonName, column == MetadataColumn.SOFT_DELETED_AT)
+        }
+        val list = ArrayList<Extra>()
+        extra(MetadataColumn.DOCUMENT_TYPE, hierarchy)?.let(list::add)
+        extra(MetadataColumn.VERSION, optimistic)?.let(list::add)
+        for (column in SELECTED_WITH_A_MEMBER) extra(column, false)?.let(list::add)
+        return list.toTypedArray()
+    }
 
     private val loadSql: String = select(many = false)
     private val loadManySql: String = select(many = true)
@@ -124,7 +203,9 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
     private val insertSql: String = buildInsert()
     private val updateSql: String = buildUpdate(guarded = true)
     private val unguardedUpdateSql: String = if (optimistic) buildUpdate(guarded = false) else updateSql
-    private val deleteSql: String = byId(SqlText().append("delete from ")).toString()
+    private val hardDeleteSql: String = byId(SqlText().append("delete from ")).toString()
+    private val deleteSql: String = if (softDeletes) buildSoftDelete() else hardDeleteSql
+    private val metadataSql: String = buildMetadataSelect()
     private val existsSql: String = byId(SqlText().append("select exists(select 1 from ")).append(")").toString()
 
     override val documentType: Class<T> get() = mapping.documentType
@@ -140,7 +221,21 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
 
     private fun select(many: Boolean): String {
         val sql = SqlText().append("select d.data")
-        if (selectsVersion) sql.append(", d.mt_version")
+        for (extra in extras) {
+            when (extra.column) {
+                MetadataColumn.DOCUMENT_TYPE -> sql.append(", d.mt_doc_type")
+                MetadataColumn.VERSION -> sql.append(", d.mt_version")
+                MetadataColumn.TENANT_ID -> sql.append(", d.tenant_id")
+                MetadataColumn.LAST_MODIFIED -> sql.append(", d.mt_last_modified")
+                MetadataColumn.CREATED_AT -> sql.append(", d.mt_created_at")
+                MetadataColumn.CORRELATION_ID -> sql.append(", d.correlation_id")
+                MetadataColumn.CAUSATION_ID -> sql.append(", d.causation_id")
+                MetadataColumn.LAST_MODIFIED_BY -> sql.append(", d.last_modified_by")
+                MetadataColumn.SOFT_DELETED -> sql.append(", d.mt_deleted")
+                MetadataColumn.SOFT_DELETED_AT -> sql.append(", d.mt_deleted_at")
+                MetadataColumn.DOTNET_TYPE, MetadataColumn.HEADERS -> {} // never selected with the document
+            }
+        }
         sql.append(" from ").appendIdentifier(mapping.tableName).append(" as d where ")
         if (!many) {
             sql.append("d.id = ?")
@@ -159,33 +254,116 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
     private fun buildUpsert(guarded: Boolean): String {
         val sql = SqlText().append("insert into ").appendIdentifier(mapping.tableName).append(" as d (")
         if (conjoined) sql.append("tenant_id, ")
-        sql.append("id, data, \"mt_dotnet_type\", \"mt_last_modified\", \"mt_version\") values (")
+        sql.append("id, data")
+        writtenColumns(sql)
+        if (hasVersionColumn) sql.append(", \"mt_version\"")
+        sql.append(") values (")
         if (conjoined) sql.append("?, ")
-        sql.append("?, ?::jsonb, ?, transaction_timestamp(), ")
-        if (numeric) sql.append("CASE WHEN ? = 0 THEN 1 ELSE ? END") else sql.append("?")
+        sql.append("?, ?::jsonb")
+        writtenValues(sql)
+        if (numeric) sql.append(", CASE WHEN ? = 0 THEN 1 ELSE ? END") else if (hasVersionColumn) sql.append(", ?")
         if (conjoined) sql.append(") on conflict (tenant_id, id)") else sql.append(") on conflict (id)")
-        sql.append(" do update set data = excluded.data, \"mt_dotnet_type\" = excluded.\"mt_dotnet_type\", ")
-            .append("\"mt_last_modified\" = excluded.\"mt_last_modified\", ")
+        sql.append(" do update set data = excluded.data")
+        if (writesDotNetType) sql.append(", \"mt_dotnet_type\" = excluded.\"mt_dotnet_type\"")
+        if (writesLastModified) sql.append(", \"mt_last_modified\" = excluded.\"mt_last_modified\"")
+        if (hierarchy) sql.append(", mt_doc_type = excluded.mt_doc_type")
+        if (writesCorrelationId) sql.append(", correlation_id = excluded.correlation_id")
+        if (writesCausationId) sql.append(", causation_id = excluded.causation_id")
+        if (writesLastModifiedBy) sql.append(", last_modified_by = excluded.last_modified_by")
+        if (writesHeaders) sql.append(", headers = excluded.headers")
+        if (softDeletes) sql.append(", mt_deleted = excluded.mt_deleted, mt_deleted_at = excluded.mt_deleted_at")
         if (numeric) {
-            sql.append("mt_version = CASE WHEN ? = 0 THEN d.mt_version + 1 ELSE ? END")
+            sql.append(", mt_version = CASE WHEN ? = 0 THEN d.mt_version + 1 ELSE ? END")
             if (guarded) sql.append(" where ? = 0 or d.mt_version < ?")
-        } else {
-            sql.append("\"mt_version\" = excluded.\"mt_version\"")
+        } else if (hasVersionColumn) {
+            sql.append(", \"mt_version\" = excluded.\"mt_version\"")
             if (guarded && optimistic) sql.append(" where d.mt_version = ?")
         }
         if (returnsRevision) sql.append(" returning mt_version")
         return sql.toString()
     }
 
+    /** The columns every write fills after `data`, in the order [bindWritten] binds them. The version comes after. */
+    private fun writtenColumns(sql: SqlText) {
+        if (writesDotNetType) sql.append(", \"mt_dotnet_type\"")
+        if (writesLastModified) sql.append(", \"mt_last_modified\"")
+        if (hierarchy) sql.append(", mt_doc_type")
+        if (writesCorrelationId) sql.append(", correlation_id")
+        if (writesCausationId) sql.append(", causation_id")
+        if (writesLastModifiedBy) sql.append(", last_modified_by")
+        if (writesHeaders) sql.append(", headers")
+        if (softDeletes) sql.append(", mt_deleted, mt_deleted_at")
+    }
+
+    /** The values of [writtenColumns]: a parameter each, but the server's time and the two soft-delete columns, which a write resets. */
+    private fun writtenValues(sql: SqlText) {
+        if (writesDotNetType) sql.append(", ?")
+        if (writesLastModified) sql.append(", transaction_timestamp()")
+        if (hierarchy) sql.append(", ?")
+        if (writesCorrelationId) sql.append(", ?")
+        if (writesCausationId) sql.append(", ?")
+        if (writesLastModifiedBy) sql.append(", ?")
+        if (writesHeaders) sql.append(", ?::jsonb")
+        if (softDeletes) sql.append(", false, null")
+    }
+
+    /**
+     * The parameters of [writtenValues], and of an update's `set`, in their order: the class the document was stored
+     * as, its alias in the hierarchy, and what the session carries.
+     */
+    private fun bindWritten(builder: CommandBuilder, document: T, session: StorageSession) {
+        if (writesDotNetType) builder.bindString(document.javaClass.name)
+        if (hierarchy) builder.bindString(mapping.aliasFor(document.javaClass))
+        if (writesCorrelationId) builder.bindString(session.correlationId)
+        if (writesCausationId) builder.bindString(session.causationId)
+        if (writesLastModifiedBy) builder.bindString(session.lastModifiedBy)
+        if (writesHeaders) builder.bindString(session.headersJson())
+    }
+
+    /**
+     * The document as it is stored: its JSON, after the session's values went onto the members mapped to them
+     * (Marten's `ApplyToDocument`), so the JSON and the columns say the same and the session wins over what the
+     * document carried.
+     */
+    private fun json(document: T, session: StorageSession): String {
+        if (stamps) {
+            stamp(correlationIdSetter, document, session.correlationId, MetadataColumn.CORRELATION_ID)
+            stamp(causationIdSetter, document, session.causationId, MetadataColumn.CAUSATION_ID)
+            stamp(lastModifiedBySetter, document, session.lastModifiedBy, MetadataColumn.LAST_MODIFIED_BY)
+            headersSetter?.invoke(document, HashMap(session.headers))
+        }
+        return serializer.toJson(document)
+    }
+
+    /**
+     * Put the session's [value] onto the member mapped to [column]. A session that has none clears the member, as in
+     * Marten, so the document never keeps the value of an earlier write; a member that cannot hold null says so.
+     */
+    private fun stamp(setter: ((Any, Any?) -> Unit)?, document: T, value: String?, column: MetadataColumn) {
+        if (setter == null) return
+        try {
+            setter(document, value)
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            if (value != null) throw e.targetException
+            throw InvalidDocumentException(
+                "$typeName.${mapping.metadataMember(column)} holds ${column.columnName} and does not take null, and the session that " +
+                    "writes the document has no value for it. Make the member nullable (String? in Kotlin), or set the session's value")
+        }
+    }
+
     /** Marten's `BuildInsertSql`, without its `returning`: the affected-row count says whether the row went in. */
     private fun buildInsert(): String {
         val sql = SqlText().append("insert into ").appendIdentifier(mapping.tableName).append(" as d (")
         if (conjoined) sql.append("tenant_id, ")
-        sql.append("id, data, \"mt_dotnet_type\", \"mt_last_modified\", \"mt_version\") values (")
+        sql.append("id, data")
+        writtenColumns(sql)
+        if (hasVersionColumn) sql.append(", \"mt_version\"")
+        sql.append(") values (")
         if (conjoined) sql.append("?, ")
-        sql.append("?, ?::jsonb, ?, transaction_timestamp(), ")
+        sql.append("?, ?::jsonb")
+        writtenValues(sql)
         // a numeric revision starts at 1, as the upsert's does for a new row
-        if (numeric) sql.append("1") else sql.append("?")
+        if (numeric) sql.append(", 1") else if (hasVersionColumn) sql.append(", ?")
         if (conjoined) sql.append(") on conflict (tenant_id, id) do nothing") else sql.append(") on conflict (id) do nothing")
         return sql.toString()
     }
@@ -195,9 +373,16 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
      * it still held the expected Guid version. A numeric update writes the next revision, which nothing can refuse.
      */
     private fun buildUpdate(guarded: Boolean): String {
-        val sql = SqlText().append("update ").appendIdentifier(mapping.tableName)
-            .append(" as d set data = ?::jsonb, \"mt_dotnet_type\" = ?, \"mt_last_modified\" = transaction_timestamp(), ")
-        if (numeric) sql.append("mt_version = d.mt_version + 1") else sql.append("\"mt_version\" = ?")
+        val sql = SqlText().append("update ").appendIdentifier(mapping.tableName).append(" as d set data = ?::jsonb")
+        if (writesDotNetType) sql.append(", \"mt_dotnet_type\" = ?")
+        if (writesLastModified) sql.append(", \"mt_last_modified\" = transaction_timestamp()")
+        if (hierarchy) sql.append(", mt_doc_type = ?")
+        if (writesCorrelationId) sql.append(", correlation_id = ?")
+        if (writesCausationId) sql.append(", causation_id = ?")
+        if (writesLastModifiedBy) sql.append(", last_modified_by = ?")
+        if (writesHeaders) sql.append(", headers = ?::jsonb")
+        if (softDeletes) sql.append(", mt_deleted = false, mt_deleted_at = null")
+        if (numeric) sql.append(", mt_version = d.mt_version + 1") else if (hasVersionColumn) sql.append(", \"mt_version\" = ?")
         sql.append(" where d.id = ?")
         if (conjoined) sql.append(" and d.tenant_id = ?")
         if (guarded && optimistic) sql.append(" and d.mt_version = ?")
@@ -212,6 +397,34 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
         return sql
     }
 
+    /** Marten's soft delete: a row that is already deleted is left as it is, with the time of its first delete. */
+    private fun buildSoftDelete(): String {
+        val sql = SqlText().append("update ").appendIdentifier(mapping.tableName)
+            .append(" as d set mt_deleted = True, mt_deleted_at = now() where d.id = ?")
+        if (conjoined) sql.append(" and d.tenant_id = ?")
+        sql.append(" and d.mt_deleted = False")
+        return sql.toString()
+    }
+
+    /** Marten's `MetadataForAsync` statement: every metadata column the table has, for one id. */
+    private fun buildMetadataSelect(): String {
+        val sql = SqlText().append("select 1")
+        if (conjoined) sql.append(", d.tenant_id")
+        if (writesLastModified) sql.append(", d.mt_last_modified")
+        if (hasVersionColumn) sql.append(", d.mt_version")
+        if (writesDotNetType) sql.append(", d.mt_dotnet_type")
+        if (mapping.hasMetadata(MetadataColumn.CREATED_AT)) sql.append(", d.mt_created_at")
+        if (writesCorrelationId) sql.append(", d.correlation_id")
+        if (writesCausationId) sql.append(", d.causation_id")
+        if (writesLastModifiedBy) sql.append(", d.last_modified_by")
+        if (writesHeaders) sql.append(", d.headers")
+        if (hierarchy) sql.append(", d.mt_doc_type")
+        if (softDeletes) sql.append(", d.mt_deleted, d.mt_deleted_at")
+        sql.append(" from ").appendIdentifier(mapping.tableName).append(" as d where d.id = ?")
+        if (conjoined) sql.append(" and d.tenant_id = ?")
+        return sql.toString()
+    }
+
     private fun bindId(builder: CommandBuilder, value: Any) {
         when (value) {
             is UUID -> builder.bindUuid(value)
@@ -221,25 +434,65 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
     }
 
     /**
-     * The document of the row [rs] is on. With a version read beside it: the version member gets the stored value,
-     * and the session learns the Guid version it will expect at the next write. [knownId] is the id that was asked
-     * for, when one was.
+     * The document of the row [rs] is on. The columns read beside it choose its class (a hierarchy), give their
+     * members the stored values, and tell the session the Guid version it will expect at the next write. [knownId]
+     * is the id that was asked for, when one was.
      */
     private fun read(rs: ResultSet, session: StorageSession, knownId: Any?): T {
         val json = rs.getString(1)
-        if (!selectsVersion) return serializer.fromJson(json, documentType)
-        val stored: Any? = when {
-            !numeric -> rs.getObject(2, UUID::class.java)
-            mapping.revisionIsInt -> rs.getInt(2)
-            else -> rs.getLong(2)
+        if (extras.isEmpty()) return serializer.fromJson(json, documentType)
+
+        val values = arrayOfNulls<Any?>(extras.size)
+        var type: Class<out T> = documentType
+        for (i in extras.indices) {
+            val extra = extras[i]
+            val value = value(rs, i + 2, extra)
+            values[i] = value
+            if (extra.column == MetadataColumn.DOCUMENT_TYPE) type = mapping.typeFor(value as String? ?: DocumentMapping.BASE_ALIAS)
         }
-        val document = if (versionJsonName != null) {
-            serializer.fromJson(json, documentType, versionJsonName, stored)
+
+        val document: T
+        if (overlays == 0) {
+            document = serializer.fromJson(json, type)
         } else {
-            serializer.fromJson(json, documentType).also { versionMember?.write?.invoke(it, stored) }
+            // the members the store cannot set get their values through the constructor
+            val names = arrayOfNulls<String>(overlays)
+            val given = arrayOfNulls<Any?>(overlays)
+            var count = 0
+            for (i in extras.indices) {
+                val name = extras[i].jsonName ?: continue
+                if (values[i] == null && !extras[i].keepsNull) continue
+                names[count] = name
+                given[count++] = values[i]
+            }
+            document = if (count == 0) serializer.fromJson(json, type) else serializer.fromJson(json, type, names, given, count)
         }
-        if (optimistic && stored != null) session.versions.store(documentType, knownId ?: identity.idOf(document), stored as UUID)
+        for (i in extras.indices) {
+            val extra = extras[i]
+            if (extra.jsonName != null) continue
+            val write = extra.member?.write ?: continue
+            if (values[i] != null || extra.keepsNull) write(document, values[i])
+        }
+        if (optimistic) {
+            val stored = values[versionSlot] as UUID?
+            if (stored != null) session.versions.store(documentType, knownId ?: identity.idOf(document), stored)
+        }
         return document
+    }
+
+    /** The value of [extra]'s column at [index], as its member takes it. */
+    private fun value(rs: ResultSet, index: Int, extra: Extra): Any? = when (extra.column) {
+        MetadataColumn.VERSION -> when {
+            !numeric -> rs.getObject(index, UUID::class.java)
+            mapping.revisionIsInt -> rs.getInt(index)
+            else -> rs.getLong(index)
+        }
+        MetadataColumn.SOFT_DELETED -> rs.getBoolean(index)
+        MetadataColumn.LAST_MODIFIED, MetadataColumn.CREATED_AT, MetadataColumn.SOFT_DELETED_AT -> {
+            val at = rs.getObject(index, OffsetDateTime::class.java)
+            if (at == null || extra.member?.type == OffsetDateTime::class.java) at else at.toInstant()
+        }
+        else -> rs.getString(index)
     }
 
     override fun loadHandler(id: Any, session: StorageSession): QueryHandler<T> {
@@ -330,12 +583,16 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
         return Update(document, session, if (guarded) updateSql else unguardedUpdateSql, guarded, expected)
     }
 
-    override fun delete(id: Any, session: StorageSession): StorageOperation {
+    override fun delete(id: Any, session: StorageSession): StorageOperation = deletion(id, session, deleteSql)
+
+    override fun hardDelete(id: Any, session: StorageSession): StorageOperation = deletion(id, session, hardDeleteSql)
+
+    private fun deletion(id: Any, session: StorageSession, sql: String): StorageOperation {
         val value = identity.columnValue(id)
         val tenantId = session.tenantId
         return object : StorageOperation {
             override fun configureCommand(builder: CommandBuilder) {
-                builder.appendTemplate(deleteSql) // sql-gate: text written once by SqlText from the mapping's table name and literals
+                builder.appendTemplate(sql) // sql-gate: one of this storage's own statements, written once by SqlText from the mapping's table name and literals
                 bindId(builder, value)
                 if (conjoined) builder.bindString(tenantId)
             }
@@ -343,6 +600,65 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
             override fun couldHaveRaised(sem: ServerErrorMessage): Boolean = sem.table == mapping.tableName.name.value
         }
     }
+
+    /**
+     * Marten's `Delete(entity)` on an `ISoftDeleted` document: the instance says it is deleted from the call on. A
+     * document that already says so is left alone, since the statement leaves such a row alone too (marten#6313).
+     */
+    override fun deleting(document: T) {
+        if (!softDeletes) return
+        val deleted = deletedMember ?: return
+        if (deleted.read(document) == true) return
+        deleted.write?.invoke(document, true)
+        val at = deletedAtMember ?: return
+        val write = at.write ?: return
+        val now = OffsetDateTime.now(ZoneOffset.UTC)
+        if (at.type == OffsetDateTime::class.java) write(document, now) else write(document, now.toInstant())
+    }
+
+    override fun metadataHandler(id: Any, session: StorageSession): QueryHandler<DocumentMetadata> {
+        val value = identity.columnValue(id)
+        val tenantId = session.tenantId
+        return object : QueryHandler<DocumentMetadata> {
+            override fun configureCommand(builder: CommandBuilder) {
+                builder.appendTemplate(metadataSql) // sql-gate: text written once by SqlText from the mapping's table name and literals
+                bindId(builder, value)
+                if (conjoined) builder.bindString(tenantId)
+            }
+
+            override fun handle(rs: ResultSet, index: Int): DocumentMetadata? {
+                if (!rs.next()) return null
+                var i = 2
+                val tenant = if (conjoined) rs.getString(i++) else null
+                val lastModified = if (writesLastModified) instant(rs, i++) else null
+                var version: UUID? = null
+                var revision = 0L
+                if (hasVersionColumn) {
+                    if (numeric) revision = rs.getLong(i++) else version = rs.getObject(i++, UUID::class.java)
+                }
+                val dotNetType = if (writesDotNetType) rs.getString(i++) else null
+                val createdAt = if (mapping.hasMetadata(MetadataColumn.CREATED_AT)) instant(rs, i++) else null
+                val correlationId = if (writesCorrelationId) rs.getString(i++) else null
+                val causationId = if (writesCausationId) rs.getString(i++) else null
+                val lastModifiedBy = if (writesLastModifiedBy) rs.getString(i++) else null
+                val headers = if (writesHeaders) rs.getString(i++) else null
+                val documentType = if (hierarchy) rs.getString(i++) else null
+                var deleted = false
+                var deletedAt: Instant? = null
+                if (softDeletes) {
+                    deleted = rs.getBoolean(i++)
+                    deletedAt = instant(rs, i)
+                }
+                @Suppress("UNCHECKED_CAST")
+                val headerMap: Map<String, Any?> =
+                    if (headers == null) emptyMap() else serializer.fromJson(headers, Map::class.java) as Map<String, Any?>
+                return DocumentMetadata(id, version, revision, lastModified, createdAt, dotNetType, documentType, deleted, deletedAt,
+                    tenant, correlationId, causationId, lastModifiedBy, headerMap)
+            }
+        }
+    }
+
+    private fun instant(rs: ResultSet, index: Int): Instant? = rs.getObject(index, OffsetDateTime::class.java)?.toInstant()
 
     override fun existsHandler(id: Any, session: StorageSession): QueryHandler<Boolean> {
         val value = identity.columnValue(id)
@@ -371,7 +687,7 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
      */
     private abstract inner class Write(protected val document: T, protected val session: StorageSession) : StorageOperation, AfterCommit {
         protected val tenantId: String = session.tenantId
-        protected val version: UUID? = if (numeric) null else UUID.randomUUID()
+        protected val version: UUID? = if (numeric || !hasVersionColumn) null else UUID.randomUUID()
 
         /** What the statement did, kept for [committed]: nothing, the Guid version went in, or the revision that did. */
         private var outcome: Long = NOTHING
@@ -420,9 +736,9 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
             builder.appendTemplate(insertSql) // sql-gate: text written once by SqlText from the mapping's table name and literals
             if (conjoined) builder.bindString(tenantId)
             bindId(builder, identity.columnValue(identity.idOf(document)))
-            builder.bindString(serializer.toJson(document))
-            builder.bindString(typeName)
-            if (!numeric) builder.bindUuid(version)
+            builder.bindString(json(document, session))
+            bindWritten(builder, document, session)
+            if (version != null) builder.bindUuid(version)
         }
 
         override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
@@ -447,9 +763,9 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
     ) : Write(document, session) {
         override fun configureCommand(builder: CommandBuilder) {
             builder.appendTemplate(sql) // sql-gate: one of this storage's own statements, written once by SqlText from the mapping's table name and literals
-            builder.bindString(serializer.toJson(document))
-            builder.bindString(typeName)
-            if (!numeric) builder.bindUuid(version)
+            builder.bindString(json(document, session))
+            bindWritten(builder, document, session)
+            if (version != null) builder.bindUuid(version)
             bindId(builder, identity.columnValue(identity.idOf(document)))
             if (conjoined) builder.bindString(tenantId)
             if (guarded) builder.bindUuid(expected)
@@ -497,12 +813,12 @@ internal class MappedDocumentStorage<T : Any>(val mapping: DocumentMapping<T>, p
             builder.appendTemplate(sql) // sql-gate: one of this storage's own statements, written once by SqlText from the mapping's table name and literals
             if (conjoined) builder.bindString(tenantId)
             bindId(builder, identity.columnValue(id))
-            builder.bindString(serializer.toJson(document))
-            builder.bindString(typeName)
+            builder.bindString(json(document, session))
+            bindWritten(builder, document, session)
             if (numeric) {
                 repeat(4) { builder.bindLong(revision) }
                 if (guarded) repeat(2) { builder.bindLong(revision) }
-            } else {
+            } else if (version != null) {
                 builder.bindUuid(version)
                 if (guarded) builder.bindUuid(expected)
             }

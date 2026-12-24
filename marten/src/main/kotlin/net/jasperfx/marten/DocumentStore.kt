@@ -321,8 +321,15 @@ class StoreCleaner internal constructor(private val database: MartenDatabase, pr
     fun deleteDocumentsByType(documentType: Class<*>) {
         val registry = documents()
         registry.storageFor(documentType)
+        val mapping = registry.tableMappingFor(documentType)
         val sql = SqlText()
-        sql.append("TRUNCATE TABLE ").appendIdentifier(registry.mappingFor(documentType).tableName).append(" CASCADE")
+        if (mapping.documentType == documentType) {
+            sql.append("TRUNCATE TABLE ").appendIdentifier(mapping.tableName).append(" CASCADE")
+        } else {
+            // a sub-class of a hierarchy: its rows only, as Marten's sub-class storage truncates
+            sql.append("delete from ").appendIdentifier(mapping.tableName).append(" where mt_doc_type = ")
+                .appendEscapedLiteral(mapping.aliasFor(documentType))
+        }
         inTransaction { conn -> execute(conn, sql) }
     }
 

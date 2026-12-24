@@ -111,6 +111,22 @@ class StoreOptions private constructor(b: Builder) {
     val documentMappings: List<DocumentMapping<*>> =
         java.util.List.copyOf(b.documents.values.map { DocumentMapping.build(it, documentPolicies, databaseSchemaName) })
 
+    init {
+        // a class is stored in one place: its own table, or the table of one hierarchy
+        val owners = HashMap<Class<*>, Class<*>>()
+        for (mapping in documentMappings) owners[mapping.documentType] = mapping.documentType
+        for (mapping in documentMappings) {
+            for (subClass in mapping.subClasses) {
+                val other = owners.put(subClass.documentType, mapping.documentType) ?: continue
+                throw InvalidDocumentException(
+                    if (other == subClass.documentType) "${subClass.documentType.name} is registered as a document type of its own and as a sub-class of " +
+                        "${mapping.documentType.name}. It can be stored in one table only"
+                    else "${subClass.documentType.name} is a sub-class in the hierarchies of ${other.name} and ${mapping.documentType.name}. " +
+                        "It can be stored in one table only")
+            }
+        }
+    }
+
     /** The mapping of a type the application did not register: the policies and the type's annotations. */
     internal fun <T : Any> mappingForUnregistered(type: Class<T>): DocumentMapping<T> =
         DocumentMapping.build(DocumentMapping.Builder(type), documentPolicies, databaseSchemaName)
@@ -298,6 +314,19 @@ class StoreOptions private constructor(b: Builder) {
          */
         fun allDocumentsEnforceOptimisticConcurrency(): Builder =
             documentPolicy(DocumentPolicy { mapping -> mapping.useOptimisticConcurrency(true) })
+
+        /**
+         * Every document type is soft-deleted: Marten's `Policies.AllDocumentsSoftDeleted()`. A type is taken out
+         * again with `deleteStyle(DeleteStyle.REMOVE)` in its own mapping.
+         */
+        fun allDocumentsSoftDeleted(): Builder = documentPolicy(DocumentPolicy { mapping -> mapping.softDeleted() })
+
+        /**
+         * No document table has `mt_last_modified`, `mt_dotnet_type` or the Guid `mt_version`, for leaner storage:
+         * Marten's `Policies.DisableInformationalFields()`. A type guarded by its version keeps `mt_version`.
+         */
+        fun disableInformationalFields(): Builder =
+            documentPolicy(DocumentPolicy { mapping -> mapping.metadata { it.disableInformationalFields() } })
 
         fun observer(value: StoreObserver): Builder { observer = value; return this }
 

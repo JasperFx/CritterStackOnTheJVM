@@ -175,6 +175,13 @@ interface QuerySession : AutoCloseable {
      */
     fun versionFor(document: Any): UUID?
 
+    /**
+     * What the store holds about [document] beside the document itself, read from its row: Marten's
+     * `MetadataForAsync`. Null when the document is not stored (for this session's tenant, on a multi-tenanted type).
+     * One round trip, whatever the session has loaded.
+     */
+    fun metadataFor(document: Any): DocumentMetadata?
+
     /** A batch of reads sent as one composite in one round trip: Marten's `CreateBatchQuery`. */
     fun createBatchQuery(): QueryBatch
 
@@ -255,11 +262,24 @@ interface DocumentSession : QuerySession, DocumentSessionOperations {
     /**
      * Queue the deletion of [document], by its id: Marten's `Delete(T)`. Deleting a document that is not stored does
      * nothing. To delete by id alone, name the type: [delete] with a class, or `delete<T>(id)` in Kotlin.
+     *
+     * On a soft-deleted type the row stays, marked deleted with the time, and the members mapped to
+     * `mt_deleted` and `mt_deleted_at` are set on [document] at this call. A document that is already deleted keeps
+     * the time of its first delete.
      */
     fun delete(document: Any)
 
     /** Queue the deletion of the document of [type] with [id]: Marten's `Delete<T>(id)`. The document is not read. */
     fun <T : Any> delete(type: Class<T>, id: Any)
+
+    /**
+     * Queue the removal of [document]'s row, on a soft-deleted type too: Marten's `HardDelete(T)`. On any other type
+     * it is [delete].
+     */
+    fun hardDelete(document: Any)
+
+    /** Queue the removal of the row of the [type] with [id], on a soft-deleted type too: Marten's `HardDelete<T>(id)`. */
+    fun <T : Any> hardDelete(type: Class<T>, id: Any)
 
     /** Copied onto the events this session appends, when the store keeps user names: Marten's `LastModifiedBy`. */
     var lastModifiedBy: String?
@@ -383,6 +403,9 @@ inline fun <reified T : Any> QuerySession.checkExists(id: Any): Boolean = checkE
 
 /** Queue the deletion of the `T` with [id]. The type argument is required: `session.delete<Invoice>(id)`. */
 inline fun <reified T : Any> DocumentSession.delete(id: Any) = delete(T::class.java, id)
+
+/** Queue the removal of the row of the `T` with [id], on a soft-deleted type too: `session.hardDelete<Invoice>(id)`. */
+inline fun <reified T : Any> DocumentSession.hardDelete(id: Any) = hardDelete(T::class.java, id)
 
 /** [QueryBatch.load] with the type from the call site. */
 inline fun <reified T : Any> QueryBatch.load(id: Any): BatchResult<T?> = load(T::class.java, id)

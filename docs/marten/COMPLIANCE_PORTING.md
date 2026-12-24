@@ -114,6 +114,13 @@ still to be built to the rules above:
   the JVM, which has no marker interfaces; C#'s `MapVersionTo` is `versionMember(name)`, `UseOptimisticConcurrency`
   and `UseNumericRevisions` keep their names, and `Conjoined<T>()` is `multiTenanted()`. The base also has
   `lightweightSession(tenantId)`, `querySession(tenantId)` and `shouldNotBeNull(value)` (Shouldly's).
+  `ComplianceSoftDeletesFixture` (`compliance_soft_deletes`), `ComplianceDocumentMetadataFixture`
+  (`compliance_document_metadata`) and `ComplianceHierarchiesFixture` (`compliance_hierarchies`) are the second half:
+  C#'s `ISoftDeleted` is `@SoftDeletedMetadata` and `@SoftDeletedAtMetadata` on the two members with
+  `softDeleted()` in the configuration, `ITracked` is `@CorrelationIdMetadata`, `@CausationIdMetadata` and
+  `@LastModifiedByMetadata` on the three (nullable) members, and `AddSubClass<TRoot, TSubClass>()` is
+  `addSubClass(type)` on the root's mapping. `LoadExcludesSoftDeletedDocuments` is false, as on Marten's fixtures: a
+  fact that branches on it runs the branch where a load by id returns the soft-deleted document.
 - **Every fact starts with no documents:** the base runs `store.advanced.clean.deleteAllDocuments()` before each
   fact, C#'s `CleanDocumentDataAsync()`.
 - **The suite's documents** (`ComplianceWidget`, `ComplianceGadget`, `ComplianceCoupon`, …) are in

@@ -1,6 +1,12 @@
 package net.jasperfx.marten.compliance.model
 
+import net.jasperfx.marten.CausationIdMetadata
+import net.jasperfx.marten.CorrelationIdMetadata
+import net.jasperfx.marten.LastModifiedByMetadata
+import net.jasperfx.marten.SoftDeletedAtMetadata
+import net.jasperfx.marten.SoftDeletedMetadata
 import net.jasperfx.marten.Version
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /** .NET's `Guid.Empty`: what a `Guid` id holds before anything sets it. */
@@ -70,4 +76,52 @@ class CompliancePallet(
     var carrier: String = "",
     var status: String = "",
     var etag: UUID = EMPTY_GUID,
+)
+
+/**
+ * The root of a document hierarchy: C#'s `ComplianceVehicle`, whose table [ComplianceTruck] and [ComplianceBus]
+ * share. Open, as the C# class is not sealed.
+ */
+open class ComplianceVehicle(
+    var id: UUID = EMPTY_GUID,
+    var make: String = "",
+)
+
+/** A sub-class stored in [ComplianceVehicle]'s table. */
+class ComplianceTruck(
+    id: UUID = EMPTY_GUID,
+    make: String = "",
+    var axles: Int = 0,
+) : ComplianceVehicle(id, make)
+
+/** A second sub-class, so "only the class that was asked for" has something to leave out. */
+class ComplianceBus(
+    id: UUID = EMPTY_GUID,
+    make: String = "",
+    var seats: Int = 0,
+) : ComplianceVehicle(id, make)
+
+/**
+ * A soft-deleted document that carries its deletion state: C#'s `ComplianceArchivable : ISoftDeleted`. The JVM has
+ * no marker interface: the two members are annotated, and the configuration makes the type soft-deleted, as the C#
+ * configuration does.
+ */
+class ComplianceArchivable(
+    var id: UUID = EMPTY_GUID,
+    var title: String = "",
+    @SoftDeletedMetadata var deleted: Boolean = false,
+    @SoftDeletedAtMetadata var deletedAt: OffsetDateTime? = null,
+)
+
+/**
+ * A document the session's tracking metadata is copied onto: C#'s `ComplianceAuditedNote : ITracked`. The JVM has no
+ * marker interface: each member is annotated, which also puts its column in the table. The members are nullable,
+ * since a session with no value for one clears it.
+ */
+class ComplianceAuditedNote(
+    var id: UUID = EMPTY_GUID,
+    var text: String = "",
+    @CorrelationIdMetadata var correlationId: String? = "",
+    @CausationIdMetadata var causationId: String? = "",
+    @LastModifiedByMetadata var lastModifiedBy: String? = "",
 )

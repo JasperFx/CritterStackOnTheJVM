@@ -147,6 +147,19 @@ let's keep a separate test run for the migrations and low level database executi
   takes a non-zero revision member as the revision; `updateExpectedVersion`, `updateRevision` and
   `tryUpdateRevision` name one. A session with its checks off (`ConcurrencyChecks.DISABLED`) overwrites. A refused
   write is a `ConcurrencyException` naming the type and the id, never a bound value.
+- **Metadata, soft delete and hierarchies (#37, `docs/marten/DOCUMENTS.md`):** the table has Marten 10's metadata
+  columns with Marten 10's defaults: `mt_version`, `mt_last_modified` and `mt_dotnet_type` on, `mt_created_at`,
+  `correlation_id`, `causation_id`, `last_modified_by` and `headers` opt-in. A member annotation
+  (`@LastModifiedMetadata`, `@CreatedAtMetadata`, `@TenantIdMetadata`, `@SoftDeletedMetadata`,
+  `@SoftDeletedAtMetadata`, `@DocumentTypeMetadata`, Marten's names; `@CorrelationIdMetadata`,
+  `@CausationIdMetadata`, `@LastModifiedByMetadata`, `@HeadersMetadata`, the JVM's own) or `metadata(m -> …)` maps a
+  member and turns its column on; there are no marker interfaces. A write puts the session's values into the
+  columns and onto settable members before the document is serialized; a load reads each column into its member.
+  `session.metadataFor(document)` reads the row. A soft-deleted type (`softDeleted()`, `@SoftDeleted`,
+  `allDocumentsSoftDeleted()`) keeps its row on `delete`, marked; a load by id returns it, any write brings it back,
+  and `hardDelete` removes it. A hierarchy (`addSubClass`, `addSubClassHierarchy`) is one mapping and one table with
+  `mt_doc_type`; a sub-class shares the root's identity map and version, and one nobody registered is refused.
+  Nothing is scanned: `addSubClassHierarchy()` takes what a sealed type permits.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
 - **Store-owned outbox:** planned, but after the early waves, which focus on storage and persistence first. When built it copies Wolverine's design with a single commit; see "Framework integration" below for how outboxes join the unit of work.

@@ -6,6 +6,10 @@ import net.jasperfx.marten.storage.DocumentMember
 import net.jasperfx.marten.storage.DocumentMembers
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
+import java.lang.reflect.Modifier
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.EnumMap
 import java.util.UUID
 
 /**
@@ -17,8 +21,12 @@ import java.util.UUID
  * A mapping's settings come from three places, each winning over the one before (#36), which is Marten's order:
  * the store's policies ([DocumentPolicy], [StoreOptions.Builder.forAllDocuments]), the one added last first, so of
  * two policies that set the same value the one added first wins; the annotations on the document class
- * ([DocumentAlias], [DatabaseSchemaName], [MultiTenanted], [SingleTenanted], [UseOptimisticConcurrency]) and on its
- * members ([Version]); and what the application set for the type with [StoreOptions.Builder.document].
+ * ([DocumentAlias], [DatabaseSchemaName], [MultiTenanted], [SingleTenanted], [UseOptimisticConcurrency],
+ * [SoftDeleted]) and on its members ([Version] and the metadata annotations, [LastModifiedMetadata] and the rest);
+ * and what the application set for the type with [StoreOptions.Builder.document].
+ *
+ * A document hierarchy (#37) is one mapping: the root's, with its sub-classes ([Builder.addSubClass]) stored in the
+ * root's table and told apart by `mt_doc_type`. A sub-class has no mapping of its own.
  *
  * The database names are Marten's, so a .NET store can share the table: `mt_doc_<alias>` in the store's schema, the
  * alias being the type's simple name in lower case (a nested type's is `<outer>_<inner>`).
@@ -111,6 +119,103 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
 
     internal val identity: DocumentIdentity<T> = DocumentIdentity.resolve(b.documentType, b.idMember)
 
+    /** What `delete` does to a row of this type: Marten's `DeleteStyle`. */
+    val deleteStyle: DeleteStyle = b.deleteStyle ?: DeleteStyle.REMOVE
+
+    /**
+     * True when a soft-deleted type has Marten's index on `mt_deleted_at` for the deleted rows: `SoftDeletedWithIndex`.
+     * Always false for a type that is not soft-deleted, which has no such column: a mapping that turns the soft
+     * delete of an annotated class off turns its index off with it.
+     */
+    val deletedAtIndexed: Boolean = deleteStyle == DeleteStyle.SOFT_DELETE && b.deletedAtIndexed ?: false
+
+    /** The classes stored in this type's table beside it, in the order they were added: Marten's `SubClasses`. */
+    val subClasses: List<SubClassMapping> = subClassesOf(b)
+
+    /**
+     * True when the table holds more than one class and so has an `mt_doc_type` column: the type has sub-classes, or
+     * is abstract or an interface. Marten's `IsHierarchy()`.
+     */
+    val isHierarchy: Boolean =
+        subClasses.isNotEmpty() || Modifier.isAbstract(b.documentType.modifiers) || b.documentType.isInterface
+
+    private val enabled: EnumMap<MetadataColumn, Boolean> = EnumMap(MetadataColumn::class.java)
+    private val members: EnumMap<MetadataColumn, DocumentMember> = EnumMap(MetadataColumn::class.java)
+
+    init {
+        val conjoined = tenancyStyle == TenancyStyle.CONJOINED
+        val softDeleted = deleteStyle == DeleteStyle.SOFT_DELETE
+        for (column in MetadataColumn.entries) {
+            if (column == MetadataColumn.VERSION) continue
+            val name = b.metadataMembers[column] ?: continue
+            val member = DocumentMembers.named(b.documentType, name) ?: throw InvalidDocumentException(
+                "${b.documentType.name} has no member '$name' to map ${column.columnName} to")
+            val type = DocumentMembers.box(member.type)
+            val fits = when (column.kind) {
+                MetadataKind.TIMESTAMP -> type == Instant::class.java || type == OffsetDateTime::class.java
+                MetadataKind.STRING -> type == String::class.java
+                MetadataKind.BOOLEAN -> type == Boolean::class.javaObjectType
+                MetadataKind.HEADERS -> Map::class.java.isAssignableFrom(type)
+                MetadataKind.VERSION, MetadataKind.NONE -> false
+            }
+            if (!fits) throw InvalidDocumentException(
+                "${b.documentType.name}.${member.name} is a ${member.type.name}, which cannot hold ${column.columnName}: that takes " +
+                    when (column.kind) {
+                        MetadataKind.TIMESTAMP -> "an Instant or an OffsetDateTime"
+                        MetadataKind.STRING -> "a String"
+                        MetadataKind.BOOLEAN -> "a boolean"
+                        else -> "a Map"
+                    })
+            when (column) {
+                MetadataColumn.TENANT_ID -> if (!conjoined) throw InvalidDocumentException(
+                    "${b.documentType.name} must be multi-tenanted (conjoined tenancy) to map its tenant id to ${member.name}")
+                MetadataColumn.DOCUMENT_TYPE -> if (!isHierarchy) throw InvalidDocumentException(
+                    "${b.documentType.name} must be part of a document hierarchy to map its document type to ${member.name}")
+                MetadataColumn.SOFT_DELETED, MetadataColumn.SOFT_DELETED_AT -> if (!softDeleted) throw InvalidDocumentException(
+                    "${b.documentType.name} must be soft-deleted to map ${column.columnName} to ${member.name}")
+                else -> {}
+            }
+            members[column] = member
+        }
+        version?.let { members[MetadataColumn.VERSION] = it }
+        for (column in MetadataColumn.entries) {
+            enabled[column] = when (column) {
+                // a guarded type keeps its version, whatever was switched off
+                MetadataColumn.VERSION -> useNumericRevisions || useOptimisticConcurrency || b.metadataEnabled[column] ?: true
+                MetadataColumn.TENANT_ID -> conjoined
+                MetadataColumn.DOCUMENT_TYPE -> isHierarchy
+                MetadataColumn.SOFT_DELETED, MetadataColumn.SOFT_DELETED_AT -> softDeleted
+                else -> members.containsKey(column) || b.metadataEnabled[column] ?: column.onByDefault
+            }
+        }
+    }
+
+    /** True when the table has [column]. */
+    fun hasMetadata(column: MetadataColumn): Boolean = enabled[column] == true
+
+    /** The name of the member a load reads [column] into, or null. */
+    fun metadataMember(column: MetadataColumn): String? = members[column]?.name
+
+    internal fun member(column: MetadataColumn): DocumentMember? = members[column]
+
+    /**
+     * What `mt_doc_type` holds for a document of [type]: `BASE` for this mapping's own type, the sub-class's alias
+     * otherwise. Marten's `AliasFor`.
+     */
+    fun aliasFor(type: Class<*>): String {
+        if (type == documentType) return BASE_ALIAS
+        for (i in subClasses.indices) if (subClasses[i].documentType == type) return subClasses[i].alias
+        throw IllegalArgumentException("Unknown subclass type ${type.name} for the document hierarchy of ${documentType.name}")
+    }
+
+    /** The class of a document whose `mt_doc_type` is [alias]: Marten's `TypeFor`. */
+    @Suppress("UNCHECKED_CAST")
+    fun typeFor(alias: String): Class<out T> {
+        if (alias == BASE_ALIAS) return documentType
+        for (i in subClasses.indices) if (subClasses[i].alias.equals(alias, ignoreCase = true)) return subClasses[i].documentType as Class<out T>
+        throw IllegalArgumentException("No subclass in the document hierarchy of ${documentType.name} has the alias it was stored under")
+    }
+
     /** The name of the member holding the document's id. */
     val idMember: String get() = identity.memberName
 
@@ -123,7 +228,8 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
     override fun toString(): String =
         "DocumentMapping(${documentType.name}, table=${tableName.qualifiedName}, id=$idMember: ${idType.simpleName}, " +
             "useNumericRevisions=$useNumericRevisions, useOptimisticConcurrency=$useOptimisticConcurrency, " +
-            "versionMember=$versionMember, tenancyStyle=$tenancyStyle)"
+            "versionMember=$versionMember, tenancyStyle=$tenancyStyle, deleteStyle=$deleteStyle, " +
+            "subClasses=${subClasses.map { it.documentType.simpleName }})"
 
     /**
      * The settings of one document type. Every setting starts at Marten's default, and one that is never set stays
@@ -140,6 +246,12 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
         internal var useOptimisticConcurrency: Boolean? = null
         internal var versionMember: String? = null
         internal var tenancyStyle: TenancyStyle? = null
+        internal var deleteStyle: DeleteStyle? = null
+        internal var deletedAtIndexed: Boolean? = null
+        internal val metadataEnabled: EnumMap<MetadataColumn, Boolean> = EnumMap(MetadataColumn::class.java)
+        internal val metadataMembers: EnumMap<MetadataColumn, String> = EnumMap(MetadataColumn::class.java)
+        // the sub-classes in the order added, each with the alias it was given, or null for the default
+        internal val subClasses: LinkedHashMap<Class<*>, String?> = LinkedHashMap()
 
         /** The table becomes `mt_doc_<value>`. Lower-cased, as Marten does. */
         fun alias(value: String): Builder<T> {
@@ -213,6 +325,76 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
         /** One table for every tenant: Marten's `SingleTenanted()`. The default; it undoes a policy for this type. */
         fun singleTenanted(): Builder<T> = tenancyStyle(TenancyStyle.SINGLE)
 
+        fun deleteStyle(value: DeleteStyle): Builder<T> { deleteStyle = value; return this }
+
+        /**
+         * `delete` marks the row deleted and leaves it there: Marten's `SoftDeleted()`. The table gets `mt_deleted`
+         * (indexed) and `mt_deleted_at`.
+         */
+        fun softDeleted(): Builder<T> = deleteStyle(DeleteStyle.SOFT_DELETE)
+
+        /** [softDeleted], with Marten's index on `mt_deleted_at` for the deleted rows: `SoftDeletedWithIndex()`. */
+        fun softDeletedWithIndex(): Builder<T> {
+            deletedAtIndexed = true
+            return softDeleted()
+        }
+
+        /** The metadata columns of this type and the members they are read into: Marten's `Metadata(m => …)`. */
+        fun metadata(configure: java.util.function.Consumer<DocumentMetadataSettings>): Builder<T> {
+            configure.accept(DocumentMetadataSettings(this))
+            return this
+        }
+
+        /**
+         * Store [type] in this type's table, with the default alias: Marten's `AddSubClass`. The alias is Marten's,
+         * the class's simple name split at its capitals and lower-cased (`CargoTruck` is `cargo_truck`), so a .NET
+         * store with the same class names reads the rows.
+         */
+        fun addSubClass(type: Class<out T>): Builder<T> {
+            subClasses.putIfAbsent(checked(type), null)
+            return this
+        }
+
+        /** Store [type] in this type's table under [alias], which is what `mt_doc_type` holds for it. */
+        fun addSubClass(type: Class<out T>, alias: String): Builder<T> {
+            require(alias.isNotBlank()) { "A sub-class alias must not be blank" }
+            subClasses[checked(type)] = alias.trim().lowercase()
+            return this
+        }
+
+        /**
+         * Store every class the sealed [documentType] permits, and every class those permit, in this type's table:
+         * Marten's `AddSubClassHierarchy()`, which finds the sub-classes in the type's assembly. Nothing is scanned
+         * here: a type that is not sealed names its sub-classes itself, with [addSubClassHierarchy] or [addSubClass].
+         */
+        fun addSubClassHierarchy(): Builder<T> {
+            if (!documentType.isSealed) throw InvalidDocumentException(
+                "${documentType.name} is not sealed, so its sub-classes are not known without scanning the classpath, which the store " +
+                    "never does. Name them: addSubClassHierarchy(A.class, B.class), or addSubClass for each")
+            addPermitted(documentType)
+            return this
+        }
+
+        /** Store each of [types] in this type's table, with the default aliases: Marten's `AddSubClassHierarchy(types)`. */
+        @SafeVarargs
+        fun addSubClassHierarchy(vararg types: Class<out T>): Builder<T> {
+            for (type in types) addSubClass(type)
+            return this
+        }
+
+        private fun addPermitted(sealed: Class<*>) {
+            for (permitted in sealed.permittedSubclasses ?: return) {
+                subClasses.putIfAbsent(permitted, null)
+                if (permitted.isSealed) addPermitted(permitted)
+            }
+        }
+
+        private fun checked(type: Class<*>): Class<*> {
+            if (type == documentType || !documentType.isAssignableFrom(type)) throw InvalidDocumentException(
+                "${type.name} is not a sub-class of ${documentType.name}, so it cannot be stored in its table")
+            return type
+        }
+
         /** Take every setting [other] made; what it left alone stays as it is here. */
         internal fun overlay(other: Builder<T>) {
             other.alias?.let { alias = it }
@@ -222,6 +404,11 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             other.useOptimisticConcurrency?.let { useOptimisticConcurrency = it }
             other.versionMember?.let { versionMember = it }
             other.tenancyStyle?.let { tenancyStyle = it }
+            other.deleteStyle?.let { deleteStyle = it }
+            other.deletedAtIndexed?.let { deletedAtIndexed = it }
+            metadataEnabled.putAll(other.metadataEnabled)
+            metadataMembers.putAll(other.metadataMembers)
+            for ((type, alias) in other.subClasses) if (alias != null || type !in subClasses) subClasses[type] = alias
         }
 
         /** The annotations on the document class itself: Marten's `applyAnyMartenAttributes`. */
@@ -237,12 +424,70 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             if (documentType.getDeclaredAnnotation(UseOptimisticConcurrency::class.java) != null) useOptimisticConcurrency(true)
             // Marten's [Version]: the member's type says whether it is a Guid version or a numeric revision
             DocumentMembers.annotated(documentType, Version::class.java)?.let { member -> versionMember(member.name) }
+            documentType.getDeclaredAnnotation(SoftDeleted::class.java)?.let { if (it.indexed) softDeletedWithIndex() else softDeleted() }
+            // Marten's member attributes, and the JVM's own for the columns Marten maps through ITracked
+            for ((column, annotation) in MEMBER_ANNOTATIONS) {
+                DocumentMembers.annotated(documentType, annotation)?.let { member ->
+                    metadataMembers[column] = member.name
+                    metadataEnabled[column] = true
+                }
+            }
         }
     }
 
     companion object {
         /** Marten's `SchemaConstants.TablePrefix`. */
         const val TABLE_PREFIX: String = "mt_doc_"
+
+        /** Marten's `SchemaConstants.BaseAlias`: what `mt_doc_type` holds for a hierarchy's own type. */
+        const val BASE_ALIAS: String = "BASE"
+
+        private val MEMBER_ANNOTATIONS: List<Pair<MetadataColumn, Class<out Annotation>>> = listOf(
+            MetadataColumn.LAST_MODIFIED to LastModifiedMetadata::class.java,
+            MetadataColumn.CREATED_AT to CreatedAtMetadata::class.java,
+            MetadataColumn.TENANT_ID to TenantIdMetadata::class.java,
+            MetadataColumn.SOFT_DELETED to SoftDeletedMetadata::class.java,
+            MetadataColumn.SOFT_DELETED_AT to SoftDeletedAtMetadata::class.java,
+            MetadataColumn.DOCUMENT_TYPE to DocumentTypeMetadata::class.java,
+            MetadataColumn.CORRELATION_ID to CorrelationIdMetadata::class.java,
+            MetadataColumn.CAUSATION_ID to CausationIdMetadata::class.java,
+            MetadataColumn.LAST_MODIFIED_BY to LastModifiedByMetadata::class.java,
+            MetadataColumn.HEADERS to HeadersMetadata::class.java,
+        )
+
+        private val CAMEL_INNER = Regex("(\\P{Ll})(\\P{Ll}\\p{Ll})")
+        private val CAMEL_OUTER = Regex("(\\p{Ll})(\\P{Ll})")
+
+        /**
+         * Marten's `GetTypeMartenAlias` for a sub-class: the simple name (with the declaring type's in front for a
+         * nested class), split at its capitals as JasperFx's `SplitCamelCase` splits it, joined with underscores and
+         * lower-cased. `CargoTruck` is `cargo_truck`.
+         */
+        @JvmStatic fun defaultSubClassAlias(type: Class<*>): String {
+            val simple = type.simpleName
+            if (simple.isEmpty()) throw InvalidDocumentException(
+                "${type.name} is an anonymous class and cannot be stored in a document hierarchy: it has no name to derive an alias from")
+            val declaring = type.declaringClass
+            val name = if (declaring == null) simple else declaring.simpleName + "_" + simple
+            return CAMEL_OUTER.replace(CAMEL_INNER.replace(name, "$1 $2"), "$1 $2").replace(' ', '_').lowercase()
+        }
+
+        private fun subClassesOf(b: Builder<*>): List<SubClassMapping> {
+            if (b.subClasses.isEmpty()) return emptyList()
+            val result = ArrayList<SubClassMapping>(b.subClasses.size)
+            val taken = HashMap<String, Class<*>>()
+            for ((type, given) in b.subClasses) {
+                val alias = given ?: defaultSubClassAlias(type)
+                if (alias.equals(BASE_ALIAS, ignoreCase = true)) throw InvalidDocumentException(
+                    "${type.name} cannot be stored under the alias '$alias': that is the alias of the hierarchy's own type, ${b.documentType.name}")
+                val other = taken.put(alias, type)
+                if (other != null) throw InvalidDocumentException(
+                    "${type.name} and ${other.name} would both be stored under the alias '$alias' in the hierarchy of ${b.documentType.name}. " +
+                        "Give one of them another: addSubClass(type, alias)")
+                result.add(SubClassMapping(type, alias))
+            }
+            return java.util.List.copyOf(result)
+        }
 
         /**
          * Marten's `defaultDocumentAliasName`: the simple name in lower case, with the declaring type's in front for a

@@ -82,6 +82,8 @@ What can be queued on a `DocumentSession`:
 | Call | Marten | |
 |---|---|---|
 | `store`, `insert`, `update`, `delete(document)`, `delete(type, id)` | `Store`, `Insert`, `Update`, `Delete` | the document calls (#36, `DOCUMENTS.md`): each queues one statement of Marten 10's |
+| `hardDelete(document)`, `hardDelete(type, id)` | `HardDelete` | removes the row of a soft-deleted type too (#37, `DOCUMENTS.md`) |
+| `metadataFor(document)` (any session) | `MetadataForAsync` | the row's metadata columns as a `DocumentMetadata`, read in one round trip (#37, `DOCUMENTS.md`) |
 | `queueOperation(StorageOperation)` | `QueueOperation` | any operation, written by the same composite in the same transaction. **This is the seam an outbox uses** |
 | `queueSqlCommand(sql, values...)` | `QueueSqlCommand` | one statement with `?` placeholders; every value is bound as a parameter |
 | `queueSqlCommand(placeholder, sql, values...)` | the `char placeholder` overload | for SQL that uses `?` itself (the `jsonb` operators) |
@@ -332,3 +334,8 @@ session's internal `storeDocument`. What is left for document storage:
   `DocumentOperation` (which already reports inserted, updated and deleted documents to the change set);
 - the versioned operations that read `session.concurrencyChecks`: built in #37, see "Versions and optimistic
   concurrency" in `DOCUMENTS.md`.
+
+Since #37 the seam also carries what a write takes from its session (`StorageSession`: the tenant, the versions the
+session knows, its correlation id, causation id, user name and headers), `hardDelete`, `metadataHandler`, and
+`identityType`: the type whose identity map and versions a storage's documents live in, which for a sub-class of a
+document hierarchy is the hierarchy's own type.

@@ -2,6 +2,8 @@ package net.jasperfx.marten.storage
 
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.marten.DocumentMapping
+import net.jasperfx.marten.DocumentMetadata
+import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.StorageOperation
@@ -46,6 +48,21 @@ internal interface StorageSession {
 
     /** False when the session was opened with its optimistic concurrency checks off: its writes overwrite. */
     val checksConcurrency: Boolean
+
+    /** What a write puts into `correlation_id`, where the table has it. */
+    val correlationId: String?
+
+    /** What a write puts into `causation_id`, where the table has it. */
+    val causationId: String?
+
+    /** What a write puts into `last_modified_by`, where the table has it. */
+    val lastModifiedBy: String?
+
+    /** The session's headers; empty when it has none. */
+    val headers: Map<String, Any?>
+
+    /** [headers] as the `headers` column takes them, or null when the session has none. */
+    fun headersJson(): String?
 }
 
 /**
@@ -70,6 +87,12 @@ internal interface DocumentStorage<T : Any> {
      * storage is asked for. Null when nothing needs to be checked.
      */
     val featureType: Class<*>?
+
+    /**
+     * The type whose identity map and versions this storage's documents live in: [documentType], or, for a sub-class
+     * of a hierarchy, the hierarchy's own type, since an id names one row of the shared table whatever its class.
+     */
+    val identityType: Class<*> get() = documentType
 
     /** The document's id. */
     fun identity(document: T): Any
@@ -128,16 +151,82 @@ internal interface DocumentStorage<T : Any> {
     /** The operation that deletes the document with [id]. Deleting an id that is not stored does nothing. */
     fun delete(id: Any, session: StorageSession): StorageOperation
 
+    /**
+     * The operation that removes the row with [id], on a soft-deleted type too: Marten's `HardDelete`. For a type
+     * that is not soft-deleted it is [delete].
+     */
+    fun hardDelete(id: Any, session: StorageSession): StorageOperation = delete(id, session)
+
+    /**
+     * [document] is being deleted through `delete(document)`: a soft-deleted type marks the instance. Called when the
+     * delete is queued, as Marten does.
+     */
+    fun deleting(document: T) {}
+
     /** One statement that says whether a document with [id] is stored. */
     fun existsHandler(id: Any, session: StorageSession): QueryHandler<Boolean>
+
+    /** One statement that reads what the table holds about the document with [id] beside its data, or null: Marten's `MetadataForAsync`. */
+    fun metadataHandler(id: Any, session: StorageSession): QueryHandler<DocumentMetadata> =
+        throw UnsupportedOperationException("${documentType.name} is stored by ${javaClass.name}, which keeps no document metadata")
+}
+
+/**
+ * The storage of a sub-class in a document hierarchy (#37): Marten's `SubClassDocumentStorage`. Everything is the
+ * hierarchy's own storage, [root], which reads the class of each row from `mt_doc_type`; a load through the sub-class
+ * answers only for a document of that class, so the id of a sibling gives null.
+ */
+internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType: Class<T>, val root: DocumentStorage<R>) : DocumentStorage<T> {
+    override val featureType: Class<*>? get() = root.featureType
+    override val identityType: Class<*> get() = root.identityType
+
+    override fun identity(document: T): Any = root.identity(document)
+    override fun assignIdentity(document: T): Any = root.assignIdentity(document)
+    override fun requireIdentity(document: T): Any = root.requireIdentity(document)
+    override fun identityKey(id: Any): Any = root.identityKey(id)
+
+    override fun loadHandler(id: Any, session: StorageSession): QueryHandler<T> {
+        val inner = root.loadHandler(id, session)
+        return object : QueryHandler<T> {
+            override fun configureCommand(builder: net.jasperfx.weasel.CommandBuilder) = inner.configureCommand(builder)
+            override fun handle(rs: java.sql.ResultSet, index: Int): T? = inner.handle(rs, index)?.let { if (documentType.isInstance(it)) documentType.cast(it) else null }
+        }
+    }
+
+    override fun loadManyHandler(ids: Collection<Any>, session: StorageSession): QueryHandler<List<T>> {
+        val inner = root.loadManyHandler(ids, session)
+        return object : QueryHandler<List<T>> {
+            override fun configureCommand(builder: net.jasperfx.weasel.CommandBuilder) = inner.configureCommand(builder)
+            override fun handle(rs: java.sql.ResultSet, index: Int): List<T> {
+                val all = inner.handle(rs, index) ?: return emptyList()
+                val mine = ArrayList<T>(all.size)
+                for (document in all) if (documentType.isInstance(document)) mine.add(documentType.cast(document))
+                return mine
+            }
+        }
+    }
+
+    override fun upsert(document: T, session: StorageSession): StorageOperation = root.upsert(document, session)
+    override fun upsert(document: T, session: StorageSession, revision: Long, ignoreConcurrencyViolation: Boolean): StorageOperation =
+        root.upsert(document, session, revision, ignoreConcurrencyViolation)
+    override fun upsert(document: T, session: StorageSession, expectedVersion: UUID): StorageOperation = root.upsert(document, session, expectedVersion)
+    override fun versionFor(document: T, session: StorageSession): UUID? = root.versionFor(document, session)
+    override fun insert(document: T, session: StorageSession): StorageOperation = root.insert(document, session)
+    override fun update(document: T, session: StorageSession): StorageOperation = root.update(document, session)
+    override fun delete(id: Any, session: StorageSession): StorageOperation = root.delete(id, session)
+    override fun hardDelete(id: Any, session: StorageSession): StorageOperation = root.hardDelete(id, session)
+    override fun deleting(document: T) = root.deleting(document)
+    override fun existsHandler(id: Any, session: StorageSession): QueryHandler<Boolean> = root.existsHandler(id, session)
+    override fun metadataHandler(id: Any, session: StorageSession): QueryHandler<DocumentMetadata> = root.metadataHandler(id, session)
 }
 
 /**
  * The document storages of one store, by document type: Marten's `StorageFeatures` / `ProviderGraph`, read on every
  * load and written once per type, so a [ClassLookup] (#27). Owned by the store.
  *
- * A type the application registered has its storage from the start. Any other type gets the default mapping the
- * first time it is used, as in Marten; nothing is found by scanning. Two types may not share a table.
+ * A type the application registered has its storage from the start, and so has every sub-class of a registered
+ * hierarchy ([SubClassDocumentStorage]). Any other type gets the default mapping the first time it is used, as in
+ * Marten; nothing is found by scanning. Two types may not share a table, except through a hierarchy.
  */
 internal class DocumentStorageRegistry(private val database: MartenDatabase, private val serializer: StoreSerializer) {
     private val storages = ClassLookup<DocumentStorage<*>>()
@@ -159,9 +248,22 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
     /** The mapping [type] is stored with: the registered one, or the default, made on first use. */
     fun <T : Any> mappingFor(type: Class<T>): DocumentMapping<T> {
         val storage = find(type) ?: create(type)
+        if (storage is SubClassDocumentStorage<*, *>) throw IllegalArgumentException(
+            "${type.name} is stored in the document hierarchy of ${storage.identityType.name} and has no mapping of its own: ask for that type's")
         return (storage as? MappedDocumentStorage<T>)?.mapping
             ?: throw IllegalArgumentException("${type.name} is stored by ${storage.javaClass.name}, which has no document mapping")
     }
+
+    /** The mapping whose table holds [type]: its own, or its hierarchy's. */
+    fun tableMappingFor(type: Class<*>): DocumentMapping<*> {
+        val storage = find(type) ?: create(type)
+        val root = if (storage is SubClassDocumentStorage<*, *>) storage.root else storage
+        return (root as? MappedDocumentStorage<*>)?.mapping
+            ?: throw IllegalArgumentException("${type.name} is stored by ${storage.javaClass.name}, which has no document mapping")
+    }
+
+    /** The type whose identity map and versions hold documents of [type]: the hierarchy's own type for a sub-class. */
+    fun identityTypeOf(type: Class<*>): Class<*> = storages.get(type)?.identityType ?: type
 
     /**
      * The storage for [type], with its table checked (Marten's `EnsureStorageExists` on first use, under the store's
@@ -174,13 +276,34 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
     }
 
     private fun <T : Any> create(type: Class<T>): DocumentStorage<T> = synchronized(creation) {
-        find(type) ?: add(database.options.mappingForUnregistered(type))
+        find(type) ?: add(database.options.mappingForUnregistered(unclaimed(type)))
+    }
+
+    /**
+     * [type], unless it extends the type of a registered hierarchy that does not list it. Marten refuses to store
+     * such a document through the hierarchy ("Unknown subclass type"); here the runtime class picks the storage, so
+     * without this the document would silently get a table of its own.
+     */
+    private fun <T : Any> unclaimed(type: Class<T>): Class<T> {
+        for (storage in storages.values()) {
+            val mapping = (storage as? MappedDocumentStorage<*>)?.mapping ?: continue
+            if (mapping.isHierarchy && mapping.documentType != type && mapping.documentType.isAssignableFrom(type)) throw InvalidDocumentException(
+                "Unknown subclass type ${type.name} for the document hierarchy of ${mapping.documentType.name}. Add it to the hierarchy " +
+                    "(addSubClass), or register it as a document type of its own to give it its own table")
+        }
+        return type
     }
 
     private fun <T : Any> add(mapping: DocumentMapping<T>): DocumentStorage<T> {
         database.addDocument(mapping)
         val storage = MappedDocumentStorage(mapping, serializer)
         storages.put(mapping.documentType, storage)
+        for (subClass in mapping.subClasses) addSubClass(subClass.documentType, storage)
         return storage
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <R : Any> addSubClass(type: Class<*>, root: DocumentStorage<R>) {
+        storages.put(type, SubClassDocumentStorage(type as Class<R>, root))
     }
 }

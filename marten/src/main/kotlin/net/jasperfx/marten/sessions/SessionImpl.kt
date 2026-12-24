@@ -6,6 +6,7 @@ import net.jasperfx.events.MetadataContext
 import net.jasperfx.marten.BatchResult
 import net.jasperfx.marten.ChangeSet
 import net.jasperfx.marten.ConcurrencyChecks
+import net.jasperfx.marten.DocumentMetadata
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentSessionListener
 import net.jasperfx.marten.DocumentStore
@@ -262,16 +263,24 @@ internal open class SessionImpl(
 
     // ---- reads ----
 
-    /** The identity map of [type] in this session, or null when the session keeps none for it. */
-    private fun trackedDocuments(type: Class<*>): HashMap<Any, Any>? =
-        if (core.tracking == DocumentTracking.IDENTITY_ONLY || core.identityTypes?.contains(type) == true) identityMap.of(type) else null
+    /**
+     * The identity map [type]'s documents live in, or null when the session keeps none for it. A sub-class of a
+     * hierarchy shares the map of the hierarchy's own type: an id names one row of the shared table.
+     */
+    private fun trackedDocuments(type: Class<*>): HashMap<Any, Any>? {
+        if (core.tracking != DocumentTracking.IDENTITY_ONLY && core.identityTypes == null) return null
+        val owner = core.store.documents.identityTypeOf(type)
+        val kept = core.tracking == DocumentTracking.IDENTITY_ONLY || core.identityTypes!!.let { owner in it || type in it }
+        return if (kept) identityMap.of(owner) else null
+    }
 
     final override fun <T : Any> load(type: Class<T>, id: Any): T? {
         core.assertOpen()
         val storage = core.store.documents.storageFor(type)
         val key = storage.identityKey(id)
         val tracked = trackedDocuments(type)
-        tracked?.get(key)?.let { return type.cast(it) }
+        // the map's document for the id, unless it is of another class of the hierarchy: then the id is not a T's
+        tracked?.get(key)?.let { return if (type.isInstance(it)) type.cast(it) else null }
         val capture = Capture(storage.loadHandler(key, this))
         core.batch.enlist(capture)
         core.read()
@@ -302,6 +311,16 @@ internal open class SessionImpl(
         return versionOf(document)
     }
 
+    final override fun metadataFor(document: Any): DocumentMetadata? {
+        core.assertOpen()
+        return metadataOf(document)
+    }
+
+    private fun <T : Any> metadataOf(document: T): DocumentMetadata? {
+        val storage = core.store.documents.storageFor(document.javaClass)
+        return read(storage.metadataHandler(storage.identity(document), this))
+    }
+
     private fun <T : Any> versionOf(document: T): UUID? = core.store.documents.storageFor(document.javaClass).versionFor(document, this)
 
     /** Run one [handler] now, in one round trip: the command pipeline's load. */
@@ -314,7 +333,7 @@ internal open class SessionImpl(
     }
 
     /** The session's headers as the `headers` column takes them, or null when it has none. */
-    fun headersJson(): String? {
+    final override fun headersJson(): String? {
         val headers = core.headers
         return if (headers.isNullOrEmpty()) null else serializer.toJson(headers)
     }
@@ -451,10 +470,15 @@ internal open class SessionImpl(
 
     final override fun delete(document: Any) {
         assertWritable()
-        deleteDocument(document)
+        deleteDocument(document, hard = false)
     }
 
-    private fun <T : Any> deleteDocument(document: T) {
+    final override fun hardDelete(document: Any) {
+        assertWritable()
+        deleteDocument(document, hard = true)
+    }
+
+    private fun <T : Any> deleteDocument(document: T, hard: Boolean) {
         // the one mistake Kotlin and Java both let through: an id where the document belongs
         if (document is UUID || document is CharSequence || document is Number) throw IllegalArgumentException(
             "delete(document) takes the document, and was given a ${document.javaClass.simpleName}. To delete by id, name the type: " +
@@ -462,18 +486,31 @@ internal open class SessionImpl(
         val type = document.javaClass
         val storage = core.store.documents.storageFor(type)
         val id = storage.identity(document)
-        core.unitOfWork.add(DocumentOperation(type, document, id, ChangeKind.DELETED, storage.delete(id, this)))
-        identityMap.find(type)?.remove(id)
-        versions.clear(type, id)
+        val operation = if (hard) storage.hardDelete(id, this) else storage.delete(id, this)
+        core.unitOfWork.add(DocumentOperation(type, document, id, ChangeKind.DELETED, operation))
+        // a soft-deleted document says so from here on, as in Marten
+        if (!hard) storage.deleting(document)
+        forget(storage, id)
     }
 
-    final override fun <T : Any> delete(type: Class<T>, id: Any) {
+    final override fun <T : Any> delete(type: Class<T>, id: Any) = deleteById(type, id, hard = false)
+
+    final override fun <T : Any> hardDelete(type: Class<T>, id: Any) = deleteById(type, id, hard = true)
+
+    private fun <T : Any> deleteById(type: Class<T>, id: Any, hard: Boolean) {
         assertWritable()
         val storage = core.store.documents.storageFor(type)
         val key = storage.identityKey(id)
-        core.unitOfWork.add(DocumentOperation(type, null, key, ChangeKind.DELETED, storage.delete(key, this)))
-        identityMap.find(type)?.remove(key)
-        versions.clear(type, key)
+        val operation = if (hard) storage.hardDelete(key, this) else storage.delete(key, this)
+        core.unitOfWork.add(DocumentOperation(type, null, key, ChangeKind.DELETED, operation))
+        forget(storage, key)
+    }
+
+    /** Drop the identity map's document and the version this session knows for [id]. */
+    private fun forget(storage: DocumentStorage<*>, id: Any) {
+        val owner = storage.identityType
+        identityMap.find(owner)?.remove(id)
+        versions.clear(owner, id)
     }
 
     final override fun queueOperation(operation: StorageOperation) {
@@ -498,19 +535,26 @@ internal open class SessionImpl(
         core.assertOpen()
         val type = document.javaClass
         val storage = core.store.documents.find(type)
-        if (storage != null) {
-            val id = storage.identity(document)
-            identityMap.find(type)?.remove(id)
-            versions.clear(type, id)
-        }
+        if (storage != null) forget(storage, storage.identity(document))
         if (core.hasPendingWork) core.unitOfWork.removeIf { it is DocumentOperation && it.document === document }
     }
 
     final override fun ejectAllOfType(type: Class<*>) {
         core.assertOpen()
-        identityMap.remove(type)
-        versions.clearAll(type)
-        if (core.hasPendingWork) core.unitOfWork.removeIf { it is DocumentOperation && it.documentType == type }
+        val documents = core.store.documents
+        val owner = documents.identityTypeOf(type)
+        if (owner == type) {
+            identityMap.remove(type)
+            versions.clearAll(type)
+            // the pending writes of the type, and of the classes stored in its table
+            if (core.hasPendingWork) core.unitOfWork.removeIf {
+                it is DocumentOperation && (it.documentType == type || documents.identityTypeOf(it.documentType) == type)
+            }
+        } else {
+            // a sub-class of a hierarchy: its documents share the hierarchy's map
+            identityMap.find(owner)?.values?.removeIf { type.isInstance(it) }
+            if (core.hasPendingWork) core.unitOfWork.removeIf { it is DocumentOperation && it.documentType == type }
+        }
     }
 
     final override fun ejectAllPendingChanges() {
@@ -631,7 +675,8 @@ internal class LoadManyRequest<T : Any>(
             if (given == null) continue
             val id = storage.identityKey(given)
             val held = tracked?.get(id)
-            if (held == null) missing.add(id) else if (answered!!.add(id)) found.add(type.cast(held))
+            // a document of another class of the hierarchy holds the id: it is not a T's, and the table has no other row for it
+            if (held == null) missing.add(id) else if (answered!!.add(id) && type.isInstance(held)) found.add(type.cast(held))
         }
     }
 
@@ -652,7 +697,7 @@ internal class LoadManyRequest<T : Any>(
             } else {
                 val id = storage.identity(document)
                 val existing = tracked.putIfAbsent(id, document)
-                found.add(if (existing == null) document else type.cast(existing))
+                if (existing == null) found.add(document) else if (type.isInstance(existing)) found.add(type.cast(existing))
                 if (listening && existing == null) core.documentLoaded(id, document)
             }
         }
@@ -680,21 +725,29 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
         val result = BatchResult<T?>()
         items.add(object : Item() {
             private var capture: Capture<T>? = null
-            private var held: T? = null
+            private var held: Any? = null
 
             override fun enlist(batch: BatchedQuery) {
-                held = session.trackedDocumentsFor(type)?.get(key)?.let(type::cast)
+                held = session.trackedDocumentsFor(type)?.get(key)
                 if (held == null) batch.enlist(Capture(storage.loadHandler(key, session)).also { capture = it })
             }
 
+            // the map's document for the id, unless it is of another class of the hierarchy: then the id is not a T's
+            private fun mine(document: Any): T? = if (type.isInstance(document)) type.cast(document) else null
+
             override fun complete() {
-                val document = held ?: capture?.value
-                if (document != null && held == null) {
+                val tracked = held
+                if (tracked != null) {
+                    result.complete(mine(tracked))
+                    return
+                }
+                val document = capture?.value
+                if (document != null) {
                     val existing = session.trackedDocumentsFor(type)?.putIfAbsent(key, document)
                     if (existing == null && session.core.listeners.isNotEmpty()) session.core.documentLoaded(key, document)
-                    result.complete(if (existing == null) document else type.cast(existing))
+                    result.complete(if (existing == null) document else mine(existing))
                 } else {
-                    result.complete(document)
+                    result.complete(null)
                 }
             }
         })
