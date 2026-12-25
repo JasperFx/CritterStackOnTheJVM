@@ -37,8 +37,11 @@ on a stream's identity and type, the read failures, stream ids of the applicatio
 [indexes on the event tables](#indexes-on-the-event-tables), the [tombstones](#tombstones) of a failed save, and
 the [`Quick` append mode](#the-quick-append-mode) with the exclusive lock on concurrent appends.
 The spike is retired (#43, [below](#the-command-pipeline)). The reads (#44) are being added in pushes; so far
-[a stream within its bounds, a stream's state and one event by its id](#reads). Still to come on that node: the
-reads in a batch, the stream query plans and the queries over events by a criteria object. The nodes after them own
+[a stream within its bounds, a stream's state and one event by its id](#reads), the same
+[in a batch](#in-a-batch) and the [stream query plans](#query-plans). Still to come on that node: the queries over
+events by a criteria object. The nodes after them own
+the rest: `fetchLatest`, `fetchManyForWriting`, the fetches for writing in a batch, the write cache, conjoined
+tenancy for events, archiving, multi-stream and async projections, DCB.
 the rest: `fetchLatest`, `fetchManyForWriting`, the fetches for writing in a batch, the write cache, conjoined
 tenancy for events, archiving, multi-stream and async projections, DCB.
 
@@ -104,6 +107,8 @@ StoreOptions.builder(dataSource)
 | `fetchStream(id \| key)`, `fetchStream(id \| key, version)`, `fetchStream(id \| key, version, timestamp, fromVersion)` | `FetchStreamAsync(Guid \| string, long version = 0, DateTimeOffset? timestamp = null, long fromVersion = 0)` ([reads](#reads)) |
 | `fetchStreamState(id \| key)` | `FetchStreamStateAsync(Guid \| string)` |
 | `load(eventId)`, `load(eventType, eventId)` | `LoadAsync(Guid)`, `LoadAsync<T>(Guid)` |
+| `batch.events`: `load(eventId)`, `fetchStreamState(id \| key)`, `fetchStream(id \| key[, version[, timestamp, fromVersion]])` | `IBatchedQuery.Events`: `Load`, `FetchStreamState`, `FetchStream` ([in a batch](#in-a-batch)) |
+| `session.queryByPlan(plan)`, `batch.queryByPlan(plan)`, `FetchStreamPlan`, `FetchStreamStatePlan` | `QueryByPlanAsync`, `IBatchedQuery.QueryByPlan`, `FetchStreamPlan`, `FetchStreamStatePlan` ([query plans](#query-plans)) |
 | `aggregateStream(aggregateType, id)`, `aggregateStream(aggregateType, key)` | `AggregateStreamAsync<T>(Guid)`, `AggregateStreamAsync<T>(string)`, with no bound |
 | `fetchForWriting(aggregateType, id \| key)`, the same with an expected version | `FetchForWriting<T>(Guid \| string)`, `FetchForWriting<T>(…, long)` ([fetch for writing](#fetch-for-writing)) |
 | `fetchForExclusiveWriting(aggregateType, id \| key)` | `FetchForExclusiveWriting<T>(Guid \| string)` |
@@ -120,7 +125,8 @@ StoreOptions.builder(dataSource)
 - **A stream id of the application's own type** (`OrderId`) is taken by the calls that write, once the type is
   declared ([below](#a-stream-id-of-the-applications-own-type)).
 - **`fetchStream`** reads a stream, whole or within Marten's three bounds, **`fetchStreamState`** the stream's row
-  and **`load`** one event by its id ([reads](#reads)). The queries over events are still to come.
+  and **`load`** one event by its id ([reads](#reads)), alone, as items of a batch or through a query plan. The
+  queries over events are still to come.
 - **An event the application wrapped itself** (`Event.of(data)`, with its own id, timestamp or headers) is taken as
   it is, as in Marten's `BuildEvent`.
 
@@ -687,6 +693,58 @@ the node: a key against a store of Guid ids is null, where Marten binds the empt
 sends nothing); a `UUID` against a store of string keys is `IllegalStateException`, where Marten fails in its
 driver with `InvalidOperationException`.
 
+### In a batch
+
+```java
+QueryBatch batch = session.createBatchQuery();
+BatchResult<StreamState> state = batch.getEvents().fetchStreamState(tripId);
+BatchResult<List<EventEnvelope<?>>> events = batch.getEvents().fetchStream(tripId, 0, null, 3);
+BatchResult<EventEnvelope<?>> event = batch.getEvents().load(eventId);
+BatchResult<Invoice> invoice = batch.load(Invoice.class, invoiceId);
+batch.execute();                                   // one round trip for the four
+```
+
+`batch.events` (`BatchEvents`) is Marten's `IBatchedQuery.Events` for the reads: `load(eventId)`,
+`fetchStreamState` and `fetchStream` with the same overloads as the session's. **Each enlists the statement the
+session's own call sends,** bounds included, and the batch sends them with its document reads in one composite and
+one round trip (Marten 10.7.0: one command, measured). An answer is read from its `BatchResult` after `execute()`,
+and is what the session's call answers: an archived stream has a state and no events, an id finds its row whatever
+its flags, the session's pending events are neither read nor saved. A row that cannot be made an event fails
+`execute()`.
+
+- **A call is checked where it is made.** `fetchStream` with the other identity's id is `IllegalStateException` at
+  the call, as on the session, and the batch stays usable; Marten 10.7.0 has no guard there, sends the statement
+  and fails the whole batch at `Execute` over 42883 (`uuid = text`, measured). `fetchStreamState` has the session's
+  two results.
+- **The batch's execute is the first use of the event storage,** not the call that enlists a read: the tables are
+  created there under the store's `autoCreate`, and under `NONE` the batch fails over 42P01 with the driver's
+  `SQLException`, as Marten's with `PostgresException` (measured for each setting).
+- There is no typed `load` in a batch, as Marten has none. The fetches for writing in a batch are a later node's.
+
+### Query plans
+
+```java
+StreamState state = session.queryByPlan(new FetchStreamStatePlan(tripId));
+List<EventEnvelope<?>> firstTwo = session.queryByPlan(new FetchStreamPlan(tripId, 2));
+
+QueryBatch batch = session.createBatchQuery();
+BatchResult<StreamState> s = batch.queryByPlan(new FetchStreamStatePlan(tripId));
+BatchResult<List<EventEnvelope<?>>> e = batch.queryByPlan(new FetchStreamPlan(tripId));
+batch.execute();                                   // the two plans in one round trip
+```
+
+A query plan is the reusable form of a query (the JVM has no compiled queries): a class of the application's that
+holds the query's arguments. `QueryPlan<T>` (`net.jasperfx.marten`) is Marten's `IQueryPlan<T>`, one method
+`fetch(QuerySession)`, run by `session.queryByPlan(plan)`; `BatchQueryPlan<T>` is Marten's `IBatchQueryPlan<T>`,
+one method `fetch(QueryBatch)` returning the `BatchResult`, run by `batch.queryByPlan(plan)`. Both are functional
+interfaces, so a plan can be a lambda in Java and in Kotlin; a plan run alone reads through the session it is
+handed, in as many round trips as its calls make.
+
+`FetchStreamStatePlan(id | key)` and `FetchStreamPlan(id | key[, version[, timestamp[, fromVersion]]])`
+(`net.jasperfx.marten.events`) are Marten's two stream plans, each both kinds of plan: alone they are
+`fetchStreamState` and `fetchStream`, in a batch one statement of its round trip, with every bound carried either
+way. Marten's `QueryListPlan<T>` is over a LINQ query and waits for the query model.
+
 ### A store with no event tables
 
 A read is a first use of the event storage, so it creates what is missing under the store's `autoCreate`, as
@@ -1245,6 +1303,8 @@ What both runtimes need, for one stream to be shared:
 - **A schema version is an `int`** (#43), refused below zero, where Marten's is a `uint`.
 - **`events.ignoreIndex` refuses a blank name with `IllegalArgumentException`** (#43), Marten's message with the
   JVM's exception.
+- **A batched stream read with the other identity's id is refused at the call** (#44), with the session's
+  `IllegalStateException`; Marten 10.7.0 sends it and fails the whole batch over 42883 (measured).
 - **A read's failure types are the JVM's** (#44): a typed `load` of an event of another type is
   `ClassCastException` (Marten: `InvalidCastException`); a read of a missing table under `AutoCreate.NONE` is the
   driver's `SQLException` over 42P01 (Marten: `PostgresException`).
@@ -1396,12 +1456,14 @@ its `Quick` leaf; the wire counts are `EventStreamReadRoundTripTests`, in `event
 
 | Marten (`src/EventSourcingTests`) | Ported | Not ported, and where it goes |
 |---|---|---|
-| `fetching_stream_state.cs` | `bug_705_order_of_operation`, `other_try`, `can_fetch_the_stream_version_and_aggregate_type` for Guid ids and for string keys, `call_fetch_stream_state_on_new_stream` | the `_async` twins are the same tests on the JVM; the four through a batch are the batched reads' (the node's second push) |
-| `fetch_a_single_event_with_metadata.cs` | `fetch_with_metadata_asynchronously`, `fetch_asynchronously` | `fetch_in_batch_query`: the batched reads |
+| `fetching_stream_state.cs` | `bug_705_order_of_operation`, `other_try`, `can_fetch_the_stream_version_and_aggregate_type` for Guid ids and for string keys, `call_fetch_stream_state_on_new_stream`; `can_fetch_the_stream_version_through_batch_query` and `can_fetch_the_stream_events_through_batch_query` for Guid ids and for string keys (`EventBatchedReadTests`) | the `_async` twins are the same tests on the JVM |
+| `fetch_a_single_event_with_metadata.cs` | 3 of 3 (`fetch_in_batch_query` in `EventBatchedReadTests`) | - |
+| `fetching_stream_query_plans.cs` | 8 of 8 (`EventBatchedReadTests`) | - |
 | `event_storage_stream_state_selector.cs` | 2 of 2: the columns of the row against the state, and the statement's text as the observer hears it | - |
 | `Bugs/Bug_2011_streams_should_be_getting_correct_timestamp.cs` | 1 of 1 | - |
-| `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream` was ported with #43 | the batched facts: the node's second push |
+| `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream` was ported with #43; `the_batched_fetch_of_the_empty_guid_reads_nothing_when_there_is_no_such_stream` and `the_batched_fetch_of_an_empty_or_null_key_reads_nothing` for the empty key (`EventBatchedReadTests`) | a null key is the language's refusal; the two on `FetchLatest` and `FetchForWriting` in a batch: `fetch-for-writing` |
 | (the JVM's own) | each bound as Marten was measured to read it (zero, negative, past the end, a window that ends before it starts), the timestamp bound inclusive, cut to the microsecond, combined with the versions and beyond the years a column holds; the same for a string key; a query session, a lightweight and an identity session; a read not seeing the session's pending events; a closed session; the state of an untyped stream, of a type nobody knows and of an archived stream; a skipped event left out of its stream and loaded by its id; the other identity's id; a loaded event against the same row from the stream; a typed load of another type, of a supertype, and by a store that never registered the type; a row with no stored class name on every read, and a row of a type nobody knows; the tombstone stream read as any stream, for both identities; a store with no event tables under each `autoCreate` | - |
+| (the JVM's own, the batch and the plans) | `EventBatchedReadTests` (schemas `events_batched_reads` and `events_batched_reads_quick`; the wire counts are `EventBatchedReadRoundTripTests`, in `events_batched_read_round_trips`): every bound in a batch against the session's own read, for both identities; a batched event against the session's, column for column; events and a document in one batch on every kind of session; the session's pending events neither read nor saved; an archived stream; a row nobody can make an event of failing the execute; the other identity's id; a result before the batch ran and a read added after; a closed session; a plan of the application's own alone and in a batch; the stream plans with every bound alone and in a batch; a batch on a store with no event tables under each `autoCreate` | - |
 
 `Aggregation/when_doing_live_aggregations.cs` (9) is not ported here: its tests fold events held in memory through
 the generated aggregator, with no store, so their twins are the generator's own tests; the two that bound a version
@@ -1409,8 +1471,8 @@ and the four with an asynchronous `Create` or `Apply` taking a session are `aggr
 
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 3 of 7,
 `EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 15 (6, 5, and the four that
-read a stream's state or a bounded stream with #44), `StreamReadCompliance` 11 of 11 and
-`DocumentSessionEventsCompliance` 5 of 5 (#44; the second on `PendingStreamActionsCompliance`'s store, the document
+read a stream's state or a bounded stream with #44), `StreamReadCompliance` 11 of 11, `StreamQueryPlanCompliance` 7 of 7
+(each theory alone and in a batch) and `DocumentSessionEventsCompliance` 5 of 5 (#44; the second on `PendingStreamActionsCompliance`'s store, the document
 fixture with string keys), `EventFailureCategoryCompliance` 5 of 6 (the exclusive
 fetch is `fetch-for-writing`'s), `StreamIdentityGuardCompliance` 4 of 12 (two on live aggregation are
 `aggregation-live-inline`'s, three on the fetch-for-writing family `fetch-for-writing`'s and three on compacting
@@ -1439,8 +1501,12 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
   counted on the wire over one connection: a stream with or without bounds, a stream's state, an event by its id
   with or without its type, each one round trip whether it finds anything or not, on a query session and on a
   document session, which takes the connection for the read and gives it back.
-- `:interop:test --tests '*EventReadInterop*'` (#44): the same reads by both runtimes of the same rows, in ten
-  store configurations (`build/spike-results/event-read-interop.md`).
+- `:marten:test --tests '*EventBatchedRead*'` (#44): a batch of nine event reads, two of them plans, and a document
+  load is one round trip on one checkout of the connection, and enlisting sends nothing; a stream plan alone is
+  one round trip.
+- `:interop:test --tests '*EventReadInterop*'` (#44): the same reads by both runtimes of the same rows, alone, in
+  one batch and through the stream plans, in ten store configurations
+  (`build/spike-results/event-read-interop.md`).
 - `:interop:test --tests '*EventSlice*'`: the rows of either runtime column by column, both appending at once and
   in turn, Marten's two refusals of a version a JVM append has passed, and an alias the reader has not registered
   (`build/spike-results/event-slice-interop.md`); what Marten itself writes for the slice, what it leaves

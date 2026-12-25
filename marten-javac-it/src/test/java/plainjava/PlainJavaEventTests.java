@@ -14,11 +14,17 @@ import net.jasperfx.events.StreamAction;
 import net.jasperfx.events.StreamIdentity;
 import net.jasperfx.events.StreamState;
 import net.jasperfx.events.Tombstone;
+import net.jasperfx.marten.BatchResult;
 import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.marten.DocumentStore;
+import net.jasperfx.marten.QueryBatch;
+import net.jasperfx.marten.QueryPlan;
 import net.jasperfx.marten.QuerySession;
 import net.jasperfx.marten.StoreOptions;
+import net.jasperfx.marten.events.BatchEvents;
 import net.jasperfx.marten.events.EventStoreOperations;
+import net.jasperfx.marten.events.FetchStreamPlan;
+import net.jasperfx.marten.events.FetchStreamStatePlan;
 import net.jasperfx.marten.events.MandatoryStreamTypeAppendException;
 import net.jasperfx.marten.events.QueryEventStore;
 import net.jasperfx.marten.events.StreamTypeMissingException;
@@ -759,6 +765,87 @@ class PlainJavaEventTests {
             EventEnvelope<RideExtended> second = events.load(RideExtended.class, events.fetchStream(key).get(1).id());
             assertEquals(2, second.data().kilometres);
             assertEquals(key, second.streamKey());
+        }
+    }
+
+    @Test
+    void events_are_read_in_a_batch_and_by_query_plans() {
+        UUID id = UUID.randomUUID();
+        String key = "ride/" + UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("eve"), new RideExtended(3), new RideExtended(4), new RideCancelled());
+            session.saveChanges();
+        }
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            session.getEvents().startStream(key, new RideRequested("ann"), new RideExtended(2), new RideExtended(5));
+            session.saveChanges();
+        }
+
+        try (QuerySession session = store.querySession()) {
+            UUID second = session.getEvents().fetchStream(id).get(1).id();
+
+            // every event read of a batch, each overload, sent in one request
+            QueryBatch batch = session.createBatchQuery();
+            BatchEvents events = batch.getEvents();
+            BatchResult<StreamState> state = events.fetchStreamState(id);
+            BatchResult<List<EventEnvelope<?>>> whole = events.fetchStream(id);
+            BatchResult<List<EventEnvelope<?>>> upTo = events.fetchStream(id, 2);
+            BatchResult<List<EventEnvelope<?>>> bounded = events.fetchStream(id, 3, NOW, 2);
+            BatchResult<EventEnvelope<?>> loaded = events.load(second);
+            BatchResult<EventEnvelope<?>> missing = events.load(UUID.randomUUID());
+            // the stream plans as items of the batch
+            BatchResult<StreamState> stateByPlan = batch.queryByPlan(new FetchStreamStatePlan(id));
+            BatchResult<List<EventEnvelope<?>>> byPlan = batch.queryByPlan(new FetchStreamPlan(id, 0, null, 3));
+            // and a plan of the application's own, as a lambda
+            BatchResult<StreamState> byLambda = batch.queryByPlan(b -> b.getEvents().fetchStreamState(id));
+            assertFalse(state.isReady());
+            long before = session.getRequestCount();
+            batch.execute();
+            assertEquals(before + 1, session.getRequestCount());
+
+            assertEquals(4L, state.get().version());
+            assertEquals(Arrays.asList(1L, 2L, 3L, 4L), versions(whole.get()));
+            assertEquals(Arrays.asList(1L, 2L), versions(upTo.get()));
+            assertEquals(Arrays.asList(2L, 3L), versions(bounded.get()));
+            assertEquals(3, ((RideExtended) loaded.get().data()).kilometres);
+            assertNull(missing.get());
+            assertEquals(state.get(), stateByPlan.get());
+            assertEquals(Arrays.asList(3L, 4L), versions(byPlan.get()));
+            assertEquals(Ride.class, byLambda.get().aggregateType());
+
+            // the plans alone: each constructor Java has
+            assertEquals(4L, session.queryByPlan(new FetchStreamStatePlan(id)).version());
+            assertEquals(4, session.queryByPlan(new FetchStreamPlan(id)).size());
+            assertEquals(2, session.queryByPlan(new FetchStreamPlan(id, 2)).size());
+            assertEquals(2, session.queryByPlan(new FetchStreamPlan(id, 2, NOW)).size());
+            assertEquals(1, session.queryByPlan(new FetchStreamPlan(id, 2, NOW, 2)).size());
+            // a plan of the application's own
+            QueryPlan<Integer> kilometres = q -> q.getEvents().fetchStream(id).stream()
+                .filter(e -> e.data() instanceof RideExtended).mapToInt(e -> ((RideExtended) e.data()).kilometres).sum();
+            assertEquals(7, session.queryByPlan(kilometres));
+        }
+
+        try (QuerySession session = keyedStore.querySession()) {
+            QueryBatch batch = session.createBatchQuery();
+            BatchResult<StreamState> state = batch.getEvents().fetchStreamState(key);
+            BatchResult<List<EventEnvelope<?>>> whole = batch.getEvents().fetchStream(key);
+            BatchResult<List<EventEnvelope<?>>> upTo = batch.getEvents().fetchStream(key, 2);
+            BatchResult<List<EventEnvelope<?>>> bounded = batch.getEvents().fetchStream(key, 3, null, 2);
+            BatchResult<StreamState> stateByPlan = batch.queryByPlan(new FetchStreamStatePlan(key));
+            BatchResult<List<EventEnvelope<?>>> byPlan = batch.queryByPlan(new FetchStreamPlan(key, 2));
+            batch.execute();
+
+            assertEquals(key, state.get().key());
+            assertEquals(3L, state.get().version());
+            assertEquals(Arrays.asList(1L, 2L, 3L), versions(whole.get()));
+            assertEquals(Arrays.asList(1L, 2L), versions(upTo.get()));
+            assertEquals(Arrays.asList(2L, 3L), versions(bounded.get()));
+            assertEquals(3L, stateByPlan.get().version());
+            assertEquals(Arrays.asList(1L, 2L), versions(byPlan.get()));
+
+            assertEquals(3, session.queryByPlan(new FetchStreamPlan(key)).size());
+            assertEquals(1, session.queryByPlan(new FetchStreamPlan(key, 0, null, 3)).size());
+            assertEquals(3L, session.queryByPlan(new FetchStreamStatePlan(key)).version());
         }
     }
 

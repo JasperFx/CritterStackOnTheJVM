@@ -3,6 +3,8 @@ package net.jasperfx.interop
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamState
 import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.events.FetchStreamPlan
+import net.jasperfx.marten.events.FetchStreamStatePlan
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.testing.Results
 import org.junit.jupiter.api.AfterAll
@@ -328,6 +330,90 @@ class EventReadInteropTests {
             Results.line(file, "- `${c.shape}`: `FetchStreamStateAsync` and `fetchStreamState` give the same state for Marten's stream, the JVM's, " +
                 "the archived one (`isArchived` true, version 2) and one nobody wrote (none); the aggregate type of a stream typed `interop_trip`, " +
                 "from a store that started no such stream: ${text(c.readsOf(c.jvmStream).dotnet["state"]["aggregateType"])} on both.")
+        }
+    }
+
+    // ---------------------------------------------------------------- the same reads in one batch, and by the stream plans
+
+    /**
+     * Marten runs every read of a stream again in ONE batch (the state through `FetchStreamStatePlan`, every second
+     * bound through `FetchStreamPlan`, the others and the loads through `batch.Events`), and the JVM does the same
+     * with its own batch and plans: four answers of each read, all the same.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("configs")
+    fun `both runtimes read the same in a batch and by the stream plans`(c: Config) {
+        for (reads in c.reads) {
+            val alone = reads.dotnet
+            val batched = alone["batched"]
+
+            c.store.querySession().use { session ->
+                val batch = session.createBatchQuery()
+                val state = batch.queryByPlan(if (c.keyed) FetchStreamStatePlan(reads.stream) else FetchStreamStatePlan(UUID.fromString(reads.stream)))
+                val bounded = reads.bounds.mapIndexed { i, bound ->
+                    when {
+                        c.keyed && i % 2 == 1 -> batch.queryByPlan(FetchStreamPlan(reads.stream, bound.version, bound.timestamp, bound.fromVersion))
+                        c.keyed -> batch.events.fetchStream(reads.stream, bound.version, bound.timestamp, bound.fromVersion)
+                        i % 2 == 1 -> batch.queryByPlan(FetchStreamPlan(UUID.fromString(reads.stream), bound.version, bound.timestamp, bound.fromVersion))
+                        else -> batch.events.fetchStream(UUID.fromString(reads.stream), bound.version, bound.timestamp, bound.fromVersion)
+                    }
+                }
+                val loaded = reads.load.map { batch.events.load(it) }
+                batch.execute()
+                assertEquals(1, session.requestCount, "${c.shape}: the JVM's batch is one request")
+
+                // the state: Marten alone, Marten batched, the JVM batched (the JVM alone is the test above)
+                val dotnetState = alone["state"]
+                assertEquals(dotnetState, batched["state"], "${c.shape}, ${reads.stream}: Marten's state alone and in a batch")
+                val jvmState = state.get()
+                if (dotnetState.isNull) {
+                    assertNull(jvmState)
+                } else {
+                    assertEquals(dotnetState["version"].asLong(), jvmState!!.version())
+                    assertEquals(text(dotnetState["aggregateType"]), jvmState.aggregateType()?.simpleName)
+                    assertEquals(instant(dotnetState["lastTimestamp"]), jvmState.lastTimestamp())
+                    assertEquals(instant(dotnetState["created"]), jvmState.created())
+                    assertEquals(dotnetState["isArchived"].asBoolean(), jvmState.isArchived)
+                    assertEquals(c.jvmState(reads.stream), jvmState, "${c.shape}, ${reads.stream}: the JVM's state alone and in a batch")
+                }
+
+                // every bound
+                val dotnetBatched = batched["bounded"].items()
+                assertEquals(reads.bounds.size, dotnetBatched.size)
+                reads.bounds.forEachIndexed { i, bound ->
+                    val dotnetAlone = alone["bounded"].items()[i]["versions"].items().map { it.asLong() }
+                    assertEquals(dotnetAlone, dotnetBatched[i].items().map { it.asLong() }, "${c.shape}, ${reads.stream}, $bound: Marten alone and in a batch")
+                    assertEquals(dotnetAlone, bounded[i].get().map { it.version() }, "${c.shape}, ${reads.stream}, $bound: Marten's and the JVM's batch")
+                }
+
+                // every load
+                val dotnetLoaded = batched["loaded"].items()
+                assertEquals(reads.load.size, dotnetLoaded.size)
+                reads.load.forEachIndexed { i, id ->
+                    val jvm = loaded[i].get()
+                    val dotnet = dotnetLoaded[i]
+                    assertEquals(alone["loaded"].items()[i].isNull, dotnet.isNull, "${c.shape}, $id: Marten alone and in a batch")
+                    if (dotnet.isNull) {
+                        assertNull(jvm, "${c.shape}, $id")
+                    } else {
+                        assertEquals(UUID.fromString(dotnet["id"].asString()), jvm!!.id())
+                        assertEquals(dotnet["version"].asLong(), jvm.version())
+                        assertEquals(dotnet["eventTypeName"].asString(), jvm.eventTypeName())
+                        assertEquals(dotnet["isArchived"].asBoolean(), jvm.isArchived)
+                    }
+                }
+            }
+        }
+
+        // the archived stream in a batch: a state that says so, no events, and its events by their ids
+        val archived = c.readsOf(c.archivedStream).dotnet["batched"]
+        assertTrue(archived["state"]["isArchived"].asBoolean())
+        assertTrue(archived["bounded"].items().all { it.size() == 0 })
+        assertTrue(archived["loaded"].items().all { it["isArchived"].asBoolean() })
+        if (!c.keyed) {
+            Results.line(file, "- `${c.shape}`: each stream's state, fourteen bounds and loads by id, sent by Marten as one batch (the state through " +
+                "`FetchStreamStatePlan`, every second bound through `FetchStreamPlan`) and by the JVM as one batch with its own plans, answer what " +
+                "the single calls answer on both.")
         }
     }
 

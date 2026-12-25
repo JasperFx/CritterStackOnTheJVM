@@ -18,7 +18,7 @@ row then says what), so a node's count below is what it really has to port.
 | Node | Plan assigned | Ported | Adapted | Deferred | Out of scope | Owns |
 |---|---|---|---|---|---|---|
 | `event-append-complete` | 99 | 62 | 0 | 0 | 0 | 62 |
-| `event-reads` | 76 | 15 | 0 | 40 | 0 | 55 |
+| `event-reads` | 76 | 22 | 0 | 33 | 0 | 55 |
 | `aggregation-live-inline` | 48 | 21 | 0 | 31 | 0 | 52 |
 | `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 267 | 0 | 1370 | 1 | 1638 |
+| **Total** | 1638 | 274 | 0 | 1363 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -2365,13 +2365,13 @@ Node: `event-reads`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `the_stream_state_plan_returns_the_stream_state` | deferred | `event-reads` | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
-| `the_stream_state_plan_is_null_for_a_stream_that_does_not_exist` | deferred | `event-reads` | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
-| `the_stream_plan_returns_the_events_in_version_order` | deferred | `event-reads` | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
-| `the_stream_plan_honours_the_version_cap` | deferred | `event-reads` | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
-| `the_stream_plan_is_empty_for_a_stream_that_does_not_exist` | deferred | `event-reads` | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
-| `the_plans_work_against_string_stream_identity` | deferred | `event-reads` | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
-| `running_a_plan_does_not_commit_pending_session_work` | deferred | `event-reads` | gated by `SupportsStreamQueryPlans` |
+| `the_stream_state_plan_returns_the_stream_state` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamQueryPlanCompliance.kt | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
+| `the_stream_state_plan_is_null_for_a_stream_that_does_not_exist` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamQueryPlanCompliance.kt | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
+| `the_stream_plan_returns_the_events_in_version_order` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamQueryPlanCompliance.kt | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
+| `the_stream_plan_honours_the_version_cap` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamQueryPlanCompliance.kt | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
+| `the_stream_plan_is_empty_for_a_stream_that_does_not_exist` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamQueryPlanCompliance.kt | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
+| `the_plans_work_against_string_stream_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamQueryPlanCompliance.kt | theory, 2 rows; gated by `SupportsStreamQueryPlans` |
+| `running_a_plan_does_not_commit_pending_session_work` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamQueryPlanCompliance.kt | gated by `SupportsStreamQueryPlans` |
 
 ## StreamReadCompliance
 

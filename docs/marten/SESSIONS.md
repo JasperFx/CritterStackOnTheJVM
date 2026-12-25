@@ -185,8 +185,10 @@ target.get();
 - A batch is executed once. A batch the identity map answers completely makes no round trip.
 - `loadMany` leaves out an id with no document. Documents the identity map already holds come first, then the others
   as the database returned them.
-- The event store's batched reads (stream state, fetch for writing) join the same composite through the batch's
-  internal `query(QueryHandler)`.
+- The event store's reads join the same composite: `batch.events` (#44, `EVENTS.md`, "In a batch") enlists a
+  stream, a stream's state or one event, and `batch.queryByPlan(plan)` a query plan (`BatchQueryPlan`). The fetches
+  for writing in a batch are still to come, through the batch's internal `query(QueryHandler)`.
+- `session.queryByPlan(plan)` runs a `QueryPlan`, the reusable form of a query (`EVENTS.md`, "Query plans").
 
 Reads are re-run by the store's read retry rules at read committed (a timeout never is) and never on a held
 transaction.

@@ -249,6 +249,12 @@ interface QuerySession : AutoCloseable {
     fun createBatchQuery(): QueryBatch
 
     /**
+     * Run [plan] against this session: Marten's `QueryByPlanAsync`. A plan is the reusable form of a query
+     * ([QueryPlan]); what it reads, and in how many round trips, is the plan's own.
+     */
+    fun <T> queryByPlan(plan: QueryPlan<T>): T
+
+    /**
      * This session for another tenant: Marten's `ForTenant`. It shares this session's unit of work, transaction and
      * listeners, so one `saveChanges()` writes both. It has its own identity map unless [tenantId] is this session's
      * own tenant. Closing it does nothing; close the session it came from.
@@ -490,6 +496,12 @@ interface QueryBatch {
 
     /** [query] with named parameters. */
     fun <T : Any> query(type: Class<T>, sql: String, parameters: Map<String, *>): BatchResult<List<T?>>
+
+    /** The event reads of this batch (#44): Marten's `IBatchedQuery.Events`. */
+    val events: net.jasperfx.marten.events.BatchEvents
+
+    /** What [plan] reads, once the batch has run: Marten's `IBatchedQuery.QueryByPlan`. */
+    fun <T> queryByPlan(plan: BatchQueryPlan<T>): BatchResult<T>
 
     /** Send every read in one round trip; none at all when the identity map answered them all. */
     fun execute()

@@ -947,29 +947,70 @@ public static partial class Program
             }
         }
 
+        // The same reads again in ONE batch (#44): the state through FetchStreamStatePlan, every second bound
+        // through FetchStreamPlan and the others through batch.Events, the loads through batch.Events.Load.
+        var batch = session.CreateBatchQuery();
+        var batchedState = keyed
+            ? batch.QueryByPlan(new FetchStreamStatePlan(stream))
+            : batch.QueryByPlan(new FetchStreamStatePlan(Guid.Parse(stream)));
+        var batchedBounds = new List<Task<IReadOnlyList<IEvent>>>();
+        foreach (var bound in step["bounds"]?.AsArray() ?? [])
+        {
+            var version = bound!["version"]?.GetValue<long>() ?? 0;
+            var fromVersion = bound["fromVersion"]?.GetValue<long>() ?? 0;
+            var text = bound["timestamp"]?.GetValue<string>();
+            DateTimeOffset? timestamp = text == null
+                ? null
+                : DateTimeOffset.Parse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();
+            var byPlan = batchedBounds.Count % 2 == 1;
+            batchedBounds.Add((keyed, byPlan) switch
+            {
+                (true, true) => batch.QueryByPlan(new FetchStreamPlan(stream, version, timestamp, fromVersion)),
+                (true, false) => batch.Events.FetchStream(stream, version, timestamp, fromVersion),
+                (false, true) => batch.QueryByPlan(new FetchStreamPlan(Guid.Parse(stream), version, timestamp, fromVersion)),
+                (false, false) => batch.Events.FetchStream(Guid.Parse(stream), version, timestamp, fromVersion)
+            });
+        }
+
+        var batchedLoads = (step["load"]?.AsArray() ?? []).Select(node => batch.Events.Load(Guid.Parse(node!.GetValue<string>()))).ToList();
+        await batch.Execute();
+
+        var batchedStateValue = await batchedState;
+        var batchedVersions = new List<long[]>();
+        foreach (var events in batchedBounds) batchedVersions.Add((await events).Select(e => e.Version).ToArray());
+        var batchedLoaded = new List<object?>();
+        foreach (var load in batchedLoads)
+        {
+            var e = await load;
+            batchedLoaded.Add(e == null ? null : new { id = e.Id, version = e.Version, eventTypeName = e.EventTypeName, isArchived = e.IsArchived });
+        }
+
         return new
         {
             op = "reads",
             stream,
             ok = true,
-            state = state == null
-                ? null
-                : new
-                {
-                    id = state.Id,
-                    key = state.Key,
-                    version = state.Version,
-                    aggregateType = state.AggregateType?.Name,
-                    lastTimestamp = state.LastTimestamp,
-                    created = state.Created,
-                    isArchived = state.IsArchived,
-                    compactedVersion = state.CompactedVersion
-                },
+            state = StateOf(state),
             bounded,
             loaded,
-            legs
+            legs,
+            batched = new { state = StateOf(batchedStateValue), bounded = batchedVersions, loaded = batchedLoaded }
         };
     }
+
+    private static object? StateOf(StreamState? state) => state == null
+        ? null
+        : new
+        {
+            id = state.Id,
+            key = state.Key,
+            version = state.Version,
+            aggregateType = state.AggregateType?.Name,
+            lastTimestamp = state.LastTimestamp,
+            created = state.Created,
+            isArchived = state.IsArchived,
+            compactedVersion = state.CompactedVersion
+        };
 
     private static async Task<object> Snapshot<T>(IQuerySession session, object id) where T : class
     {

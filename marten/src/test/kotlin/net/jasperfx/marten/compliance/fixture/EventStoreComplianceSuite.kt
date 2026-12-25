@@ -12,6 +12,8 @@ import net.jasperfx.marten.compliance.CampMade
 import net.jasperfx.marten.compliance.ComplianceAccount
 import net.jasperfx.marten.compliance.ExpeditionFinished
 import net.jasperfx.marten.compliance.ExpeditionPlanned
+import net.jasperfx.marten.compliance.ExpeditionStarted
+import net.jasperfx.marten.compliance.ExplorerJoined
 import net.jasperfx.marten.compliance.GuardLetterA
 import net.jasperfx.marten.compliance.GuardLetterB
 import net.jasperfx.marten.compliance.GuardLetterC
@@ -310,6 +312,23 @@ class ComplianceStreamReadsFixture : StoreFixture("compliance_stream_reads") {
             it.addEventTypes(
                 listOf(ExpeditionPlanned::class.java, SuppliesLoaded::class.java, CampMade::class.java, ExpeditionFinished::class.java),
             )
+        }
+    }
+}
+
+/** `StreamQueryPlanCompliance`'s configuration, in the schema `compliance_stream_plans`. */
+class ComplianceStreamPlansFixture : StoreFixture("compliance_stream_plans") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addEventTypes(listOf(ExpeditionStarted::class.java, ExplorerJoined::class.java)) }
+    }
+}
+
+/** The same with string stream keys, in `compliance_stream_plans_string`. */
+class ComplianceStreamPlansStringFixture : StoreFixture("compliance_stream_plans_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.streamIdentity(StreamIdentity.AS_STRING)
+                .addEventTypes(listOf(ExpeditionStarted::class.java, ExplorerJoined::class.java))
         }
     }
 }
