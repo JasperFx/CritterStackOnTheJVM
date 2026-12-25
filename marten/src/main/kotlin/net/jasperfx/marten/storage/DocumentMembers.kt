@@ -70,6 +70,31 @@ internal object DocumentMembers {
         return instanceFields(type).firstOrNull { it.name.equals(name, ignoreCase = true) }?.let(::ofField)
     }
 
+    /**
+     * The member a snapshot's version is written to, when it maps no revision member of its own: the part of
+     * JasperFx's `AggregateVersioning.VersionMemberFor` that goes by name. A settable `int` or `long` property
+     * called `version`, in any case; else an `int` or `long` field called so, public or not, that is not final.
+     * A member annotated [net.jasperfx.projections.Ignore] is not it, and neither is a `version` of another type.
+     */
+    fun aggregateVersion(type: Class<*>): DocumentMember? {
+        val ignore = net.jasperfx.projections.Ignore::class.java
+        for (getter in getters(type).sortedBy { it.name }) {
+            val name = propertyName(getter)
+            if (!name.equals("version", ignoreCase = true) || !isRevision(getter.returnType) || getter.isAnnotationPresent(ignore)) continue
+            val member = ofMethod(name, getter)
+            if (member.isSettable && instanceFields(type).none { it.name == name && it.isAnnotationPresent(ignore) }) return member
+        }
+        for (field in instanceFields(type)) {
+            if (!field.name.equals("version", ignoreCase = true) || !isRevision(field.type) || field.isAnnotationPresent(ignore)) continue
+            if (Modifier.isFinal(field.modifiers)) continue
+            open(field, field.declaringClass)
+            return DocumentMember(field.name, field.type, { target -> field.get(target) }, { target, value -> field.set(target, value) })
+        }
+        return null
+    }
+
+    private fun isRevision(type: Class<*>): Boolean = box(type) == Int::class.javaObjectType || box(type) == Long::class.javaObjectType
+
     /** Every instance field, the type's own first, then its superclasses'. */
     fun instanceFields(type: Class<*>): List<Field> {
         val out = ArrayList<Field>()

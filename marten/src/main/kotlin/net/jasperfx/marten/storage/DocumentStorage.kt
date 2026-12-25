@@ -1,10 +1,13 @@
 package net.jasperfx.marten.storage
 
+import net.jasperfx.events.EventEnvelope
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.marten.DocumentMapping
 import net.jasperfx.marten.DocumentMetadata
 import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.marten.StoreSerializer
+import net.jasperfx.marten.events.schema.EventTables
+import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.StorageOperation
 import java.util.UUID
@@ -87,6 +90,15 @@ internal interface DocumentStorage<T : Any> {
      * storage is asked for. Null when nothing needs to be checked.
      */
     val featureType: Class<*>?
+
+    /**
+     * True when this storage's writes read the event tables: the snapshot of a single-stream projection, whose
+     * revision is `mt_streams.version`. The event store's objects are then checked before this storage's own, so
+     * that a store which creates its schema as it goes has `mt_streams` when a snapshot type is stored before any
+     * event was appended. Marten 10.7.0 names no such dependency, and its first write of that kind fails (measured,
+     * `interop/README.md`, finding 11).
+     */
+    val readsEventTables: Boolean get() = false
 
     /**
      * The type whose identity map and versions this storage's documents live in: [documentType], or, for a sub-class
@@ -183,6 +195,18 @@ internal interface DocumentStorage<T : Any> {
     fun requireIdentity(document: T): Any = identity(document)
 
     /**
+     * Give [document], the snapshot of a projection, the id of its stream: Marten's `SetIdentity`. A document whose
+     * id member the store cannot write must hold that id already.
+     */
+    fun setIdentity(document: T, id: Any) {}
+
+    /**
+     * Put [version], the version of the last event applied, onto the member that holds a snapshot's version, if the
+     * type has one: JasperFx's `TrySetVersion`.
+     */
+    fun applyStreamVersion(document: T, version: Long) {}
+
+    /**
      * An id a caller handed to a session, as the identity map keys it: the id member's own type. Refuses an id of
      * another type (`DocumentIdTypeMismatchException`).
      */
@@ -245,6 +269,7 @@ internal interface DocumentStorage<T : Any> {
  */
 internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType: Class<T>, val root: DocumentStorage<R>) : DocumentStorage<T> {
     override val featureType: Class<*>? get() = root.featureType
+    override val readsEventTables: Boolean get() = root.readsEventTables
     override val identityType: Class<*> get() = root.identityType
 
     override fun identity(document: T): Any = root.identity(document)
@@ -252,6 +277,8 @@ internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType
     override fun nextNumericId(asInt: Boolean): Long = root.nextNumericId(asInt)
     override fun resetHiloSequenceFloor(floor: Long) = root.resetHiloSequenceFloor(floor)
     override fun requireIdentity(document: T): Any = root.requireIdentity(document)
+    override fun setIdentity(document: T, id: Any) = root.setIdentity(document, id)
+    override fun applyStreamVersion(document: T, version: Long) = root.applyStreamVersion(document, version)
     override fun identityKey(id: Any): Any = root.identityKey(id)
 
     override fun loadHandler(id: Any, session: StorageSession): QueryHandler<T> {
@@ -418,6 +445,7 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
      */
     fun <T : Any> storageFor(type: Class<T>): DocumentStorage<T> {
         val storage = find(type) ?: create(type)
+        if (storage.readsEventTables) database.ensureStorage(EventEnvelope::class.java)
         storage.featureType?.let(database::ensureStorage)
         return storage
     }
@@ -447,7 +475,8 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
         try {
             val feature = database.addDocument(mapping, members, references)
             val storage = MappedDocumentStorage(mapping, serializer, if (mapping.hasNumericId) database.sequences.sequenceFor(mapping) else null,
-                database.options.databaseSchemaName, members)
+                database.options.databaseSchemaName, members,
+                if (mapping.versionFromMatchingStream) EventTables.name(Identifier.of(database.options.events.databaseSchemaName), EventTables.STREAMS) else null)
             storages.put(mapping.documentType, storage)
             for (subClass in mapping.subClasses) addSubClass(subClass.documentType, storage)
             if (feature.referencedTypes.isNotEmpty()) hasDocumentReferences = true

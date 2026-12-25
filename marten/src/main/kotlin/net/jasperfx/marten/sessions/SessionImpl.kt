@@ -53,6 +53,8 @@ internal class DocumentOperation(
     val id: Any?,
     val kind: ChangeKind,
     val inner: StorageOperation,
+    /** The session whose inline projection queued this write of a snapshot (#8); null for a write the application asked for. */
+    val projectedBy: SessionImpl? = null,
 ) : StorageOperation by inner
 
 /** A deletion in a [ChangeSet]: the type and the id, never the document. */
@@ -453,6 +455,44 @@ internal open class SessionImpl(
     /** Forget the aggregate of [type] with [id]: Marten's `EjectAggregateFromIdentityMap`. */
     fun ejectAggregateFromIdentityMap(type: Class<*>, id: Any) {
         identityMap.find(type)?.remove(id)
+    }
+
+    // ---- the snapshots of inline projections ----
+
+    /**
+     * Queue the write of [snapshot], the document of an inline projection: Marten's `ProjectionStorage.Store`. The
+     * revision is 0, which the statement of a snapshot's mapping turns into the version of its stream.
+     *
+     * With `events.useIdentityMapForAggregates` (the default) the aggregate a fetch for writing left in the session
+     * is forgotten, and the snapshot is handed to the session as a stored document is: a session that keeps an
+     * identity map for the type now holds this instance, a lightweight one holds nothing, and the listeners hear
+     * `documentAddedForStorage`. Without it a session that tracks the type forgets the document it had, which the
+     * save is about to replace (marten#6106).
+     */
+    fun <T : Any> storeProjected(type: Class<T>, storage: DocumentStorage<T>, id: Any, snapshot: T) {
+        core.unitOfWork.add(DocumentOperation(type, snapshot, id, ChangeKind.UPDATED, storage.upsert(snapshot, this, 0L), this))
+        core.hasAfterCommitWork = true
+        if (core.store.options.events.useIdentityMapForAggregates) {
+            ejectAggregateFromIdentityMap(storage.identityType, id)
+            trackedDocuments(type)?.put(id, snapshot)
+            if (core.listeners.isNotEmpty()) core.documentAdded(id, snapshot)
+        } else {
+            trackedDocuments(type)?.remove(id)
+        }
+    }
+
+    /**
+     * A save that queued the write of the snapshot of [type] with [id] was refused: forget the instance the session
+     * was handed, so that the next save applies its events to the stored snapshot and not to one that already has them.
+     */
+    fun forgetProjected(type: Class<*>, id: Any) {
+        identityMap.find(core.store.documents.identityTypeOf(type))?.remove(id)
+    }
+
+    /** Queue the deletion of the snapshot with [id], which its projection ended: Marten's `ProjectionStorage.Delete`. */
+    fun <T : Any> deleteProjected(type: Class<T>, storage: DocumentStorage<T>, id: Any) {
+        core.unitOfWork.add(DocumentOperation(type, null, id, ChangeKind.DELETED, storage.delete(id, this), this))
+        forget(storage, id)
     }
 
     // ---- writes ----

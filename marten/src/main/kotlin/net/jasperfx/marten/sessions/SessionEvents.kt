@@ -160,6 +160,8 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                     action.prepareEvents(action.expectedVersionOnServer() ?: 0L, storage.registry, null, stream.session.metadataContext)
                     unitOfWork.add(storage.appendOperation(action, unitOfWork))
                 }
+                // the snapshots of the inline projections, written after the events by the same composite
+                InlineProjections.apply(core, streams)
             } catch (e: Throwable) {
                 unqueue(unitOfWork)
                 throw e
@@ -167,9 +169,18 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
             return true
         }
 
-        /** Take this save's event operations out again: they are built anew, from the streams, at the next save. */
+        /**
+         * Take this save's event operations out again, and the snapshot writes of its inline projections: they are
+         * built anew, from the streams, at the next save. A snapshot the save put into a session's identity map
+         * goes too, so the next save reads the stored one and applies the events to it once.
+         */
         fun unqueue(unitOfWork: UnitOfWork) {
-            unitOfWork.removeIf { it is EventOperation }
+            unitOfWork.removeIf { operation ->
+                if (operation is EventOperation) return@removeIf true
+                val projected = (operation as? DocumentOperation)?.projectedBy ?: return@removeIf false
+                projected.forgetProjected(operation.documentType, operation.id!!)
+                true
+            }
         }
     }
 }

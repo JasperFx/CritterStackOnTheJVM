@@ -19,7 +19,7 @@ row then says what), so a node's count below is what it really has to port.
 |---|---|---|---|---|---|---|
 | `event-append-complete` | 99 | 4 | 0 | 58 | 0 | 62 |
 | `event-reads` | 76 | 0 | 0 | 56 | 0 | 56 |
-| `aggregation-live-inline` | 48 | 5 | 0 | 47 | 0 | 52 |
+| `aggregation-live-inline` | 48 | 21 | 0 | 31 | 0 | 52 |
 | `fetch-for-writing` | 70 | 0 | 0 | 82 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 163 | 0 | 1474 | 1 | 1638 |
+| **Total** | 1638 | 179 | 0 | 1458 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -2227,21 +2227,21 @@ Node: `aggregation-live-inline`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `an_inline_snapshot_matches_the_live_fold` | deferred | `aggregation-live-inline` |  |
-| `an_inline_snapshot_is_readable_as_soon_as_it_commits` | deferred | `aggregation-live-inline` |  |
+| `an_inline_snapshot_matches_the_live_fold` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
+| `an_inline_snapshot_is_readable_as_soon_as_it_commits` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
 | `an_async_snapshot_matches_the_live_fold_once_the_daemon_catches_up` | deferred | `daemon-core` | gated by `SupportsAsyncDaemon`; uses the async daemon |
 | `an_async_snapshot_is_not_written_by_the_committing_transaction` | deferred | `daemon-core` | gated by `SupportsAsyncDaemon`; uses the async daemon |
 | `both_lifecycles_reach_the_same_state_from_the_same_events` | deferred | `daemon-core` | gated by `SupportsAsyncDaemon`; uses the async daemon |
-| `a_snapshot_keeps_up_with_events_appended_after_it_was_created` | deferred | `aggregation-live-inline` |  |
-| `one_save_feeds_every_inline_snapshot_over_the_stream` | deferred | `aggregation-live-inline` |  |
-| `an_inline_snapshot_folds_every_event_of_a_long_stream` | deferred | `aggregation-live-inline` |  |
-| `a_stream_with_no_event_an_aggregate_handles_gets_no_snapshot_of_it` | deferred | `aggregation-live-inline` |  |
-| `an_unhandled_event_anywhere_in_the_stream_is_ignored` | deferred | `aggregation-live-inline` |  |
-| `the_version_member_is_stamped_live_and_inline` | deferred | `aggregation-live-inline` |  |
+| `a_snapshot_keeps_up_with_events_appended_after_it_was_created` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
+| `one_save_feeds_every_inline_snapshot_over_the_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
+| `an_inline_snapshot_folds_every_event_of_a_long_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
+| `a_stream_with_no_event_an_aggregate_handles_gets_no_snapshot_of_it` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
+| `an_unhandled_event_anywhere_in_the_stream_is_ignored` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
+| `the_version_member_is_stamped_live_and_inline` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
 | `the_version_member_is_stamped_by_the_async_daemon` | deferred | `daemon-core` | gated by `SupportsAsyncDaemon`; uses the async daemon |
 | `a_plain_append_moves_the_inline_snapshot_version_with_the_stream` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
-| `a_should_delete_that_answers_false_keeps_the_inline_snapshot` | deferred | `aggregation-live-inline` |  |
-| `a_should_delete_that_answers_true_removes_the_inline_snapshot` | deferred | `aggregation-live-inline` |  |
+| `a_should_delete_that_answers_false_keeps_the_inline_snapshot` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
+| `a_should_delete_that_answers_true_removes_the_inline_snapshot` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SnapshotLifecycleCompliance.kt |  |
 
 ## SoftDeleteCompliance
 
@@ -2434,12 +2434,12 @@ Node: `aggregation-live-inline`. Its shared configuration also registers a proje
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `custom_projection_creates_aggregate_on_start_stream` | deferred | `aggregation-live-inline` |  |
-| `custom_projection_applies_multiple_events` | deferred | `aggregation-live-inline` |  |
-| `custom_projection_updates_on_append` | deferred | `aggregation-live-inline` |  |
-| `custom_projection_should_delete_removes_aggregate` | deferred | `aggregation-live-inline` |  |
-| `multiple_string_keyed_streams_projected_independently` | deferred | `aggregation-live-inline` |  |
-| `self_aggregating_snapshot_with_string_identity` | deferred | `aggregation-live-inline` |  |
+| `custom_projection_creates_aggregate_on_start_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringIdentitySingleStreamCompliance.kt |  |
+| `custom_projection_applies_multiple_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringIdentitySingleStreamCompliance.kt |  |
+| `custom_projection_updates_on_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringIdentitySingleStreamCompliance.kt |  |
+| `custom_projection_should_delete_removes_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringIdentitySingleStreamCompliance.kt |  |
+| `multiple_string_keyed_streams_projected_independently` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringIdentitySingleStreamCompliance.kt |  |
+| `self_aggregating_snapshot_with_string_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringIdentitySingleStreamCompliance.kt |  |
 
 ## StringStreamIdentityCompliance
 

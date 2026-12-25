@@ -1,8 +1,9 @@
-# Events: start a stream, append, read it and aggregate it (#8)
+# Events: start a stream, append, read it, aggregate it and snapshot it (#8)
 
 The first event slice on the real store. A session starts a stream or appends to one through `session.events`; the
 save writes each stream's events with one call of the store's own `mt_quick_append_events`, in the same composite and
-the same round trip as the session's documents. A stream is read back whole, and aggregated live.
+the same round trip as the session's documents. A stream is read back whole, and aggregated live; an inline
+single-stream projection keeps its aggregate as a document, written by the same commit.
 
 The reference is Marten 10.7.0 (`src/Marten/Events`: `EventStore.Operations.cs`, `EventGraph.Actions.cs`,
 `QuickEventAppender.cs`, `Operations/QuickAppendEventsOperationBase.cs`, `LockStreamsForAppend.cs`,
@@ -25,9 +26,9 @@ try (QuerySession session = store.querySession()) {
 Kotlin has the same calls, `session.events`, and the reified `startStream<Trip>(tripId, …)` and
 `aggregateStream<Trip>(tripId)`.
 
-**Scope.** This page grows with the slice. Built so far: starting a stream, appending, reading a whole stream and
-live aggregation, for Guid stream ids and for string keys. Inline snapshots, `fetchForWriting` and the command
-pipeline on this path are the slice's next two pushes. The nodes after the slice own the rest: the appends that
+**Scope.** This page grows with the slice. Built so far: starting a stream, appending, reading a whole stream,
+live aggregation and inline single-stream snapshots, for Guid stream ids and for string keys. `fetchForWriting` and
+the command pipeline on this path are the slice's last push. The nodes after the slice own the rest: the appends that
 expect a version or take the stream exclusively, the identity guards, strong-typed stream ids, event reads with
 bounds and queries, `fetchLatest`, conjoined tenancy for events, archiving, multi-stream and async projections, DCB.
 
@@ -58,7 +59,8 @@ StoreOptions.builder(dataSource)
   first type argument, or named with `add(aggregateType, projection, LIVE)`. An aggregate with conventional
   `create` / `apply` methods needs no registration: its evolver is the one the KSP processor generated
   (`jasperfx-ksp`, Kotlin). `liveStreamAggregation(type)` names such a type so that the store knows it as an
-  aggregate type. Only `LIVE` is accepted until the inline snapshots are built.
+  aggregate type. `add(projection, INLINE)` and `snapshot(type, SnapshotLifecycle.INLINE)` keep the aggregate as a
+  document ([inline snapshots](#inline-snapshots)); the asynchronous lifecycle is refused until the daemon is built.
 
 ## The calls
 
@@ -190,6 +192,150 @@ or a conventional `apply` that returns null, or a `shouldDelete`).
   of the stream's kind, as Marten sets the identity from the stream. A read-only id is left as the fold made it. A
   live aggregate needs no document mapping, and none is made for it.
 
+## Inline snapshots
+
+A single-stream projection registered as inline keeps its aggregate as a document, written by the commit that
+appends the events (Marten's `ProjectionLifecycle.Inline`; `JasperFxSingleStreamProjectionBase.ApplyAsync`,
+`ProjectionStorage`, `ProjectionDocumentPolicy`).
+
+```java
+StoreOptions.builder(dataSource)
+    .projections(projections -> projections
+        .add(new TripTotalProjection(), ProjectionLifecycle.INLINE)   // an explicit evolve: the path every language has
+        .snapshot(Trip.class, SnapshotLifecycle.INLINE))              // conventional methods, Kotlin with the KSP processor
+    .buildStore();
+```
+
+`add(projection, lifecycle)` is Marten's `Projections.Add`, and `snapshot(type, lifecycle)` Marten's
+`Projections.Snapshot<T>`. `SnapshotLifecycle.ASYNC` and `ProjectionLifecycle.ASYNC` are refused
+(`IllegalArgumentException`) until the asynchronous daemon is built.
+
+### A snapshot is a document
+
+The aggregate type of an inline projection is a document type of the store, registered or not: its table is part of
+the store's schema as soon as the projection is, it is loaded with `session.load(type, id)` by the id of its stream,
+and it is written through the same document storage as any other document, in the save's one composite.
+
+Its mapping is Marten's `ProjectionDocumentPolicy`, applied after the store's own policies and before the class's
+annotations and `document(type, …)`:
+
+| | |
+|---|---|
+| Numeric revisions | on; `mt_version bigint not null default 0`, or `integer` when the type has an `int` member annotated `@Version` (Marten's `IRevisioned`) |
+| Optimistic concurrency on a Guid version | off, and asking for it (`useOptimisticConcurrency`, `@UseOptimisticConcurrency`, a `UUID` version member) is refused when the store is built, with `InvalidDocumentException`, as Marten refuses it |
+| The revision | the version of the stream whose id is the document's id (Marten's `UseVersionFromMatchingStream`) |
+| The id | the stream's id: a `UUID` for Guid streams, a `String` for string keys, or a type wrapping one |
+| Tenancy | the events' tenancy style |
+
+The same mapping is given to the aggregate type of a projection registered `LIVE`, when the application registers
+that type as a document.
+
+**The revision comes from `mt_streams`, in the statement.** A snapshot's write binds revision 0 and the statement
+reads the stream's version, which the append ahead of it in the same composite has just moved:
+
+```sql
+insert into <schema>.mt_doc_trip as d (id, data, mt_dotnet_type, mt_last_modified, mt_version)
+values (?, ?::jsonb, ?, transaction_timestamp(),
+        CASE WHEN ? = 0 THEN COALESCE((select version from <events>.mt_streams where <events>.mt_streams.id = ?), 1) ELSE ? END)
+on conflict (id) do update set data = excluded.data, …,
+    mt_version = CASE WHEN ? = 0 THEN COALESCE((select version from <events>.mt_streams where <events>.mt_streams.id = d.id), d.mt_version + 1) ELSE ? END
+where ? = 0 or COALESCE((select version from <events>.mt_streams where <events>.mt_streams.id = d.id), 0) <= ?
+```
+
+On a conjoined table the subquery also compares `tenant_id` with a bound parameter (marten#6317). An application
+may store such a document itself: revision 0 still becomes the stream's version, and a given revision is refused
+only when the stream is ahead of it.
+
+### The version member
+
+A snapshot's version is read into, and after a save written onto, one member:
+
+1. a member annotated `@Version` (an `int` or a `long`), which is also the mapping's revision member; else
+2. for a type registered as a snapshot only, a settable `int` or `long` member called `version` (JasperFx's
+   `AggregateVersioning`; marten#6230), unless it is annotated `@Ignore`. An ordinary document's version member is
+   only ever the annotated one.
+
+Live aggregation (`aggregateStream`) writes the version of the last event to the same member.
+
+**What the JSON holds.** The member is set, before the document is serialized, to the version of the save's last
+event as the client knows it: the real one for a stream that is started, and 0 for a plain append, whose versions
+`mt_quick_append_events` assigns on the server. So after a plain append the JSON holds `"version": 0` while
+`mt_version` holds the stream's version, exactly as Marten 10.7.0 writes it (measured,
+`EventSliceMartenRowsTests`). A load gives the member the column's value, and after the commit the instance the
+save wrote holds it too.
+
+### What a save does
+
+When the save's streams have been prepared, for each inline projection and each stream of the save that holds an
+event the projection handles (a projection that names no event type takes every stream):
+
+1. The stored snapshot is read, for a stream that is appended to and never for one that is started. All such reads
+   of one save go in one round trip.
+2. The save's events are applied to it in order.
+3. A snapshot that comes out is given the stream's id and stored. A null where a snapshot was stored deletes the
+   document, by the mapping's own delete. A null where there was none writes nothing.
+
+So starting a stream with an inline snapshot is one round trip and its commit, and an append is one read, the
+composite and the commit, however many streams and projections the save has (counted on the wire,
+`InlineSnapshotRoundTripTests`). The snapshot writes follow the events in the composite.
+
+These are Marten's three counts, asserted as they are: a start with a snapshot is 1 round trip before the commit, a
+fetch for writing and its save 1 and 1, and a plain append to a stream with an inline snapshot 2 (the read of the
+snapshot, then the composite). **A candidate for later, not built:** the read of the snapshot is the one round trip
+a plain append has over a start; a design that needs no separate read (the load folded into what the save already
+sends) would make a plain append 1 instead of 2. It is left as Marten has it in this slice (the lead's call on the
+node).
+
+**A snapshot none of whose events are in the save is not written,** as in Marten: its `mt_version` then lags the
+stream's until an event it handles arrives.
+
+**Which sessions reuse a snapshot they hold.** As in Marten, with `events.useIdentityMapForAggregates` (on by
+default) the snapshot is read and stored through the session's own storage: a session that keeps an identity map
+for the type (an identity session, `useIdentityMapFor`) applies the events to the document it holds and reads
+nothing, and holds the new one afterwards; a lightweight session always reads the row and keeps nothing. With the
+setting off, a session that tracks the type forgets the document the save replaces.
+
+**A refused save writes no snapshot.** The snapshot writes are dropped with the event statements and built again,
+from the stored snapshot, at the next save; a document the refused save put into the session's identity map is
+forgotten, so the events are applied once.
+
+### Checked when the store is built
+
+For each inline projection (Marten's `SingleStreamProjection.ValidateConfiguration`; the failure is
+`InvalidProjectionException` in `net.jasperfx.projections`, with every message):
+
+- the aggregate's id is the stream identity's kind (`Id type mismatch. …`);
+- the aggregate's tenancy style is the events' (`Tenancy storage style mismatch between the events (…) and the
+  aggregate type … (…)`);
+- a soft-deleted aggregate is built by an explicit `evolve`, not by conventional methods.
+
+**The event tables come first.** A snapshot's write reads `mt_streams`, so in a store that creates its schema as
+it goes the first use of a snapshot type's storage creates the event tables ahead of the snapshot's own table. An
+application can then store a snapshot type itself before any event has been appended: with no stream of that id
+the row is at revision 1, as Marten's expression gives it. With schema creation off (`AutoCreate.NONE`) nothing is
+created and a missing table is the server's own error. This is one place the JVM does more than Marten 10.7.0,
+which names no such dependency (`DocumentSchema.DependentTypes`): measured, a Marten store with `AutoCreate.All`
+on an empty schema loads an inline snapshot type by id (only `mt_doc_<alias>` is created) and then fails to store
+one, with `Marten.Exceptions.MartenCommandException` over SQLSTATE 42P01, `mt_streams` not being there
+(`EventSliceMartenRowsTests`, on PostgreSQL latest and 15).
+
+### With a .NET store
+
+`EventSnapshotInteropTests`, on two parity shapes (Guid ids: four inline snapshots; string keys: two), against
+Marten 10.7.0:
+
+- **The tables are Marten's:** the schema of either runtime has the same snapshot tables, column by column
+  (`mt_version` `bigint`, or `integer` for the type that says it is revisioned with an `int`), and neither reads
+  the other's schema as changed.
+- **The rows are the same** from either runtime after a start, a plain append and an append none of whose events a
+  snapshot takes: `data`, `mt_version` and the other columns, but the times and `mt_dotnet_type`. After a plain
+  append both write `"version": 0` in the JSON with the stream's version in `mt_version`.
+- A snapshot either runtime wrote is loaded by the other as a document, and each goes on from the snapshot the other
+  left: the next append applies its events to it.
+- **`mt_dotnet_type` is the one column that differs:** the Java class name from the JVM, `MartenInterop.InteropTrip`
+  from Marten. Neither runtime resolves it for these documents: a document outside a hierarchy is read as the type
+  that was asked for, whatever the column holds (measured both ways).
+
 ## With a .NET store on the same schema
 
 `EventSliceInteropTests` runs against released Marten 10.7.0, on one schema that Marten created, for Guid ids and
@@ -297,6 +443,18 @@ What both runtimes need, for one stream to be shared:
 - **Names.** `startNewStream` (above). The guards throw the JDK's `IllegalStateException` and
   `IllegalArgumentException`.
 - **One way to save.** There is no synchronous and asynchronous pair, and no rich append.
+- **Events a before-save listener appends are not part of that save,** as in Marten *(inferred from Marten's
+  source, not measured; it is measured on .NET on the node that brings listeners and metadata to events)*:
+  [the save's order](SESSIONS.md).
+- **A refused save writes no snapshot,** and a document it put into the session's identity map is forgotten, so the
+  next save applies the events once *(not measured on Marten)*.
+- **The projection checks run for inline registrations only:** a projection registered `LIVE` is not validated when
+  the store is built.
+- **The asynchronous lifecycles are refused** (`ProjectionLifecycle.ASYNC`, `SnapshotLifecycle.ASYNC`) until the
+  daemon is built.
+- **A snapshot type's storage creates the event tables first,** where Marten 10.7.0 fails the first store of a
+  snapshot type in a schema it creates as it goes (measured; [inline snapshots](#inline-snapshots)). No table,
+  column or row differs.
 
 ## Marten's tests
 
@@ -313,8 +471,25 @@ the wire counts are `EventRoundTripTests`, in `events_round_trips`):
 
 A test that reads a stream's state (`FetchStreamStateAsync`) reads `mt_streams` here: that call is the reads node's.
 
+The inline snapshots, in `InlineSnapshotTests.kt` (schema `events_inline_snapshots`; the wire counts are
+`InlineSnapshotRoundTripTests`, in `events_snapshot_round_trips`):
+
+| Marten (`src/EventSourcingTests`) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `Aggregation/when_doing_inline_per_stream_aggregations_with_Guid_stream_identity.cs` | 5 | - |
+| `Aggregation/setting_version_number_on_aggregate.cs` | 3 | `set_on_async_single_stream_aggregation`: the asynchronous daemon's |
+| `Aggregation/aggregates_should_be_registered_as_document_mappings_automatically.cs` | 3 | `async_aggregations_are_registered`: the asynchronous daemon's |
+| `Aggregation/aggregation_projection_validation_rules.cs` | 4 | the six on conventional method signatures: the KSP processor checks those when it generates (`jasperfx-ksp`'s own tests) |
+| `Bugs/Aggregation/Bug_6230_quick_append_inline_snapshot_version.cs` | 1 | its `Quick` and `Rich` rows: the store has one append mode |
+| `Bugs/Bug_3310_inline_projections_with_quick_append.cs` | 5 | - |
+
+`Aggregation/when_doing_live_aggregations.cs` (9) is not ported here: its tests fold events held in memory through
+the generated aggregator, with no store, so their twins are the generator's own tests; the two that bound a version
+and the four with an asynchronous `Create` or `Apply` taking a session are `aggregation-live-inline`'s.
+
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 3 of 7,
-`EventAppendCompliance` 4, `StringStreamIdentityCompliance` 2. The event half of the compliance fixture is
+`EventAppendCompliance` 4, `StringStreamIdentityCompliance` 2, `SnapshotLifecycleCompliance` 10,
+`StringIdentitySingleStreamCompliance` 6. The event half of the compliance fixture is
 `EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
 
 ## What is measured
@@ -330,4 +505,13 @@ The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `Liv
   in turn, Marten's two refusals of a version a JVM append has passed, and an alias the reader has not registered
   (`build/spike-results/event-slice-interop.md`); what Marten itself writes for the slice, and what it leaves
   after a save that failed behind its append (`build/spike-results/event-slice-marten-rows.md`).
-- `:marten-javac-it:test --tests '*PlainJavaEventTests*'`: every call from plain Java, with an explicit `evolve`.
+- `:marten-javac-it:test --tests '*PlainJavaEventTests*'`: every call from plain Java, with an explicit `evolve`,
+  and an inline snapshot registered and loaded from plain Java.
+- `:marten:test --tests '*InlineSnapshot*'`: the snapshot's row beside its stream's (`mt_version`, the JSON's
+  `version`), the mapping a snapshot type is given and the one an ordinary document keeps, a refused save writing
+  no snapshot, and counted on the wire: a start with a snapshot is the composite and the `COMMIT`; an append is one
+  read of the save's snapshots, the composite and the `COMMIT`; an identity session that holds the snapshot reads
+  nothing.
+- `:interop:test --tests '*EventSnapshotInteropTests*'`: the snapshot rows of either runtime, each loading and
+  going on from the other's (`build/spike-results/event-snapshot-interop.md`); schema parity on the two snapshot
+  shapes is `SchemaParityTests`.

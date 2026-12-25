@@ -156,6 +156,8 @@ internal class MappedDocumentStorage<T : Any>(
     storeSchema: String = mapping.tableName.schema.value,
     /** How SQL reads the members of the store's documents (#42); null for a storage built apart from a store, which makes its own. */
     members: StoredMembers? = null,
+    /** The store's `mt_streams` (#8): where a snapshot's write reads the version of its stream. Needed only by such a mapping. */
+    private val streamsTable: DbObjectName? = null,
 ) : DocumentStorage<T> {
     /** The duplicated fields (#42), in the order of their columns: every write fills them from the document. */
     private val duplicated: List<DuplicatedField> =
@@ -184,6 +186,20 @@ internal class MappedDocumentStorage<T : Any>(
 
     private val versionMember: DocumentMember? = mapping.version
 
+    /**
+     * The member a load and a write that went through give `mt_version`: the version member, or, for a snapshot
+     * that maps none, the member JasperFx's rule finds (marten#6230). Only [versionMember] is ever read for a write.
+     */
+    private val versionTarget: DocumentMember? = mapping.member(MetadataColumn.VERSION)
+    private val versionTargetIsInt = versionTarget != null && DocumentMembers.box(versionTarget.type) == Int::class.javaObjectType
+
+    /** True when a write with no revision of its own takes the version of the stream of the document's id (#8). */
+    private val streamVersioned = mapping.versionFromMatchingStream
+
+    init {
+        require(!streamVersioned || streamsTable != null) { "$typeName takes its revision from its stream, and its storage was given no stream table" }
+    }
+
     // the members a write stamps with the session's values before the document is serialized: Marten's ApplyToDocument
     private val correlationIdSetter = mapping.member(MetadataColumn.CORRELATION_ID)?.write
     private val causationIdSetter = mapping.member(MetadataColumn.CAUSATION_ID)?.write
@@ -195,10 +211,10 @@ internal class MappedDocumentStorage<T : Any>(
     private val deletedAtMember: DocumentMember? = mapping.member(MetadataColumn.SOFT_DELETED_AT)
 
     /** True when a load reads `mt_version` beside the document. */
-    private val selectsVersion = optimistic || versionMember != null
+    private val selectsVersion = optimistic || versionTarget != null
 
     /** True when a numeric write returns the revision it stored, to put it onto the document. */
-    private val returnsRevision = numeric && versionMember?.isSettable == true
+    private val returnsRevision = numeric && versionTarget?.isSettable == true
 
     /**
      * One column a load reads beside `data`, and the member that gets its value, if any. The columns come in Marten's
@@ -258,6 +274,7 @@ internal class MappedDocumentStorage<T : Any>(
 
     override val documentType: Class<T> get() = mapping.documentType
     override val featureType: Class<*> get() = mapping.documentType
+    override val readsEventTables: Boolean get() = mapping.versionFromMatchingStream
 
     override fun bulkLoader(): DocumentBulkLoader<*> = bulkLoader
 
@@ -291,6 +308,13 @@ internal class MappedDocumentStorage<T : Any>(
     override fun requireIdentity(document: T): Any = identity.required(document)
 
     override fun identityKey(id: Any): Any = identity.keyOf(id)
+
+    override fun setIdentity(document: T, id: Any) = identity.assign(document, id)
+
+    override fun applyStreamVersion(document: T, version: Long) {
+        val write = versionTarget?.write ?: return
+        if (numeric) write(document, if (versionTargetIsInt) version.toInt() else version)
+    }
 
     /** `select d.data, <the columns read beside it> from <table> as d`: every load starts with it. */
     private fun selectFrom(): SqlText {
@@ -341,7 +365,14 @@ internal class MappedDocumentStorage<T : Any>(
         if (conjoined) sql.append("?, ")
         sql.append("?, ?::jsonb")
         writtenValues(sql)
-        if (numeric) sql.append(", CASE WHEN ? = 0 THEN 1 ELSE ? END") else if (hasVersionColumn) sql.append(", ?")
+        if (streamVersioned) {
+            // the row's id cannot be read inside VALUES, so the stream is found by the id bound again
+            streamVersion(sql.append(", CASE WHEN ? = 0 THEN "), "?", "1").append(" ELSE ? END")
+        } else if (numeric) {
+            sql.append(", CASE WHEN ? = 0 THEN 1 ELSE ? END")
+        } else if (hasVersionColumn) {
+            sql.append(", ?")
+        }
         if (conjoined) sql.append(") on conflict (tenant_id, id)") else sql.append(") on conflict (id)")
         sql.append(" do update set data = excluded.data")
         if (writesDotNetType) sql.append(", \"mt_dotnet_type\" = excluded.\"mt_dotnet_type\"")
@@ -353,7 +384,11 @@ internal class MappedDocumentStorage<T : Any>(
         if (writesHeaders) sql.append(", headers = excluded.headers")
         if (softDeletes) sql.append(", mt_deleted = excluded.mt_deleted, mt_deleted_at = excluded.mt_deleted_at")
         for (field in duplicated) sql.append(", ").appendQuotedIdentifier(field.column).append(" = excluded.").appendQuotedIdentifier(field.column)
-        if (numeric) {
+        if (streamVersioned) {
+            streamVersion(sql.append(", mt_version = CASE WHEN ? = 0 THEN "), "d.id", "d.mt_version + 1").append(" ELSE ? END")
+            // Marten's looser guard for this case: a given revision is refused only when the stream is ahead of it
+            if (guarded) streamVersion(sql.append(" where ? = 0 or "), "d.id", "0").append(" <= ?")
+        } else if (numeric) {
             sql.append(", mt_version = CASE WHEN ? = 0 THEN d.mt_version + 1 ELSE ? END")
             if (guarded) sql.append(" where ? = 0 or d.mt_version < ?")
         } else if (hasVersionColumn) {
@@ -362,6 +397,18 @@ internal class MappedDocumentStorage<T : Any>(
         }
         if (returnsRevision) sql.append(" returning mt_version")
         return sql.toString()
+    }
+
+    /**
+     * Marten's `StreamVersionSubquery`: the version of the stream whose id is [id] (a parameter in `VALUES`, the
+     * row's own id elsewhere), or [fallback] when there is no such stream. On a conjoined table the tenant is a
+     * parameter (marten#6317), bound after the first revision of the expression.
+     */
+    private fun streamVersion(sql: SqlText, id: String, fallback: String): SqlText {
+        val streams = streamsTable!!
+        sql.append("COALESCE((select version from ").appendIdentifier(streams).append(" where ").appendIdentifier(streams).append(".id = ").appendFragment(id)
+        if (conjoined) sql.append(" and ").appendIdentifier(streams).append(".tenant_id = ?")
+        return sql.append("), ").appendFragment(fallback).append(")")
     }
 
     /** The columns every write fills after `data`, in the order [bindWritten] binds them. The version comes after. */
@@ -459,9 +506,10 @@ internal class MappedDocumentStorage<T : Any>(
         if (conjoined) sql.append("?, ")
         sql.append("?, ?::jsonb")
         writtenValues(sql)
-        // a numeric revision starts at 1, as the upsert's does for a new row
-        if (numeric) sql.append(", 1") else if (hasVersionColumn) sql.append(", ?")
+        // a numeric revision starts at 1, as the upsert's does for a new row; a snapshot's at the version of its stream
+        if (streamVersioned) streamVersion(sql.append(", "), "?", "1") else if (numeric) sql.append(", 1") else if (hasVersionColumn) sql.append(", ?")
         if (conjoined) sql.append(") on conflict (tenant_id, id) do nothing") else sql.append(") on conflict (id) do nothing")
+        if (streamVersioned && returnsRevision) sql.append(" returning mt_version")
         return sql.toString()
     }
 
@@ -481,7 +529,9 @@ internal class MappedDocumentStorage<T : Any>(
         if (writesHeaders) sql.append(", headers = ?::jsonb")
         if (softDeletes) sql.append(", mt_deleted = false, mt_deleted_at = null")
         for (field in duplicated) sql.append(", ").appendQuotedIdentifier(field.column).append(" = ").appendFragment(field.placeholder)
-        if (numeric) sql.append(", mt_version = d.mt_version + 1") else if (hasVersionColumn) sql.append(", \"mt_version\" = ?")
+        if (streamVersioned) streamVersion(sql.append(", mt_version = "), "d.id", "d.mt_version + 1")
+        else if (numeric) sql.append(", mt_version = d.mt_version + 1")
+        else if (hasVersionColumn) sql.append(", \"mt_version\" = ?")
         sql.append(" where d.id = ?")
         if (conjoined) sql.append(" and d.tenant_id = ?")
         if (optimistic) sql.append(" and d.mt_version = ?")
@@ -661,7 +711,7 @@ internal class MappedDocumentStorage<T : Any>(
     private fun value(rs: ResultSet, index: Int, extra: Extra): Any? = when (extra.column) {
         MetadataColumn.VERSION -> when {
             !numeric -> rs.getObject(index, UUID::class.java)
-            mapping.revisionIsInt -> rs.getInt(index)
+            versionTargetIsInt -> rs.getInt(index)
             else -> rs.getLong(index)
         }
         MetadataColumn.SOFT_DELETED -> rs.getBoolean(index)
@@ -676,7 +726,7 @@ internal class MappedDocumentStorage<T : Any>(
     private fun value(text: String?, extra: Extra): Any? = when (extra.column) {
         MetadataColumn.VERSION -> when {
             !numeric -> text?.let(UUID::fromString)
-            mapping.revisionIsInt -> text?.toInt() ?: 0
+            versionTargetIsInt -> text?.toInt() ?: 0
             else -> text?.toLong() ?: 0L
         }
         MetadataColumn.SOFT_DELETED -> text == "t" || text == "true"
@@ -1032,30 +1082,46 @@ internal class MappedDocumentStorage<T : Any>(
                 session.versions.store(documentType, identity.idOf(document), version!!)
                 versionMember?.write?.invoke(document, version)
             } else {
-                val write = versionMember?.write ?: return
-                if (mapping.revisionIsInt) write(document, landed.toInt()) else write(document, landed)
+                val write = versionTarget?.write ?: return
+                if (versionTargetIsInt) write(document, landed.toInt()) else write(document, landed)
             }
         }
     }
 
     /** Marten's `InsertOperation`. */
     private inner class Insert(document: T, session: StorageSession) : Write(document, session) {
-        override val returnsRows: Boolean get() = false
+        // only a snapshot's insert returns its revision: any other numeric insert writes 1
+        override val returnsRows: Boolean get() = streamVersioned && returnsRevision
 
         override fun configureCommand(builder: CommandBuilder) {
+            val id = identity.columnValue(identity.idOf(document))
             builder.appendTemplate(insertSql) // sql-gate: text written once by SqlText from the mapping's table name and literals
             if (conjoined) builder.bindString(tenantId)
-            bindId(builder, identity.columnValue(identity.idOf(document)))
+            bindId(builder, id)
             builder.bindString(json(document, session))
             bindWritten(builder, document, session)
             if (version != null) builder.bindUuid(version)
+            if (streamVersioned) {
+                bindId(builder, id)
+                if (conjoined) builder.bindString(tenantId)
+            }
         }
 
         override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
+            if (returnsRows) {
+                val rs = result.resultSet
+                if (rs != null && rs.next()) {
+                    wroteRevision(rs.getLong(1))
+                } else {
+                    wroteNothing()
+                    failures.add(DocumentAlreadyExistsException(documentType, identity.idOf(document)))
+                }
+                return
+            }
             if (result.updateCount == 0L) {
                 wroteNothing()
                 failures.add(DocumentAlreadyExistsException(documentType, identity.idOf(document)))
-            } else if (numeric) {
+            } else if (numeric && !streamVersioned) {
                 wroteRevision(1L)
             } else {
                 wroteVersion()
@@ -1076,6 +1142,7 @@ internal class MappedDocumentStorage<T : Any>(
             builder.bindString(json(document, session))
             bindWritten(builder, document, session)
             if (version != null) builder.bindUuid(version)
+            if (streamVersioned && conjoined) builder.bindString(tenantId)
             bindId(builder, identity.columnValue(identity.idOf(document)))
             if (conjoined) builder.bindString(tenantId)
             if (guarded) builder.bindUuid(expected)
@@ -1125,7 +1192,18 @@ internal class MappedDocumentStorage<T : Any>(
             bindId(builder, identity.columnValue(id))
             builder.bindString(json(document, session))
             bindWritten(builder, document, session)
-            if (numeric) {
+            if (streamVersioned) {
+                // each of the three expressions: the revision, what finds the stream, the revision again
+                builder.bindLong(revision)
+                bindId(builder, identity.columnValue(id))
+                if (conjoined) builder.bindString(tenantId)
+                builder.bindLong(revision)
+                repeat(if (guarded) 2 else 1) {
+                    builder.bindLong(revision)
+                    if (conjoined) builder.bindString(tenantId)
+                    builder.bindLong(revision)
+                }
+            } else if (numeric) {
                 repeat(4) { builder.bindLong(revision) }
                 if (guarded) repeat(2) { builder.bindLong(revision) }
             } else if (version != null) {

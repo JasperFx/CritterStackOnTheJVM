@@ -67,6 +67,7 @@ public static partial class Program
                 "foreign-key-calls" => await ForeignKeyCalls(options),
                 "search-calls" => await SearchCalls(options),
                 "event-calls" => await EventCalls(options),
+                "snapshot-before-events" => await SnapshotBeforeEvents(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),

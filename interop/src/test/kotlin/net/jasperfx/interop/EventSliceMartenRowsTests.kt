@@ -215,4 +215,30 @@ class EventSliceMartenRowsTests {
         assertEquals(true, results[0]["ok"].asBoolean(), "the start")
         assertEquals("5", rows(keyedDs, "select version from mt_streams where id = ?", trip).single()["version"])
     }
+
+    /**
+     * A snapshot's write reads `mt_streams` (`UseVersionFromMatchingStream`), and nothing in Marten 10.7.0 makes the
+     * snapshot's storage wait for the event tables: in a schema Marten creates as it goes (`AutoCreate.All`), an
+     * inline snapshot type stored before any event was appended is refused by the server. A load of it is not: its
+     * statement reads the snapshot's table alone. The JVM store creates the event tables first
+     * (`InlineSnapshotTests.a_snapshot_type_stored_before_any_event_finds_the_event_tables`).
+     */
+    @Test
+    fun what_marten_does_with_a_snapshot_type_stored_before_any_event() {
+        val fresh = InteropShapes.schemaFor(InteropShapes.EVENT_SLICE, "_marten_snapshot_first")
+        val answer = DotnetHarness.run("snapshot-before-events", InteropShapes.EVENT_SLICE, fresh)
+        Results.line(file, "")
+        Results.line(file, "## A snapshot type before any event, in a schema Marten creates as it goes (AutoCreate.All)")
+        Results.line(file, "")
+        Results.line(file, "- the load: ${DotnetHarness.json.writeValueAsString(answer["load"])}; tables after it: ${answer["tablesAfterLoad"].items().map { it.asString() }}")
+        Results.line(file, "- the store and save: ${DotnetHarness.json.writeValueAsString(answer["save"])}; tables after it: ${answer["tablesAfterStore"].items().map { it.asString() }}")
+
+        assertEquals(true, answer["load"]["ok"].asBoolean(), "a load reads the snapshot's table alone")
+        assertEquals(false, answer["load"]["found"].asBoolean())
+        assertEquals(listOf("mt_doc_interoptrip"), answer["tablesAfterLoad"].items().map { it.asString() }, "and creates no event table")
+        assertEquals(false, answer["save"]["ok"].asBoolean(), "the snapshot's write reads mt_streams, which is not there")
+        assertEquals("Marten.Exceptions.MartenCommandException", answer["save"]["error"].asString())
+        assertEquals("42P01", answer["save"]["sqlState"].asString())
+        assertEquals(listOf("mt_doc_interoptrip"), answer["tablesAfterStore"].items().map { it.asString() })
+    }
 }

@@ -75,7 +75,26 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
      */
     internal val revisionIsInt: Boolean
 
+    /**
+     * True when a write with no revision of its own takes the version of the stream of the document's id: Marten's
+     * `UseVersionFromMatchingStream`, which its `ProjectionDocumentPolicy` sets on the snapshot of a single-stream
+     * projection. Only with numeric revisions.
+     */
+    internal val versionFromMatchingStream: Boolean
+
+    /**
+     * The member a snapshot's version is written to when it maps no revision member of its own: Marten's
+     * `StreamVersionMember` (marten#6230), found by JasperFx's rule. A load and a write that went through give it
+     * `mt_version`; no write reads it.
+     */
+    internal val streamVersionMember: DocumentMember?
+
     init {
+        // Marten's validation of a projection's document: its numeric revisions are the projection's own
+        if (b.projectionTarget && b.useOptimisticConcurrency == true) throw InvalidDocumentException(
+            "${b.documentType.name} is the target document of a projection, and projection targets always use numeric revisions: the " +
+                "projection writes the stream's version into mt_version. It cannot also be stored with optimistic concurrency on a Guid " +
+                "version. Remove that setting (useOptimisticConcurrency, @UseOptimisticConcurrency or a UUID version member) for this type")
         val member = b.versionMember?.let {
             DocumentMembers.named(b.documentType, it)
                 ?: throw InvalidDocumentException("${b.documentType.name} has no member '$it' to hold its version")
@@ -110,6 +129,8 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             "${b.documentType.name} cannot be stored with numeric revisions and with optimistic concurrency on a Guid version. Choose one or the other")
         useNumericRevisions = numeric
         useOptimisticConcurrency = optimistic
+        versionFromMatchingStream = b.versionFromMatchingStream && numeric
+        streamVersionMember = if (versionFromMatchingStream && member == null) DocumentMembers.aggregateVersion(b.documentType) else null
         version = member
         revisionIsInt = int
     }
@@ -219,7 +240,7 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             }
             members[column] = member
         }
-        version?.let { members[MetadataColumn.VERSION] = it }
+        (version ?: streamVersionMember)?.let { members[MetadataColumn.VERSION] = it }
         for (column in MetadataColumn.entries) {
             enabled[column] = when (column) {
                 // a guarded type keeps its version, whatever was switched off
@@ -298,6 +319,10 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
         internal var useNumericRevisions: Boolean? = null
         internal var useOptimisticConcurrency: Boolean? = null
         internal var versionMember: String? = null
+
+        /** Set by the store for the document of a projection, never by the application: Marten's `ProjectionDocumentPolicy`. */
+        internal var projectionTarget: Boolean = false
+        internal var versionFromMatchingStream: Boolean = false
         internal var tenancyStyle: TenancyStyle? = null
         internal var deleteStyle: DeleteStyle? = null
         internal var deletedAtIndexed: Boolean? = null
@@ -1014,10 +1039,23 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
          * The mapping of [explicit]'s type: the store's [policies] first, then the type's annotations, then what the
          * application set for it.
          */
-        internal fun <T : Any> build(explicit: Builder<T>, policies: List<DocumentPolicy>, storeSchema: String): DocumentMapping<T> {
+        internal fun <T : Any> build(
+            explicit: Builder<T>,
+            policies: List<DocumentPolicy>,
+            storeSchema: String,
+            projectionTarget: Boolean = false,
+        ): DocumentMapping<T> {
             val settings = Builder(explicit.documentType)
             // Marten puts each policy in front of the ones before it, so the one added first runs last and wins
             for (i in policies.indices.reversed()) policies[i].apply(settings)
+            if (projectionTarget) {
+                // Marten's ProjectionDocumentPolicy, the last of its policies: numeric revisions, and for the document
+                // of a single-stream projection the stream's version as the revision
+                settings.projectionTarget = true
+                settings.useOptimisticConcurrency = false
+                settings.useNumericRevisions = true
+                settings.versionFromMatchingStream = true
+            }
             settings.hiloFromPolicy = settings.hilo != null
             settings.applyAnnotations()
             settings.overlay(explicit, settings.tenancyStyle ?: TenancyStyle.SINGLE)

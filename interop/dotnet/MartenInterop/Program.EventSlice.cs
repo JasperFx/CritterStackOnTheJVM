@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using JasperFx;
 using JasperFx.Events;
 using Marten;
 using Marten.Events;
+using Npgsql;
 
 namespace MartenInterop;
 
@@ -157,6 +159,98 @@ public static partial class Program
         var action = keyed ? session.Events.Append(stream, events) : session.Events.Append(Guid.Parse(stream), events);
         await session.SaveChangesAsync();
         return new { op = "append", stream, ok = true, events = Stamped(action.Events) };
+    }
+
+    /// <summary>
+    /// What Marten does with an inline snapshot type before any event was appended, in a schema it creates as it
+    /// goes: the schema is dropped, a store with AutoCreate.All loads a snapshot by id and then stores one, and the
+    /// answer says after each which of the snapshot's table and <c>mt_streams</c> exist, and how the save ended.
+    /// </summary>
+    private static async Task<object> SnapshotBeforeEvents(Dictionary<string, string> o)
+    {
+        var schema = o["schema"];
+        await using (var conn = new NpgsqlConnection(ConnectionString(o)))
+        {
+            await conn.OpenAsync();
+            // The schema name is the harness's own (interop_*), quoted as an identifier.
+            await using var drop = new NpgsqlCommand($"drop schema if exists {Quote(schema)} cascade", conn);
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        async Task<string[]> Tables()
+        {
+            await using var conn = new NpgsqlConnection(ConnectionString(o));
+            await conn.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                "select table_name from information_schema.tables where table_schema = @schema and table_name in ('mt_streams', 'mt_events', 'mt_doc_interoptrip') order by table_name", conn);
+            command.Parameters.AddWithValue("schema", schema);
+            var names = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) names.Add(reader.GetString(0));
+            return names.ToArray();
+        }
+
+        static object Failure(Exception e) => new
+        {
+            ok = false,
+            error = e.GetType().FullName,
+            sqlState = SqlStateOf(e),
+            message = e.Message.Length > 400 ? e.Message[..400] : e.Message
+        };
+
+        await using var store = OpenStore(o, AutoCreate.All);
+        var id = Guid.NewGuid();
+
+        object load;
+        try
+        {
+            await using var session = store.QuerySession();
+            var found = await session.LoadAsync<InteropTrip>(id);
+            load = new { ok = true, found = found != null };
+        }
+        catch (Exception e)
+        {
+            load = Failure(e);
+        }
+
+        var afterLoad = await Tables();
+
+        object save;
+        try
+        {
+            await using var session = store.LightweightSession();
+            session.Store(new InteropTrip { Id = id, Rider = "ann" });
+            await session.SaveChangesAsync();
+            save = new { ok = true };
+        }
+        catch (Exception e)
+        {
+            save = Failure(e);
+        }
+
+        var afterStore = await Tables();
+        long? revision = null;
+        if (afterStore.Contains("mt_doc_interoptrip"))
+        {
+            await using var conn = new NpgsqlConnection(ConnectionString(o));
+            await conn.OpenAsync();
+            await using var command = new NpgsqlCommand($"select mt_version from {Quote(schema)}.mt_doc_interoptrip where id = @id", conn);
+            command.Parameters.AddWithValue("id", id);
+            revision = await command.ExecuteScalarAsync() is { } value and not DBNull ? Convert.ToInt64(value) : null;
+        }
+
+        return new
+        {
+            martenVersion = MartenVersion,
+            shape = o["shape"],
+            schema,
+            autoCreate = "All",
+            load,
+            tablesAfterLoad = afterLoad,
+            save,
+            tablesAfterStore = afterStore,
+            revision
+        };
     }
 
     /// <summary>

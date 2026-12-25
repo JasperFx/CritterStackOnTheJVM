@@ -8,13 +8,27 @@ import net.jasperfx.marten.compliance.AppendLedgerCredited
 import net.jasperfx.marten.compliance.AppendLedgerNoted
 import net.jasperfx.marten.compliance.AppendLedgerOpened
 import net.jasperfx.marten.compliance.MilesWalked
+import net.jasperfx.marten.compliance.ParcelDelivered
+import net.jasperfx.marten.compliance.ParcelLabelPrinted
+import net.jasperfx.marten.compliance.ParcelRoute
+import net.jasperfx.marten.compliance.ParcelScanned
+import net.jasperfx.marten.compliance.ParcelShipped
+import net.jasperfx.marten.compliance.ParcelSnapshot
+import net.jasperfx.marten.compliance.ParcelWithdrawn
+import net.jasperfx.marten.compliance.SelfAggregatingStringQuest
+import net.jasperfx.marten.compliance.StringLedger
 import net.jasperfx.marten.compliance.StringLedgerAudited
 import net.jasperfx.marten.compliance.StringLedgerEntryPosted
 import net.jasperfx.marten.compliance.StringLedgerOpened
+import net.jasperfx.marten.compliance.StringQuestPartyProjection
 import net.jasperfx.marten.compliance.TrailAbandoned
 import net.jasperfx.marten.compliance.TrailStarted
+import net.jasperfx.marten.compliance.VersionedParcel
+import net.jasperfx.marten.compliance.WithdrawableParcel
 import net.jasperfx.marten.test.StoreContext
 import net.jasperfx.marten.test.StoreFixture
+import net.jasperfx.projections.ProjectionLifecycle
+import net.jasperfx.projections.SnapshotLifecycle
 
 /**
  * Base class of the event compliance suites: JasperFx.Events.ComplianceTests' `EventStoreComplianceSuite`
@@ -91,8 +105,8 @@ class ComplianceStringFixture : StoreFixture("compliance_string") {
 }
 
 /**
- * `StringStreamIdentityCompliance`'s configuration, in the schema `compliance_string_streams`. The C# configuration
- * also keeps `StringLedger` as an inline snapshot; that registration arrives with the inline snapshots.
+ * `StringStreamIdentityCompliance`'s configuration, in the schema `compliance_string_streams`: string keys, and
+ * `StringLedger` kept as an inline snapshot.
  */
 class ComplianceStringStreamsFixture : StoreFixture("compliance_string_streams") {
     override fun configure(options: StoreOptions.Builder) {
@@ -100,6 +114,52 @@ class ComplianceStringStreamsFixture : StoreFixture("compliance_string_streams")
             events.streamIdentity(StreamIdentity.AS_STRING).addEventTypes(
                 listOf(StringLedgerOpened::class.java, StringLedgerEntryPosted::class.java, StringLedgerAudited::class.java),
             )
+        }
+        options.projections { it.snapshot(StringLedger::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/** `SnapshotLifecycleCompliance`'s configuration, in the schema `compliance_snapshot_lifecycle`: one inline snapshot. */
+class ComplianceSnapshotLifecycleFixture : StoreFixture("compliance_snapshot_lifecycle") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addEventTypes(listOf(ParcelShipped::class.java, ParcelScanned::class.java, ParcelDelivered::class.java)) }
+        options.projections { it.snapshot(ParcelSnapshot::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/**
+ * `SnapshotLifecycleCompliance`'s extended configuration (jasperfx#1472), in the schema
+ * `compliance_snapshot_lifecycle_ext`: four inline snapshots over the same parcel streams.
+ */
+class ComplianceSnapshotLifecycleExtFixture : StoreFixture("compliance_snapshot_lifecycle_ext") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(
+                listOf(
+                    ParcelShipped::class.java, ParcelScanned::class.java, ParcelDelivered::class.java,
+                    ParcelLabelPrinted::class.java, ParcelWithdrawn::class.java,
+                ),
+            )
+        }
+        options.projections {
+            it.snapshot(ParcelSnapshot::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ParcelRoute::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(VersionedParcel::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(WithdrawableParcel::class.java, SnapshotLifecycle.INLINE)
+        }
+    }
+}
+
+/**
+ * `StringIdentitySingleStreamCompliance`'s configuration, in the schema `compliance_string_id`: string keys, an
+ * inline projection with an explicit `evolve` and an inline self-aggregating snapshot.
+ */
+class ComplianceStringIdFixture : StoreFixture("compliance_string_id") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.streamIdentity(StreamIdentity.AS_STRING) }
+        options.projections {
+            it.add(StringQuestPartyProjection(), ProjectionLifecycle.INLINE)
+            it.snapshot(SelfAggregatingStringQuest::class.java, SnapshotLifecycle.INLINE)
         }
     }
 }

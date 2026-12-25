@@ -381,7 +381,10 @@ numeric revisions), and a version member of the other kind is refused when the m
 `@Version` on a member, or `versionMember("etag")` in the mapping, names the member that holds the version. Its type
 says which kind: a `UUID` is the Guid version of optimistic concurrency, an `int` or a `long` the numeric revision;
 any other type is refused. Marten's marker interfaces (`IVersioned`, `IRevisioned`, `ILongVersioned`) have no JVM
-counterpart: the annotation does their work.
+counterpart: the annotation does their work. A type registered as an inline snapshot (#8) also takes a settable
+`int` or `long` member called `version` when none is annotated, and its revision is its stream's version
+([EVENTS.md](EVENTS.md), "Inline snapshots"); an ordinary document's version member is only ever the annotated or
+named one.
 
 - **At a load** the member gets the stored `mt_version`, whatever the JSON holds. A settable member (a Kotlin `var`,
   a Java setter, a public field) is set after the document is built. A read-only member (a record component, a

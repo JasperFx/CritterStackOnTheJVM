@@ -16,6 +16,7 @@ import net.jasperfx.marten.EventMetadataOptions
 import net.jasperfx.marten.EventStoreOptions
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.StoreSerializer
+import net.jasperfx.marten.Version
 import net.jasperfx.marten.events.schema.EventFunctions
 import net.jasperfx.marten.events.schema.EventTables
 import net.jasperfx.marten.storage.DocumentMember
@@ -107,6 +108,9 @@ internal class EventStorage(
 
     // The member a live aggregate's stream id is written to, by aggregate type; NO_MEMBER for a type with none.
     private val identities = ClassLookup<DocumentMember>()
+
+    // The member a live aggregate's version is written to, by aggregate type; NO_MEMBER for a type with none.
+    private val versions = ClassLookup<DocumentMember>()
 
     /** The event tables and functions exist before the first statement that uses them: Marten's `EnsureStorageExists(typeof(IEvent))`. */
     fun ensureStorage() = database.ensureStorage(EventEnvelope::class.java)
@@ -200,16 +204,40 @@ internal class EventStorage(
 
     /**
      * [events] applied in order to a new aggregate of [type]: Marten's `AggregatorFor<T>().BuildAsync`, then the
-     * stream's id written to the aggregate's id member when it has a settable one of the stream's kind. Null for no
-     * events, and when the last event deleted the aggregate.
+     * stream's id written to the aggregate's id member when it has a settable one of the stream's kind, and the
+     * version of the last event to its version member when it has one (JasperFx's `AggregateVersioning`). Null for
+     * no events, and when the last event deleted the aggregate.
      */
     fun <T : Any> aggregate(type: Class<T>, identity: Any, events: List<Event<*>>): T? {
         if (events.isEmpty()) return null
         val evolver = evolverFor(type)
         var snapshot: T? = null
         for (event in events) snapshot = evolver.evolve(snapshot, identity, event)
-        if (snapshot != null) identityMember(type)?.write?.invoke(snapshot, identity)
+        if (snapshot != null) {
+            identityMember(type)?.write?.invoke(snapshot, identity)
+            val version = versionMember(type)
+            if (version != null) {
+                val last = events[events.size - 1].version()
+                version.write!!.invoke(snapshot, if (DocumentMembers.box(version.type) == Int::class.javaObjectType) last.toInt() else last)
+            }
+        }
         return snapshot
+    }
+
+    /**
+     * JasperFx's `AggregateVersioning.VersionMemberFor`: a settable `int` or `long` member annotated [Version], else
+     * the one called `version`.
+     */
+    private fun versionMember(type: Class<*>): DocumentMember? {
+        val known = versions.get(type)
+        if (known != null) return if (known === NO_MEMBER) null else known
+        val annotated = DocumentMembers.annotated(type, Version::class.java)?.takeIf {
+            val held = DocumentMembers.box(it.type)
+            it.isSettable && (held == Int::class.javaObjectType || held == Long::class.javaObjectType)
+        }
+        val member = annotated ?: DocumentMembers.aggregateVersion(type)
+        versions.putIfAbsent(type, member ?: NO_MEMBER)
+        return member
     }
 
     /** The evolver of [type]: the projection registered for it, else the one generated for its conventional methods. */

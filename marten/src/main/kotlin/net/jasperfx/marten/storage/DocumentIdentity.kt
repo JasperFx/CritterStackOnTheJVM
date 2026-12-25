@@ -75,6 +75,21 @@ internal class DocumentIdentity<T : Any> private constructor(
     val isSettable: Boolean get() = write != null
 
     /**
+     * Give [document] the [id] of its stream: Marten's `SetIdentity`, for the snapshot of a projection. A member
+     * the store cannot write must hold the id already: the projection built the snapshot with it.
+     */
+    fun assign(document: T, id: Any) {
+        val setter = write
+        if (setter != null) {
+            setter(document, keyOf(id))
+        } else if (read(document) != keyOf(id)) {
+            throw InvalidDocumentException(
+                "${documentType.name}.$memberName is read-only and does not hold the id of the stream this snapshot was built from. " +
+                    "Make the id settable, or build the snapshot with the id its evolve is given")
+        }
+    }
+
+    /**
      * True for null, the nil `UUID`, an empty `String`, .NET's default day, a number at zero or below, and a wrapping
      * type that holds one of them (a wrapped number only at zero).
      */

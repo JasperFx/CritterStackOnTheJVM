@@ -43,6 +43,7 @@ class PlainJavaEventTests {
     private static final Instant NOW = Instant.parse("2026-05-06T07:08:09.123456Z");
     private static DocumentStore store;
     private static DocumentStore keyedStore;
+    private static DocumentStore inlineStore;
 
     public static class RideRequested {
         public String rider;
@@ -95,6 +96,29 @@ class PlainJavaEventTests {
         }
     }
 
+    /** A snapshot kept as a document in the commit of its events: a plain class with a version member the store fills. */
+    public static class RideSummary {
+        public UUID id;
+        public long version;
+        public String rider;
+        public int kilometres;
+    }
+
+    public static class RideSummaryProjection extends SingleStreamProjection<RideSummary, UUID, Object> {
+        @Override
+        public RideSummary evolve(RideSummary snapshot, UUID id, EventEnvelope<?> event) {
+            Object data = event.data();
+            if (data instanceof RideRequested requested) {
+                RideSummary summary = new RideSummary();
+                summary.rider = requested.rider;
+                return summary;
+            }
+            if (data instanceof RideExtended extended && snapshot != null) snapshot.kilometres += extended.kilometres;
+            if (data instanceof RideCancelled) return null;
+            return snapshot;
+        }
+    }
+
     private static PGSimpleDataSource dataSource() {
         boolean pg15 = "15".equals(System.getProperty("spike.pg"));
         String database = System.getenv("SPIKE_DATABASE") == null || System.getenv("SPIKE_DATABASE").isBlank() ? "spike" : System.getenv("SPIKE_DATABASE");
@@ -111,6 +135,7 @@ class PlainJavaEventTests {
         try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
             statement.execute("drop schema if exists plain_java_events cascade");
             statement.execute("drop schema if exists plain_java_events_keyed cascade");
+            statement.execute("drop schema if exists plain_java_events_inline cascade");
         }
         store = StoreOptions.builder(dataSource())
             .databaseSchemaName("plain_java_events")
@@ -125,6 +150,10 @@ class PlainJavaEventTests {
             .databaseSchemaName("plain_java_events_keyed")
             .events(events -> events.streamIdentity(StreamIdentity.AS_STRING))
             .projections(projections -> projections.add(KeyedRide.class, new KeyedRideProjection(), ProjectionLifecycle.LIVE))
+            .buildStore();
+        inlineStore = StoreOptions.builder(dataSource())
+            .databaseSchemaName("plain_java_events_inline")
+            .projections(projections -> projections.add(new RideSummaryProjection(), ProjectionLifecycle.INLINE))
             .buildStore();
     }
 
@@ -235,6 +264,49 @@ class PlainJavaEventTests {
             assertEquals(key, ride.id);
             assertEquals(9, session.getEvents().aggregateStream(KeyedRide.class, key + "/list").kilometres);
             assertTrue(session.getEvents().fetchStream("nobody").isEmpty());
+        }
+    }
+
+    @Test
+    void an_inline_projection_keeps_its_snapshot_as_a_document_in_the_commit_of_the_events() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            session.getEvents().startStream(RideSummary.class, id, new RideRequested("ann"), new RideExtended(5));
+            session.saveChanges();
+        }
+
+        // the snapshot is a document like any other: loaded by the id of its stream, at the stream's version
+        try (QuerySession session = inlineStore.querySession()) {
+            RideSummary summary = session.load(RideSummary.class, id);
+            assertEquals(id, summary.id);
+            assertEquals("ann", summary.rider);
+            assertEquals(5, summary.kilometres);
+            assertEquals(2L, summary.version);
+            assertEquals(2L, session.metadataFor(summary).getCurrentRevision());
+        }
+
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            session.getEvents().append(id, new RideExtended(7));
+            session.saveChanges();
+        }
+        try (QuerySession session = inlineStore.querySession()) {
+            RideSummary summary = session.load(RideSummary.class, id);
+            assertEquals(12, summary.kilometres);
+            assertEquals(3L, summary.version);
+            // and the live fold of the stream gives the same
+            RideSummary live = session.getEvents().aggregateStream(RideSummary.class, id);
+            assertEquals(12, live.kilometres);
+            assertEquals(3L, live.version);
+        }
+
+        // the projection ends the aggregate: the document goes in the commit of that event
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            session.getEvents().append(id, new RideCancelled());
+            session.saveChanges();
+        }
+        try (QuerySession session = inlineStore.querySession()) {
+            assertNull(session.load(RideSummary.class, id));
+            assertEquals(4, session.getEvents().fetchStream(id).size());
         }
     }
 }
