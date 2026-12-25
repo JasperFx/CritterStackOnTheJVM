@@ -1,12 +1,12 @@
 package net.jasperfx.marten.events
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.NonExistentStreamException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
-import net.jasperfx.marten.test.OneOffConfigurationsContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -19,10 +19,10 @@ import java.util.UUID
 /**
  * A store that asks every new stream for its type (#43), in the schema `events_mandatory_stream_type`: Marten
  * 10.7.0's `mandatory_stream_type_behavior`, by name. Marten runs its theories once per append mode; here each
- * runs on the store's one mode, for Guid ids and string keys, and the `Quick` rows come with that mode. Where the
+ * runs under the default mode and under `Quick` (a leaf class each), for Guid ids and string keys. Where the
  * C# reads the stream's state (`FetchStreamStateAsync`, the reads node's), the row of `mt_streams` is read.
  */
-class MandatoryStreamTypeBehaviorTests : OneOffConfigurationsContext("events_mandatory_stream_type") {
+abstract class MandatoryStreamTypeBehaviorTestsBase(schema: String, mode: EventAppendMode) : AppendModeContext(schema, mode) {
     private val rows = TestRows({ dataSource() }, { schemaName })
 
     private fun configure(identity: StreamIdentity): DocumentStore = storeOptions { options ->
@@ -234,3 +234,9 @@ class MandatoryStreamTypeBehaviorTests : OneOffConfigurationsContext("events_man
         assertNull(rows.streamRow(refused), "the stream the append would have started is not stored")
     }
 }
+
+/** In the JVM's default append mode, `QuickWithServerTimestamps`. */
+class MandatoryStreamTypeBehaviorTests : MandatoryStreamTypeBehaviorTestsBase("events_mandatory_stream_type", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** The same tests under the `Quick` append mode, in `events_mandatory_stream_type_quick`: the `Quick` rows of Marten's theories. */
+class QuickMandatoryStreamTypeBehaviorTests : MandatoryStreamTypeBehaviorTestsBase("events_mandatory_stream_type_quick", EventAppendMode.QUICK)

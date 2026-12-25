@@ -66,7 +66,8 @@ There is no page-size setting: paging at 255 statements and 65,535 parameters is
 | `mapEventTypeWithNameSuffix`, `mapEventTypeWithSchemaVersion` | none | Marten's `MapEventTypeWithNameSuffix` and `MapEventTypeWithSchemaVersion`, each over the type's own name or a name given: `<name>_<suffix>`, `<name>_v<version>` |
 | `namingStyle` | `CLASSIC_TYPE_NAME` | `Events.EventNamingStyle`: how a type with no name of its own gets one ([events](EVENTS.md#event-type-names)) |
 | `clock` | the system's UTC clock | `Events.TimeProvider` |
-| append mode | `QUICK_WITH_SERVER_TIMESTAMPS` | Not a setting: the JVM store appends in this mode only |
+| `appendMode` | `QUICK_WITH_SERVER_TIMESTAMPS` | `Events.AppendMode`: that mode or `QUICK`, under which the server stamps an append and a start is the stream's row and an insert per event ([events](EVENTS.md#the-quick-append-mode)). `RICH` is refused when the options are built: there is no rich append on the JVM |
+| `useExclusiveLockOnConcurrentAppends` | off | `Events.UseExclusiveLockOnConcurrentAppends`: an append locks its stream's row `for update`, not `for no key update` ([events](EVENTS.md#the-exclusive-lock-on-concurrent-appends)) |
 
 **No compatibility switches.** There is no `restoreV8Defaults` or `restoreV9Defaults`. The store always behaves as
 Marten 10 does: bigint events, advanced async tracking, extended progression tracking, event skipping, side effects
@@ -201,7 +202,9 @@ with Marten's object by object (`SharedDatabaseCheckTests`, `EventMetadataTests`
 | The change | What the migration does, on both runtimes |
 |---|---|
 | A metadata setting on or off (any of the sixteen combinations to any other) | The function is the one delta, and it is replaced. The four metadata columns of `mt_events` exist whatever the settings, so no column is added or dropped and every row stays, readable by both runtimes |
-| Rich or Quick append to the default mode, `EnableBigIntEvents` off to on | The function is replaced (it gains `timestamps`, or `bigint`); the other objects those settings change are migrated by their own deltas |
+| The append mode, `Quick` to the default mode or back | The function is the one delta, and it is replaced (it gains or loses `timestamps`). No column or row changes; a row keeps the timestamp it was written with |
+| `UseExclusiveLockOnConcurrentAppends` on or off | The function is the one delta: its parameters are the same and its body differs (`for update`), which weasel's diff reads, and it is replaced |
+| Rich append to a quick mode, `EnableBigIntEvents` off to on | The function is replaced (it gains `timestamps`, or `bigint`); the other objects those settings change are migrated by their own deltas |
 | Guid stream ids to string keys, or back | **Not migratable on either runtime.** The type of `mt_streams.id` cannot change under the foreign key from `mt_events`: PostgreSQL refuses with `42804` (`foreign key constraint "fkey_mt_events_stream_id" cannot be implemented`). Marten's apply fails with `MartenSchemaException` ("DDL Execution for 'All Configured Changes' Failed!"), the JVM's with the driver's `SQLException` over the same SQLSTATE (a failed statement of a migration is the driver's own exception on the JVM: there is no twin of `MartenSchemaException`), and the migration's transaction leaves the schema as it was |
 
 When the migration runs is the store's `autoCreate`, as in Weasel:
@@ -220,14 +223,15 @@ Store 'orders' found store_startup.mt_quick_append_events in another form than i
   found:    (stream uuid, …, headers jsonb[], expected_version integer) returns integer[]
   expected: (stream uuid, …, timestamps timestamp with time zone[], expected_version bigint) returns bigint[]
 This store's migration replaces the function (…). If a .NET Marten store shares this database, give it the same event settings:
-  - Events.AppendMode = EventAppendMode.QuickWithServerTimestamps (the function found takes no timestamps parameter, as Rich and Quick append create it)
+  - Events.AppendMode = EventAppendMode.QuickWithServerTimestamps, Marten 10's default (the function found takes no timestamps parameter, as Rich and Quick append create it)
   - Events.EnableBigIntEvents = true, Marten 10's default (the function found has expected_version integer and returns integer[])
   - Events.MetadataConfig: HeadersEnabled = false (the event metadata settings must be the same in both stores)
 ```
 
 | What was found | The .NET setting named |
 |---|---|
-| No `timestamps` parameter | `Events.AppendMode = EventAppendMode.QuickWithServerTimestamps` (Rich and Quick append create the function without it) |
+| No `timestamps` parameter, by a store in the default mode | `Events.AppendMode = EventAppendMode.QuickWithServerTimestamps` (Rich and Quick append create the function without it) |
+| A `timestamps` parameter, by a store in the `Quick` mode | `Events.AppendMode = EventAppendMode.Quick` (the default mode creates the function with it) |
 | `expected_version integer`, returning `integer[]` | `Events.EnableBigIntEvents = true`, Marten 10's default |
 | Metadata parameters that differ | each `Events.MetadataConfig` flag that differs, with the value it must have |
 | `stream` of the other type | `Events.StreamIdentity` |

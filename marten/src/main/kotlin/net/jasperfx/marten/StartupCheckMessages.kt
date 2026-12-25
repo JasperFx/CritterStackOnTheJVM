@@ -1,5 +1,6 @@
 package net.jasperfx.marten
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.events.schema.EventFunctions
 import net.jasperfx.weasel.DbObjectName
@@ -103,9 +104,15 @@ internal class QuickAppendSignature(val arguments: String, val result: String) {
     fun dotnetSettingsFor(found: StartupChecks.QuickAppendForm, events: EventStoreOptions): List<String> {
         val lines = ArrayList<String>()
         val parameters = parse(found.arguments)
-        if (!parameters.containsKey("timestamps")) {
-            lines += "Events.AppendMode = EventAppendMode.QuickWithServerTimestamps (the function found takes no timestamps " +
-                "parameter, as Rich and Quick append create it)"
+        val sendsTimestamps = events.appendMode == EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS
+        if (parameters.containsKey("timestamps") != sendsTimestamps) {
+            lines += if (sendsTimestamps) {
+                "Events.AppendMode = EventAppendMode.QuickWithServerTimestamps, Marten 10's default (the function found takes no " +
+                    "timestamps parameter, as Rich and Quick append create it)"
+            } else {
+                "Events.AppendMode = EventAppendMode.Quick (the function found takes a timestamps parameter, as " +
+                    "QuickWithServerTimestamps creates it)"
+            }
         }
         if (parameters["expected_version"] == "integer" || found.result == "integer[]") {
             lines += "Events.EnableBigIntEvents = true, Marten 10's default (the function found has expected_version integer " +
@@ -151,7 +158,8 @@ internal class QuickAppendSignature(val arguments: String, val result: String) {
             if (metadata.correlationIdEnabled) arguments.append(", correlation_ids character varying[]")
             if (metadata.headersEnabled) arguments.append(", headers jsonb[]")
             if (metadata.userNameEnabled) arguments.append(", user_names character varying[]")
-            arguments.append(", timestamps timestamp with time zone[], expected_version bigint")
+            if (events.appendMode == EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS) arguments.append(", timestamps timestamp with time zone[]")
+            arguments.append(", expected_version bigint")
             return QuickAppendSignature(arguments.toString(), "bigint[]")
         }
 

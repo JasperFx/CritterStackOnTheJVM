@@ -1,5 +1,6 @@
 package net.jasperfx.marten.events
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.ConcurrencyException
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.postgresql.core.TransactionState
 import java.time.Clock
@@ -48,10 +50,11 @@ class WhateverEvent
 /**
  * `appendOptimistic` and `appendExclusive` (#43), for one stream identity: Marten 10.7.0's
  * `append_events_with_optimistic_or_exclusive_locks.cs`, whose two classes hold the same tests for a Guid id and
- * for a string key. Ported by name, on the default append mode; the rest is the JVM's own. Where a Marten test
+ * for a string key. Ported by name, under the default append mode and under `Quick` (Marten's `qwst_*` and
+ * `quick_*` profiles); the rest is the JVM's own. Where a Marten test
  * reads a stream's state (`FetchStreamStateAsync`) these read `mt_streams`: that call is the reads node's.
  */
-abstract class AppendEventsOptimisticOrExclusiveTests(schema: String, private val identity: StreamIdentity) : OneOffConfigurationsContext(schema) {
+abstract class AppendEventsOptimisticOrExclusiveTests(schema: String, private val identity: StreamIdentity, mode: EventAppendMode) : AppendModeContext(schema, mode) {
     private val rows = TestRows({ dataSource() }, { schemaName })
 
     private fun streamVersion(id: Any): Long? = rows.streamVersion(id)
@@ -254,7 +257,7 @@ abstract class AppendEventsOptimisticOrExclusiveTests(schema: String, private va
         session.start(streamId, AEvent(), BEvent())
         session.saveChanges()
         val returned = ReturnedConnections(dataSource())
-        val holding = resources.add(StoreOptions.builder(returned).databaseSchemaName(schemaName)
+        val holding = resources.add(inThisMode(StoreOptions.builder(returned).databaseSchemaName(schemaName))
             .events { it.streamIdentity(identity) }.buildStore())
         returned.states.clear()
 
@@ -284,7 +287,7 @@ abstract class AppendEventsOptimisticOrExclusiveTests(schema: String, private va
         session.start(streamId, AEvent(), BEvent())
         session.saveChanges()
         val returned = ReturnedConnections(dataSource())
-        val waiting = resources.add(StoreOptions.builder(returned).databaseSchemaName(schemaName)
+        val waiting = resources.add(inThisMode(StoreOptions.builder(returned).databaseSchemaName(schemaName))
             .events { it.streamIdentity(identity) }.buildStore())
 
         store.lightweightSession().use { holder ->
@@ -311,10 +314,18 @@ abstract class AppendEventsOptimisticOrExclusiveTests(schema: String, private va
 }
 
 class AppendEventsOptimisticOrExclusiveWithGuidIdentityTests :
-    AppendEventsOptimisticOrExclusiveTests("events_append_locks", StreamIdentity.AS_GUID)
+    AppendEventsOptimisticOrExclusiveTests("events_append_locks", StreamIdentity.AS_GUID, EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
 
 class AppendEventsOptimisticOrExclusiveWithStringIdentityTests :
-    AppendEventsOptimisticOrExclusiveTests("events_append_locks_string", StreamIdentity.AS_STRING)
+    AppendEventsOptimisticOrExclusiveTests("events_append_locks_string", StreamIdentity.AS_STRING, EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** Marten's `quick_guid` profile: the same tests under the `Quick` append mode. */
+class QuickAppendEventsOptimisticOrExclusiveWithGuidIdentityTests :
+    AppendEventsOptimisticOrExclusiveTests("events_append_locks_quick", StreamIdentity.AS_GUID, EventAppendMode.QUICK)
+
+/** Marten's `quick_string` profile. */
+class QuickAppendEventsOptimisticOrExclusiveWithStringIdentityTests :
+    AppendEventsOptimisticOrExclusiveTests("events_append_locks_string_quick", StreamIdentity.AS_STRING, EventAppendMode.QUICK)
 
 /**
  * An append refused for an expected version below its events leaves the session as it was (#43), in the schemas
@@ -827,14 +838,14 @@ class EventDataGuardStoreTests : OneOffConfigurationsContext("events_append_valu
 
 /**
  * Which stream a refused save names when the save also starts another stream (#43), in the schema
- * `events_append_attribution`: Marten 10.7.0's `Bug_5914_batch_exception_attribution`, by name, on the default
- * append mode (its theories also run `Quick`, which is this node's last push, and `Rich`, which the JVM has not).
+ * `events_append_attribution`: Marten 10.7.0's `Bug_5914_batch_exception_attribution`, by name, under the default
+ * append mode and under `Quick` (its theories also run `Rich`, which the JVM has not).
  *
  * `every_connection_lifetime_attributes_the_conflict_to_the_fetched_stream` has no twin: its rows are a pinned
  * connection, a transaction of the caller's and an ambient transaction, and a JVM session at read committed has
  * the one lifetime the four tests here run on.
  */
-class BatchExceptionAttributionTests : OneOffConfigurationsContext("events_append_attribution") {
+abstract class BatchExceptionAttributionTestsBase(schema: String, mode: EventAppendMode, exclusiveLock: Boolean = false) : AppendModeContext(schema, mode, exclusiveLock) {
     private val rows = TestRows({ dataSource() }, { schemaName })
 
     private fun startExistingStream(): UUID {
@@ -955,6 +966,11 @@ class BatchExceptionAttributionTests : OneOffConfigurationsContext("events_appen
     }
 }
 
+class BatchExceptionAttributionTests : BatchExceptionAttributionTestsBase("events_append_attribution", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** The `Quick` rows of Marten's theories. */
+class QuickBatchExceptionAttributionTests : BatchExceptionAttributionTestsBase("events_append_attribution_quick", EventAppendMode.QUICK)
+
 /** Marten's `concurrent_start_stream_collision.RaceStarted`. */
 class RaceStarted(var by: String = "")
 
@@ -985,18 +1001,18 @@ class HeldCommits(private val source: DataSource) : DataSource by source {
 
 /**
  * Two sessions starting one stream at once (#43), in the schema `events_append_start_race`: Marten 10.7.0's
- * `concurrent_start_stream_collision`, on the default append mode. Marten holds the first start open in a
+ * `concurrent_start_stream_collision`, under the default append mode and under `Quick`. Marten holds the first start open in a
  * transaction of the test's; a JVM session takes no transaction from its caller, so the first store's commit is
  * held instead ([HeldCommits]): the statements are sent and the transaction is open, which is the same state.
  */
-class ConcurrentStartStreamCollisionTests : OneOffConfigurationsContext("events_append_start_race") {
+abstract class ConcurrentStartStreamCollisionTestsBase(schema: String, mode: EventAppendMode, exclusiveLock: Boolean = false) : AppendModeContext(schema, mode, exclusiveLock) {
     // =========== Marten: EventSourcingTests/Bugs/Appending/concurrent_start_stream_collision.cs
 
     @Test
     fun losing_a_start_stream_race_throws_existing_stream_id_collision() {
         store.storage.applyAllConfiguredChangesToDatabase()
         val held = HeldCommits(dataSource())
-        val firstStore = resources.add(StoreOptions.builder(held).databaseSchemaName(schemaName).buildStore())
+        val firstStore = resources.add(inThisMode(StoreOptions.builder(held).databaseSchemaName(schemaName)).buildStore())
         val streamId = UUID.randomUUID()
 
         val first = CompletableFuture.runAsync {
@@ -1025,6 +1041,11 @@ class ConcurrentStartStreamCollisionTests : OneOffConfigurationsContext("events_
     }
 }
 
+class ConcurrentStartStreamCollisionTests : ConcurrentStartStreamCollisionTestsBase("events_append_start_race", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** The `Quick` row of Marten's theory: the loser's start is refused by the streams' key, not by the function. */
+class QuickConcurrentStartStreamCollisionTests : ConcurrentStartStreamCollisionTestsBase("events_append_start_race_quick", EventAppendMode.QUICK)
+
 /** Marten's `Bug_6066…Written` and `Bug_6083…LockOrderMoved`: an event that says which writer wrote it. */
 class Written(var writer: Int = 0)
 
@@ -1046,11 +1067,11 @@ class KeyedWriteTallyProjection : SingleStreamProjection<KeyedWriteTally, String
 
 /**
  * Many writers on the same streams at once (#43), in the schema `events_append_concurrency`: Marten 10.7.0's
- * `event_append_concurrency_regressions`, by name, for the rows the JVM has now: the default append mode, a single
- * tenant, both stream identities. The `Quick` rows and the exclusive-lock option are this node's fifth push,
- * conjoined tenancy for events is its own node, and the JVM has no `Rich` mode.
+ * `event_append_concurrency_regressions`, by name, for the rows the JVM has: the default append mode and `Quick`,
+ * each with and without the exclusive lock, a single tenant, both stream identities. Conjoined tenancy for events
+ * is its own node, and the JVM has no `Rich` mode.
  */
-class EventAppendConcurrencyRegressionsTests : OneOffConfigurationsContext("events_append_concurrency") {
+abstract class EventAppendConcurrencyRegressionsTestsBase(schema: String, mode: EventAppendMode, exclusiveLock: Boolean = false) : AppendModeContext(schema, mode, exclusiveLock) {
     private fun tallyStore(identity: StreamIdentity): DocumentStore = storeOptions { options ->
         options.events { it.streamIdentity(identity) }
         options.projections {
@@ -1082,17 +1103,19 @@ class EventAppendConcurrencyRegressionsTests : OneOffConfigurationsContext("even
 
         // put the function back as it was before marten#6066, with no lock on the version read: the text is the
         // database's own definition of the function, less the lock
+        // the lock is the store's: `for update` under the exclusive lock (Marten's theory rows)
+        val lock = if (exclusiveLock) " for update" else " for no key update"
         val current = functionDefinition()
-        assertTrue(current.contains(" for no key update"), current)
-        val before6066 = current.replace(" for no key update", "")
+        assertTrue(current.contains(lock), current)
+        val before6066 = current.replace(lock, "")
         rows.runDefinition(before6066)
-        assertFalse(functionDefinition().contains("for no key update"))
+        assertFalse(functionDefinition().contains(lock))
 
         assertThrows(Exception::class.java) { store.storage.assertDatabaseMatchesConfiguration() }
 
         store.storage.applyAllConfiguredChangesToDatabase()
 
-        assertTrue(functionDefinition().contains(" for no key update"))
+        assertTrue(functionDefinition().contains(lock))
         store.storage.assertDatabaseMatchesConfiguration()
     }
 
@@ -1223,12 +1246,25 @@ class EventAppendConcurrencyRegressionsTests : OneOffConfigurationsContext("even
         oppositeOrders(StreamIdentity.AS_STRING, true)
 }
 
+class EventAppendConcurrencyRegressionsTests : EventAppendConcurrencyRegressionsTestsBase("events_append_concurrency", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** The `Quick` rows of Marten's theories. */
+class QuickEventAppendConcurrencyRegressionsTests : EventAppendConcurrencyRegressionsTestsBase("events_append_concurrency_quick", EventAppendMode.QUICK)
+
+/** Marten's `(Quick, true)` row: the `Quick` mode with `useExclusiveLockOnConcurrentAppends`. */
+class QuickExclusiveLockEventAppendConcurrencyRegressionsTests :
+    EventAppendConcurrencyRegressionsTestsBase("events_append_concurrency_quick_lock", EventAppendMode.QUICK, exclusiveLock = true)
+
+/** The default mode with `useExclusiveLockOnConcurrentAppends`. */
+class ExclusiveLockEventAppendConcurrencyRegressionsTests :
+    EventAppendConcurrencyRegressionsTestsBase("events_append_concurrency_lock", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS, exclusiveLock = true)
+
 /**
  * A save that loses on its expected version draws no sequence (#43), in the schema `events_append_occ_gap`:
- * Marten 10.7.0's `Bug_4765_quick_occ_no_sequence_gap`, by name, on the default append mode. The `Quick` rows and
- * the test with the exclusive-lock option are this node's fifth push; the test with the daemon is the daemon's.
+ * Marten 10.7.0's `Bug_4765_quick_occ_no_sequence_gap`, by name, under the default append mode, under `Quick` and
+ * under `Quick` with the exclusive lock; the test with the daemon is the daemon's.
  */
-class QuickOccNoSequenceGapTests : OneOffConfigurationsContext("events_append_occ_gap") {
+abstract class QuickOccNoSequenceGapTestsBase(schema: String, mode: EventAppendMode, exclusiveLock: Boolean = false) : AppendModeContext(schema, mode, exclusiveLock) {
     private val rows = TestRows({ dataSource() }, { schemaName })
 
     // =========== Marten: EventSourcingTests/Bugs/Bug_4765_quick_occ_no_sequence_gap.cs
@@ -1270,7 +1306,34 @@ class QuickOccNoSequenceGapTests : OneOffConfigurationsContext("events_append_oc
     }
 
     @Test
+    fun quick_mode_uses_server_timestamp_on_optimistic_path() {
+        assumeTrue(quick, "The Quick row: the function stamps an append with the server's now()")
+        // the client's clock is far in the past: under Quick an append must not carry it
+        val staleClientTime = Instant.parse("2000-06-15T12:00:00Z")
+        val store = storeOptions { options -> options.events { it.clock(Clock.fixed(staleClientTime, ZoneOffset.UTC)) } }
+
+        val streamId = UUID.randomUUID()
+        store.lightweightSession().use { seed ->
+            seed.events.startStream(SimpleAggregate::class.java, streamId, AEvent())
+            seed.saveChanges()
+        }
+        val before = Instant.now().minusSeconds(60)
+        store.lightweightSession().use { session ->
+            val stream = session.events.fetchForWriting(SimpleAggregate::class.java, streamId)
+            stream.appendOne(BEvent())
+            session.saveChanges()
+        }
+
+        val persisted = store.querySession().use { it.events.fetchStream(streamId) }.last()
+        assertEquals(2L, persisted.version())
+        assertTrue(persisted.timestamp().isAfter(before), "the server's time, not the client's stale clock: " + persisted.timestamp())
+        // the start is the one write under Quick that keeps the client's clock, as in Marten
+        assertEquals(2000L, rows.select("extract(year from timestamp at time zone 'UTC')::bigint", "mt_events", "where stream_id = ? and version = 1", streamId)[0][0])
+    }
+
+    @Test
     fun quick_with_server_timestamps_uses_client_timestamp_on_optimistic_path() {
+        assumeTrue(!quick, "The QuickWithServerTimestamps row")
         // the default mode takes its timestamps from the store's clock: the function binds the array the client sent
         val clientTime = Instant.parse("2000-06-15T12:00:00Z")
         val store = storeOptions { options -> options.events { it.clock(Clock.fixed(clientTime, ZoneOffset.UTC)) } }
@@ -1292,3 +1355,11 @@ class QuickOccNoSequenceGapTests : OneOffConfigurationsContext("events_append_oc
         assertEquals(2000L, rows.select("extract(year from timestamp at time zone 'UTC')::bigint", "mt_events", "where stream_id = ? and version = 2", streamId)[0][0])
     }
 }
+
+class QuickOccNoSequenceGapTests : QuickOccNoSequenceGapTestsBase("events_append_occ_gap", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** The `Quick` rows of Marten's theories. */
+class QuickModeQuickOccNoSequenceGapTests : QuickOccNoSequenceGapTestsBase("events_append_occ_gap_quick", EventAppendMode.QUICK)
+
+/** Marten's `exclusiveLock` configuration of the same store, under both modes' function. */
+class ExclusiveLockQuickOccNoSequenceGapTests : QuickOccNoSequenceGapTestsBase("events_append_occ_gap_lock", EventAppendMode.QUICK, exclusiveLock = true)

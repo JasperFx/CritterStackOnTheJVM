@@ -3,6 +3,7 @@ package plainjava;
 import net.jasperfx.ConcurrencyException;
 import net.jasperfx.events.EmptyEventStreamException;
 import net.jasperfx.events.Event;
+import net.jasperfx.events.EventAppendMode;
 import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.events.EventNamingStyle;
 import net.jasperfx.events.EventStream;
@@ -172,6 +173,45 @@ class PlainJavaEventTests {
             .databaseSchemaName("plain_java_events_inline")
             .projections(projections -> projections.add(new RideSummaryProjection(), ProjectionLifecycle.INLINE))
             .buildStore();
+    }
+
+    // ------------------------------------------------------------ #43: the Quick append mode and the exclusive lock
+
+    @Test
+    void the_quick_append_mode_and_the_exclusive_lock_are_set_through_the_builder() throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists plain_java_events_quick cascade");
+        }
+        Instant given = Instant.parse("2001-02-03T04:05:06Z");
+        DocumentStore quick = StoreOptions.builder(dataSource())
+            .databaseSchemaName("plain_java_events_quick")
+            .events(events -> events.appendMode(EventAppendMode.QUICK).useExclusiveLockOnConcurrentAppends(true))
+            .buildStore();
+        try {
+            assertEquals(EventAppendMode.QUICK, quick.getOptions().getEvents().getAppendMode());
+            assertTrue(quick.getOptions().getEvents().getUseExclusiveLockOnConcurrentAppends());
+            UUID id = UUID.randomUUID();
+            try (DocumentSession session = quick.lightweightSession()) {
+                // a start keeps the timestamp an event was given, an append carries the server's
+                StreamAction started = session.getEvents().startStream(Ride.class, id, new RideRequested("ann"), new RideExtended(1));
+                started.events().get(0).atTimestamp(given);
+                session.saveChanges();
+                assertEquals(Arrays.asList(1L, 2L), started.events().stream().map(EventEnvelope::sequence).collect(Collectors.toList()));
+
+                StreamAction appended = session.getEvents().append(id, new RideExtended(2));
+                appended.events().get(0).atTimestamp(given);
+                session.saveChanges();
+
+                List<EventEnvelope<?>> read = session.getEvents().fetchStream(id);
+                assertEquals(Arrays.asList(1L, 2L, 3L), versions(read));
+                assertEquals(given, read.get(0).timestamp());
+                assertTrue(read.get(2).timestamp().isAfter(given), "the server stamped the append: " + read.get(2).timestamp());
+            }
+        } finally {
+            quick.close();
+        }
+        // there is no rich append on the JVM
+        assertThrows(IllegalArgumentException.class, () -> StoreOptions.builder(dataSource()).events(events -> events.appendMode(EventAppendMode.RICH)));
     }
 
     // ------------------------------------------------------------ #43: the guards on a stream's identity and type

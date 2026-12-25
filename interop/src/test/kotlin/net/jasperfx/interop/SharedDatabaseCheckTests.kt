@@ -103,6 +103,35 @@ class SharedDatabaseCheckTests {
      */
     @Test
     fun a_metadata_setting_turned_on_or_off_is_migrated_over_rows_as_marten_migrates_it() {
+        for ((keyed, from, to) in listOf(Triple(false, 0, 4), Triple(false, 15, 0), Triple(false, 5, 10), Triple(true, 0, 15), Triple(true, 15, 2))) {
+            migratedOverRows(EventOptionShapes.metadata(keyed, from), EventOptionShapes.metadata(keyed, to), keyed, "_to_$to")
+        }
+    }
+
+    /**
+     * The append mode changed from `Quick` to the default mode and back, and the exclusive lock turned on and off,
+     * over a schema that has events (the lead's condition on the migration): the same comparison, object by object
+     * and row by row. The mode is in the function's parameters and the lock in its body; both runtimes replace the
+     * function and touch nothing else.
+     */
+    @Test
+    fun the_append_mode_or_the_exclusive_lock_changed_is_migrated_over_rows_as_marten_migrates_it() {
+        for (keyed in listOf(false, true)) {
+            val default = EventOptionShapes.metadata(keyed, 0)
+            val quick = EventOptionShapes.append(EventOptionShapes.QUICK, keyed)
+            migratedOverRows(quick, default, keyed, "_to_default")
+            migratedOverRows(default, quick, keyed, "_to_quick")
+        }
+        val default = EventOptionShapes.metadata(false, 0)
+        val locking = EventOptionShapes.append(EventOptionShapes.EXCLUSIVE_LOCK, false)
+        migratedOverRows(default, locking, false, "_to_lock")
+        migratedOverRows(locking, default, false, "_to_default")
+        // with every metadata setting, where a start's insert under Quick wrote the columns
+        migratedOverRows(EventOptionShapes.append(EventOptionShapes.QUICK_METADATA, false), EventOptionShapes.metadata(false, 15), false, "_to_default")
+    }
+
+    /** One change of the event settings, from the shape [before] to the shape [after], over a stream of two events. */
+    private fun migratedOverRows(before: String, after: String, keyed: Boolean, suffix: String) {
         val function = "select pg_get_function_identity_arguments(p.oid), pg_get_function_result(p.oid), pg_get_functiondef(p.oid) " +
             "from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = ? and p.proname = 'mt_quick_append_events'"
         // Every column of the two tables, whatever they are: the row as PostgreSQL writes it.
@@ -110,12 +139,10 @@ class SharedDatabaseCheckTests {
         val streams = "select to_jsonb(s)::text from mt_streams s order by id"
         fun steps(step: String) = """{"steps":[$step]}"""
 
-        for ((keyed, from, to) in listOf(Triple(false, 0, 4), Triple(false, 15, 0), Triple(false, 5, 10), Triple(true, 0, 15), Triple(true, 15, 2))) {
-            val before = EventOptionShapes.metadata(keyed, from)
-            val after = EventOptionShapes.metadata(keyed, to)
-            val net = InteropShapes.schemaFor(before, "_to_${to}_net")
-            val jvm = InteropShapes.schemaFor(before, "_to_${to}_jvm")
-            val stream = if (keyed) "trip-$from-$to" else UUID.randomUUID().toString()
+        run {
+            val net = InteropShapes.schemaFor(before, suffix + "_net")
+            val jvm = InteropShapes.schemaFor(before, suffix + "_jvm")
+            val stream = if (keyed) "trip-" + UUID.randomUUID() else UUID.randomUUID().toString()
             val start = steps("""{"op":"start","stream":"$stream","aggregate":"none","correlationId":"corr-before","causationId":"cause-before",""" +
                 """"userName":"user-before","headers":{"region":"eu"},"events":[{"kind":"started","rider":"ann","seats":2},{"kind":"leg","km":3}]}""")
             for (schema in listOf(net, jvm)) {

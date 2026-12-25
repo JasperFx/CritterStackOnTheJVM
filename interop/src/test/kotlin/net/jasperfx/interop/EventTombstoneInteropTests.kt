@@ -66,6 +66,9 @@ class EventTombstoneInteropTests {
         // every metadata column, for both identities: a tombstone has none of them set
         Config(EventOptionShapes.metadata(keyed = false, bits = 15), keyed = false, alias = "tombstone"),
         Config(EventOptionShapes.metadata(keyed = true, bits = 15), keyed = true, alias = "tombstone"),
+        // the Quick append mode, whose append goes through the function without timestamps
+        Config(EventOptionShapes.append(EventOptionShapes.QUICK, keyed = false), keyed = false, alias = "tombstone"),
+        Config(EventOptionShapes.append(EventOptionShapes.QUICK, keyed = true), keyed = true, alias = "tombstone"),
     )
 
     private val gapConfigs = listOf(

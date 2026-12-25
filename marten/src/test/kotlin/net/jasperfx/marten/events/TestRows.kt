@@ -53,6 +53,26 @@ internal class TestRows(private val dataSource: () -> DataSource, private val sc
         }
     }
 
+    /**
+     * Runs [body] while a transaction on a connection of its own holds the row lock [lock] (`for key share`, written
+     * in the test) on the rows of [table] that [rest] picks; the lock is given up when [body] ends.
+     */
+    fun <T> whileHolding(lock: String, table: String, rest: String, vararg values: Any?, body: () -> T): T {
+        val sql = SqlText().append("select 1 from ").appendIdentifier(table(table)).append(' ').appendFragment(rest).append(' ').appendFragment(lock)
+        return dataSource().connection.use { connection ->
+            connection.autoCommit = false
+            try {
+                connection.prepareStatement(sql.toString()).use { statement ->
+                    values.forEachIndexed { i, value -> statement.setObject(i + 1, value) }
+                    statement.executeQuery().use { rs -> check(rs.next()) { "no row to lock" } }
+                }
+                body()
+            } finally {
+                connection.rollback()
+            }
+        }
+    }
+
     /** `update <table> set <assignments> <rest>`; the number of rows it changed. */
     fun update(table: String, assignments: String, rest: String, vararg values: Any?): Int {
         val sql = SqlText().append("update ").appendIdentifier(table(table)).append(" set ").appendFragment(assignments)
@@ -78,6 +98,10 @@ internal class TestRows(private val dataSource: () -> DataSource, private val sc
     }
 
     /** The database's own text of a function of the test's schema (`pg_get_functiondef`). */
+    /** `select <schema>.<name>(<arguments>)`: [arguments] is SQL written in the test, placeholders and casts. */
+    fun functionCall(name: String, arguments: String): String =
+        SqlText().append("select ").appendIdentifier(table(name)).append('(').appendFragment(arguments).append(')').toString()
+
     fun functionDefinition(name: String): String = dataSource().connection.use { connection ->
         connection.prepareStatement(
             "select pg_get_functiondef(p.oid) from pg_proc p join pg_namespace n on n.oid = p.pronamespace " +

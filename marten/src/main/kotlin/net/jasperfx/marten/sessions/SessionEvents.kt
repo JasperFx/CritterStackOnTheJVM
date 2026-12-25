@@ -481,7 +481,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                     // save set is never taken for one it drew.
                     for (event in action.events()) event.sequence(0L)
                     action.prepareEvents(action.expectedVersionOnServer() ?: 0L, storage.registry, null, stream.session.metadataContext)
-                    unitOfWork.add(storage.appendOperation(action, unitOfWork))
+                    storage.addAppendOperations(action, unitOfWork)
                 }
                 // the snapshots of the inline projections, written after the events by the same composite
                 InlineProjections.apply(core, streams)

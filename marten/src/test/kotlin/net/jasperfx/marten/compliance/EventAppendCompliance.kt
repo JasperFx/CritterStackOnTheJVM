@@ -5,8 +5,12 @@ import net.jasperfx.events.EmptyEventStreamException
 import net.jasperfx.events.ExistingStreamIdCollisionException
 import net.jasperfx.events.NonExistentStreamException
 import net.jasperfx.marten.compliance.fixture.ComplianceGuidFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceGuidQuickFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceStringFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceStringQuickFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
+import net.jasperfx.marten.test.StoreFixture
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -40,7 +44,7 @@ class AppendLedger {
  * the event types, so the facts run on the default store of their stream identity. The fact on conjoined tenancy waits for its
  * node. Where the C# reads a stream's state for its version, these read the last event's version.
  */
-class EventAppendCompliance : EventStoreComplianceSuite<ComplianceGuidFixture>(ComplianceGuidFixture::class.java) {
+abstract class EventAppendComplianceBase<F : StoreFixture>(fixtureType: Class<F>) : EventStoreComplianceSuite<F>(fixtureType) {
     private fun newKey(): String = "ledger-" + UUID.randomUUID().toString().replace("-", "")
 
     // ---- startStream ----
@@ -225,4 +229,20 @@ class EventAppendCompliance : EventStoreComplianceSuite<ComplianceGuidFixture>(C
         val events = query.events.fetchStream(existing)
         assertEquals(listOf(1L, 2L, 3L), events.map { it.version() })
     }
+}
+
+/** The suite on the default stores of both stream identities, in the JVM's default append mode. */
+class EventAppendCompliance : EventAppendComplianceBase<ComplianceGuidFixture>(ComplianceGuidFixture::class.java)
+
+/**
+ * The suite a second time under the `Quick` append mode: C#'s `quick_append_event_append_compliance` (the
+ * `AppendModeAxis`, jasperfx#1467), in `compliance_guid_quick` and `compliance_string_quick`.
+ */
+class QuickAppendEventAppendCompliance : EventAppendComplianceBase<ComplianceGuidQuickFixture>(ComplianceGuidQuickFixture::class.java) {
+    private lateinit var stringKeyed: StoreFixture
+
+    @BeforeEach
+    fun theQuickAxis(stringKeyed: ComplianceStringQuickFixture) { this.stringKeyed = stringKeyed }
+
+    override fun onAxis(configuration: StoreFixture): StoreFixture = if (configuration is ComplianceStringFixture) stringKeyed else configuration
 }

@@ -6,7 +6,13 @@ import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.compliance.fixture.ComplianceEventMetadataAllFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceEventMetadataFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceEventMetadataNoneFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceEventMetadataAllQuickFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceEventMetadataNoneQuickFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceEventMetadataQuickFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
+import net.jasperfx.marten.test.StoreFixture
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -33,10 +39,11 @@ data class ShipmentDispatched(val at: Instant = Instant.EPOCH)
  * `compliance_event_metadata_none`.
  *
  * `the_typed_event_wrapper_exposes_the_same_metadata` loads one event by its id, which is the reads node's.
- * The JVM's store takes its timestamps from the application's clock, so both timestamp-override facts run
- * (`SupportsEventTimestampOverrides`), and a session carries headers (`SupportsSessionHeaders`).
+ * In its default append mode the JVM's store takes its timestamps from the application's clock, so both
+ * timestamp-override facts run (`SupportsEventTimestampOverrides`); under the `Quick` mode they are skipped, as in
+ * C#. A session carries headers (`SupportsSessionHeaders`).
  */
-class EventMetadataCompliance : EventStoreComplianceSuite<ComplianceEventMetadataFixture>(ComplianceEventMetadataFixture::class.java) {
+abstract class EventMetadataComplianceBase<F : StoreFixture>(fixtureType: Class<F>) : EventStoreComplianceSuite<F>(fixtureType) {
     private fun startThreeEventStream(session: DocumentSession, alter: (StreamAction) -> Unit = {}): UUID {
         val streamId = UUID.randomUUID()
         val action = session.events.startStream(streamId, ShipmentBooked("SHP-1"), ShipmentDispatched(Instant.now()), ShipmentBooked("SHP-2"))
@@ -382,6 +389,7 @@ class EventMetadataCompliance : EventStoreComplianceSuite<ComplianceEventMetadat
     // Marten: overriding_metadata.override_timestamp_on_start, override_timestamp_on_start_with_wrapper
     @Test
     fun a_timestamp_set_on_an_event_that_starts_a_stream_is_kept() {
+        assumeTrue(supportsEventTimestampOverrides, "This event store stamps its own timestamps on appended events.")
         val timestamp = anHourBeforeToday()
 
         val session = openSession()
@@ -398,6 +406,7 @@ class EventMetadataCompliance : EventStoreComplianceSuite<ComplianceEventMetadat
     // Marten: overriding_metadata.override_timestamp_on_append, override_timestamp_on_append_with_wrapper
     @Test
     fun a_timestamp_set_on_an_appended_event_is_kept() {
+        assumeTrue(supportsEventTimestampOverrides, "This event store stamps its own timestamps on appended events.")
         val timestamp = anHourBeforeToday()
 
         val session = openSession()
@@ -415,5 +424,30 @@ class EventMetadataCompliance : EventStoreComplianceSuite<ComplianceEventMetadat
         val events = session.events.fetchStream(streamId)
         assertEquals(timestamp, events[3].timestamp())
         assertEquals(timestamp, events[5].timestamp())
+    }
+}
+
+/** The suite in the JVM's default append mode. */
+class EventMetadataCompliance : EventMetadataComplianceBase<ComplianceEventMetadataFixture>(ComplianceEventMetadataFixture::class.java)
+
+/**
+ * The suite a second time under the `Quick` append mode: C#'s `quick_append_event_metadata_compliance` (the
+ * `AppendModeAxis`, jasperfx#1467), each configuration in its schema with `_quick` after it.
+ */
+class QuickAppendEventMetadataCompliance :
+    EventMetadataComplianceBase<ComplianceEventMetadataQuickFixture>(ComplianceEventMetadataQuickFixture::class.java) {
+    private lateinit var all: StoreFixture
+    private lateinit var none: StoreFixture
+
+    @BeforeEach
+    fun theQuickAxis(all: ComplianceEventMetadataAllQuickFixture, none: ComplianceEventMetadataNoneQuickFixture) {
+        this.all = all
+        this.none = none
+    }
+
+    override fun onAxis(configuration: StoreFixture): StoreFixture = when (configuration) {
+        is ComplianceEventMetadataAllFixture -> all
+        is ComplianceEventMetadataNoneFixture -> none
+        else -> configuration
     }
 }

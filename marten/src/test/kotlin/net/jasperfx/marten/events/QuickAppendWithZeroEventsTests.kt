@@ -1,6 +1,6 @@
 package net.jasperfx.marten.events
 
-import net.jasperfx.marten.test.OneOffConfigurationsContext
+import net.jasperfx.events.EventAppendMode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -16,10 +16,11 @@ class FunctionPing(var n: Int = 0)
  * `mt_quick_append_events` called with no events, and with one event behind a writer that has not committed (#43),
  * in the schema `events_append_zero_events`: Marten 10.7.0's `Bug_5539_quick_append_with_zero_events`, by name.
  * As in Marten the two writers are raw connections calling the function itself, because no path of the store calls
- * it with no events: the hazard was in the function, and the store's function is Marten's source. The call is the
- * one of the default append mode, which takes the timestamps.
+ * it with no events: the hazard was in the function, and the store's function is Marten's source. Marten's test
+ * runs under `Quick`; here the call is the one of the leaf's mode, with the timestamps under the default mode and
+ * without them under `Quick`.
  */
-class QuickAppendWithZeroEventsTests : OneOffConfigurationsContext("events_append_zero_events") {
+abstract class QuickAppendWithZeroEventsTestsBase(schema: String, mode: EventAppendMode) : AppendModeContext(schema, mode) {
     private val rows = TestRows({ dataSource() }, { schemaName })
 
     private fun configure() {
@@ -29,8 +30,10 @@ class QuickAppendWithZeroEventsTests : OneOffConfigurationsContext("events_appen
 
     /** The function as the store calls it for an append with no metadata, with [eventCount] events. */
     private fun quickAppend(connection: Connection, streamId: UUID, eventCount: Int): Array<*> {
-        val sql = "select events_append_zero_events.mt_quick_append_events(" +
-            "?, null, '*DEFAULT*', ?::uuid[], ?::varchar[], ?::varchar[], ?::jsonb[], null::bytea[], ?::timestamptz[])"
+        // under the Quick mode the function takes no timestamps: it stamps each event with now()
+        val sql = rows.functionCall("mt_quick_append_events",
+            if (quick) "?, null, '*DEFAULT*', ?::uuid[], ?::varchar[], ?::varchar[], ?::jsonb[], null::bytea[]"
+            else "?, null, '*DEFAULT*', ?::uuid[], ?::varchar[], ?::varchar[], ?::jsonb[], null::bytea[], ?::timestamptz[]")
         fun texts(value: () -> String) = connection.createArrayOf("text", Array<Any>(eventCount) { value() })
         return connection.prepareStatement(sql).use { statement ->
             statement.setObject(1, streamId)
@@ -38,7 +41,7 @@ class QuickAppendWithZeroEventsTests : OneOffConfigurationsContext("events_appen
             statement.setArray(3, texts { "function_ping" })
             statement.setArray(4, texts { FunctionPing::class.java.name })
             statement.setArray(5, texts { "{}" })
-            statement.setArray(6, texts { Instant.now().toString() })
+            if (!quick) statement.setArray(6, texts { Instant.now().toString() })
             statement.executeQuery().use { rs ->
                 rs.next()
                 rs.getArray(1).array as Array<*>
@@ -149,3 +152,9 @@ class QuickAppendWithZeroEventsTests : OneOffConfigurationsContext("events_appen
         assertEquals(Pair(6L, 6L), readVersions(streamId))
     }
 }
+
+/** In the JVM's default append mode, `QuickWithServerTimestamps`. */
+class QuickAppendWithZeroEventsTests : QuickAppendWithZeroEventsTestsBase("events_append_zero_events", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** The same tests under the `Quick` append mode, in `events_append_zero_events_quick`: the `Quick` rows of Marten's theories. */
+class QuickQuickAppendWithZeroEventsTests : QuickAppendWithZeroEventsTestsBase("events_append_zero_events_quick", EventAppendMode.QUICK)

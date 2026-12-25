@@ -1,5 +1,6 @@
 package net.jasperfx.marten.events.schema
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.EventStoreOptions
 import net.jasperfx.marten.storage.DeadLetterEventFeature
@@ -18,11 +19,12 @@ import net.jasperfx.weasel.tables.Table
 /**
  * The event store's functions whose text depends on the store's settings: Marten's `QuickAppendEventFunction` and
  * `ArchiveStreamFunction`, from the templates of Marten 10.6.0 with the holes filled as Marten fills them for the
- * settings the JVM store has. Three of Marten's settings are fixed here, and a .NET store sharing the database must
- * have them too (see [QuickAppendSignature]):
- * - the append mode is `QuickWithServerTimestamps`: the function takes a `timestamps` array;
- * - `EnableBigIntEvents` is on: `expected_version bigint`, returning `bigint[]`;
- * - the stream row is locked `for no key update` (`UseExclusiveLockOnConcurrentAppends` off).
+ * settings the JVM store has. A .NET store sharing the database must have the settings that shape the function too
+ * (see [QuickAppendSignature]):
+ * - the append mode: under `QuickWithServerTimestamps` the function takes a `timestamps` array, and under `Quick`
+ *   it takes none and stamps each event with `now()`;
+ * - `UseExclusiveLockOnConcurrentAppends`: the stream row is locked `for update`, and `for no key update` without;
+ * - `EnableBigIntEvents` is on, and not a setting here: `expected_version bigint`, returning `bigint[]`.
  */
 internal object EventFunctions {
     const val QUICK_APPEND: String = "mt_quick_append_events"
@@ -58,8 +60,13 @@ internal object EventFunctions {
             columns.append(", user_name"); parameters.append(", user_names varchar[]"); values.append(", user_names[index]")
             types.append(", varchar[]")
         }
-        parameters.append(", timestamps timestamp with time zone[]")
-        types.append(", timestamp with time zone[], bigint")
+        // Marten: `now()` unless the mode sends the timestamps (marten#6418: bare now(), which keeps its offset)
+        val serverTimestamps = events.appendMode == EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS
+        if (serverTimestamps) {
+            parameters.append(", timestamps timestamp with time zone[]")
+            types.append(", timestamp with time zone[]")
+        }
+        types.append(", bigint")
 
         val holes = SqlHoles()
         val sequence = holes.nameLiteral(EventTables.name(schema, EventTables.EVENT_SEQUENCE))
@@ -68,11 +75,11 @@ internal object EventFunctions {
             .code("metadataParameters", parameters.toString())
             .code("metadataColumns", columns.toString())
             .code("metadataValues", values.toString())
-            .code("timestampValue", "timestamps[index]")
+            .code("timestampValue", if (serverTimestamps) "timestamps[index]" else "now()")
             .code("intType", "bigint")
             .code("returnType", "bigint[]")
             .code("expectedVersionParameter", ", expected_version bigint DEFAULT NULL::bigint")
-            .code("streamLock", "for no key update")
+            .code("streamLock", if (events.useExclusiveLockOnConcurrentAppends) "for update" else "for no key update")
             .code("streamsWhere", if (conjoined) "id = stream AND tenant_id = tenantid" else "id = stream")
             .code("sequencePickPerEvent", "        seq := nextval($sequence);") // sql-gate: the sequence's name, escaped as a literal by SqlHoles.nameLiteral
             // Not ported yet: per-tenant sequences, strict stream identity, DCB tags
