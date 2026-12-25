@@ -476,6 +476,10 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                 asserting?.forEach { unitOfWork.add(storage.assertVersionOperation(it.action)) }
                 for (stream in streams) {
                     val action = stream.action
+                    // A save that failed left its events with the sequence numbers it drew, which were rolled back
+                    // and have their tombstones (#43). This save draws new ones, so a number no answer of this
+                    // save set is never taken for one it drew.
+                    for (event in action.events()) event.sequence(0L)
                     action.prepareEvents(action.expectedVersionOnServer() ?: 0L, storage.registry, null, stream.session.metadataContext)
                     unitOfWork.add(storage.appendOperation(action, unitOfWork))
                 }

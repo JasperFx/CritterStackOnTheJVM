@@ -655,17 +655,20 @@ class EventAppendTests : OneOffConfigurationsContext("events_append") {
 
     /**
      * The other failed save: the append ran, so `mt_quick_append_events` drew the events' sequences, and a later
-     * statement of the same composite failed. The rollback leaves no row, but a sequence is not rolled back, so
-     * the numbers stay unused. Whether the session knows them depends on how the later statement failed: one the
-     * store refuses on reading its answer (an insert of a stored id, by the affected-row count) comes after the
-     * append's answer was read, so the events carry their sequences; one the server refuses (here a start of a
-     * stored stream, the function's `MT003`) fails the whole round trip, and the driver hands over no answer of the
-     * statements before it. Marten 10.7.0 knows them in both and fills them with tombstone events
-     * (`EventSliceMartenRowsTests`); what the JVM does about the gap is `event-append-complete`'s.
+     * statement of the same composite failed. The rollback leaves no row of the save, but a sequence is not rolled
+     * back. Whether the session knows the numbers depends on how the later statement failed:
+     *
+     * - one the store refuses on reading its answer (an insert of a stored id, by the affected-row count) comes
+     *   after the append's answer was read, so the events carry their sequences, and tombstones fill them (#43,
+     *   `EventTombstoneTests`);
+     * - one the server refuses (here a start of a stored stream, the function's `MT003`) fails the whole round
+     *   trip, and the driver hands over no answer of the statements before it: the numbers are not known, and
+     *   they stay unfilled. Marten 10.7.0 knows them there too and fills them (`EventSliceMartenRowsTests`).
      */
     @Test
-    fun a_save_that_fails_behind_its_append_leaves_no_row_and_a_gap_in_the_sequence() {
+    fun a_save_that_fails_behind_its_append_leaves_no_row_of_its_own_and_fills_the_sequences_it_knows() {
         fun lastSequence(): Long = rows.select("coalesce(max(seq_id), 0)", "mt_events")[0][0] as Long
+        fun tombstones(): List<Any?> = rows.select("seq_id", "mt_events", "where type = ? order by seq_id", "tombstone").map { it[0] }
         val streamId = UUID.randomUUID()
         val note = QuestNote(text = "stored")
         store.lightweightSession().use { session ->
@@ -682,8 +685,10 @@ class EventAppendTests : OneOffConfigurationsContext("events_append") {
             assertThrows(DocumentAlreadyExistsException::class.java) { session.saveChanges() }
             assertEquals(listOf(before + 1, before + 2), action.events().map { it.sequence() }, "the session knows the sequences the function drew")
         }
+        assertTrue(store.tombstones.awaitPending())
         assertEquals(2L, streamVersion(streamId))
-        assertEquals(before, lastSequence(), "no event row of the failed save is stored")
+        assertEquals(listOf<Any?>(before + 1, before + 2), tombstones(), "tombstones hold the two numbers, and no event of the failed save is stored")
+        assertEquals(2L, rows.select("count(*)", "mt_events", "where stream_id = ?", streamId)[0][0])
 
         // refused by the server, in a statement behind the append: no answer of the round trip reaches the session.
         // The start is of the very stream the append is to: the error is the start's, though both name the stream
@@ -694,15 +699,16 @@ class EventAppendTests : OneOffConfigurationsContext("events_append") {
             assertEquals(streamId, ex.id())
             assertEquals(listOf(0L, 0L), action.events().map { it.sequence() }, "the sequences the function drew never reached the session")
         }
+        assertTrue(store.tombstones.awaitPending())
         assertEquals(2L, streamVersion(streamId))
-        assertEquals(before, lastSequence())
+        assertEquals(before + 2, lastSequence(), "nothing was written for the numbers nobody knows")
 
         store.lightweightSession().use { session ->
             session.events.append(streamId, CEvent())
             session.saveChanges()
         }
         assertEquals(3L, streamVersion(streamId))
-        assertEquals(before + 5, lastSequence(), "the four sequences the two failed saves drew are not given back")
+        assertEquals(before + 5, lastSequence(), "the two sequences the second failed save drew are not given back")
     }
 
     @Test

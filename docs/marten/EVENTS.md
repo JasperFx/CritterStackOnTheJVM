@@ -34,8 +34,8 @@ the slice (#8). The whole append contract (#43) is being added in pushes; so far
 a lock ([below](#appends-that-name-a-version-or-a-lock)), the guard on what is handed over as an event, the guards
 on a stream's identity and type, the read failures, stream ids of the application's own type, and event
 [metadata](#metadata), [event type names](#event-type-names) and the
-[indexes on the event tables](#indexes-on-the-event-tables). Still to come on that node: tombstones, the `Quick`
-append mode and the spike's retirement. The nodes after it own the rest: `fetchLatest`, `fetchManyForWriting`, the
+[indexes on the event tables](#indexes-on-the-event-tables), and the [tombstones](#tombstones) of a failed save.
+Still to come on that node: the `Quick` append mode and the spike's retirement. The nodes after it own the rest: `fetchLatest`, `fetchManyForWriting`, the
 fetches in a batch, the write cache, event reads with bounds and queries, conjoined tenancy for events, archiving,
 multi-stream and async projections, DCB.
 
@@ -220,14 +220,71 @@ two refusals:
   `StreamAction.AggregateType`.
 
 The second refusal comes after the function ran, so the stream's row and the events are rolled back and the
-sequence numbers the function drew are not. **Until this node's tombstone push that save leaves a gap in
-`seq_id`,** where Marten 10.7.0 writes a tombstone event for each number
-(`MandatoryStreamTypeBehaviorTests.the_refused_append_leaves_a_gap_in_the_sequence_until_the_tombstones_are_built`
-holds the gap until then).
+sequence numbers the function drew are not. The store refused on reading the function's answer, so the session
+knows the numbers, and **a [tombstone](#tombstones) fills each,** as on Marten 10.7.0
+(`MandatoryStreamTypeBehaviorTests.the_refused_append_leaves_no_gap_in_the_sequence`).
 
 **A refused save writes nothing and keeps the session's streams,** as it keeps the session's documents: the next
 `saveChanges()` sends them again, each once, and `ejectAllPendingChanges()` drops them.
 `pendingChanges.streams()` lists them, and a commit's `ChangeSet.streams()` is what a listener is told.
+
+### Tombstones
+
+A sequence is not transactional. A save that drew sequence numbers for its events and then failed has rolled the
+events back and kept the numbers, and a reader that walks `mt_events` by `seq_id` (an async daemon's high-water
+mark) waits at each hole until it gives up on it. So for every number a failed save is **known** to have drawn, the
+store writes a tombstone, as Marten does (`EventGraph.TryCreateTombstoneBatch`, marten#5454):
+
+| | The row, Marten 10.7.0's, column by column (`EventTombstoneInteropTests`) |
+|---|---|
+| `mt_events` | `seq_id` the number the failed event drew; `version` the same number (not the version the event would have had: "to avoid clashes on the id/version constraint"); `stream_id` the tombstone stream; `type` `tombstone`; `mt_dotnet_type` `JasperFx.Events.Tombstone, JasperFx.Events`; `data` `{}`; `timestamp` `-infinity` (nobody sets a tombstone's time, and Npgsql sends .NET's first instant so); `tenant_id` the session's; `id` a sequential Guid; the metadata columns NULL whatever the session holds; `is_archived` false |
+| `mt_streams` | one row for the tombstone stream: `version` 0 however many tombstones it holds, `type` NULL, `tenant_id` the session's |
+
+- **The tombstone stream** is one per store under Guid ids, under an id picked when the store is built (JasperFx's
+  `Tombstone.StreamId` is one per .NET process), and `mt_tombstone` for every store under string keys.
+- **The names are .NET's, not the JVM's.** `Tombstone` (`net.jasperfx.events`) is a JasperFx type both runtimes
+  have, so its row equals Marten's whole: the alias is `tombstone` (under `FULL_TYPE_NAME` the .NET type's full
+  name, `JasperFx.Events.Tombstone`), and `mt_dotnet_type` is Marten's literal where every other event holds a Java
+  class name. The same rule will hold for `Archived` on the archiving node. A store registers the type when it
+  first writes or reads one, not when it is built.
+- **Read as a tombstone by either runtime.** A store that never wrote one has no mapping for the alias, and reads
+  the row by its stored .NET name: a type name that ends in `.Tombstone` is the tombstone, Marten's rule
+  (`EventGraph.LoadEventType`), which also reads the names older Martens wrote
+  (`Marten.Events.Operations.Tombstone, Marten`). The `-infinity` timestamp is read as .NET reads it,
+  0001-01-01T00:00Z. A .NET process that has had no failed save reads a JVM-written tombstone stream as
+  `JasperFx.Events.Tombstone` events, and the JVM Marten's (`EventTombstoneInteropTests`).
+- **Which failed saves.** The ones whose append answer was read before the failure: an insert of a stored id, an
+  update of a missing document, a version or revision check (all decided by the affected-row count), a queued
+  operation that refuses its own answer, the refusal of an untyped append by a store that asks every stream for
+  its type, a failure on a later page of a paged save, a failed `COMMIT`, a participant. The events keep the
+  numbers afterwards, as in Marten; the session's next save clears them before it sends anything, so no number is
+  written twice.
+- **In the background, never awaited** (marten#5688). The failed save's caller gets its exception at once. The
+  write runs on a virtual thread of its own (`marten-tombstones`), on a connection and in a transaction of its
+  own: the tombstone stream's row and all the tombstones in one composite, one round trip. A save that failed
+  inside a transaction somebody else still holds (a caller-owned transaction) does not wait on that transaction;
+  its tombstones land once the transaction ends. The write itself waits behind that transaction's uncommitted
+  rows, each attempt for the command timeout at most, so a transaction held open longer than the four attempts
+  last loses its tombstones, and the observer is told *(inferred from the statement and the timer; the test ends
+  the transaction at once)*.
+- **Attempted four times,** as JasperFx's `RetryBlock` attempts it: once, then after 50, 100 and 250 milliseconds.
+  A write that fails for good leaves the hole, fails nothing else and is told to the store's observer
+  (`StoreObserver.tombstoneWriteFailed(count, failure)`).
+- **`DocumentStore.close()` waits for the writes in flight** (marten#6453 is the bug not copied: Marten's disposal
+  can end with tombstones still queued). It waits with the HiLo prefetches, all together for at most the command
+  timeout, then interrupts what is left, so it returns within twice that with no thread of the store's running.
+  The store does not own its data source, so the application closes the store first. A store that is closed
+  writes no tombstone for a save that fails afterwards: the hole stays, and the observer is told.
+- **The cleaners wait too.** `deleteAllEventData()`, `completelyRemoveAll()` and `deleteAllDocuments()` wait for
+  the writes in flight before they empty the tables and restart the sequence, so no tombstone lands on a number
+  about to be handed out again (Marten's first two; the third because the JVM's empties the event tables as well).
+- **Never a guessed number.** A save the server refuses in a statement behind its append leaves the session
+  without the numbers, and they stay unfilled:
+  [the one difference from Marten here](#where-the-jvm-differs-from-marten-1070). The observer is told
+  (`StoreObserver.eventSequencesUnfilled(events, sqlState)`): how many events of the save may have drawn a number,
+  and the SQLSTATE, never data. A refusal by the append function itself that comes ahead of its draws (another
+  version than expected, an archived stream, a start of a stored stream) tells nothing for that stream or the ones
+  behind it, because nothing was drawn.
 
 ## Appends that name a version or a lock
 
@@ -796,9 +853,12 @@ for string keys:
   `MartenInterop.TripRefunded, MartenInterop`): the JVM's read fails with `UnknownEventTypeException`, naming the
   alias. Each resolves the other's events by the alias alone, so each registers the types it reads.
 
-- **A failed save on Marten's side leaves a row the JVM reads past:** a stream at version 0 with no type (Marten's
-  tombstone stream, see the differences below). `fetchStream` of it is empty and `aggregateStream` null. An
-  application that lists `mt_streams` itself sees these rows.
+- **A failed save on either side leaves rows the other reads past:** a stream at version 0 with no type (the
+  [tombstone stream](#tombstones)), with a tombstone event under it for each sequence number the failed save drew,
+  or, from Marten, with none when it drew none. `fetchStream` of it gives the tombstones (or nothing), and
+  `aggregateStream` null. Each runtime reads the other's tombstones as tombstones, appends past them, and leaves
+  the stream the failed save was for where it was (`EventTombstoneInteropTests`). An application that lists
+  `mt_streams` itself sees these rows.
 
 What both runtimes need, for one stream to be shared:
 
@@ -815,60 +875,59 @@ What both runtimes need, for one stream to be shared:
   `"<FullName>, <Assembly>"`. The column names the writer's own type, so the two cannot be one value
   ([the event model](../core/EVENT_MODEL.md)); both runtimes read an event by its alias. Measured: Marten reads the
   JVM's events, and the JVM Marten's.
-- **A failed save writes no tombstones.** After a save with events that failed, Marten 10.7.0 writes, apart from the
-  caller's transaction, a tombstone stream: a stream row at version 0 with no type, under an id of the process's own
-  (a random Guid per process; the key `mt_tombstone` for string keys), and under it a tombstone event for every
-  event of the failed save that had been given a sequence number. The JVM writes neither. The two cases are apart:
-  - **No sequence was drawn.** The save failed before the append function took a sequence (a start of a stream that
-    is stored, refused by the function ahead of its `nextval`). Marten leaves the stream row alone, with no events
-    under it. The JVM leaves no row, by the lead's answer on the slice's node: `mt_streams` and `mt_events` are
-    exactly as they were (`EventAppendTests`, for both stream identities). **A .NET process on the same schema
-    still leaves its rows:** the JVM reads such a stream as one with no events (`EventSliceInteropTests`, on a row
-    Marten left), and an application that lists `mt_streams` itself sees them.
-  - **Sequences were drawn.** The append function ran, and a later operation of the same save failed. The
-    rollback takes the event rows with it and not the sequence numbers, which a sequence never gives back.
-    - **Marten 10.7.0 fills them with tombstone events** (marten#5454, marten#4765), so `mt_events` has no gap for
-      the async daemon's high-water mark to wait out. Measured (`EventSliceMartenRowsTests`, the console's step
-      `append-then-fail`): an append of two events to a stream at version 2, with three events stored in the
-      schema, in a save whose insert of a stored document id then failed
-      (`JasperFx.DocumentAlreadyExistsException`). Marten had copied the sequences the function answered, 4 and 5,
-      onto the events (their versions 3 and 4). Afterwards the stream is still at version 2; the tombstone
-      stream's row is at version 0 with no type; under it are two events of type `tombstone`
-      (`mt_dotnet_type` `JasperFx.Events.Tombstone, JasperFx.Events`, data `{}`) with `seq_id` 4 and 5 and
-      `version` 4 and 5: a tombstone's version is its sequence, not the version its event would have had
-      (`EventGraph.TryCreateTombstoneBatch`: "to avoid clashes on the id/version constraint"). The next append
-      to the stream takes `seq_id` 6 and version 3; `seq_id` runs 1 to 6 with no gap.
-    - **Marten's write is off the failing save's path, and a process that ends right after the failed save can
-      end without it** (marten#5688): the save throws at once and the tombstones are written by a task of the
-      store's. `DocumentStore.DisposeAsync` then disposes the store's data source before the event graph waits
-      for that task, so a write that has not opened its connection yet fails with `ObjectDisposedException`
-      (`Npgsql.UnpooledDataSource`) and is not made again. Measured with the interop console, each save in a
-      process of its own that disposes its store with `await using` and ends: of 40 refused starts, 3 left no
-      tombstone stream row on PostgreSQL 15 and 3 on PostgreSQL latest; of 40 saves that failed behind an
-      append, none lost its tombstone events on PostgreSQL 15 and 3 lost both on PostgreSQL latest, which left
-      six sequence numbers unused there, as the JVM leaves them. Nothing was written later in any of those. With
-      the console waiting for Marten's pending writes before it disposes the store (Marten's own, internal,
-      `WaitForPendingTombstonesAsync`), 20 of 20 were written in each of the four cases. The interop console
-      waits that way, so the tests that read Marten's tombstones read them every time. A .NET service that keeps
-      running is not in this race *(inferred: its data source stays open)*.
-    - **The JVM writes nothing, in this slice,** and the numbers stay unused (measured, `EventAppendTests`: after
-      two such saves of two events each, the next event's `seq_id` is five past the last stored one). Whether the
-      session knows the numbers depends on how the later operation failed. One the store refuses on reading its
-      answer is read after the append's answer, so the session's events carry the sequences the function drew
-      (measured with an insert of a stored id, which the affected-row count decides; an update of a missing
-      document and a version check are decided the same way *(inferred)*). One the server refuses fails the whole
-      round trip, and pgJDBC hands over no answer of the statements before it: the events keep sequence 0
-      (measured with a start of a stored stream behind the append; a unique index or a foreign key refusing a
-      later statement is the same kind *(inferred)*). So the composite, as built, can know the numbers only in
-      the first kind. Marten knew them in the case measured, where its insert is a plain `insert` that the server
-      refuses *(the statement inferred from its source)*: Npgsql hands over each statement's answer up to the
-      failing one.
-    - **Not decided here.** What the JVM does about such a gap is recorded on the node `event-append-complete`.
-      Until then a failed save of this kind leaves a gap in `seq_id` that a .NET async daemon on the same schema
-      has to wait out as it does any other gap *(inferred)*.
-    - **For the nodes that read across streams.** The tombstone events Marten writes carry the alias `tombstone`,
-      which no JVM store has a class for: a JVM read of the tombstone stream itself would fail as any unknown
-      alias does *(inferred)*. The reads node and the daemon have to know the alias.
+- **A save the server refuses behind its append leaves a gap in `seq_id`** (#43, the lead's answer on the node).
+  After a save with events that failed, Marten 10.7.0 writes, apart from the caller's transaction, a tombstone
+  event for every event of the failed save that had been given a sequence number. The JVM writes the same rows
+  for every number it knows ([tombstones](#tombstones)), and **knows fewer than Marten:**
+  - **Marten reads each statement's answer as it arrives** (Npgsql), so the append function's answer is on the
+    events before the error of a later statement surfaces. Measured (`EventTombstoneInteropTests`, the console's
+    step `append-then-refused-sql`): an append of two events and, in the same save, queued SQL that divides by
+    zero (`Marten.Exceptions.MartenCommandException`, 22012) leaves two tombstones and no gap, for Guid ids and
+    string keys; and (`EventSliceMartenRowsTests`, the step `append-then-fail`) the same for an insert of a stored
+    id, which is a plain `insert` the server refuses on Marten.
+  - **pgJDBC hands over no answer of a round trip that failed.** When the server refuses a statement behind the
+    append on the same page, the driver's `execute()` throws and drops the results of the statements before it,
+    so the events keep sequence 0. That is: another stream's append refused by the function after an earlier
+    stream drew, a unique index, a foreign key, queued SQL (each held by a test of `EventUnfilledSequenceTests`),
+    and a deadlock, a serialization failure or a statement timeout *(inferred, the same path)*. The store writes
+    **no tombstone for a number it does not know**: a guessed one could make a healthy concurrent append fail on
+    the `mt_events` key. The numbers stay unfilled, and `StoreObserver.eventSequencesUnfilled(events, sqlState)`
+    is told.
+  - **The cost** is a reader of the events in sequence order waiting at the hole: a .NET async daemon on the same
+    database skips it after its `StaleSequenceThreshold` (JasperFx `DaemonSettings`, 3 seconds by default), so it
+    lags about that long after each such save *(inferred from the setting, not measured)*. Nothing else differs:
+    Marten reads the stream untouched and its next append is one past the gap (measured, the same test).
+  - **Closing it is a node of its own,** `tombstones-unknown-sequences`: reading the answers through pgJDBC's
+    `QueryExecutor` with a result handler of weasel's, which is called with each statement's rows before the
+    error.
+  - **The same on both** *(inferred for Marten, from its source)*: an append the function refuses inside its loop
+    (two plain appends that could not see each other, 23505 on the stream-and-version key) has drawn a number
+    neither runtime reads, and a save that succeeded inside a transaction somebody else then rolls back leaves
+    numbers nobody knows of. A save that fails on one attempt and succeeds on the next leaves the first
+    attempt's numbers unfilled.
+- **No tombstone stream with nothing in it.** When a failed save drew no sequence (a start of a stream that is
+  stored, refused by the function ahead of its `nextval`), Marten 10.7.0 still writes its tombstone stream's row,
+  at version 0 with no type and no events. The JVM writes nothing when it knows no number: `mt_streams` and
+  `mt_events` are exactly as they were (`EventAppendTests`, `EventTombstoneTests`, for both stream identities).
+  **A .NET process on the same schema still leaves its rows:** the JVM reads such a stream as one with no events
+  (`EventSliceInteropTests`, on a row Marten left), and an application that lists `mt_streams` itself sees them.
+- **A tombstone write's statements are not Marten's, and its rows are.** Marten sends one insert per tombstone,
+  and its stream insert names the conflict columns. The JVM sends one insert for all the tombstones of a save
+  (`insert … select … from unnest(…)`), and both of its statements end in a bare `on conflict do nothing`, so a
+  write is safe to repeat and a number that turns out to be taken (a commit that reached the server although the
+  client saw it fail) is left alone. In that last case the tombstone stream's row may be written with no event
+  under it.
+- **A closed store, and the cleaners.** `DocumentStore.close()` waits for the tombstone writes in flight, where
+  Marten's disposal can lose them: measured on Marten with the interop console, each save in a process of its own
+  that disposes its store with `await using` and ends, of 40 saves that failed behind an append 3 lost both
+  tombstone events on PostgreSQL latest and none on PostgreSQL 15, and of 40 refused starts 3 left no tombstone
+  stream row on each (JasperFx/marten#6453); with the console waiting for Marten's pending writes first (Marten's
+  own, internal, `WaitForPendingTombstonesAsync`), 20 of 20 were written in each case, and the interop console
+  waits that way. On the JVM a store that is already closed writes none and tells its observer; and
+  `deleteAllDocuments()` waits for the writes in flight as Marten's two event cleaners do.
+- **A tombstone's time reads as 0001-01-01T00:00Z.** Marten writes `-infinity` (measured); the JVM writes the same
+  and reads it back as .NET's first instant, the reverse of what a write sends for that instant
+  (`NpgsqlMoments`).
 - **Names.** `startNewStream` (above). The guards throw the JDK's `IllegalStateException` and
   `IllegalArgumentException`.
 - **One way to save.** There is no synchronous and asynchronous pair, and no rich append.
@@ -944,9 +1003,6 @@ What both runtimes need, for one stream to be shared:
 - **A null stream key is the language's refusal** (#43): Kotlin does not compile the call, and a Java caller gets
   a `NullPointerException` at it. Marten refuses null and the empty key alike (`ArgumentOutOfRangeException`); the
   JVM's `IllegalArgumentException` is for the empty key and the empty `UUID`.
-- **A refused append to a stream with no type leaves a gap until the tombstones are built** (#43,
-  [above](#a-store-that-asks-every-stream-for-its-type)): the one place in this push where a save's outcome
-  differs from Marten's in the tables, and only in `seq_id` numbers no row has.
 - **`ArchivedStreamException`'s message names no call** (#43): JasperFx's says "Call UnArchiveStream to reopen
   it"; the JVM has no such call yet and says "Reopen it where it was archived, or start a new stream."
 - **An append refused for an expected version below its events leaves nothing in the session** (#43, by the
@@ -1105,6 +1161,14 @@ Metadata, event type names and the indexes on the event tables (#43's third push
 | `Bugs/EventTypes/Bug_4680_upcaster_shadowed_by_typed_append.cs` | `alt_mapping_swap_still_works_when_no_upcaster_registered` | the upcasters: the event versioning node |
 | `Bugs/EventTypes/Bug_1069_using_generic_event_types_because_why_not.cs` | 2 of 2, with a class of its own for each type argument | - |
 | `Bugs/EventTypes/Bug_2465_make_event_serialization_strategy_be_lazy.cs` | 1 of 1 | - |
+| `appending_events_workflow_specs.cs` | `can_establish_the_tombstone_stream_from_scratch`, `can_re_run_the_tombstone_stream` and `exercise_tombstone_workflow_async`, each for Guid ids and string keys (`EventTombstoneTests`, schema `events_tombstones`) | `can_fetch_stream_async`: the reads node (a stream's state); `can_insert_a_new_stream` and the two on `UpdateStreamVersion`: operations of the rich append, which the JVM does not have; the profiles other than the store's one mode: `Quick` with its push, conjoined tenancy with the event tenancy node |
+| `Bugs/AppendConcurrency/Bug_5454_start_stream_sequence_gap.cs` | 3 of 3 | the `Quick` rows: the `Quick` push |
+| `Bugs/AppendConcurrency/Bug_5454_per_event_route_sequence_gap.cs` | 2 of 2, the row of each theory that is the store's one mode (`qwst`) | the other rows are configurations the JVM does not have or the `Quick` push's |
+| `Bugs/Appending/Bug_2260_tombstone_events_violate_streamid_version_uniqueness.cs` | 1 of 1, for both identities | - |
+| `Bugs/Appending/Bug_2289_tombstone_events_violate_seq_id_uniqueness.cs` | 1 of 1; where the C# reads the first raw event by LINQ, the rows are read | - |
+| `Bugs/EventTypes/Bug_3874_able_to_read_archived_and_tombstone_from_older_names.cs` | `write_then_read_tombstone`, also by a store that never wrote one | `write_then_read_archived`: the archiving node; `reproduction`: the daemon's |
+| `Bugs/Bug_5688_cancelled_save_leaves_transaction_open.cs` | `failed_save_on_a_caller_owned_transaction_does_not_wait_on_itself`, through the command pipeline on a caller-owned transaction | the three on a cancelled save: a JVM save takes no cancellation token |
+| (the JVM's own, #43) | `EventTombstoneTests`: the tombstone's row and its stream's against Marten's measured ones, no metadata on a tombstone, the alias under the full style, no number filled twice, no tombstone stream for a save that succeeds, a tombstone stream per store. `EventTombstoneBackgroundTests` (`events_tombstones_background`): the close waiting for a write in flight and interrupting one that is stuck, a closed store, the four attempts, the observer, the cleaners waiting, the failed saves of many threads. `EventUnfilledSequenceTests` (`events_unfilled_sequences`): the gap held for each kind of refusal by the server, and what tells the observer nothing | - |
 | (issue #1) | `EventInjectionRegressionTests`: a stream key on every call that takes one, an event type name, a header name and every metadata value, a tenant id, each with hostile text, stored and read back unchanged with the tables intact | - |
 
 `Aggregation/when_doing_live_aggregations.cs` (9) is not ported here: its tests fold events held in memory through
@@ -1165,7 +1229,21 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
   stream only; the two read failures with the row's sequence, type, stream and tenant, through a read, a live
   aggregation and a fetch for writing; an archived stream's refusals in the function's order, with nothing
   written; both refusals of a store that asks every stream for its type, the append that declares its type, and
-  the gap a refused append leaves in `seq_id` until the tombstones are built.
+  the tombstone that fills the number a refused append drew.
+- `:marten:test --tests '*EventTombstoneTests*' --tests '*EventTombstoneBackgroundTests*' --tests
+  '*EventUnfilledSequenceTests*'` (#43's fourth push): every column of a tombstone and of its stream's row for both
+  stream identities; `last_value` of the sequence against the highest stored `seq_id` after each kind of failed
+  save whose numbers are known; the write waiting behind a caller-owned transaction and landing after its
+  rollback, with the failed save returning in under two seconds; the close returning only once a held write is
+  stored, and within twice the command timeout when the write is stuck; the four attempts counted at the data
+  source; and, for each kind of refusal by the server, the two numbers drawn and held by no row, with the
+  observer told the count and the SQLSTATE.
+- `:interop:test --tests '*EventTombstoneInteropTests*'`: the tombstone rows of both runtimes compared as JSON of
+  every column, under five configurations (Guid ids, string keys, the full naming style, every metadata column for
+  both identities); a .NET process with no failed save reading the JVM's tombstone stream as
+  `JasperFx.Events.Tombstone`, and a JVM store that wrote none reading Marten's; each appending past the other's;
+  and the save the server refuses behind its append on both, with Marten's two tombstones beside the JVM's gap
+  (`build/spike-results/event-tombstones-interop.md`).
 - `:marten:test --tests '*WrappedStreamIdTests*'`: the rows of a stream named by a declared type against the rows
   of the same calls with the value it wraps; every call that writes; each call shape that leaves the stream id out
   refused with nothing written; what is refused when the store is built.

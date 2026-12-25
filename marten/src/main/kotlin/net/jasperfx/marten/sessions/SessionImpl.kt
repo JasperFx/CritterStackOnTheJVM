@@ -768,8 +768,14 @@ internal open class SessionImpl(
             core.lifetime.commit(unitOfWork)
         } catch (e: Throwable) {
             unitOfWork.rewind()
-            // the streams stay pending, and their statements are built again at the next save
-            if (events) SessionEvents.unqueue(unitOfWork)
+            if (events) {
+                // Marten's tryApplyTombstoneEventsAsync (#43): the sequence numbers this save is known to have
+                // drawn are filled by tombstones, written in the background and never waited for here; the ones
+                // it may have drawn and never read are told to the observer
+                core.store.tombstones.enqueueFor(session.tenantId, core.pendingStreams(), e)
+                // the streams stay pending, and their statements are built again at the next save
+                SessionEvents.unqueue(unitOfWork)
+            }
             throw e
         }
         val streams = if (events) core.pendingStreams() else emptyList()

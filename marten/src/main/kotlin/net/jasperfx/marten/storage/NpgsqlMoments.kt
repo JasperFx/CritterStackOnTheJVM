@@ -85,6 +85,17 @@ internal object NpgsqlMoments {
         }
     }
 
+    /**
+     * What Npgsql reads from a `timestamp with time zone` column, for what pgJDBC read: the reverse of
+     * [timestampTz]. `-infinity` is .NET's first instant (0001-01-01) and `infinity` its last, where pgJDBC alone
+     * hands back the extremes of `java.time`. A tombstone's timestamp is `-infinity` (#43).
+     */
+    fun instantRead(value: OffsetDateTime): Instant = when (value) {
+        OffsetDateTime.MIN -> MIN_INSTANT
+        OffsetDateTime.MAX -> MAX_INSTANT
+        else -> value.toInstant()
+    }
+
     /** What pgJDBC is given for a `time` column: Npgsql cuts the ticks of the day to microseconds. */
     fun time(value: LocalTime): LocalTime = value.minusNanos((value.nano % 1000).toLong())
 

@@ -13,7 +13,6 @@ import net.jasperfx.weasel.schema.Migrator
 import net.jasperfx.weasel.schema.SchemaObject
 import net.jasperfx.weasel.tables.Table
 import java.sql.Connection
-import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -57,12 +56,6 @@ internal class HiloSequences(private val database: MartenDatabase) {
     private val sequences = KeyLookup<String, HiloIdSequence>()
     private val creation = Any()
 
-    // The store's background threads: every prefetch in flight, whichever sequence started it and whether or not
-    // that sequence still wants its block. Guarded by lifecycle, with closed, so that none starts behind a close.
-    private val lifecycle = ReentrantLock()
-    private val running = HashSet<Thread>()
-    private var closed = false
-
     fun sequenceFor(mapping: DocumentMapping<*>): HiloIdSequence {
         val settings = mapping.hiloSettings ?: database.options.hiloSequenceDefaults
         val name = settings.sequenceName ?: mapping.documentType.simpleName
@@ -89,53 +82,14 @@ internal class HiloSequences(private val database: MartenDatabase) {
         for (sequence in sequences.values()) sequence.awaitPrefetch()
     }
 
-    /**
-     * Start a prefetch's thread, unless the store is closed. Started under the lock, so that a close sees every
-     * thread either started and listed or not at all, and the thread cannot take itself off the list before it is on.
-     */
-    fun start(thread: Thread): Boolean = lifecycle.withLock {
-        if (closed) return false
-        thread.start()
-        running.add(thread)
-    }
+    /** Start a prefetch's thread, unless the store is closed: one of the store's background threads ([BackgroundWork]). */
+    fun start(thread: Thread): Boolean = database.background.start(thread)
 
     /** A prefetch's thread, as its last act. */
-    fun unregister(thread: Thread) {
-        lifecycle.withLock { running.remove(thread) }
-    }
+    fun unregister(thread: Thread) = database.background.unregister(thread)
 
     /** How many prefetches are in flight. */
-    fun prefetchesInFlight(): Int = lifecycle.withLock { running.size }
-
-    /**
-     * The store is closing. No prefetch starts from now on. The ones in flight are waited for, all together for at
-     * most the store's command timeout, which is also the query timeout of a reservation, so a query that is stuck
-     * has been cancelled by then. A prefetch still running after that is interrupted, which ends a wait for a
-     * connection and closes the socket of one blocked on the network, and is waited for once more, for as long
-     * again. So close() returns within twice the command timeout, and no thread and no connection of the store's
-     * outlives it unless a thread ignored its interrupt for that long. Safe to call twice.
-     */
-    fun close() {
-        val inFlight = lifecycle.withLock {
-            closed = true
-            running.toList()
-        }
-        if (join(inFlight)) return
-        val stuck = inFlight.filter { it.isAlive }
-        for (thread in stuck) thread.interrupt()
-        join(stuck)
-    }
-
-    /** Wait for [threads], all together for at most the command timeout. False when one is still running. */
-    private fun join(threads: List<Thread>): Boolean {
-        val deadline = System.nanoTime() + database.options.commandTimeout.toNanos()
-        try {
-            for (thread in threads) thread.join(Duration.ofNanos((deadline - System.nanoTime()).coerceAtLeast(1L)))
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        }
-        return threads.none { it.isAlive }
-    }
+    fun prefetchesInFlight(): Int = database.background.inFlight(HiloIdSequence.PREFETCH_THREAD_PREFIX)
 }
 
 /**

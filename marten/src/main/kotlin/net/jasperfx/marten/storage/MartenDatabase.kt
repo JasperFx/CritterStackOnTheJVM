@@ -46,6 +46,9 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
     private val extended = ExtendedObjectsFeature(options.extendedSchemaObjects, migrator)
     private val hilo = HiloFeature(Identifier.of(options.databaseSchemaName), migrator)
 
+    /** The store's background threads: the HiLo prefetches (#38) and the tombstone writes (#43). */
+    val background = BackgroundWork(options)
+
     /** The HiLo sequences of the store's numeric ids (#38): Marten's `Sequences`. */
     val sequences = HiloSequences(this)
 

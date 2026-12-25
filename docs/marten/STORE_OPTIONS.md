@@ -24,7 +24,9 @@ store.getStorage().applyAllConfiguredChangesToDatabase();
   store that differs in a few.
 - **Building a store opens no connection.** The first schema call or first use does.
 - **The `DataSource` is the application's.** A store takes a `javax.sql.DataSource`, never a connection string, and
-  `close()` never closes it.
+  `close()` never closes it. **Close the store before the data source:** `close()` waits for the store's
+  background work, the HiLo prefetches and the tombstone writes of failed saves ([events](EVENTS.md#tombstones)),
+  which need their connections.
 
 ## Settings
 

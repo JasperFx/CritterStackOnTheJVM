@@ -1,9 +1,31 @@
 package net.jasperfx.marten.events
 
+import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.SqlText
+import net.jasperfx.weasel.StatementResult
+import net.jasperfx.weasel.StorageOperation
 import javax.sql.DataSource
+
+/**
+ * Marten's `appending_events_workflow_specs.FailingOperation`: a statement the server runs, whose answer the store
+ * then refuses, [times] times and no more. A save it fails has read the answers of the statements before it, so
+ * its events carry the sequences they drew. Here, and not in the tests, for the reason [TestRows] gives.
+ */
+internal class FailingOperation(private var times: Int = Int.MAX_VALUE) : StorageOperation {
+    override val returnsRows get() = true
+
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select 1")
+    }
+
+    override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
+        if (times <= 0) return
+        times--
+        failures.add(ArithmeticException("Boom!"))
+    }
+}
 
 /**
  * Rows of a test's schema read and changed with plain JDBC, for the tests of `session.events`.

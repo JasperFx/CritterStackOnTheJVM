@@ -138,6 +138,13 @@ internal class EventStorage(
     val streamsTable: DbObjectName = EventTables.name(schema, EventTables.STREAMS)
     val eventsTable: DbObjectName = EventTables.name(schema, EventTables.EVENTS)
 
+    /**
+     * The id of this store's tombstone stream under Guid stream ids (#43): one per store, picked when the store is
+     * built, as JasperFx's `Tombstone.StreamId` is one per .NET process. Under string keys the stream is
+     * `Tombstone.STREAM_KEY`, for every store.
+     */
+    val tombstoneStreamId: UUID = UUID.randomUUID()
+
     // How the events of a type are applied, by aggregate type. Written once per type, at its first aggregation; read
     // on every aggregation. Per store: two stores may register different projections for one type.
     private val evolvers = ClassLookup<Evolver<*>>()
@@ -305,7 +312,7 @@ internal class EventStorage(
         event.version(rs.getLong(3))
         event.sequence(sequence)
         if (isGuid) event.streamId(streamId) else event.streamKey(streamKey)
-        event.timestamp(rs.getObject(7, OffsetDateTime::class.java).toInstant())
+        event.timestamp(NpgsqlMoments.instantRead(rs.getObject(7, OffsetDateTime::class.java)))
         event.tenantId(tenantId)
         if (storedType != null) event.javaTypeName(storedType)
         event.correlationId(rs.getString(10))
@@ -530,7 +537,8 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
 
     override fun toString(): String = "Append ${stream.events().joinToString { it.eventTypeName() }} to event stream ${storage.identityOf(stream)}"
 
-    private companion object {
+    companion object {
+        /** The SQLSTATE `mt_quick_append_events` raises for a stream that is not at the expected version. */
         const val VERSION_MISMATCH = "MT003"
 
         /** The SQLSTATE `mt_quick_append_events` raises for a stream that is archived. */

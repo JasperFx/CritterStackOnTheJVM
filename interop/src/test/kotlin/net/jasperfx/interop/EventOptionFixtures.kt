@@ -3,6 +3,9 @@ package net.jasperfx.interop
 import net.jasperfx.events.EventNamingStyle
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.StoreOptions
+import net.jasperfx.weasel.CommandBuilder
+import net.jasperfx.weasel.StatementResult
+import net.jasperfx.weasel.StorageOperation
 
 // Event metadata, event type names and the indexes on the event tables (#43): the JVM twins of
 // interop/dotnet/MartenInterop/EventOptionFixtures.cs, under the same simple names, nested ones under the same
@@ -141,4 +144,20 @@ fun rowsIn(schema: String, sql: String, vararg values: Any): List<List<String?>>
 /** Runs [sql], which is written in the test that calls this, in [schema]: for an index the harness makes outside every store. */
 fun runIn(schema: String, sql: String) {
     dataSourceIn(schema, maxPool = 1).use { ds -> ds.connection.use { c -> c.createStatement().use { it.execute(sql) } } }
+}
+
+/**
+ * A statement the server runs, whose answer the store then refuses: Marten's test operation of the same name. A save
+ * it fails has read the answers of the statements before it, so its events carry the sequences they drew.
+ */
+class FailingOperation : StorageOperation {
+    override val returnsRows get() = true
+
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select 1")
+    }
+
+    override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
+        failures.add(ArithmeticException("Boom!"))
+    }
 }

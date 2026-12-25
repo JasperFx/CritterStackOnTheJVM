@@ -4,6 +4,7 @@ import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.events.EventStorage
+import net.jasperfx.marten.events.TombstoneWriter
 import net.jasperfx.marten.events.schema.EventTables
 import net.jasperfx.marten.sessions.AutoClosingLifetime
 import net.jasperfx.marten.sessions.BoundLifetime
@@ -85,6 +86,9 @@ class DocumentStore private constructor(
     internal val readPolicy: RetryPolicy = options.resilience.readRetryPolicy()
     internal val writePolicy: RetryPolicy = options.resilience.writeRetryPolicy()
     internal val ownedTransactions = OwnedTransactions(options.dataSource)
+
+    /** The tombstones of the saves that failed after drawing sequence numbers (#43), written in the background. */
+    internal val tombstones = TombstoneWriter(this)
 
     /** Used only for `executePage`, which keeps no state (#18), by the sessions that run inside another transaction. */
     internal val pageExecutor = BatchExecutor(ownedTransactions, writePolicy)
@@ -196,14 +200,16 @@ class DocumentStore private constructor(
         bulkInsertion.insert(tenantFor(SessionOptions.forTenant(tenantId)), documents, mode, batchSize)
 
     /**
-     * Ends the store's background work, which is the prefetch of HiLo blocks (#38). No prefetch starts from now on.
-     * The ones in flight are waited for, for at most the command timeout; one still running then is interrupted and
-     * waited for as long again. So this returns within twice the command timeout, with no thread of the store's
-     * running and no connection of the data source's in its hands. Nothing else is released: the data source is the
-     * application's, and stays open. A closed store's sessions go on working; a sequence then reserves each block
-     * on the calling thread. Safe to call twice.
+     * Ends the store's background work: the prefetch of HiLo blocks (#38) and the writes of the tombstones of
+     * failed saves (#43). Neither starts from now on. The ones in flight are waited for, all together for at most
+     * the command timeout, so a tombstone that was queued is written before this returns (Marten can lose it,
+     * marten#6453). One still running then is interrupted and waited for as long again. So this returns within
+     * twice the command timeout, with no thread of the store's running and no connection of the data source's in
+     * its hands. Nothing else is released: the data source is the application's, and stays open. A closed store's
+     * sessions go on working; a sequence then reserves each block on the calling thread, and a save that fails
+     * leaves its sequence numbers unfilled, which the observer is told (`tombstoneWriteFailed`). Safe to call twice.
      */
-    override fun close() = database.sequences.close()
+    override fun close() = database.background.close()
 
     override fun toString(): String = "DocumentStore(${options.storeName})"
 
@@ -369,6 +375,8 @@ class StoreCleaner internal constructor(private val database: MartenDatabase, pr
      * spliced into SQL on this side (issue #1).
      */
     fun deleteAllDocuments() {
+        // The event tables are emptied too: a tombstone written behind that would be a row in an emptied table
+        awaitTombstones()
         // Before the table is emptied: a prefetch in flight would otherwise put its row back behind the truncate
         database.sequences.reset()
         val sql = SqlText()
@@ -438,6 +446,10 @@ class StoreCleaner internal constructor(private val database: MartenDatabase, pr
      * `DeleteAllEventDataAsync`. Projection floors and range marks stay, as in Marten: they are configuration.
      */
     fun deleteAllEventData() {
+        // marten#5688: a failed save's tombstones are written in the background, at the sequence numbers it drew.
+        // The sequence starts again at 1 here, so one landing afterwards would sit on a number about to be handed
+        // out again, and the append that reached it would fail on the events' key. The writes in flight end first.
+        awaitTombstones()
         database.ensureStorage(EventEnvelope::class.java)
         val schemaName = options.events.databaseSchemaName
         val schema = Identifier.of(schemaName)
@@ -528,6 +540,8 @@ class StoreCleaner internal constructor(private val database: MartenDatabase, pr
      * into SQL on this side (issue #1).
      */
     fun completelyRemoveAll() {
+        // marten#5688, as in deleteAllEventData
+        awaitTombstones()
         val sql = SqlText()
         for (schemaObject in options.extendedSchemaObjects) schemaObject.writeDropStatement(database.migrator, sql)
         sql.append("DO \$\$ DECLARE r record; BEGIN\n")
@@ -546,6 +560,11 @@ class StoreCleaner internal constructor(private val database: MartenDatabase, pr
         sql.append("END; \$\$;")
         inTransaction { conn -> execute(conn, sql) }
         database.resetSchemaExistenceChecks()
+    }
+
+    /** Marten's `WaitForPendingTombstonesAsync`: the tombstone writes in flight end before the events are removed. */
+    private fun awaitTombstones() {
+        database.background.await(TombstoneWriter.THREAD_NAME)
     }
 
     /** `ARRAY['a', 'b']::varchar[]` of the store's schema names, each escaped as a literal. */

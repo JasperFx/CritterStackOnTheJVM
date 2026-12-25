@@ -117,6 +117,13 @@ public class EventRegistry {
 
     /** Build the mapping for a type seen for the first time. The {@link EventTypeName} annotation wins over the style. */
     protected <T> EventMapping<T> createMapping(Class<T> eventType) {
+        if (eventType == Tombstone.class) {
+            // A JasperFx type both runtimes have: its stored names are the .NET ones, so that the row equals the
+            // one a .NET store writes and each reads the other's
+            var tombstone = new EventMapping<>(eventType, namingStyle == EventNamingStyle.FULL_TYPE_NAME ? Tombstone.FULL_NAME : Tombstone.NAME);
+            tombstone.javaTypeName(Tombstone.DOTNET_TYPE_NAME);
+            return tombstone;
+        }
         var named = eventType.getAnnotation(EventTypeName.class);
         var alias = named != null ? named.value() : EventTypeNames.forType(eventType, namingStyle);
         return new EventMapping<>(eventType, alias);
@@ -237,7 +244,8 @@ public class EventRegistry {
         try {
             return Class.forName(javaTypeName, false, loader != null ? loader : EventRegistry.class.getClassLoader());
         } catch (ClassNotFoundException | LinkageError e) {
-            return null;
+            // Marten's EventGraph.LoadEventType: a tombstone is known by its .NET name, whichever runtime wrote it
+            return Tombstone.isStoredTypeName(javaTypeName) ? Tombstone.class : null;
         }
     }
 

@@ -69,4 +69,26 @@ public interface StoreObserver {
      * threw: nothing bound from a document.
      */
     default void sequencePrefetchFailed(String sequenceName, Throwable failure) { }
+
+    /**
+     * The tombstones of a failed save were not written (#43): the background write failed on each of its attempts,
+     * or the store was closed before it could start. It is not part of any command and the failure is handled:
+     * nothing else fails, and the sequence numbers the save drew stay unfilled, which a reader of the events in
+     * sequence order steps over once it has waited for them. Called once per failed save, on the thread that gave
+     * up; {@code tombstones} is how many were to be written, and {@code failure} is what the driver, the pool or
+     * the store threw: nothing bound from an event.
+     */
+    default void tombstoneWriteFailed(int tombstones, Throwable failure) { }
+
+    /**
+     * A save with events failed, and the store never read the sequence numbers its events drew (#43): the database
+     * refused a statement behind the append in the same round trip, and the driver hands over no answer of a round
+     * trip that failed. The save is rolled back and its sequence numbers are not, so up to {@code events} numbers
+     * of the event sequence stay unfilled; no tombstone is written for a number the store does not know. A reader
+     * of the events in sequence order (an async daemon) steps over such a hole once it has waited for it. Called
+     * once per failed save, on the thread that saved, before the save's exception reaches its caller.
+     * {@code events} is how many events of the save may have drawn a number, and {@code sqlState} the SQLSTATE the
+     * database or the driver gave, or null when it gave none: nothing bound from an event.
+     */
+    default void eventSequencesUnfilled(int events, String sqlState) { }
 }

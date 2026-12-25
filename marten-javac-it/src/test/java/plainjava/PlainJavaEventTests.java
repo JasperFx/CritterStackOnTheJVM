@@ -11,6 +11,7 @@ import net.jasperfx.events.ExistingStreamIdCollisionException;
 import net.jasperfx.events.NonExistentStreamException;
 import net.jasperfx.events.StreamAction;
 import net.jasperfx.events.StreamIdentity;
+import net.jasperfx.events.Tombstone;
 import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.marten.DocumentStore;
 import net.jasperfx.marten.QuerySession;
@@ -21,11 +22,14 @@ import net.jasperfx.marten.events.QueryEventStore;
 import net.jasperfx.marten.events.StreamTypeMissingException;
 import net.jasperfx.projections.ProjectionLifecycle;
 import net.jasperfx.projections.SingleStreamProjection;
+import net.jasperfx.weasel.StoreObserver;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
@@ -35,6 +39,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -886,6 +891,90 @@ class PlainJavaEventTests {
             }
         } finally {
             configured.close();
+        }
+    }
+
+    // ------------------------------------------------------------ #43: tombstones
+
+    /** A document stored beside the events: inserting its id again fails a save on reading the insert's answer. */
+    public static class RideNote {
+        public UUID id = UUID.randomUUID();
+    }
+
+    /** What a Java observer is told about the sequences of failed saves. */
+    public static class SequenceObserver implements StoreObserver {
+        final List<String> told = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void tombstoneWriteFailed(int tombstones, Throwable failure) {
+            told.add("tombstones not written: " + tombstones);
+        }
+
+        @Override
+        public void eventSequencesUnfilled(int events, String sqlState) {
+            told.add("unfilled: " + events + " " + sqlState);
+        }
+    }
+
+    @Test
+    void a_failed_save_leaves_tombstones_that_are_written_before_close_returns_and_read_as_tombstones() throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists plain_java_events_tombstones cascade");
+        }
+        SequenceObserver observer = new SequenceObserver();
+        DocumentStore failing = StoreOptions.builder(dataSource())
+            .databaseSchemaName("plain_java_events_tombstones")
+            .observer(observer)
+            .buildStore();
+        UUID id = UUID.randomUUID();
+        RideNote note = new RideNote();
+        try (DocumentSession session = failing.lightweightSession()) {
+            session.getEvents().startStream(id, new RideRequested("ann"));
+            session.store(note);
+            session.saveChanges();
+        }
+        try (DocumentSession session = failing.lightweightSession()) {
+            // the store refuses this save on reading the insert's answer, behind the append's: it knows the sequences
+            StreamAction action = session.getEvents().append(id, new RideExtended(1), new RideExtended(2));
+            RideNote again = new RideNote();
+            again.id = note.id;
+            session.insert(again);
+            assertThrows(RuntimeException.class, session::saveChanges);
+            assertEquals(Arrays.asList(2L, 3L), action.events().stream().map(EventEnvelope::sequence).collect(Collectors.toList()));
+        }
+        try (DocumentSession session = failing.lightweightSession()) {
+            // the server refuses this one, so no answer of it is read: the numbers stay unfilled, and the observer is told
+            session.getEvents().append(id, new RideExtended(3));
+            session.queueSqlCommand("select 1 / 0");
+            assertThrows(RuntimeException.class, session::saveChanges);
+        }
+        // the close waits for the tombstones of the first failed save
+        failing.close();
+        assertEquals(List.of("unfilled: 1 22012"), observer.told);
+
+        UUID tombstoneStream;
+        try (Connection conn = dataSource().getConnection();
+             PreparedStatement statement = conn.prepareStatement(
+                 "select stream_id, type, mt_dotnet_type, version from plain_java_events_tombstones.mt_events where seq_id = ?")) {
+            statement.setLong(1, 2L);
+            try (ResultSet row = statement.executeQuery()) {
+                assertTrue(row.next(), "the tombstone is stored once the store is closed");
+                tombstoneStream = row.getObject(1, UUID.class);
+                assertEquals(Tombstone.NAME, row.getString(2));
+                assertEquals(Tombstone.DOTNET_TYPE_NAME, row.getString(3));
+                assertEquals(2L, row.getLong(4));
+            }
+        }
+
+        // a store that never wrote a tombstone reads them as tombstones, and the stream is where it was
+        DocumentStore reading = StoreOptions.builder(dataSource()).databaseSchemaName("plain_java_events_tombstones").buildStore();
+        try (QuerySession session = reading.querySession()) {
+            List<EventEnvelope<?>> tombstones = session.getEvents().fetchStream(tombstoneStream);
+            assertEquals(Arrays.asList(2L, 3L), tombstones.stream().map(EventEnvelope::sequence).collect(Collectors.toList()));
+            for (EventEnvelope<?> tombstone : tombstones) assertEquals(new Tombstone(), tombstone.data());
+            assertEquals(Arrays.asList(1L), versions(session.getEvents().fetchStream(id)));
+        } finally {
+            reading.close();
         }
     }
 }

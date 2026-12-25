@@ -207,12 +207,12 @@ class MandatoryStreamTypeBehaviorTests : OneOffConfigurationsContext("events_man
     }
 
     /**
-     * The save that refuses an untyped append to a missing stream leaves a gap in `seq_id` until this node's
-     * tombstone push: the function drew the sequence before the refusal, and nothing fills it yet. Marten 10.7.0
-     * writes a tombstone there.
+     * The save that refuses an untyped append to a missing stream has drawn a sequence by then: the function ran,
+     * and the store refused on reading its answer. So the session knows the number, and a tombstone fills it, as
+     * on Marten 10.7.0. Until the tombstones were built this left a gap.
      */
     @Test
-    fun the_refused_append_leaves_a_gap_in_the_sequence_until_the_tombstones_are_built() {
+    fun the_refused_append_leaves_no_gap_in_the_sequence() {
         val store = configure(StreamIdentity.AS_GUID)
         val existing = UUID.randomUUID()
         store.lightweightSession().use { session ->
@@ -220,13 +220,17 @@ class MandatoryStreamTypeBehaviorTests : OneOffConfigurationsContext("events_man
             session.saveChanges()
         }
         val before = rows.select("last_value", "mt_events_sequence")[0][0] as Long
+        val refused = UUID.randomUUID()
 
         store.lightweightSession().use { session ->
-            session.events.append(UUID.randomUUID(), AEvent())
+            session.events.append(refused, AEvent())
             assertThrows(MandatoryStreamTypeAppendException::class.java) { session.saveChanges() }
         }
+        assertTrue(store.tombstones.awaitPending())
 
         assertEquals(before + 1, rows.select("last_value", "mt_events_sequence")[0][0], "the function drew one sequence")
-        assertEquals(before, rows.select("max(seq_id)", "mt_events")[0][0], "and no event holds it")
+        assertEquals(listOf<Any?>(before + 1, "tombstone"), rows.select("seq_id, type", "mt_events", "order by seq_id desc limit 1").single(),
+            "and a tombstone holds it")
+        assertNull(rows.streamRow(refused), "the stream the append would have started is not stored")
     }
 }

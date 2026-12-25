@@ -717,7 +717,9 @@ ids are 1 to `maxLo`; a store never issues 0. With the default `maxLo` of 1000 t
 
 ### Closing the store
 
-`DocumentStore.close()` ends the background work. The rule:
+`DocumentStore.close()` ends the background work. The rule, which the store's other background work follows too
+(the writes of a failed save's tombstones, #43, [events](EVENTS.md#tombstones): one list of the store's threads and
+one deadline for all of them):
 
 1. **No prefetch starts after it.** A prefetch's thread is started under the same lock `close()` takes, so none
    starts behind its back.

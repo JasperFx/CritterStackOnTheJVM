@@ -34,6 +34,10 @@ work needs.
 - **`mt_dotnet_type`.** A JVM store writes the binary class name there (`javaTypeName`). `resolveEventType` finds a
   registered type by its binary or canonical name. Names written by a .NET process never load on the JVM, and
   vice versa. The cross-runtime key is the alias in `type`, which is why aliases must be stable and decoupled.
+  **The one exception is a JasperFx type both runtimes have:** `Tombstone` (#43) is stored under its .NET names,
+  the alias `tombstone` (`JasperFx.Events.Tombstone` under the full naming style) and the `mt_dotnet_type`
+  `JasperFx.Events.Tombstone, JasperFx.Events`, and a stored type name that ends in `.Tombstone` resolves to it
+  where no alias is registered, which is Marten's rule. `Archived` will follow it on the archiving node.
 - **Sealed event families.** `addEventType(sealedInterface)` registers the concrete permitted subclasses, as .NET
   registers a union's cases. Only concrete types are stored.
 - **Strong-typed ids.** The supported shapes are a record with one `UUID`/`String` component, a Kotlin

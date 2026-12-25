@@ -73,6 +73,7 @@ public static partial class Program
                     "start" => await StartStep(store, keyed, stream, step),
                     "append" => await AppendStep(store, keyed, stream, step),
                     "append-then-fail" => await AppendThenFailStep(store, stream, step),
+                    "append-then-refused-sql" => await AppendThenRefusedSqlStep(store, keyed, stream, step),
                     "fetch" => await FetchStep(store, keyed, stream, step),
                     "read" => await ReadStep(store, keyed, stream, step),
                     "archive" => await ArchiveStep(store, keyed, stream),
@@ -623,6 +624,39 @@ public static partial class Program
         if (wait?.Invoke(store.Events, null) is not Task pending) return false;
         await pending;
         return true;
+    }
+
+    /// <summary>
+    /// A save whose append is followed, in the same batch, by a statement the server refuses: queued SQL that divides
+    /// by zero. It needs no document type, so it runs under every shape and both stream identities. The step reports
+    /// the events as the session holds them after the failure, with the sequences Marten copied onto them from the
+    /// function's answer, which Npgsql handed over before the error.
+    /// </summary>
+    private static async Task<object> AppendThenRefusedSqlStep(DocumentStore store, bool keyed, string stream, JsonNode step)
+    {
+        var events = TripEvents(step);
+        await using var session = store.LightweightSession();
+        var action = keyed ? session.Events.Append(stream, events) : session.Events.Append(Guid.Parse(stream), events);
+        session.QueueSqlCommand("select 1 / 0");
+        try
+        {
+            await session.SaveChangesAsync();
+        }
+        catch (Exception e)
+        {
+            return new
+            {
+                op = "append-then-refused-sql",
+                stream,
+                ok = false,
+                error = e.GetType().FullName,
+                sqlState = SqlStateOf(e),
+                message = e.Message.Length > 400 ? e.Message[..400] : e.Message,
+                events = Stamped(action.Events)
+            };
+        }
+
+        return new { op = "append-then-refused-sql", stream, ok = true, events = Stamped(action.Events) };
     }
 
     /// <summary>
