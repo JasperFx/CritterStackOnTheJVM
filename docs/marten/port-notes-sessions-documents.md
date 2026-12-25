@@ -43,12 +43,14 @@ in, and what cost time. The Marten paths are relative to Marten's `src/Marten`.
 
 ## For the event append
 
-- `QuickAppendEvents` (`Operations.kt`) calls the store's own `mt_quick_append_events` with the session's tenant
-  and metadata. It is still the spike's: Guid stream ids only, no stream type, no .NET type name, no tags, one
-  metadata value for the whole call, timestamps passed as epoch milliseconds and converted on the server.
+- `QuickAppendEvents` (`Operations.kt`) called the store's own `mt_quick_append_events` with the session's tenant
+  and metadata. It was the spike's: Guid stream ids only, no stream type, no .NET type name, no tags, one
+  metadata value for the whole call, timestamps passed as epoch milliseconds and converted on the server. Deleted
+  with #43; the store's append is `session.events`.
 - MT003 and the two unique violations are mapped to `EventStreamUnexpectedMaxEventIdException`. Marten maps the
   streams' primary-key collision to `ExistingStreamIdCollisionException`: a choice left for the maintainer.
-- `spike-schema.sql` serves weasel's own tests only. Deleting it means moving weasel's tests off it.
+- `spike-schema.sql` served weasel's own tests only, and only by name: one class loaded it and used none of its
+  tables. Deleted with #43.
 - The aggregate identity map (`useIdentityMapForAggregates`) is on the session and tested there; fetch-for-writing
   should use it.
 

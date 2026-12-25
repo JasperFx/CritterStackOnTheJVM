@@ -2,10 +2,9 @@
 
 `StoreOptions` holds a store's settings, and `DocumentStore` is the singleton built from them. The store creates the
 event store's schema as weasel objects with Marten 10's names and layouts, so a .NET Marten 10 store with the same
-settings and a JVM store can share a database. This replaces the spikes' fixed `spike-schema.sql` for everything
-built on the store. Since #33 the spike-era operations and the command pipeline run on a store's schema objects too
-([SESSIONS.md](SESSIONS.md)); the file serves only the database layer's own tests until `event-append-complete`
-deletes it, and a store never reads it.
+settings and a JVM store can share a database. This replaced the spikes' fixed `spike-schema.sql`: since #33 the
+command pipeline runs on a store's schema objects too ([SESSIONS.md](SESSIONS.md)), and #43 deleted the file with
+the spike's event operations. Every schema object of a store is made or migrated by weasel's migration.
 
 ```java
 DocumentStore store = StoreOptions.builder(dataSource)
@@ -279,7 +278,7 @@ An application can run several stores, over several databases or several schemas
   `jasperfx-kotlin`, `weasel` and `marten` for a `var` or a mutable holder in a Kotlin `object`, a `companion object`
   or at the top level of a file, and for mutable Java statics. An exception carries `// shared-state: <reason>` and
   is listed in that test. Today there are five: two `ClassValue` caches and the lookups' empty table in `jasperfx`,
-  and the spike's upsert text cache. Each is derived from its key alone, so it is the same for every store.
+  and the text cache of the upsert the command pipeline writes a snapshot with. Each is derived from its key alone, so it is the same for every store.
 - **`storeName` reaches the observer by binding.** `StoreObserver.forStore(storeName)` is called once when the options
   are built, and the observer it returns receives that store's callbacks. An observer that reports per store (a
   metrics registry, say) returns an instance that carries the name as a tag. The callbacks themselves take no name, so
@@ -300,8 +299,8 @@ stay a list. Function sources are read from the classpath when a store is built 
 
 ## Left for other nodes
 
-- The store's append operation: `event-append-complete`. Sessions and the pipeline's use of the store are #33
-  ([SESSIONS.md](SESSIONS.md)); the spike's `QuickAppendEvents` calls the store's `mt_quick_append_events` meanwhile.
+- The store's append operation is `session.events` ([EVENTS.md](EVENTS.md), #8 and #43). Sessions and the
+  pipeline's use of the store are #33 ([SESSIONS.md](SESSIONS.md)). The spike's `QuickAppendEvents` is gone (#43).
 - Document tables are the store's own since #34 ([DOCUMENTS.md](DOCUMENTS.md)): one feature per document type,
   between the application's own objects and the event store. The dead letter events' table is still built apart
   from a mapping.

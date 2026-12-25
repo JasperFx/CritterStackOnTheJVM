@@ -36,7 +36,7 @@ on a stream's identity and type, the read failures, stream ids of the applicatio
 [metadata](#metadata), [event type names](#event-type-names) and the
 [indexes on the event tables](#indexes-on-the-event-tables), the [tombstones](#tombstones) of a failed save, and
 the [`Quick` append mode](#the-quick-append-mode) with the exclusive lock on concurrent appends.
-Still to come on that node: the spike's retirement. The nodes after it own the rest: `fetchLatest`, `fetchManyForWriting`, the
+The spike is retired (#43, [below](#the-command-pipeline)). The nodes after it own the rest: `fetchLatest`, `fetchManyForWriting`, the
 fetches in a batch, the write cache, event reads with bounds and queries, conjoined tenancy for events, archiving,
 multi-stream and async projections, DCB.
 
@@ -245,8 +245,8 @@ Until #43 the JVM took any action whose first event is version 1 for a start the
 reach with a stored stream. `ConcurrencyException` is now in `jasperfx`
 (`net.jasperfx.ConcurrencyException`), where JasperFx has it, so that the event exceptions and the document ones
 derive from one type; it was in `weasel`. `weasel` had a class of its own called
-`EventStreamUnexpectedMaxEventIdException` for the spike-era event operations: it is gone, and those operations
-raise this one, so a catch or an assertion names one class whichever path wrote the events.
+`EventStreamUnexpectedMaxEventIdException` for the spike-era event operations: it is gone, and so are those
+operations (#43), so a catch or an assertion names one class.
 
 pgJDBC does not say which statement of a composite failed, so an error is given to the operation that the
 server's message singles out: the function names the stream, and, when two operations of one save are on one stream
@@ -864,8 +864,27 @@ string it raises `UnknownEventTypeException` (naming the column's value, or the 
 read fails either way, and only the exception differs; the JVM raises `UnknownEventTypeException` for the same row
 (`EventReadFailureTests`). The finding went to the lead, who files what belongs upstream.
 
-The spike's own event operations (`QuickAppendEvents`, `AssertStreamVersion` in `Operations.kt`) stay for spike 1's
-execution and retry tests and its benchmark until `event-append-complete`.
+**The spike is retired (#43).** The spike's own event operations (`QuickAppendEvents`, `AssertStreamVersion` and
+the `StreamVersion` handler in `Operations.kt` and `QueryHandlers.kt`) are deleted, with the interop harness's
+append operation (`MartenQuickAppend`) and `spike-schema.sql`. Nothing a production path stores changed: the
+command pipeline was on the event store's statements already. What read them moved:
+
+- **The interop tests** of the first nodes (`JvmWritesDotnetReadsTests`, `DotnetWritesJvmReadsTests`,
+  `RichAppendCoexistenceTests`, `MemberTypeRoundTripTests`) write through a JVM store and `session.events`.
+- **Spike 1's tests of the executor** (`ExecutionTests`, `RetryTests`, and `spikes`' experiments) append through
+  the store's own operation, `AppendEvents`, with the events prepared as a save prepares them
+  (`Fixtures.quickAppend` in marten's test fixtures), and check a version with the store's `AssertStreamVersion`.
+  One assertion changed with it: releasing the rented arrays between two attempts lost the events silently on the
+  spike's append, and is a failed save on the store's, which compares the function's answer with its events.
+- **The pipeline's and the Spring modules' tests** run on `PipelineStore`, a `marten-test` `StoreFixture` in the
+  schema `command_pipeline`, where they ran on a store in `public`.
+- **The database layer's tests** never used the file's tables: one class loaded it and wrote to a table it creates.
+- **`EndToEndBenchmark`** keeps its reads, the pipeline and the session; its write floors bound the spike append's
+  arrays by position and went with it, their numbers recorded in spike 1's findings.
+
+What is left in `Operations.kt` is `UpsertDocument`, which the command pipeline writes a decider's snapshot with
+until document storage takes that over (`snapshot-documents`); the operations only tests used (`InsertUser`,
+`OptimisticUpdate`, `LoadJson`, `CountRows`) are in marten's test fixtures.
 
 ### With a .NET store
 

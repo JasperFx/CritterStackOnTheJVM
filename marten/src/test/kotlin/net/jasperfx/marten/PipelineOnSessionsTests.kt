@@ -3,6 +3,7 @@ package net.jasperfx.marten
 import net.jasperfx.marten.test.SingleConnectionDataSource
 import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.Accounts
+import net.jasperfx.marten.testing.InsertUser
 import net.jasperfx.marten.testing.PipelineStore
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource

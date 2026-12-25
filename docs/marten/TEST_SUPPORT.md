@@ -263,8 +263,9 @@ Kept, and why:
 - `DocumentStoreStorageTests`, `StoreStartupCheckTests` and `TwoStoresTests` build their stores themselves: the
   builder, the AutoCreate rule, the connection's settings and two databases are what they test, which a context
   that builds the store would hide. They drop their schemas with `TestSchemas.drop`.
-- `StoreTesting` (`relationExists`, `martenObjects`, `scalarLong`, `appendEvents`): reading the catalog and standing
-  in for the event append until `event-append-complete`. Not something Marten ships to applications.
+- `StoreTesting` (`relationExists`, `martenObjects`, `scalarLong`, `appendEvents`): reading the catalog, and seeding
+  events under any tenant by calling the store's function for the tests of the store-level calls (the store's own
+  append is `session.events`). Not something Marten ships to applications.
 - `PipelineStore` (it was `SpikeStore`, in `public`, until #43): the store of the command pipeline's and the
   executor's tests, a `StoreFixture` in the schema `command_pipeline` with two tables of its own, plus the
   pipelines those tests build over their own pools.
