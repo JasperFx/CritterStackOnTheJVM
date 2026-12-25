@@ -13,6 +13,7 @@ import net.jasperfx.weasel.functions.Function
 import net.jasperfx.weasel.migrations.FeatureSchemaBase
 import net.jasperfx.weasel.schema.Migrator
 import net.jasperfx.weasel.schema.SchemaObject
+import net.jasperfx.weasel.tables.Table
 
 /**
  * The event store's functions whose text depends on the store's settings: Marten's `QuickAppendEventFunction` and
@@ -106,16 +107,16 @@ internal object EventFunctions {
  */
 internal class EventStoreFeature(schema: Identifier, events: EventStoreOptions, migrator: Migrator) : FeatureSchemaBase("eventstore", migrator) {
     private val all: List<SchemaObject> = listOf(
-        EventTables.streams(schema, events),
-        EventTables.events(schema, events),
+        ignoring(events, EventTables.streams(schema, events)),
+        ignoring(events, EventTables.events(schema, events)),
         // Deliberately not OWNED BY mt_events.seq_id (marten#5812): a rebuild of mt_events would drop it
         Sequence(EventTables.name(schema, EventTables.EVENT_SEQUENCE)),
-        EventTables.progression(schema),
-        EventTables.projectionFloors(schema),
-        EventTables.rangeMarks(schema),
-        EventTables.rebuildPlan(schema),
-        EventTables.rebuildQueue(schema),
-        EventTables.parkedIdentities(schema),
+        ignoring(events, EventTables.progression(schema)),
+        ignoring(events, EventTables.projectionFloors(schema)),
+        ignoring(events, EventTables.rangeMarks(schema)),
+        ignoring(events, EventTables.rebuildPlan(schema)),
+        ignoring(events, EventTables.rebuildQueue(schema)),
+        ignoring(events, EventTables.parkedIdentities(schema)),
         SystemFunction.of(schema, EventFunctions.MARK_PROGRESSION, "varchar, bigint"),
         EventFunctions.archiveStream(schema, events, unarchive = false),
         EventFunctions.archiveStream(schema, events, unarchive = true),
@@ -126,6 +127,18 @@ internal class EventStoreFeature(schema: Identifier, events: EventStoreOptions, 
     )
 
     override fun schemaObjects(): Iterable<SchemaObject> = all
+
+    private companion object {
+        /**
+         * Marten's `Events.IgnoredIndexes`, on the tables Marten 10.7.0 hands them to: the streams and events tables
+         * and the daemon's progression, floor, range mark, rebuild plan, rebuild queue and parked identity tables.
+         */
+        fun ignoring(events: EventStoreOptions, table: Table): Table {
+            // added to the set as Marten adds to the list, with no check against the table's own indexes
+            table.ignoredIndexes.addAll(events.ignoredIndexes)
+            return table
+        }
+    }
 
     /** Marten's `EventGraph.DependentTypes`: the dead letter event's table comes first. */
     override fun dependentTypes(): List<Class<*>> = listOf(DeadLetterEventFeature::class.java)

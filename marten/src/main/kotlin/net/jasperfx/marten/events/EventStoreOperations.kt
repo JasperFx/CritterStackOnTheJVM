@@ -1,5 +1,6 @@
 package net.jasperfx.marten.events
 
+import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamAction
@@ -53,6 +54,14 @@ interface QueryEventStore {
  * handed to the first form would be one event.
  */
 interface EventStoreOperations : QueryEventStore {
+    /**
+     * [data] wrapped as the event the store appends for it, to set metadata on before it is handed to
+     * `startStream` or `append`: Marten's `BuildEvent`. The event carries its type's alias; its id, timestamp,
+     * correlation id, causation id, user name and headers can be set, and a value set here is kept over the
+     * session's. Nothing is queued by this call. An event that is already wrapped is returned as it is.
+     */
+    fun buildEvent(data: Any): Event<*>
+
     /**
      * Start the stream [id] with [events], as a stream of [aggregateType]: Marten's `StartStream<T>(Guid, …)`. The
      * stream's `type` column holds the aggregate's alias. A stream of that id already stored fails the save with

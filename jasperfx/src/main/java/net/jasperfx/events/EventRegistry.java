@@ -142,20 +142,40 @@ public class EventRegistry {
 
     /**
      * Store {@code eventType} under {@code alias}, decoupled from its class name: Marten's {@code MapEventType}.
-     * Call it before the type is first used. An alias already held by another type is refused.
+     * Call it before the type is first used.
+     *
+     * <p>Two types may share an alias, as in Marten: each is written under it, and a row is read as the class its
+     * stored class name names when that class is registered ({@link #registeredMappingForJavaName}), else as the type
+     * that held the alias first.</p>
      */
     public <T> EventMapping<T> mapEventType(Class<T> eventType, String alias) {
         Objects.requireNonNull(alias, "alias");
-        var holder = eventTypesByAlias.get(alias);
-        if (holder != null && holder.eventType() != eventType) {
-            throw new IllegalArgumentException("The event type alias '" + alias + "' is already used by "
-                    + holder.eventType().getName() + ", so it cannot be mapped to " + eventType.getName());
-        }
         var mapping = eventMappingFor(eventType);
         var previous = mapping.alias();
         mapping.eventTypeName(alias);
-        // One swap: no reader finds the mapping under both aliases, or under neither
-        eventTypesByAlias.rekey(previous, alias, mapping);
+        if (previous.equals(alias)) {
+            eventTypesByAlias.putIfAbsent(alias, mapping);
+            return mapping;
+        }
+
+        var holder = eventTypesByAlias.get(alias);
+        var heldPrevious = eventTypesByAlias.get(previous) == mapping;
+        if (holder == null || holder == mapping) {
+            // One swap: no reader finds the mapping under both aliases, or under neither
+            eventTypesByAlias.rekey(previous, alias, mapping);
+        } else {
+            // Another type holds the alias and keeps it for the rows that name no class
+            eventTypesByAlias.remove(previous, mapping);
+        }
+        if (heldPrevious) {
+            // The alias this type gave up goes to another type that still carries it
+            for (var other : eventTypes.values()) {
+                if (other != mapping && other.alias().equals(previous)) {
+                    eventTypesByAlias.putIfAbsent(previous, other);
+                    break;
+                }
+            }
+        }
         return mapping;
     }
 
@@ -165,6 +185,17 @@ public class EventRegistry {
     }
 
     // ------------------------------------------------------------------ class names read back from storage
+
+    /**
+     * The registered mapping of the class stored under {@code javaTypeName}, or null: Marten's
+     * {@code TryGetRegisteredMappingForDotNetTypeName}. It loads no class. A row's stored class name picks between
+     * the registered types that share one alias.
+     */
+    public EventMapping<?> registeredMappingForJavaName(String javaTypeName) {
+        if (javaTypeName == null || javaTypeName.isEmpty()) return null;
+        var type = eventTypeByJavaName.get(javaTypeName);
+        return type == null ? null : eventTypes.get(type);
+    }
 
     /**
      * The class a stored class name refers to, or null when nothing can load it. Registered types are known by their

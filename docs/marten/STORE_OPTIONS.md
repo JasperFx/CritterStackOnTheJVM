@@ -59,7 +59,10 @@ There is no page-size setting: paging at 255 statements and 65,535 parameters is
 | `useIdentityMapForAggregates` | on | `Events.UseIdentityMapForAggregates` ([sessions](SESSIONS.md)) |
 | `useMandatoryStreamTypeDeclaration` | off | `Events.UseMandatoryStreamTypeDeclaration`: every new stream names its stream type ([events](EVENTS.md#a-store-that-asks-every-stream-for-its-type)) |
 | `streamIdType(type)` | none | The JVM's own: a type of the application's that names a stream, wrapping one `UUID` or one `String` ([events](EVENTS.md#a-stream-id-of-the-applications-own-type)). Marten finds a strong-typed id by the aggregate's identity member |
-| `addEventType`, `addEventTypes`, `mapEventType` | none | `Events.AddEventType`, `AddEventTypes`, `MapEventType` |
+| `ignoreIndex(name)` | none | `Events.IgnoreIndex`: an index on the event store's tables that a migration leaves alone ([events](EVENTS.md#indexes-on-the-event-tables)) |
+| `addEventType`, `addEventTypes`, `mapEventType` | none | `Events.AddEventType`, `AddEventTypes`, `MapEventType`. A sealed type registers the concrete types it permits; two types may be mapped to one name ([events](EVENTS.md#event-type-names)) |
+| `mapEventTypeWithNameSuffix`, `mapEventTypeWithSchemaVersion` | none | Marten's `MapEventTypeWithNameSuffix` and `MapEventTypeWithSchemaVersion`, each over the type's own name or a name given: `<name>_<suffix>`, `<name>_v<version>` |
+| `namingStyle` | `CLASSIC_TYPE_NAME` | `Events.EventNamingStyle`: how a type with no name of its own gets one ([events](EVENTS.md#event-type-names)) |
 | `clock` | the system's UTC clock | `Events.TimeProvider` |
 | append mode | `QUICK_WITH_SERVER_TIMESTAMPS` | Not a setting: the JVM store appends in this mode only |
 

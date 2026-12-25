@@ -40,6 +40,27 @@ object DotnetHarness {
     fun run(command: String, shape: String? = null, schema: String? = null, input: String? = null): JsonNode =
         start(command, shape, schema, input).get(120, TimeUnit.SECONDS)
 
+    /** One command of a [batch]: its shape, schema and input as [run] takes them. */
+    class Call(val command: String, val shape: String? = null, val schema: String? = null, val input: String? = null)
+
+    /**
+     * Several commands in one process, in order, and each one's answer: for checks over many store configurations,
+     * which would otherwise start the .NET runtime once per configuration. A command that cannot run fails them all.
+     */
+    fun batch(calls: List<Call>): List<JsonNode> {
+        val request = json.createObjectNode()
+        val list = request.putArray("calls")
+        for (call in calls) {
+            val node = list.addObject().put("command", call.command)
+            if (call.shape != null) node.put("shape", call.shape)
+            if (call.schema != null) node.put("schema", call.schema)
+            if (call.input != null) node.set("input", json.readTree(call.input))
+        }
+        val answers = start("batch", input = json.writeValueAsString(request)).get(600, TimeUnit.SECONDS)["answers"].items()
+        check(answers.size == calls.size) { "the batch answered ${answers.size} of ${calls.size} calls" }
+        return answers
+    }
+
     /** Start one command and return at once: for a console that appends while the JVM does. */
     fun start(command: String, shape: String? = null, schema: String? = null, input: String? = null): CompletableFuture<JsonNode> {
         val console = checkNotNull(dll) { "call assumeAvailable() first" }

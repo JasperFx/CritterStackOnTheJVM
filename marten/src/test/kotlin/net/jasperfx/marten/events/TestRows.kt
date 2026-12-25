@@ -67,9 +67,44 @@ internal class TestRows(private val dataSource: () -> DataSource, private val sc
         }
     }
 
+    /** How many functions of the test's schema are called [name]: more than one is an overload left behind. */
+    fun functionCount(name: String): Long = dataSource().connection.use { connection ->
+        connection.prepareStatement("select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where p.proname = ? and n.nspname = ?").use { statement ->
+            statement.setString(1, name)
+            statement.setString(2, schemaName())
+            statement.executeQuery().use { rs -> rs.next(); rs.getLong(1) }
+        }
+    }
+
     /** Runs a definition the test read back from the database with [functionDefinition] and edited: never a value. */
     fun runDefinition(definition: String) {
         dataSource().connection.use { connection -> connection.createStatement().use { it.execute(definition) } }
+    }
+
+    /** The names of the indexes [table] has in the database, the primary key's among them, in order. */
+    fun indexNames(table: String): List<String> = dataSource().connection.use { connection ->
+        connection.prepareStatement("select indexname from pg_indexes where schemaname = ? and tablename = ? order by indexname").use { statement ->
+            statement.setString(1, schemaName())
+            statement.setString(2, table)
+            statement.executeQuery().use { rs ->
+                val out = ArrayList<String>()
+                while (rs.next()) out.add(rs.getString(1))
+                out
+            }
+        }
+    }
+
+    /** `create index <name> on <table> (<column>)`: an index made outside the store. */
+    fun createIndex(name: String, table: String, column: String) {
+        val sql = SqlText().append("create index ").appendIdentifier(Identifier.of(name)).append(" on ").appendIdentifier(table(table))
+            .append(" (").appendIdentifier(Identifier.of(column)).append(')')
+        dataSource().connection.use { connection -> connection.createStatement().use { it.execute(sql.toString()) } }
+    }
+
+    /** Drops the one function called [name] in the schema: what the startup check's message asks for after a change of event settings. */
+    fun dropFunction(name: String) {
+        val sql = SqlText().append("drop function ").appendIdentifier(table(name))
+        dataSource().connection.use { connection -> connection.createStatement().use { it.execute(sql.toString()) } }
     }
 
     /** How many rows [table] has. */

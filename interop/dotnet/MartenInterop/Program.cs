@@ -43,7 +43,53 @@ public static partial class Program
 
         try
         {
-            var result = command switch
+            var result = command == "batch" ? await Batch(options) : await Run(command, options);
+
+            var json = JsonSerializer.Serialize(result, Report);
+            if (options.TryGetValue("out", out var file)) await File.WriteAllTextAsync(file, json);
+            else Console.WriteLine(json);
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(e);
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// Several commands in one process, in order: --in is { "calls": [ { "command", "shape"?, "schema"?, "input"? } ] }
+    /// and the answer { "answers": [ each command's answer ] }. For checks that would otherwise start the runtime
+    /// once per store configuration. A call that cannot run fails the batch.
+    /// </summary>
+    private static async Task<object> Batch(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        var answers = new List<object>();
+        var n = 0;
+        foreach (var call in request["calls"]!.AsArray())
+        {
+            var options = new Dictionary<string, string>(o);
+            options.Remove("in");
+            options.Remove("out");
+            if (call!["shape"] != null) options["shape"] = call["shape"]!.GetValue<string>();
+            if (call["schema"] != null) options["schema"] = call["schema"]!.GetValue<string>();
+            if (call["input"] != null)
+            {
+                var input = o["in"] + "." + n + ".json";
+                await File.WriteAllTextAsync(input, call["input"]!.ToJsonString());
+                options["in"] = input;
+            }
+
+            n++;
+            answers.Add(await Run(call["command"]!.GetValue<string>(), options));
+        }
+
+        return new { martenVersion = MartenVersion, answers };
+    }
+
+    private static async Task<object> Run(string command, Dictionary<string, string> options) =>
+        command switch
             {
                 "shapes" => ListShapes(),
                 "create-schema" => await CreateSchema(options),
@@ -76,18 +122,6 @@ public static partial class Program
                 "read-matrix" => await ReadMatrix(options),
                 _ => throw new ArgumentException($"Unknown command '{command}'")
             };
-
-            var json = JsonSerializer.Serialize(result, Report);
-            if (options.TryGetValue("out", out var file)) await File.WriteAllTextAsync(file, json);
-            else Console.WriteLine(json);
-            return 0;
-        }
-        catch (Exception e)
-        {
-            Console.Error.WriteLine(e);
-            return 1;
-        }
-    }
 
     private static string MartenVersion =>
         typeof(DocumentStore).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion

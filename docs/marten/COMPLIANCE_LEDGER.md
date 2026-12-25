@@ -17,8 +17,8 @@ row then says what), so a node's count below is what it really has to port.
 
 | Node | Plan assigned | Ported | Adapted | Deferred | Out of scope | Owns |
 |---|---|---|---|---|---|---|
-| `event-append-complete` | 99 | 32 | 0 | 26 | 0 | 58 |
-| `event-reads` | 76 | 0 | 0 | 60 | 0 | 60 |
+| `event-append-complete` | 99 | 57 | 0 | 0 | 0 | 57 |
+| `event-reads` | 76 | 0 | 0 | 61 | 0 | 61 |
 | `aggregation-live-inline` | 48 | 21 | 0 | 31 | 0 | 52 |
 | `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 221 | 0 | 1416 | 1 | 1638 |
+| **Total** | 1638 | 246 | 0 | 1391 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -67,6 +67,7 @@ row then says what), so a node's count below is what it really has to port.
 | `DocumentWriteContractCompliance` | `documents-core` | 15 | `documents-core` 10, `session-exposes-connection` 5 |
 | `EventAppendCompliance` | `event-append-complete` | 11 | `event-append-complete` 10, `event-conjoined-tenancy` 1 |
 | `EventFailureCategoryCompliance` | `event-append-complete` | 6 | `event-append-complete` 5, `fetch-for-writing` 1 |
+| `EventMetadataCompliance` | `event-append-complete` | 23 | `event-append-complete` 22, `event-reads` 1 |
 | `EventProjectionRegistrationCompliance` | `inline-projections` | 9 | `inline-projections` 7, `subscriptions-side-effects` 2 |
 | `EventQueryCompliance` | `event-reads` | 53 | `event-reads` 33, `dcb-core` 20 |
 | `EventTypeMappingCompliance` | `event-append-complete` | 5 | `event-append-complete` 3, `aggregation-live-inline` 2 |
@@ -1037,29 +1038,29 @@ Node: `event-append-complete`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `the_envelope_is_fully_populated_after_a_round_trip` | deferred | `event-append-complete` |  |
-| `version_is_per_stream_and_one_based` | deferred | `event-append-complete` |  |
-| `sequence_is_store_global_and_monotonic_across_streams` | deferred | `event-append-complete` |  |
-| `timestamps_advance_with_the_stream` | deferred | `event-append-complete` |  |
-| `event_type_name_matches_the_registry` | deferred | `event-append-complete` |  |
-| `headers_survive_the_round_trip` | deferred | `event-append-complete` |  |
-| `an_event_without_headers_reports_no_header_rather_than_throwing` | deferred | `event-append-complete` |  |
-| `events_carry_the_default_tenant_in_a_single_tenant_store` | deferred | `event-append-complete` | A single-tenant store: the name says tenant, the fact needs no conjoined tenancy |
-| `the_typed_event_wrapper_exposes_the_same_metadata` | deferred | `event-append-complete` |  |
-| `the_session_correlation_and_causation_ids_are_stamped_on_every_event_when_enabled` | deferred | `event-append-complete` |  |
-| `the_session_correlation_and_causation_ids_are_dropped_when_disabled` | deferred | `event-append-complete` |  |
-| `the_session_user_name_is_stamped_on_every_event_when_enabled` | deferred | `event-append-complete` |  |
-| `the_session_user_name_is_dropped_when_disabled` | deferred | `event-append-complete` |  |
-| `a_session_header_is_stamped_on_every_event_when_enabled` | deferred | `event-append-complete` | gated by `SupportsSessionHeaders` |
-| `a_session_header_is_dropped_when_headers_are_disabled` | deferred | `event-append-complete` | gated by `SupportsSessionHeaders` |
-| `an_event_with_no_headers_saves_with_every_metadata_column_enabled` | deferred | `event-append-complete` |  |
-| `a_user_name_set_on_one_event_beats_the_sessions` | deferred | `event-append-complete` |  |
-| `correlation_and_causation_set_on_one_event_beat_the_sessions` | deferred | `event-append-complete` |  |
-| `an_event_id_set_before_the_save_is_kept` | deferred | `event-append-complete` |  |
-| `each_event_keeps_its_own_value_of_a_header` | deferred | `event-append-complete` |  |
-| `a_header_on_an_event_built_from_an_object_typed_body_is_kept_on_append` | deferred | `event-append-complete` |  |
-| `a_timestamp_set_on_an_event_that_starts_a_stream_is_kept` | deferred | `event-append-complete` | gated by `SupportsEventTimestampOverrides`; True in the default append mode, where the application supplies timestamps. Skips in the database-timestamp mode (`Quick`) |
-| `a_timestamp_set_on_an_appended_event_is_kept` | deferred | `event-append-complete` | gated by `SupportsEventTimestampOverrides`; True in the default append mode, where the application supplies timestamps. Skips in the database-timestamp mode (`Quick`) |
+| `the_envelope_is_fully_populated_after_a_round_trip` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `version_is_per_stream_and_one_based` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `sequence_is_store_global_and_monotonic_across_streams` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `timestamps_advance_with_the_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `event_type_name_matches_the_registry` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `headers_survive_the_round_trip` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `an_event_without_headers_reports_no_header_rather_than_throwing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `events_carry_the_default_tenant_in_a_single_tenant_store` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `the_typed_event_wrapper_exposes_the_same_metadata` | deferred | `event-reads` | Set by hand (#43). Loads one event by its id, which the reads node provides |
+| `the_session_correlation_and_causation_ids_are_stamped_on_every_event_when_enabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `the_session_correlation_and_causation_ids_are_dropped_when_disabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `the_session_user_name_is_stamped_on_every_event_when_enabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `the_session_user_name_is_dropped_when_disabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `a_session_header_is_stamped_on_every_event_when_enabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt | gated by `SupportsSessionHeaders` |
+| `a_session_header_is_dropped_when_headers_are_disabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt | gated by `SupportsSessionHeaders` |
+| `an_event_with_no_headers_saves_with_every_metadata_column_enabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `a_user_name_set_on_one_event_beats_the_sessions` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `correlation_and_causation_set_on_one_event_beat_the_sessions` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `an_event_id_set_before_the_save_is_kept` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `each_event_keeps_its_own_value_of_a_header` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `a_header_on_an_event_built_from_an_object_typed_body_is_kept_on_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
+| `a_timestamp_set_on_an_event_that_starts_a_stream_is_kept` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt | gated by `SupportsEventTimestampOverrides`; True in the default append mode, where the application supplies timestamps. Skips in the database-timestamp mode (`Quick`) |
+| `a_timestamp_set_on_an_appended_event_is_kept` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt | gated by `SupportsEventTimestampOverrides`; True in the default append mode, where the application supplies timestamps. Skips in the database-timestamp mode (`Quick`) |
 
 ## EventProjectionEnrichmentCompliance
 
@@ -1261,11 +1262,11 @@ Node: `event-append-complete`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `events_appended_without_registration_read_back_in_a_store_that_never_saw_them` | deferred | `event-append-complete` |  |
-| `string_keyed_events_appended_without_registration_read_back_in_a_store_that_never_saw_them` | deferred | `event-append-complete` |  |
+| `events_appended_without_registration_read_back_in_a_store_that_never_saw_them` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTypeMappingCompliance.kt |  |
+| `string_keyed_events_appended_without_registration_read_back_in_a_store_that_never_saw_them` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTypeMappingCompliance.kt |  |
 | `an_event_type_moved_to_another_namespace_reads_back_as_the_type_registered_under_its_name` | deferred | `aggregation-live-inline` | uses live aggregation |
 | `a_renamed_event_type_reads_back_through_an_alias_for_the_name_it_was_stored_under` | deferred | `aggregation-live-inline` | gated by `SupportsEventTypeAliases`; uses live aggregation |
-| `an_aliased_event_type_is_stored_and_reported_under_its_alias` | deferred | `event-append-complete` | gated by `SupportsEventTypeAliases` |
+| `an_aliased_event_type_is_stored_and_reported_under_its_alias` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTypeMappingCompliance.kt | gated by `SupportsEventTypeAliases` |
 
 ## ExtendedProgressionCompliance
 

@@ -438,7 +438,8 @@ class EventLockedAppendInteropTests {
      * `expectedStartingVersion` refuses an expected version below the event count once the events are on the
      * session's action, so the refused call's events stay there with no expected version and the next
      * `SaveChangesAsync` stores them unchecked. The JVM checks first and stores nothing of the refused call.
-     * When this test fails on Marten's side, the upstream behaviour has changed: drop the difference from the docs.
+     * Filed upstream as JasperFx/jasperfx#1519. When this test fails on Marten's side, that issue has changed the
+     * behaviour: drop the difference from the docs.
      */
     @ParameterizedTest(name = "string keys: {0}")
     @ValueSource(booleans = [false, true])

@@ -129,6 +129,8 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         return track(StreamAction.start(storage.registry, key, *events).aggregateType(aggregateType))
     }
 
+    override fun buildEvent(data: Any): Event<*> = storage.registry.buildEvent(data)
+
     // ---- appending ----
 
     override fun append(streamId: UUID, vararg events: Any): StreamAction = appendTo(streamId, events)

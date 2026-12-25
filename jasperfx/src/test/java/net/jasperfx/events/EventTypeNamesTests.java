@@ -75,12 +75,48 @@ class EventTypeNamesTests {
         assertNull(registry.eventMappingForAlias("a_event"));
     }
 
+    // Marten: Bug_4680_upcaster_shadowed_by_typed_append.alt_mapping_swap_still_works_when_no_upcaster_registered (the
+    // registry's half): two types may be mapped to one event type name
     @Test
-    void map_event_type_refuses_an_alias_held_by_another_type() {
+    void two_types_can_be_mapped_to_one_alias_and_the_first_keeps_the_lookup_by_alias() {
+        var registry = new EventRegistry();
+        registry.mapEventType(GroupEvents.Created.class, "shared_event_name");
+        registry.mapEventType(UserEvents.Created.class, "shared_event_name");
+
+        assertEquals("shared_event_name", registry.buildEvent(new GroupEvents.Created("a")).eventTypeName());
+        assertEquals("shared_event_name", registry.buildEvent(new UserEvents.Created("b")).eventTypeName());
+        assertSame(GroupEvents.Created.class, registry.eventMappingForAlias("shared_event_name").eventType());
+        assertNull(registry.eventMappingForAlias("created"), "neither type is under its derived alias any more");
+
+        assertSame(UserEvents.Created.class, registry.registeredMappingForJavaName(UserEvents.Created.class.getName()).eventType());
+        assertSame(GroupEvents.Created.class, registry.registeredMappingForJavaName(GroupEvents.Created.class.getName()).eventType());
+    }
+
+    @Test
+    void an_alias_a_type_gives_up_goes_to_another_type_that_carries_it() {
         var registry = new EventRegistry();
         registry.addEventType(GroupEvents.Created.class);
-        var ex = assertThrows(IllegalArgumentException.class, () -> registry.mapEventType(UserEvents.Created.class, "created"));
-        assertTrue(ex.getMessage().contains("already used"), ex.getMessage());
+        registry.addEventType(UserEvents.Created.class);
+        assertSame(GroupEvents.Created.class, registry.eventMappingForAlias("created").eventType(), "the first to carry the alias holds it");
+
+        registry.mapEventType(GroupEvents.Created.class, "group_created");
+
+        assertSame(GroupEvents.Created.class, registry.eventMappingForAlias("group_created").eventType());
+        assertSame(UserEvents.Created.class, registry.eventMappingForAlias("created").eventType());
+    }
+
+    @Test
+    void a_stored_class_name_finds_only_a_registered_type() {
+        var registry = new EventRegistry();
+        assertNull(registry.registeredMappingForJavaName(AEvent.class.getName()));
+        assertNull(registry.registeredMappingForJavaName(null));
+        assertNull(registry.registeredMappingForJavaName(""));
+        // a name the registry loaded for a read registers nothing
+        assertSame(AEvent.class, registry.resolveEventType(AEvent.class.getName()));
+        assertNull(registry.registeredMappingForJavaName(AEvent.class.getName()));
+
+        registry.addEventType(AEvent.class);
+        assertSame(AEvent.class, registry.registeredMappingForJavaName(AEvent.class.getName()).eventType());
     }
 
     @Test

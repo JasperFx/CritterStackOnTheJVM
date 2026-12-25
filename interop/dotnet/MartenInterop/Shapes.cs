@@ -192,6 +192,9 @@ public static class Shapes
             EventSliceShapes.ConfigureLive(o);
             o.Events.StreamIdentity = StreamIdentity.AsString;
         }),
+
+        // Event metadata in each combination, the indexes on the event tables and the event type names (#43)
+        .. EventOptionShapes.All(),
     ];
 
     /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>

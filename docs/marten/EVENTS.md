@@ -31,10 +31,13 @@ Kotlin has the same calls, `session.events`, and the reified `startStream<Trip>(
 live aggregation, inline single-stream snapshots, `fetchForWriting` and `fetchForExclusiveWriting` for live and
 inline aggregates, and the command pipeline on these statements, for Guid stream ids and for string keys. That is
 the slice (#8). The whole append contract (#43) is being added in pushes; so far the appends that name a version or
-a lock ([below](#appends-that-name-a-version-or-a-lock)) and the guard on what is handed over as an event. The nodes
-after it own the rest:
-`fetchLatest`, `fetchManyForWriting`, the fetches in a batch, the write cache, the identity guards, strong-typed stream ids, event reads with
-bounds and queries, `fetchLatest`, conjoined tenancy for events, archiving, multi-stream and async projections, DCB.
+a lock ([below](#appends-that-name-a-version-or-a-lock)), the guard on what is handed over as an event, the guards
+on a stream's identity and type, the read failures, stream ids of the application's own type, and event
+[metadata](#metadata), [event type names](#event-type-names) and the
+[indexes on the event tables](#indexes-on-the-event-tables). Still to come on that node: tombstones, the `Quick`
+append mode and the spike's retirement. The nodes after it own the rest: `fetchLatest`, `fetchManyForWriting`, the
+fetches in a batch, the write cache, event reads with bounds and queries, conjoined tenancy for events, archiving,
+multi-stream and async projections, DCB.
 
 ## Configuration
 
@@ -44,6 +47,8 @@ StoreOptions.builder(dataSource)
         .streamIdentity(StreamIdentity.AS_STRING)      // AS_GUID by default
         .addEventType(TripStarted.class)               // or addEventTypes(collection)
         .mapEventType(TripEnded.class, "trip_closed")  // another alias than the class's own
+        .enableAllMetadata()                           // correlation id, causation id, headers, user name: off by default
+        .enableEventTypeIndex(true)                    // and enableUniqueIndexOnEventId, ignoreIndex
         .clock(clock))                                 // where event timestamps come from; the system's UTC clock by default
     .projections(projections -> projections
         .add(new TripProjection(), ProjectionLifecycle.LIVE))
@@ -54,7 +59,11 @@ StoreOptions.builder(dataSource)
   up front, which a store needs for a type it only reads (an event another service or runtime appended). A sealed
   type registers what it permits. The alias (the `type` column) is the cross-runtime key
   ([the event model](../core/EVENT_MODEL.md)): the class's short name in snake case (`TripStarted` is
-  `trip_started`), `@EventTypeName`, or `mapEventType`.
+  `trip_started`), `@EventTypeName`, or `mapEventType`; the naming styles and the other mapping calls are under
+  [event type names](#event-type-names).
+- **Metadata** (the correlation id, the causation id, the headers and the user name of an event) is off by default,
+  each a setting of its own ([metadata](#metadata)). The two optional indexes and `ignoreIndex` are under
+  [indexes on the event tables](#indexes-on-the-event-tables).
 - **The clock** is `java.time.Clock`. Marten's default append mode, `QuickWithServerTimestamps`, takes each event's
   timestamp from the store's `TimeProvider`; this is its twin. It is the only append mode (the owner's scope
   decisions: no rich append).
@@ -285,6 +294,7 @@ collection, and a collection inside a collection is refused. **Marten 10.7.0 sto
 a `T[]`, a `Dictionary<string, object>` or a `HashSet<object>` among the events becomes one row of `mt_events`
 whose `type` is `List<object>`, `object_[]`, `ev_[]`, … and whose `data` is the JSON array or object, and
 `FetchStreamAsync` reads it back as that collection. The JVM refuses where Marten stores, by the lead's call.
+Filed upstream as JasperFx/marten#6456.
 
 ### A stream id of the application's own type
 
@@ -344,6 +354,110 @@ Not here: the reads (`fetchStream`, `aggregateStream`) and the fetches for writi
 so a caller unwraps there (`orderId.value()`); they belong to the reads and fetch-for-writing nodes, and
 `EventStorage.streamIdOf` is the one place that unwraps.
 
+## Metadata
+
+```java
+StoreOptions.builder(dataSource)
+    .events(events -> events
+        .correlationIdEnabled(true)   // each is a setting of its own, off by default as in Marten 10
+        .causationIdEnabled(true)
+        .headersEnabled(true)
+        .userNameEnabled(true))       // or enableAllMetadata()
+    .buildStore();
+```
+
+Marten's `Events.MetadataConfig`. The four columns (`correlation_id`, `causation_id`, `headers`, `user_name`) are on
+`mt_events` whatever is on, as Marten creates the table; a setting adds its parameter to `mt_quick_append_events`
+(`correlation_ids varchar[]`, `causation_ids varchar[]`, `headers jsonb[]`, `user_names varchar[]`, in Marten's
+order: causation, correlation, headers, user names) and its array to what an append sends. Each of the sixteen
+combinations is a function signature of its own, and each is checked against Marten's by the interop harness, for
+both stream identities.
+
+**A change of these settings on a schema that has the function is refused** by the shared-database startup check
+([store options](STORE_OPTIONS.md#2-the-shared-database)), since a .NET store may be calling the function: the
+message names each setting that differs, and after a change of this store's own settings the function is dropped
+and the schema applied again. The rows stay, and one function of the name is left. Marten migrates the function in
+place ([below](#where-the-jvm-differs-from-marten-1070)).
+
+- **The session's values go on every event** of a save: `session.correlationId`, `session.causationId`,
+  `session.lastModifiedBy` (the `user_name`) and the headers of `session.setHeader(name, value)`. They are read
+  when the save begins, before its listeners run ([below](#where-the-jvm-differs-from-marten-1070)).
+- **An event carries its own** when the application set them: `session.events.buildEvent(data)` (Marten's
+  `BuildEvent`) or `Event.of(data)` wraps an event, and the `StreamAction` a call returns holds the wrapped events
+  (`action.events()`), each with `id(…)`, `timestamp(…)` / `atTimestamp(…)`, `correlationId(…)`, `causationId(…)`,
+  `userName(…)` and `withHeader(name, value)`. An id, a timestamp, a correlation id, a causation id and a user name
+  set on an event are kept over the session's and the store's. A header of the session is set on every event, so
+  for a name both carry the session's value is the one stored (JasperFx's `ProcessMetadata`).
+- **A setting that is off writes nothing**: the column stays NULL whatever the session or the event carries, and a
+  read gives null (`correlationId()`, `causationId()`, `userName()`, `header(name)`).
+- **A header's value is JSON**: a text, a number, a boolean, a list or a map, written by the store's serializer and
+  read back as the serializer reads a JSON value. A header nobody set reads null.
+- **The timestamp** is `events.clock` at the save unless the event carries one, in both cases cut to microseconds
+  as Npgsql cuts it. Marten keeps an event's own timestamp in this append mode too (measured).
+
+Measured against Marten 10.7.0 for each of the thirty-two configurations (`EventMetadataInteropTests`): the same
+values in the four columns for the same calls, the session's header winning a name both carry, an event's own id
+and timestamp kept, NULL in all four for a session that set nothing (with the headers on too, not `{}`), and each
+runtime reading the other's events with their metadata.
+
+## Event type names
+
+The `type` column holds an event type's name (its alias), and both runtimes read a row by it.
+
+| How a type gets its name | Marten |
+|---|---|
+| `namingStyle(CLASSIC_TYPE_NAME)`, the default: the class's simple name in snake case (`TripStarted` is `trip_started`) | `EventNamingStyle.ClassicTypeName` |
+| `namingStyle(SMARTER_TYPE_NAME)`: a nested class carries its outer class (`UserEvents.Created` is `user_events.created`) | `EventNamingStyle.SmarterTypeName` |
+| `namingStyle(FULL_TYPE_NAME)`: the class's canonical name (`com.acme.UserEvents.Created`) | `EventNamingStyle.FullTypeName`, which writes the .NET full name |
+| `@EventTypeName("…")` on the class, or `mapEventType(type, name)` | `MapEventType<T>(name)` |
+| `mapEventTypeWithNameSuffix(type, suffix)` / `(type, name, suffix)`: `<name>_<suffix>` | `MapEventTypeWithNameSuffix` |
+| `mapEventTypeWithSchemaVersion(type, version)` / `(type, name, version)`: `<name>_v<version>` | `MapEventTypeWithSchemaVersion` |
+
+- **A name given by hand wins over the style**, and the suffix and version forms without a name build on the
+  classic name whatever the style is, as Marten's do.
+- **The style names a type where the type is registered,** as in Marten, which builds a type's mapping at
+  `AddEventType`: set `namingStyle` before the types are added. A type registered before that call keeps the
+  earlier style's name, and a type first seen at an append takes the style the store was built with. (Measured on
+  Marten by the interop shape `event-names-smarter`, which adds one nested type ahead of the style.)
+- **Nothing is scanned.** A type is registered by `addEventType` / `addEventTypes`, by a mapping call, or at its
+  first append. `addEventType` of a sealed interface or an abstract sealed class registers the concrete types it
+  permits, at every depth, and never the root.
+- **Two types may carry one name**, as in Marten: two nested classes of one simple name under the classic style, or
+  two types mapped to one name. Each is written under the name, and a row is read as the class its `mt_dotnet_type`
+  names when this store has registered that class (Marten's swap in `EventDocumentStorage.Resolve`), else as the
+  type that took the name first. A row another runtime wrote names no class the JVM knows, so it is read as the
+  type that took the name first.
+- **A renamed class** keeps reading its events when it is mapped to the name they were stored under.
+- **A generic event type.** .NET tells `Envelope<Created>` from `Envelope<Updated>` and names each
+  (`Envelope<Created>`); the JVM erases the type argument. An event type that carries one is a class of its own that
+  fixes it (`class CreatedEnvelope extends Envelope<Created>`), mapped to Marten's name when a .NET store shares the
+  stream. An event of the generic class itself is stored under the class's name and its value is read back as plain
+  JSON.
+
+With a .NET store on the schema, both sides need the same name for a type: the classic and the smarter style give
+the same name when the classes carry the same simple names (and the same outer class, for the smarter style); the
+full style never does, so under it the JVM maps each shared type to the .NET full name.
+
+## Indexes on the event tables
+
+| Setting | Index |
+|---|---|
+| `enableUniqueIndexOnEventId(true)` | `idx_mt_events_event_id`, unique, on `mt_events (id)`: a second event of one id is refused by the save |
+| `enableEventTypeIndex(true)` | `idx_mt_events_event_type_seq_id` on `mt_events (type, seq_id)` |
+| `ignoreIndex(name)` | none: an index of that name on an event table is left alone by a migration |
+
+Marten's `Events.EnableUniqueIndexOnEventId`, `EnableEventTypeIndex` and `IgnoreIndex`. Without the unique index an
+event's id is the application's to keep unique, as in Marten. `ignoreIndex` is for an index made outside the store
+(a GIN index on `headers`, say), which a migration would otherwise drop; the list goes to the tables Marten 10.7.0
+hands it to: the streams and events tables and the daemon's progression, floor, range mark, rebuild plan, rebuild
+queue and parked identity tables. A blank name is refused, and naming an index twice is naming it once.
+
+A save the unique index refuses is weasel's `CommandException` over SQLSTATE 23505 on `idx_mt_events_event_id`,
+the twin of Marten's `MartenCommandException`; neither runtime gives it a name of its own, and neither stores
+anything of the refused save (`EventIndexInteropTests`). The same test makes a GIN index on `mt_events (headers)`
+outside both stores: with the name ignored neither migration changes anything, and without it both would drop the
+index.
+
 ## Reading a stream
 
 ```sql
@@ -357,7 +471,8 @@ order by d.seq_id
 Marten's `EventStatement` for a stream: archived and skipped events are left out, and the order is by sequence. One
 round trip. An event's class is found by its alias among the registered types, then by the row's `mt_dotnet_type`
 when that names a class this JVM can load (an event this store appended, of a type a new process has not registered
-yet).
+yet). When two registered types carry the alias, the row's `mt_dotnet_type` picks between them
+([event type names](#event-type-names)).
 
 ### A row that cannot be made an event
 
@@ -621,7 +736,7 @@ alias and looks at `mt_dotnet_type` only for an alias it has not registered (mea
 `EventSliceInteropTests.an_event_the_command_pipeline_appends_has_no_type_name_and_is_read_and_aggregated_by_dotnet`).
 **With the alias not registered on the .NET side, Marten 10.7.0 fails the read with
 `System.InvalidCastException`, "Column 'mt_dotnet_type' is null."** (measured in #43 with a throwaway console:
-`FetchStreamAsync`, `AggregateStreamAsync` and `FetchForWriting` alike). `EventDocumentStorage.ResolveAsync` reads
+`FetchStreamAsync`, `AggregateStreamAsync` and `FetchForWriting` alike; filed upstream as JasperFx/marten#6457). `EventDocumentStorage.ResolveAsync` reads
 the column as a non-null string once the alias has no mapping, before the branch that would raise
 `UnknownEventTypeException`; with the column holding a Java class name, a .NET name that does not load or an empty
 string it raises `UnknownEventTypeException` (naming the column's value, or the alias for the empty string). The
@@ -799,7 +914,8 @@ What both runtimes need, for one stream to be shared:
   NULL where `session.events` writes the Java class name for the same event: a stored value other than the one
   the session API writes. Marten reads the event by its alias (measured); with the alias not registered on the
   .NET side its read fails with `System.InvalidCastException` on the NULL column, where a row with a class name
-  fails with `UnknownEventTypeException` (measured, [the command pipeline](#the-command-pipeline)).
+  fails with `UnknownEventTypeException` (measured, [the command pipeline](#the-command-pipeline);
+  JasperFx/marten#6457).
 
 - **The append that names a version is `appendExpectingVersion`,** not an overload of `append` (#43): on the JVM
   the overload binds some calls to the plain append with the number as an event
@@ -812,7 +928,7 @@ What both runtimes need, for one stream to be shared:
   (`TargetInvocationException` over `ArgumentOutOfRangeException`: "This type cannot be used as a Marten
   document"). The JVM has no such constraint to lean on, so it has the guard, and its message says what was
   probably meant. A collection among the events Marten stores as one event (measured,
-  [above](#what-is-handed-over-as-an-event)); the JVM refuses it.
+  [above](#what-is-handed-over-as-an-event); JasperFx/marten#6456); the JVM refuses it.
 - **`appendOptimistic` and `appendExclusive` return the `StreamAction`,** where Marten's return nothing (a `Task`):
   every other write call of `session.events` returns it, and its `expectedVersionOnServer()` is the version the
   call read.
@@ -856,12 +972,29 @@ What both runtimes need, for one stream to be shared:
   starting version (the expected version less the action's pending events and the call's) and checks it before
   the events are added, so only a refused call differs: its events are not pending and are never stored
   (`RefusedExpectedVersionTests`, both identities; `PlainJavaEventTests`). `EventLockedAppendInteropTests` pins
-  Marten's result beside the JVM's, so a change upstream shows as a failing test. No stored row differs for a call
-  both runtimes accept.
+  Marten's result beside the JVM's, so a change upstream shows as a failing test: the issue that turns it round
+  is JasperFx/jasperfx#1519. No stored row differs for a call both runtimes accept.
 - **A stream id of the application's own type is declared** (#43, `events.streamIdType`,
   [above](#a-stream-id-of-the-applications-own-type)), where Marten finds a strong-typed id by the aggregate's
   identity member. Only the calls that write take one; a value of an undeclared type where the stream id is
   expected is refused, because such a call is most often one that left the id out.
+- **A change of the metadata settings is refused until the function is dropped** (#43, on #32's shared-database
+  startup check; [metadata](#metadata)). Marten migrates `mt_quick_append_events` in place when a store's
+  `MetadataConfig` changes (`Bug_2103…should_add_new_metadata_table`). The JVM store refuses a function in another
+  form than its settings give, on apply, on assert and on first use, because it cannot tell its own earlier
+  settings from a .NET store's that is still calling the function; the message names each setting and says to
+  drop the function and apply again. No row and no column differs afterwards (`EventMetadataTests`).
+- **The full naming style writes the JVM's name of the class** (#43): `FULL_TYPE_NAME` is the class's canonical
+  name (`com.acme.UserEvents.Created`), where Marten's `FullTypeName` is the .NET full name. The two can never be
+  equal, so under this style a JVM store that shares streams with a .NET store maps each shared type to the .NET
+  name (`mapEventType`). The classic and the smarter style give the same names in both runtimes for classes of the
+  same simple names.
+- **A generic event type has no name of its own** (#43): .NET names `Envelope<Created>` and `Envelope<Updated>`
+  apart, and the JVM erases the type argument ([event type names](#event-type-names)). An event of the generic
+  class itself is stored under the class's one name with its value read back as plain JSON; nothing refuses it.
+- **A schema version is an `int`** (#43), refused below zero, where Marten's is a `uint`.
+- **`events.ignoreIndex` refuses a blank name with `IllegalArgumentException`** (#43), Marten's message with the
+  JVM's exception.
 - **Marten's batch-attribution theory has no twin** (`Bug_5914`'s `batch_exception_attribution` over the two session
   lifetimes): Npgsql names the failed statement of a batch and pgJDBC does not, so the JVM gives an error to the
   operation the server's message singles out ([what a save refuses](#what-a-save-refuses)). The four outcomes that
@@ -948,6 +1081,32 @@ the wire counts are `FetchForWritingRoundTripTests`, in `events_fetch_round_trip
 | `always_enforce_consistency.cs` | 11 of 11, on both plans | - |
 | `always_enforce_consistency_conjoined_tenancy.cs` | 0 of 2 | the event tenancy node |
 
+Metadata, event type names and the indexes on the event tables (#43's third push), in `EventMetadataTests.kt`,
+`EventOptionsAndTypeMappingTests.kt` and `EventInjectionRegressionTests.kt` (schemas `events_metadata`,
+`events_index_options`, `events_type_mapping`, `events_injection`), with the metadata facts in
+`EventMetadataCompliance`:
+
+| Marten (`src/EventSourcingTests` unless said) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `Metadata/overriding_metadata_on_appends.cs` | 9 of 9, as facts of `EventMetadataCompliance` | - |
+| `flexible_event_metadata.cs` | 10 of 14, as facts of `EventMetadataCompliance`, and each of the sixteen combinations of the four settings for both identities (`EventMetadataTests`) | the two that search by LINQ and the one that reads raw events by LINQ: the query nodes; the Newtonsoft one: the JVM has one serializer |
+| `Bugs/ClosedShape/Bug_4414_closed_shape_quick_write_path.cs` | 3 of 3 | - |
+| `Bugs/ClosedShape/Bug_4416_closed_shape_metadata_binders.cs` | 3 of 4, in the sixteen combinations | `event_skipping_flag…`: the JVM store has no such setting, the column is always there |
+| `always_create_event_store_objects.cs` | 2 of 2: the first as it is; the second as the refusal of a store with other metadata settings, which drops nothing | the flags of these tests are always on in the JVM store |
+| `CoreTests/Bugs/Schema/Bug_2103_able_to_add_metadata_tables_in_migrations_to_events_table.cs` | 1 of 1, with the function dropped before the second apply ([above](#metadata)) | - |
+| `QuickAppend/quick_append_end_to_end.cs` | 0 | the `Quick` push; its twin on the default mode was ported with #8 |
+| `opting_into_index_on_event_id.cs` | 1 of 1 | - |
+| `Daemon/event_type_index_tests.cs` | 2 of 2 | - |
+| `ignoring_indexes_on_event_store_tables.cs` | 7 of 7 | - |
+| `EventGraphTests.cs` | 10: the default of the unique index, the four on the naming style, `build_event`, `add_event_directly`, `register_event_types_and_retrieve`, `find_event_by_event_type_name`, `generic_add_event_type_registers_the_same_mapping_as_the_type_overload` | two defaults came with the second push; `switch_to_quick` and its twin are the `Quick` push's; the rest are the daemon's, the archiving node's and settings the JVM does not have |
+| `EventMappingTests.cs` | 1 of 1 | - |
+| `Bugs/EventTypes/Bug_3880_able_to_use_different_event_types_with_same_name.cs` | the theory, for the smarter and the full style | - |
+| `Bugs/EventTypes/Bug_4178_nested_versioned_events_dispatch_to_wrong_projection_apply_overload.cs` | `classic_naming_raw_event_types_round_trip_correctly` | the two that fold the events through a projection's overloads: `aggregation-live-inline` |
+| `Bugs/EventTypes/Bug_4680_upcaster_shadowed_by_typed_append.cs` | `alt_mapping_swap_still_works_when_no_upcaster_registered` | the upcasters: the event versioning node |
+| `Bugs/EventTypes/Bug_1069_using_generic_event_types_because_why_not.cs` | 2 of 2, with a class of its own for each type argument | - |
+| `Bugs/EventTypes/Bug_2465_make_event_serialization_strategy_be_lazy.cs` | 1 of 1 | - |
+| (issue #1) | `EventInjectionRegressionTests`: a stream key on every call that takes one, an event type name, a header name and every metadata value, a tenant id, each with hostile text, stored and read back unchanged with the tables intact | - |
+
 `Aggregation/when_doing_live_aggregations.cs` (9) is not ported here: its tests fold events held in memory through
 the generated aggregator, with no store, so their twins are the generator's own tests; the two that bound a version
 and the four with an asynchronous `Create` or `Apply` taking a session are `aggregation-live-inline`'s.
@@ -960,7 +1119,9 @@ fetch is `fetch-for-writing`'s), `StreamIdentityGuardCompliance` 4 of 12 (two on
 `stream-lifecycle`'s; of the two rows of each theory over a key the JVM has the empty key, a null key being the
 language's refusal), `PendingStreamActionsCompliance` 8 of 9 (the ninth is the document node's),
 `SnapshotLifecycleCompliance` 10,
-`StringIdentitySingleStreamCompliance` 6, and `FetchForWritingCompliance` 10 of 28 on four leaves (inline and live,
+`StringIdentitySingleStreamCompliance` 6, `EventMetadataCompliance` 22 of 23 (the typed event wrapper is the
+reads node's), `EventTypeMappingCompliance` 3 of 5 (the two that aggregate live are `aggregation-live-inline`'s),
+and `FetchForWritingCompliance` 10 of 28 on four leaves (inline and live,
 Guid ids and string keys; the row of each theory that fetches directly, the batched row being `fetch-for-writing`'s). The event half of the compliance fixture is
 `EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
 
@@ -1010,12 +1171,35 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
   refused with nothing written; what is refused when the store is built.
 - `:interop:test --tests '*EventLockedAppendInteropTests*'` also: a stream Marten archived refusing the JVM's
   appends and Marten's own; and an append refused for an expected version below its events, whose events
-  Marten's next save stores and the JVM's does not (four scenarios, both identities).
+  Marten's next save stores and the JVM's does not (four scenarios, both identities; JasperFx/jasperfx#1519
+  turns Marten's half round).
 - `:marten:test --tests '*RefusedExpectedVersion*'`: the session after such a refusal (nothing of the call
   pending, an earlier plain append kept, no event type registered), what a later save writes, and the starting
   version of an accepted call.
+- `:marten:test --tests '*EventMetadataTests*' --tests '*EventMetadataCompliance*'` (#43's third push): for each
+  of the sixteen combinations of the metadata settings and both stream identities, the columns a save writes from
+  the session and from an event's own values, the function's argument list, and the store's model against the
+  function it wrote; a store with other settings refused with nothing dropped, and the move between settings by
+  dropping the function, with the rows kept and one function of the name.
+- `:marten:test --tests '*EventIndexOptionTests*' --tests '*EventTypeMappingTests*' --tests
+  '*EventTypeMappingCompliance*'`: the two optional indexes and what the unique one refuses, an ignored index
+  surviving a migration and an unignored one dropped, on every event table Marten hands the list to; each naming
+  style, the style in force at a type's own registration, the mapping calls, two types under one name read back
+  as their own classes, a row with no stored class, a renamed class, a sealed family, and a store that never saw
+  a type.
+- `:marten:test --tests '*EventInjectionRegressionTests*'`: hostile text as a stream key on every call that takes
+  one, as an event type name, as a header name and every metadata value, and as a tenant id, stored and read back
+  unchanged with the tables intact.
+- `:interop:test --tests '*EventMetadataInteropTests*'`: the thirty-two store configurations (sixteen combinations,
+  two identities) against Marten: the schema both ways, the metadata columns of the same stream written by each,
+  and each reading the other's (`build/spike-results/event-metadata-interop.md`).
+- `:interop:test --tests '*EventNamingInteropTests*' --tests '*EventIndexInteropTests*'`: the names both runtimes
+  store under the classic style with mapped names, the smarter style and the full style, each reading the other's
+  events as its own types; the unique index refusing a second event of one id from either runtime; an ignored
+  index left alone by both migrations (`build/spike-results/event-naming-interop.md`, `event-index-interop.md`).
 - A throwaway .NET console outside the tree (Marten 10.7.0, JasperFx.Events 3.38.1): Marten's read of an event
-  whose alias it has not registered, by what `mt_dotnet_type` holds (NULL: `System.InvalidCastException`).
+  whose alias it has not registered, by what `mt_dotnet_type` holds (NULL: `System.InvalidCastException`,
+  JasperFx/marten#6457).
 - `:marten:test --tests '*InlineSnapshot*'`: the snapshot's row beside its stream's (`mt_version`, the JSON's
   `version`), the mapping a snapshot type is given and the one an ordinary document keeps, a refused save writing
   no snapshot, and counted on the wire: a start with a snapshot is the composite and the `COMMIT`; an append is one

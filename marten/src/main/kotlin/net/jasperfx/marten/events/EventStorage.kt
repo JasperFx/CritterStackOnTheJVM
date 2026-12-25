@@ -66,7 +66,12 @@ internal class StoreEventRegistry(
         streamIdentity(options.streamIdentity)
         appendMode(EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
         clock(options.clock)
-        for (type in options.eventTypes) addEventType(type)
+        // Marten names a type where it is added: each registered type under the style of its own call
+        for (type in options.eventTypes) {
+            namingStyle(options.eventTypeNamingStyles[type] ?: options.namingStyle)
+            addEventType(type)
+        }
+        namingStyle(options.namingStyle)
         for ((type, alias) in options.eventTypeAliases) mapEventType(type, alias)
     }
 
@@ -278,9 +283,14 @@ internal class EventStorage(
         val storedType = rs.getString(9)
         val sequence = rs.getLong(5)
         // an unknown type is its own failure, apart from a body that cannot be read: the remedy is a registration
-        val mapping = registry.eventMappingForAlias(alias)
+        var mapping = registry.eventMappingForAlias(alias)
             ?: registry.resolveEventType(storedType)?.let { registry.eventMappingFor(it) }
             ?: throw UnknownEventTypeException(alias, sequence, storedType)
+        // Marten's swap to the mapping of the row's own class (EventDocumentStorage.Resolve): two registered types
+        // may share an alias, and the stored class name says which of them wrote the row
+        if (storedType != null && storedType != mapping.javaTypeName()) {
+            registry.registeredMappingForJavaName(storedType)?.let { mapping = it }
+        }
         val streamId = if (isGuid) rs.getObject(6, UUID::class.java) else null
         val streamKey = if (isGuid) null else rs.getString(6)
         val tenantId = rs.getString(8)

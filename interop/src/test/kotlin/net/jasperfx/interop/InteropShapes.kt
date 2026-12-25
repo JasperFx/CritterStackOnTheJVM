@@ -164,7 +164,7 @@ object InteropShapes {
     val parity: List<String> =
         listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
             INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS + search + EVENT_SLICE_LIVE + EVENT_SLICE_LIVE_STRING +
-            EVENT_SLICE + EVENT_SLICE_STRING
+            EVENT_SLICE + EVENT_SLICE_STRING + EventOptionShapes.INDEXES
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix
@@ -231,6 +231,8 @@ object JvmStoreSchema {
                     // #8: the same with the inline snapshots, as EventSliceShapes.Configure and ConfigureKeyed
                     InteropShapes.EVENT_SLICE -> EventSliceShapes.configure(options, keyed = false)
                     InteropShapes.EVENT_SLICE_STRING -> EventSliceShapes.configure(options, keyed = true)
+                    // #43: event metadata in each combination, the indexes on the event tables, the event type names
+                    in EventOptionShapes.names -> EventOptionShapes.configure(shape, options)
                 }
             }
             .registerDocumentType(InteropUser::class.java)
@@ -269,7 +271,7 @@ object JvmStoreSchema {
                     InteropShapes.SEARCH_WEIGHTED_ON_VARCHAR_COLUMN, InteropShapes.SEARCH_TWO_INDEXES_OF_ONE_NAME, in InteropShapes.foreignKeyDeclaredTwice, in InteropShapes.foreignKeyProbes,
                     // set where the shape's documents are, above: the event types, and the stream identity of the keyed shape
                     InteropShapes.EVENT_SLICE_LIVE, InteropShapes.EVENT_SLICE_LIVE_STRING,
-                    InteropShapes.EVENT_SLICE, InteropShapes.EVENT_SLICE_STRING -> {}
+                    InteropShapes.EVENT_SLICE, InteropShapes.EVENT_SLICE_STRING, in EventOptionShapes.names -> {}
                     InteropShapes.METADATA -> events.enableAllMetadata()
                     InteropShapes.STRING_STREAMS -> events.streamIdentity(StreamIdentity.AS_STRING)
                     InteropShapes.CONJOINED -> events.tenancyStyle(TenancyStyle.CONJOINED)

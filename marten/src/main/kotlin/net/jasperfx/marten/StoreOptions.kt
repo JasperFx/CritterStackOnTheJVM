@@ -2,6 +2,8 @@ package net.jasperfx.marten
 
 import net.jasperfx.events.DefaultTenantUsageDisabledException
 import net.jasperfx.events.EventAppendMode
+import net.jasperfx.events.EventNamingStyle
+import net.jasperfx.events.EventTypeNames
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.TenantIdStyle
@@ -567,6 +569,25 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
     val eventTypeAliases: Map<Class<*>, String> = java.util.Collections.unmodifiableMap(LinkedHashMap(b.eventTypeAliases))
 
     /**
+     * How an event type's alias (the `type` column) is derived from its class when the type is given none:
+     * Marten's `Events.EventNamingStyle`. The classic name unless set: the class's simple name, snake-cased.
+     */
+    val namingStyle: EventNamingStyle = b.namingStyle
+
+    /**
+     * The naming style in force when each of [eventTypes] was registered. Marten names an event type where it is
+     * added (`AddEventType` builds the mapping), so a type added before the style is set keeps the earlier style's
+     * name; the store registers each type under the style of its own call.
+     */
+    internal val eventTypeNamingStyles: Map<Class<*>, EventNamingStyle> = java.util.Collections.unmodifiableMap(LinkedHashMap(b.eventTypeNamingStyles))
+
+    /**
+     * Indexes on the event store's tables that a migration leaves alone: Marten's `Events.IgnoredIndexes`. An index
+     * of one of these names that is in the database and not in the store's model is neither reported nor dropped.
+     */
+    val ignoredIndexes: List<String> = java.util.List.copyOf(b.ignoredIndexes)
+
+    /**
      * The clock that stamps an event's timestamp when the application set none: Marten's `Events.TimeProvider`.
      * Read once per stream in a save, and cut to microseconds as Npgsql cuts it.
      */
@@ -577,8 +598,11 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
     internal fun toBuilder(storeSchema: String): Builder {
         val builder = Builder().streamIdentity(streamIdentity).tenancyStyle(tenancyStyle).clock(clock)
         builder.eventTypes.addAll(eventTypes)
+        builder.eventTypeNamingStyles.putAll(eventTypeNamingStyles)
         builder.eventTypeAliases.putAll(eventTypeAliases)
         builder.streamIdTypes.addAll(streamIdTypes)
+        builder.ignoredIndexes.addAll(ignoredIndexes)
+        builder.namingStyle(namingStyle)
         builder
             .correlationIdEnabled(metadata.correlationIdEnabled).causationIdEnabled(metadata.causationIdEnabled)
             .headersEnabled(metadata.headersEnabled).userNameEnabled(metadata.userNameEnabled)
@@ -605,8 +629,11 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         internal var useIdentityMapForAggregates: Boolean = true
         internal var useMandatoryStreamTypeDeclaration: Boolean = false
         internal val eventTypes: LinkedHashSet<Class<*>> = LinkedHashSet()
+        internal val eventTypeNamingStyles: LinkedHashMap<Class<*>, EventNamingStyle> = LinkedHashMap()
         internal val eventTypeAliases: LinkedHashMap<Class<*>, String> = LinkedHashMap()
         internal val streamIdTypes: LinkedHashSet<Class<*>> = LinkedHashSet()
+        internal val ignoredIndexes: LinkedHashSet<String> = LinkedHashSet()
+        internal var namingStyle: EventNamingStyle = EventNamingStyle.CLASSIC_TYPE_NAME
         internal var clock: Clock = Clock.systemUTC()
 
         /** A schema for the event store apart from the documents'. Lower-cased, as Marten does. */
@@ -629,11 +656,17 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         /** Marten's `Events.UseMandatoryStreamTypeDeclaration`: every new stream names its stream type. Off by default. */
         fun useMandatoryStreamTypeDeclaration(value: Boolean): Builder { useMandatoryStreamTypeDeclaration = value; return this }
 
-        /** Register an event type: Marten's `Events.AddEventType`. A sealed type registers what it permits. */
-        fun addEventType(eventType: Class<*>): Builder { eventTypes.add(eventType); return this }
+        /**
+         * Register an event type: Marten's `Events.AddEventType`. A sealed type registers what it permits. The type
+         * is named by the [namingStyle] in force at this call, as in Marten.
+         */
+        fun addEventType(eventType: Class<*>): Builder {
+            if (eventTypes.add(eventType)) eventTypeNamingStyles[eventType] = namingStyle
+            return this
+        }
 
         /** Register several event types: Marten's `Events.AddEventTypes`. */
-        fun addEventTypes(types: Collection<Class<*>>): Builder { eventTypes.addAll(types); return this }
+        fun addEventTypes(types: Collection<Class<*>>): Builder { types.forEach { addEventType(it) }; return this }
 
         /**
          * Store [eventType] under [alias] in the `type` column, whatever its class is called: Marten's
@@ -641,8 +674,54 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
          */
         fun mapEventType(eventType: Class<*>, alias: String): Builder {
             require(alias.isNotEmpty()) { "An event type alias cannot be empty" }
-            eventTypes.add(eventType)
+            addEventType(eventType)
             eventTypeAliases[eventType] = alias
+            return this
+        }
+
+        /**
+         * Store [eventType] under its own event type name with [suffix] after an underscore: Marten's
+         * `MapEventTypeWithNameSuffix<T>(suffix)`. The name is the classic one (`order_placed_v2` for a suffix `v2`),
+         * whatever [namingStyle] is, as in Marten.
+         */
+        fun mapEventTypeWithNameSuffix(eventType: Class<*>, suffix: String): Builder =
+            mapEventType(eventType, EventTypeNames.withSuffix(eventType, suffix))
+
+        /** As above, over a name given here: Marten's `MapEventTypeWithNameSuffix<T>(eventTypeName, suffix)`. */
+        fun mapEventTypeWithNameSuffix(eventType: Class<*>, eventTypeName: String, suffix: String): Builder =
+            mapEventType(eventType, EventTypeNames.withSuffix(eventTypeName, suffix))
+
+        /**
+         * Store [eventType] under its own event type name with `_v<schemaVersion>` after it: Marten's
+         * `MapEventTypeWithSchemaVersion<T>(schemaVersion)`.
+         */
+        fun mapEventTypeWithSchemaVersion(eventType: Class<*>, schemaVersion: Int): Builder {
+            require(schemaVersion >= 0) { "A schema version cannot be negative" }
+            return mapEventType(eventType, EventTypeNames.withSchemaVersion(eventType, schemaVersion))
+        }
+
+        /** As above, over a name given here: Marten's `MapEventTypeWithSchemaVersion<T>(eventTypeName, schemaVersion)`. */
+        fun mapEventTypeWithSchemaVersion(eventType: Class<*>, eventTypeName: String, schemaVersion: Int): Builder {
+            require(schemaVersion >= 0) { "A schema version cannot be negative" }
+            return mapEventType(eventType, EventTypeNames.withSchemaVersion(eventTypeName, schemaVersion))
+        }
+
+        /**
+         * How an event type's alias is derived from its class: Marten's `Events.EventNamingStyle`. A type given an
+         * alias with [mapEventType] keeps it. **Set it before the event types are registered:** as in Marten, which
+         * names a type where it is added, a type registered before this call keeps the name of the style that was
+         * in force then. A type first seen at an append is named by the style the store was built with.
+         */
+        fun namingStyle(value: EventNamingStyle): Builder { namingStyle = value; return this }
+
+        /**
+         * Leave the index [indexName] on the event store's tables alone in a migration: Marten's
+         * `Events.IgnoreIndex`. For an index made outside the store, which a migration would otherwise drop. Naming
+         * the same index twice is naming it once.
+         */
+        fun ignoreIndex(indexName: String): Builder {
+            require(indexName.isNotBlank()) { "Index name must be supplied" }
+            ignoredIndexes.add(indexName)
             return this
         }
 

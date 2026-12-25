@@ -23,6 +23,9 @@ import net.jasperfx.marten.compliance.ParcelShipped
 import net.jasperfx.marten.compliance.ParcelSnapshot
 import net.jasperfx.marten.compliance.ParcelWithdrawn
 import net.jasperfx.marten.compliance.SelfAggregatingStringQuest
+import net.jasperfx.marten.compliance.ShipmentBooked
+import net.jasperfx.marten.compliance.ShipmentDispatched
+import net.jasperfx.marten.compliance.TypeMappingV2
 import net.jasperfx.marten.compliance.StringComplianceAccount
 import net.jasperfx.marten.compliance.StringLedger
 import net.jasperfx.marten.compliance.StringLedgerAudited
@@ -96,6 +99,50 @@ class ComplianceGuidFixture : StoreFixture("compliance_guid") {
                 ),
             )
         }
+    }
+}
+
+/** `EventMetadataCompliance`'s own configuration: the schema `compliance_event_metadata`, with headers on. */
+class ComplianceEventMetadataFixture : StoreFixture("compliance_event_metadata") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { events ->
+            events.headersEnabled(true)
+            events.addEventTypes(listOf(ShipmentBooked::class.java, ShipmentDispatched::class.java))
+        }
+    }
+}
+
+/** Every optional column on (correlation and causation, user name, headers): the schema `compliance_event_metadata_all`. */
+class ComplianceEventMetadataAllFixture : StoreFixture("compliance_event_metadata_all") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { events ->
+            events.enableAllMetadata()
+            events.addEventTypes(listOf(ShipmentBooked::class.java, ShipmentDispatched::class.java))
+        }
+    }
+}
+
+/** Every optional column off, Marten 10's default: the schema `compliance_event_metadata_none`. */
+class ComplianceEventMetadataNoneFixture : StoreFixture("compliance_event_metadata_none") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { events -> events.addEventTypes(listOf(ShipmentBooked::class.java, ShipmentDispatched::class.java)) }
+    }
+}
+
+/** `EventTypeMappingCompliance`'s own configuration: the schema `compliance_event_type_mapping`, with no event type registered. */
+class ComplianceEventTypeMappingFixture : StoreFixture("compliance_event_type_mapping")
+
+/** The same for string stream keys: the schema `compliance_event_type_mapping_string`. */
+class ComplianceEventTypeMappingStringFixture : StoreFixture("compliance_event_type_mapping_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.streamIdentity(StreamIdentity.AS_STRING) }
+    }
+}
+
+/** `EventTypeMappingCompliance`'s `_aliased` configuration: a renamed type mapped onto the name its events were stored under. */
+class ComplianceEventTypeMappingAliasedFixture : StoreFixture("compliance_event_type_mapping_aliased") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.mapEventType(TypeMappingV2.CargoRelabelled::class.java, TypeMappingV2.CargoRelabelled.STORED_NAME) }
     }
 }
 

@@ -2,7 +2,9 @@ package plainjava;
 
 import net.jasperfx.ConcurrencyException;
 import net.jasperfx.events.EmptyEventStreamException;
+import net.jasperfx.events.Event;
 import net.jasperfx.events.EventEnvelope;
+import net.jasperfx.events.EventNamingStyle;
 import net.jasperfx.events.EventStream;
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException;
 import net.jasperfx.events.ExistingStreamIdCollisionException;
@@ -786,6 +788,104 @@ class PlainJavaEventTests {
             RideSummary summary = session.load(RideSummary.class, id);
             assertEquals(12, summary.kilometres);
             assertEquals(3L, summary.version);
+        }
+    }
+
+    // ------------------------------------------------------------ #43: metadata, event type names and the indexes
+
+    /** A family of events under a sealed interface: registering the interface registers what it permits. */
+    public sealed interface FareEvent permits FareQuoted, FareWaived {}
+
+    public record FareQuoted(int cents) implements FareEvent {}
+
+    public record FareWaived(String reason) implements FareEvent {}
+
+    /** Two events of one simple name in two classes: the smarter naming style tells them apart. */
+    public static class Pickups {
+        public record Changed(String corner) {}
+    }
+
+    public static class Dropoffs {
+        public record Changed(String corner) {}
+    }
+
+    @Test
+    void metadata_event_type_names_and_indexes_are_set_through_the_builder_and_an_event_carries_its_own_metadata() throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists plain_java_events_options cascade");
+        }
+        DocumentStore configured = StoreOptions.builder(dataSource())
+            .databaseSchemaName("plain_java_events_options")
+            .events(events -> events
+                .namingStyle(EventNamingStyle.SMARTER_TYPE_NAME)
+                .addEventType(FareEvent.class)
+                .addEventTypes(List.of(Pickups.Changed.class, Dropoffs.Changed.class))
+                .mapEventTypeWithNameSuffix(RideExtended.class, "legacy")
+                .mapEventTypeWithNameSuffix(RideCancelled.class, "ride_called_off", "eu")
+                .mapEventTypeWithSchemaVersion(RideRequested.class, 2)
+                .mapEventTypeWithSchemaVersion(RideReassigned.class, "driver_changed", 3)
+                .correlationIdEnabled(true)
+                .causationIdEnabled(true)
+                .headersEnabled(true)
+                .userNameEnabled(true)
+                .enableUniqueIndexOnEventId(true)
+                .enableEventTypeIndex(true)
+                .ignoreIndex("idx_made_by_the_dba"))
+            .buildStore();
+        try {
+            assertEquals(EventNamingStyle.SMARTER_TYPE_NAME, configured.getOptions().getEvents().getNamingStyle());
+            assertEquals(List.of("idx_made_by_the_dba"), configured.getOptions().getEvents().getIgnoredIndexes());
+            assertTrue(configured.getOptions().getEvents().getMetadata().getHeadersEnabled());
+
+            UUID id = UUID.randomUUID();
+            UUID ownId = UUID.randomUUID();
+            Instant ownTime = Instant.parse("2031-01-02T03:04:05.678901Z");
+            try (DocumentSession session = configured.lightweightSession()) {
+                session.setCorrelationId("trace-1");
+                session.setCausationId("command-9");
+                session.setLastModifiedBy("ann");
+                session.setHeader("region", "eu");
+                // an event wrapped by the application carries its own id, time and metadata
+                Event<?> quoted = session.getEvents().buildEvent(new FareQuoted(1250))
+                    .id(ownId).atTimestamp(ownTime).correlationId("trace-own").withHeader("fare", "night");
+                session.getEvents().startStream(id, new RideRequested("ann"), quoted, new FareWaived("delay"),
+                    new Pickups.Changed("5th"), new Dropoffs.Changed("9th"), new RideExtended(3), new RideCancelled(), new RideReassigned(ownId));
+                session.saveChanges();
+            }
+            try (QuerySession session = configured.querySession()) {
+                List<EventEnvelope<?>> events = session.getEvents().fetchStream(id);
+                assertEquals(
+                    List.of("ride_requested_v2", "plain_java_event_tests.fare_quoted", "plain_java_event_tests.fare_waived",
+                        "pickups.changed", "dropoffs.changed", "ride_extended_legacy", "ride_called_off_eu", "driver_changed_v3"),
+                    events.stream().map(EventEnvelope::eventTypeName).collect(Collectors.toList()));
+
+                EventEnvelope<?> first = events.get(0);
+                assertEquals("trace-1", first.correlationId());
+                assertEquals("command-9", first.causationId());
+                assertEquals("ann", first.userName());
+                assertEquals("eu", first.header("region"));
+                assertEquals(NOW.getClass(), first.timestamp().getClass());
+
+                EventEnvelope<?> own = events.get(1);
+                assertEquals(ownId, own.id());
+                assertEquals(ownTime, own.timestamp());
+                assertEquals("trace-own", own.correlationId());
+                assertEquals("command-9", own.causationId());
+                assertEquals("night", own.header("fare"));
+                assertEquals("eu", own.header("region"));
+                assertEquals(new FareQuoted(1250), own.data());
+                assertEquals(new FareWaived("delay"), events.get(2).data());
+                assertEquals(new Pickups.Changed("5th"), events.get(3).data());
+                assertEquals(new Dropoffs.Changed("9th"), events.get(4).data());
+                assertEquals(new RideReassigned(ownId), events.get(7).data());
+            }
+            // the unique index on the event id refuses a second event of the id
+            try (DocumentSession session = configured.lightweightSession()) {
+                session.getEvents().startStream(UUID.randomUUID(), session.getEvents().buildEvent(new RideExtended(1)).id(ownId));
+                assertThrows(RuntimeException.class, session::saveChanges);
+            }
+        } finally {
+            configured.close();
         }
     }
 }

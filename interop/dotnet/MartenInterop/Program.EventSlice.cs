@@ -20,7 +20,12 @@ public static partial class Program
     ///   { "op": "append-then-fail", "stream", "events": [event] }
     ///   { "op": "read", "stream", "snapshots": ["trip", ...] }
     /// and an event is { "kind": "started" | "leg" | "ended" | "refunded", "rider"?, "seats"?, "km"?, "paid"? };
-    /// "refunded" is an event type no shape registers and the JVM has no class for. An "append-then-fail" appends
+    /// "refunded" is an event type no shape registers and the JVM has no class for. The cargo events of
+    /// EventOptionFixtures.cs (#43) are "loaded", "unloaded", "weighed", "sealed", "inspected", "cleared" and
+    /// "released", each with a "value". A start or a plain append takes the session's metadata as "correlationId",
+    /// "causationId", "userName" and "headers" (an object), and an event its own as "own": { "id"?, "timestamp"?,
+    /// "correlationId"?, "causationId"?, "userName"?, "headers"? }, set on the wrapped event the call returns. A
+    /// read with "log": false folds no aggregate. An "append-then-fail" appends
     /// and, in the same session, inserts a document whose id is stored, so the save fails behind its append
     /// (the Guid shape with the inline snapshots only: the document is an InteropTripFlag). A stream is a Guid
     /// or a key, by the shape's stream identity. A fetch with "waitForVersion" holds its handle until another writer
@@ -114,6 +119,13 @@ public static partial class Program
             "leg" => new TripLeg(n["km"]?.GetValue<int>() ?? 1),
             "ended" => new TripEnded(n["paid"]?.GetValue<bool>() ?? true),
             "refunded" => new TripRefunded(n["km"]?.GetValue<int>() ?? 1),
+            "loaded" => new CargoEvents.Loaded(n["value"]!.GetValue<int>()),
+            "unloaded" => new CargoEvents.Unloaded(n["value"]!.GetValue<int>()),
+            "weighed" => new CargoWeighed(n["value"]!.GetValue<int>()),
+            "sealed" => new CargoSealed(n["value"]!.GetValue<string>()),
+            "inspected" => new CargoInspected(n["value"]!.GetValue<bool>()),
+            "cleared" => new CargoCleared(n["value"]!.GetValue<string>()),
+            "released" => new CargoReleased(n["value"]!.GetValue<string>()),
             var other => throw new ArgumentException($"Unknown event kind '{other}'")
         })).ToArray();
 
@@ -139,17 +151,66 @@ public static partial class Program
         eventTypeName = e.EventTypeName,
         dotNetTypeName = e.DotNetTypeName,
         timestamp = e.Timestamp,
-        tenantId = e.TenantId
+        tenantId = e.TenantId,
+        correlationId = e.CorrelationId,
+        causationId = e.CausationId,
+        userName = e.UserName,
+        headers = e.Headers
     }).ToArray();
+
+    /// <summary>A JSON value as the object an application would hand over: a text, a whole number, a number, a boolean.</summary>
+    private static object HeaderValue(JsonNode node) => node.GetValueKind() switch
+    {
+        JsonValueKind.String => node.GetValue<string>(),
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        JsonValueKind.Number => node.AsValue().TryGetValue<int>(out var whole) ? whole : node.GetValue<double>(),
+        var other => throw new ArgumentException($"A header value of kind {other}")
+    };
+
+    /// <summary>The step's metadata on the session: what Marten then puts on every event of the save.</summary>
+    private static void SessionMetadata(IDocumentSession session, JsonNode step)
+    {
+        if (step["correlationId"] != null) session.CorrelationId = step["correlationId"]!.GetValue<string>();
+        if (step["causationId"] != null) session.CausationId = step["causationId"]!.GetValue<string>();
+        if (step["userName"] != null) session.LastModifiedBy = step["userName"]!.GetValue<string>();
+        foreach (var header in step["headers"]?.AsObject() ?? [])
+        {
+            session.SetHeader(header.Key, HeaderValue(header.Value!));
+        }
+    }
+
+    /// <summary>Each event's own values ("own"), set on the wrapped events of the action the call returned.</summary>
+    private static void OwnMetadata(StreamAction action, JsonNode step)
+    {
+        var nodes = step["events"]?.AsArray() ?? [];
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var own = nodes[i]!["own"];
+            if (own == null) continue;
+            var e = action.Events[i];
+            if (own["id"] != null) e.Id = Guid.Parse(own["id"]!.GetValue<string>());
+            if (own["timestamp"] != null) e.Timestamp = DateTimeOffset.Parse(own["timestamp"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture);
+            if (own["correlationId"] != null) e.CorrelationId = own["correlationId"]!.GetValue<string>();
+            if (own["causationId"] != null) e.CausationId = own["causationId"]!.GetValue<string>();
+            if (own["userName"] != null) e.UserName = own["userName"]!.GetValue<string>();
+            foreach (var header in own["headers"]?.AsObject() ?? [])
+            {
+                e.SetHeader(header.Key, HeaderValue(header.Value!));
+            }
+        }
+    }
 
     private static async Task<object> StartStep(DocumentStore store, bool keyed, string stream, JsonNode step)
     {
         var aggregate = TripAggregate(step["aggregate"]?.GetValue<string>() ?? "none", keyed);
         var events = TripEvents(step);
         await using var session = store.LightweightSession();
+        SessionMetadata(session, step);
         StreamAction action;
         if (keyed) action = aggregate == null ? session.Events.StartStream(stream, events) : session.Events.StartStream(aggregate, stream, events);
         else action = aggregate == null ? session.Events.StartStream(Guid.Parse(stream), events) : session.Events.StartStream(aggregate, Guid.Parse(stream), events);
+        OwnMetadata(action, step);
         await session.SaveChangesAsync();
         return new { op = "start", stream, ok = true, events = Stamped(action.Events) };
     }
@@ -222,7 +283,9 @@ public static partial class Program
         switch (mode)
         {
             case "plain":
+                SessionMetadata(session, step);
                 action = keyed ? session.Events.Append(stream, events) : session.Events.Append(Guid.Parse(stream), events);
+                OwnMetadata(action, step);
                 break;
             case "expecting":
                 var expected = step["expected"]!.GetValue<long>();
@@ -679,9 +742,11 @@ public static partial class Program
         await using var session = store.QuerySession();
         var state = keyed ? await session.Events.FetchStreamStateAsync(stream) : await session.Events.FetchStreamStateAsync(Guid.Parse(stream));
         var events = keyed ? await session.Events.FetchStreamAsync(stream) : await session.Events.FetchStreamAsync(Guid.Parse(stream));
-        object? log = keyed
-            ? await session.Events.AggregateStreamAsync<InteropKeyedTripLog>(stream)
-            : await session.Events.AggregateStreamAsync<InteropTripLog>(Guid.Parse(stream));
+        object? log = step["log"]?.GetValue<bool>() == false
+            ? null
+            : keyed
+                ? await session.Events.AggregateStreamAsync<InteropKeyedTripLog>(stream)
+                : await session.Events.AggregateStreamAsync<InteropTripLog>(Guid.Parse(stream));
 
         var snapshots = new Dictionary<string, object?>();
         foreach (var node in step["snapshots"]?.AsArray() ?? [])
@@ -723,6 +788,10 @@ public static partial class Program
                 clrType = e.EventType.FullName,
                 timestamp = e.Timestamp,
                 tenantId = e.TenantId,
+                correlationId = e.CorrelationId,
+                causationId = e.CausationId,
+                userName = e.UserName,
+                headers = e.Headers,
                 data = JsonSerializer.SerializeToNode(e.Data, e.Data.GetType(), Report)
             }).ToArray(),
             log,
