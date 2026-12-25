@@ -9,6 +9,7 @@ import net.jasperfx.events.NonExistentStreamException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamLockedException
+import net.jasperfx.events.StreamState
 import net.jasperfx.marten.NewEvent
 import net.jasperfx.marten.events.EventOperation
 import net.jasperfx.marten.events.EventStorage
@@ -21,6 +22,7 @@ import net.jasperfx.weasel.StorageOperation
 import net.jasperfx.weasel.UnitOfWork
 import java.net.SocketTimeoutException
 import java.sql.SQLException
+import java.time.Instant
 import java.util.UUID
 
 /** A stream a session will write at its next save, with the session of its tenant: an entry of Marten's `WorkTracker.Streams`. */
@@ -51,21 +53,60 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     private fun <T : Any> aggregate(type: Class<T>, identity: Any, handler: QueryHandler<List<Event<*>>>): T? =
         storage.aggregate(type, identity, events(handler))
 
-    override fun fetchStream(streamId: UUID): List<EventEnvelope<*>> {
+    override fun fetchStream(streamId: UUID): List<EventEnvelope<*>> = fetchStream(streamId, 0L, null, 0L)
+
+    override fun fetchStream(streamId: UUID, version: Long): List<EventEnvelope<*>> = fetchStream(streamId, version, null, 0L)
+
+    override fun fetchStream(streamId: UUID, version: Long, timestamp: Instant?, fromVersion: Long): List<EventEnvelope<*>> {
         core.assertOpen()
         storage.assertGuidIdentity()
-        return events(storage.streamEvents(streamId, null, session.tenantId))
+        return events(storage.streamEvents(streamId, null, session.tenantId, version, timestamp, fromVersion))
     }
 
-    override fun fetchStream(streamKey: String): List<EventEnvelope<*>> {
+    override fun fetchStream(streamKey: String): List<EventEnvelope<*>> = fetchStream(streamKey, 0L, null, 0L)
+
+    override fun fetchStream(streamKey: String, version: Long): List<EventEnvelope<*>> = fetchStream(streamKey, version, null, 0L)
+
+    override fun fetchStream(streamKey: String, version: Long, timestamp: Instant?, fromVersion: Long): List<EventEnvelope<*>> {
         core.assertOpen()
         storage.assertStringIdentity()
-        return events(storage.streamEvents(null, streamKey, session.tenantId))
+        return events(storage.streamEvents(null, streamKey, session.tenantId, version, timestamp, fromVersion))
     }
 
     private fun events(handler: QueryHandler<List<Event<*>>>): List<Event<*>> {
         storage.ensureStorage()
         return session.read(handler) ?: emptyList()
+    }
+
+    override fun fetchStreamState(streamId: UUID): StreamState? {
+        core.assertOpen()
+        // Marten 10.7.0 has no guard here, and a Guid against a string store fails in its driver with the same
+        // kind of exception (measured). The question of the guard for a key on a Guid store is the lead's (#44).
+        storage.assertGuidIdentity()
+        storage.ensureStorage()
+        return session.read(storage.streamState(streamId, null, session.tenantId))
+    }
+
+    override fun fetchStreamState(streamKey: String): StreamState? {
+        core.assertOpen()
+        // Marten 10.7.0: a key against a store of Guid ids names no stream (it binds the empty Guid, measured)
+        if (storage.isGuid) return null
+        storage.ensureStorage()
+        return session.read(storage.streamState(null, streamKey, session.tenantId))
+    }
+
+    override fun load(eventId: UUID): EventEnvelope<*>? {
+        core.assertOpen()
+        storage.ensureStorage()
+        return session.read(storage.singleEvent(eventId))
+    }
+
+    override fun <T : Any> load(eventType: Class<T>, eventId: UUID): EventEnvelope<T>? {
+        core.assertOpen()
+        storage.registerLoadedType(eventType)
+        storage.ensureStorage()
+        val event = session.read(storage.singleEvent(eventId)) ?: return null
+        return storage.typed(eventType, event)
     }
 
     // ---- starting a stream ----

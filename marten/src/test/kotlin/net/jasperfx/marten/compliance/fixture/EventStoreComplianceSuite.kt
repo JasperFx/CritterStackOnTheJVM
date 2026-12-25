@@ -8,7 +8,10 @@ import net.jasperfx.marten.compliance.AccountOpened
 import net.jasperfx.marten.compliance.AppendLedgerCredited
 import net.jasperfx.marten.compliance.AppendLedgerNoted
 import net.jasperfx.marten.compliance.AppendLedgerOpened
+import net.jasperfx.marten.compliance.CampMade
 import net.jasperfx.marten.compliance.ComplianceAccount
+import net.jasperfx.marten.compliance.ExpeditionFinished
+import net.jasperfx.marten.compliance.ExpeditionPlanned
 import net.jasperfx.marten.compliance.GuardLetterA
 import net.jasperfx.marten.compliance.GuardLetterB
 import net.jasperfx.marten.compliance.GuardLetterC
@@ -32,6 +35,7 @@ import net.jasperfx.marten.compliance.StringLedgerAudited
 import net.jasperfx.marten.compliance.StringLedgerEntryPosted
 import net.jasperfx.marten.compliance.StringLedgerOpened
 import net.jasperfx.marten.compliance.StringQuestPartyProjection
+import net.jasperfx.marten.compliance.SuppliesLoaded
 import net.jasperfx.marten.compliance.TrailAbandoned
 import net.jasperfx.marten.compliance.TrailStarted
 import net.jasperfx.marten.compliance.VersionedParcel
@@ -296,6 +300,17 @@ class ComplianceFailuresFixture : StoreFixture("compliance_failures") {
             "mt_events", "type = 'compliance_unknown', mt_dotnet_type = 'ComplianceTests.NotThere, ComplianceTests'", "where seq_id = ?", sequence,
         )
         check(changed == 1) { "no event at that sequence" }
+    }
+}
+
+/** `StreamReadCompliance`'s configuration, in the schema `compliance_stream_reads`. */
+class ComplianceStreamReadsFixture : StoreFixture("compliance_stream_reads") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(
+                listOf(ExpeditionPlanned::class.java, SuppliesLoaded::class.java, CampMade::class.java, ExpeditionFinished::class.java),
+            )
+        }
     }
 }
 

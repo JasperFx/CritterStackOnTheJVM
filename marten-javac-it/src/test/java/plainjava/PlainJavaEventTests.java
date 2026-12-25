@@ -12,6 +12,7 @@ import net.jasperfx.events.ExistingStreamIdCollisionException;
 import net.jasperfx.events.NonExistentStreamException;
 import net.jasperfx.events.StreamAction;
 import net.jasperfx.events.StreamIdentity;
+import net.jasperfx.events.StreamState;
 import net.jasperfx.events.Tombstone;
 import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.marten.DocumentStore;
@@ -54,7 +55,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * them, reads them and aggregates them live through {@code session.getEvents()}. Every call that takes events is an
  * overload Java can call, with the events one by one or as a collection, and the aggregate is built by an explicit
  * {@code evolve}: the path every language has. The fetches for writing return a handle Java reads and appends
- * through, for an aggregate built live and for one kept inline.
+ * through, for an aggregate built live and for one kept inline. The reads (#44) are overloads too: a stream within
+ * its bounds, a stream's state as a record, and one event by its id, with or without its type.
  */
 class PlainJavaEventTests {
     private static final Instant NOW = Instant.parse("2026-05-06T07:08:09.123456Z");
@@ -679,6 +681,84 @@ class PlainJavaEventTests {
             assertEquals(key, ride.id);
             assertEquals(9, session.getEvents().aggregateStream(KeyedRide.class, key + "/list").kilometres);
             assertTrue(session.getEvents().fetchStream("nobody").isEmpty());
+        }
+    }
+
+    // ------------------------------------------------------------ #44: the reads
+
+    @Test
+    void a_stream_is_read_within_bounds_its_state_is_read_and_an_event_is_loaded_by_its_id() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("eve"), new RideExtended(3), new RideExtended(4), new RideCancelled());
+            session.saveChanges();
+
+            // a document session reads as a query session does
+            assertEquals(4L, session.getEvents().fetchStreamState(id).version());
+        }
+
+        try (QuerySession session = store.querySession()) {
+            QueryEventStore events = session.getEvents();
+
+            // up to a version: an int or a long, as Java writes it
+            assertEquals(Arrays.asList(1L, 2L), versions(events.fetchStream(id, 2)));
+            assertEquals(Arrays.asList(1L, 2L, 3L), versions(events.fetchStream(id, 3L)));
+            // every bound, Marten's order: the version, the time, the first version; zero and null are no bound
+            assertEquals(Arrays.asList(3L, 4L), versions(events.fetchStream(id, 0, null, 3)));
+            assertEquals(Arrays.asList(2L, 3L), versions(events.fetchStream(id, 3, NOW, 2)));
+            assertTrue(events.fetchStream(id, 0, NOW.minusMillis(1), 0).isEmpty());
+
+            StreamState state = events.fetchStreamState(id);
+            assertEquals(id, state.id());
+            assertNull(state.key());
+            assertEquals(4L, state.version());
+            assertEquals(Ride.class, state.aggregateType());
+            // the stream's own times are the server's, whatever clock stamps the events
+            assertFalse(state.lastTimestamp().isBefore(state.created()));
+            assertFalse(state.isArchived());
+            assertEquals(0L, state.compactedVersion());
+            assertNull(events.fetchStreamState(UUID.randomUUID()));
+
+            List<EventEnvelope<?>> stream = events.fetchStream(id);
+            EventEnvelope<?> untyped = events.load(stream.get(1).id());
+            assertEquals(2L, untyped.version());
+            assertEquals(3, ((RideExtended) untyped.data()).kilometres);
+
+            // naming the type gives the event's data as that type
+            EventEnvelope<RideExtended> typed = events.load(RideExtended.class, stream.get(2).id());
+            assertEquals(4, typed.data().kilometres);
+            assertEquals(id, typed.streamId());
+            assertEquals("ride_called_off", events.load(RideCancelled.class, stream.get(3).id()).eventTypeName());
+
+            assertNull(events.load(UUID.randomUUID()));
+            assertNull(events.load(RideExtended.class, UUID.randomUUID()));
+            assertThrows(ClassCastException.class, () -> events.load(RideRequested.class, stream.get(1).id()));
+        }
+    }
+
+    @Test
+    void a_stream_named_by_a_string_is_read_within_bounds_and_has_a_state() {
+        String key = "ride/" + UUID.randomUUID();
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            session.getEvents().startStream(KeyedRide.class, key, new RideExtended(1), new RideExtended(2), new RideExtended(3));
+            session.saveChanges();
+        }
+        try (QuerySession session = keyedStore.querySession()) {
+            QueryEventStore events = session.getEvents();
+            assertEquals(Arrays.asList(1L, 2L), versions(events.fetchStream(key, 2)));
+            assertEquals(Arrays.asList(2L, 3L), versions(events.fetchStream(key, 0, null, 2)));
+            assertEquals(Arrays.asList(2L), versions(events.fetchStream(key, 2, Instant.now().plusSeconds(60), 2)));
+
+            StreamState state = events.fetchStreamState(key);
+            assertEquals(key, state.key());
+            assertNull(state.id());
+            assertEquals(3L, state.version());
+            assertEquals(KeyedRide.class, state.aggregateType());
+            assertNull(events.fetchStreamState("nobody"));
+
+            EventEnvelope<RideExtended> second = events.load(RideExtended.class, events.fetchStream(key).get(1).id());
+            assertEquals(2, second.data().kilometres);
+            assertEquals(key, second.streamKey());
         }
     }
 

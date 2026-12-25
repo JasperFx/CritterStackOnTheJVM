@@ -17,13 +17,13 @@ row then says what), so a node's count below is what it really has to port.
 
 | Node | Plan assigned | Ported | Adapted | Deferred | Out of scope | Owns |
 |---|---|---|---|---|---|---|
-| `event-append-complete` | 99 | 57 | 0 | 0 | 0 | 57 |
-| `event-reads` | 76 | 0 | 0 | 61 | 0 | 61 |
+| `event-append-complete` | 99 | 62 | 0 | 0 | 0 | 62 |
+| `event-reads` | 76 | 15 | 0 | 40 | 0 | 55 |
 | `aggregation-live-inline` | 48 | 21 | 0 | 31 | 0 | 52 |
 | `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
-| `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 66 | 0 | 1 | 0 | 67 |
+| `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 67 | 0 | 1 | 0 | 68 |
 | `documents-versioning-metadata` | 68 | 37 | 0 | 0 | 0 | 37 |
 | `query-where-order` | 100 | 0 | 0 | 155 | 0 | 155 |
 | `query-collections-select` | 72 | 0 | 0 | 72 | 0 | 72 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 246 | 0 | 1391 | 1 | 1638 |
+| **Total** | 1638 | 267 | 0 | 1370 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -64,10 +64,10 @@ row then says what), so a node's count below is what it really has to port.
 | `DocumentHierarchyCompliance` | `documents-versioning-metadata` | 15 | `query-where-order` 8, `documents-versioning-metadata` 7 |
 | `DocumentLoadAndStoreCompliance` | `documents-core` | 15 | `documents-core` 13, `query-where-order` 2 |
 | `DocumentMetadataCompliance` | `documents-versioning-metadata` | 5 | `documents-versioning-metadata` 3, `diagnostics-explorer` 2 |
+| `DocumentSessionEventsCompliance` | `event-reads` | 5 | `event-reads` 4, `documents-core` 1 |
 | `DocumentWriteContractCompliance` | `documents-core` | 15 | `documents-core` 10, `session-exposes-connection` 5 |
 | `EventAppendCompliance` | `event-append-complete` | 11 | `event-append-complete` 10, `event-conjoined-tenancy` 1 |
 | `EventFailureCategoryCompliance` | `event-append-complete` | 6 | `event-append-complete` 5, `fetch-for-writing` 1 |
-| `EventMetadataCompliance` | `event-append-complete` | 23 | `event-append-complete` 22, `event-reads` 1 |
 | `EventProjectionRegistrationCompliance` | `inline-projections` | 9 | `inline-projections` 7, `subscriptions-side-effects` 2 |
 | `EventQueryCompliance` | `event-reads` | 53 | `event-reads` 33, `dcb-core` 20 |
 | `EventTypeMappingCompliance` | `event-append-complete` | 5 | `event-append-complete` 3, `aggregation-live-inline` 2 |
@@ -89,7 +89,7 @@ row then says what), so a node's count below is what it really has to port.
 | `SoftDeleteCompliance.OrPredicates` | `documents-versioning-metadata` | 2 | `query-where-order` 2 |
 | `StreamIdentityGuardCompliance` | `event-append-complete` | 12 | `event-append-complete` 4, `fetch-for-writing` 3, `stream-lifecycle` 3, `aggregation-live-inline` 2 |
 | `StreamStateQueryCompliance` | `event-linq-queries` | 15 | `event-linq-queries` 10, `stream-lifecycle` 5 |
-| `StringStreamIdentityCompliance` | `event-append-complete` | 21 | `fetch-for-writing` 8, `event-append-complete` 5, `event-reads` 4, `aggregation-live-inline` 3, `stream-lifecycle` 1 |
+| `StringStreamIdentityCompliance` | `event-append-complete` | 21 | `event-append-complete` 9, `fetch-for-writing` 8, `aggregation-live-inline` 3, `stream-lifecycle` 1 |
 | `StrongTypedDocumentIdCompliance` | `documents-core` | 16 | `documents-core` 11, `query-where-order` 5 |
 | `StrongTypedIdentityCompliance` | `event-append-complete` | 12 | `fetch-for-writing` 8, `aggregation-live-inline` 2, `daemon-core` 2 |
 | `TagValueListingCompliance` | `dcb-core` | 16 | `dcb-core` 15, `stream-lifecycle` 1 |
@@ -840,11 +840,11 @@ Node: `event-reads`. Every fact goes through `session.events` (`startStream`, `f
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_writable_session_exposes_the_full_event_store_api` | deferred | `event-reads` |  |
-| `a_query_session_exposes_the_read_only_event_store_api` | deferred | `event-reads` |  |
-| `appending_through_the_accessor_rides_the_session_unit_of_work` | deferred | `event-reads` |  |
-| `documents_and_events_written_through_one_session_commit_together` | deferred | `event-reads` | Set by hand (#36). The document half exists since `documents-core`; the fact waits for `session.events`, like the rest of its suite |
-| `the_accessor_reads_events_back_from_the_stream_it_appended` | deferred | `event-reads` |  |
+| `a_writable_session_exposes_the_full_event_store_api` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionEventsCompliance.kt |  |
+| `a_query_session_exposes_the_read_only_event_store_api` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionEventsCompliance.kt |  |
+| `appending_through_the_accessor_rides_the_session_unit_of_work` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionEventsCompliance.kt |  |
+| `documents_and_events_written_through_one_session_commit_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionEventsCompliance.kt |  |
+| `the_accessor_reads_events_back_from_the_stream_it_appended` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentSessionEventsCompliance.kt |  |
 
 ## DocumentStoreDiagnosticsCompliance
 
@@ -1046,7 +1046,7 @@ Node: `event-append-complete`.
 | `headers_survive_the_round_trip` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
 | `an_event_without_headers_reports_no_header_rather_than_throwing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
 | `events_carry_the_default_tenant_in_a_single_tenant_store` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
-| `the_typed_event_wrapper_exposes_the_same_metadata` | deferred | `event-reads` | Set by hand (#43). Loads one event by its id, which the reads node provides |
+| `the_typed_event_wrapper_exposes_the_same_metadata` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
 | `the_session_correlation_and_causation_ids_are_stamped_on_every_event_when_enabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
 | `the_session_correlation_and_causation_ids_are_dropped_when_disabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
 | `the_session_user_name_is_stamped_on_every_event_when_enabled` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventMetadataCompliance.kt |  |
@@ -2379,17 +2379,17 @@ Node: `event-reads`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `fetch_stream_returns_every_event_in_order` | deferred | `event-reads` |  |
-| `fetch_stream_bounded_by_version` | deferred | `event-reads` |  |
-| `fetch_stream_from_a_starting_version` | deferred | `event-reads` |  |
-| `fetch_stream_within_a_version_window` | deferred | `event-reads` |  |
-| `fetch_stream_as_of_a_timestamp` | deferred | `event-reads` |  |
-| `fetch_stream_for_an_unknown_stream_is_empty` | deferred | `event-reads` |  |
-| `fetch_stream_state_reports_version_and_timestamps` | deferred | `event-reads` |  |
-| `fetch_stream_state_for_an_unknown_stream_is_null` | deferred | `event-reads` |  |
-| `stream_state_carries_the_aggregate_type_when_the_stream_was_typed` | deferred | `event-reads` |  |
-| `load_a_single_event_typed_and_untyped` | deferred | `event-reads` |  |
-| `load_an_unknown_event_returns_null` | deferred | `event-reads` |  |
+| `fetch_stream_returns_every_event_in_order` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `fetch_stream_bounded_by_version` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `fetch_stream_from_a_starting_version` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `fetch_stream_within_a_version_window` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `fetch_stream_as_of_a_timestamp` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `fetch_stream_for_an_unknown_stream_is_empty` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `fetch_stream_state_reports_version_and_timestamps` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `fetch_stream_state_for_an_unknown_stream_is_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `stream_state_carries_the_aggregate_type_when_the_stream_was_typed` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `load_a_single_event_typed_and_untyped` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
+| `load_an_unknown_event_returns_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamReadCompliance.kt |  |
 
 ## StreamStateQueryCompliance
 
@@ -2451,10 +2451,10 @@ Node: `event-append-complete`. Its shared configuration also registers an inline
 | `start_stream_and_read_it_back_by_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `appending_to_an_existing_string_keyed_stream_continues_its_versions` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `events_on_a_string_keyed_stream_carry_the_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
-| `stream_state_reports_the_key_and_version` | deferred | `event-reads` | Set by hand (#43). Reads a stream with a bound, or its state: the reads node provides `fetchStream` with bounds and `fetchStreamState` for both stream identities, and the issue of `event-append-complete` leaves them out |
-| `stream_state_for_an_unknown_key_is_null` | deferred | `event-reads` | Set by hand (#43). Reads a stream with a bound, or its state: the reads node provides `fetchStream` with bounds and `fetchStreamState` for both stream identities, and the issue of `event-append-complete` leaves them out |
-| `fetch_stream_bounded_by_version_on_a_string_key` | deferred | `event-reads` | Set by hand (#43). Reads a stream with a bound, or its state: the reads node provides `fetchStream` with bounds and `fetchStreamState` for both stream identities, and the issue of `event-append-complete` leaves them out |
-| `fetch_stream_from_a_starting_version_on_a_string_key` | deferred | `event-reads` | Set by hand (#43). Reads a stream with a bound, or its state: the reads node provides `fetchStream` with bounds and `fetchStreamState` for both stream identities, and the issue of `event-append-complete` leaves them out |
+| `stream_state_reports_the_key_and_version` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `stream_state_for_an_unknown_key_is_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `fetch_stream_bounded_by_version_on_a_string_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `fetch_stream_from_a_starting_version_on_a_string_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `aggregate_a_string_keyed_stream_live` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `aggregate_a_string_keyed_stream_at_an_earlier_version` | deferred | `aggregation-live-inline` | uses live aggregation |
 | `aggregate_an_unknown_string_key_is_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |

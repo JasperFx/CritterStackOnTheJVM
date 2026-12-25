@@ -38,7 +38,6 @@ data class ShipmentDispatched(val at: Instant = Instant.EPOCH)
  * opt-in columns run on `compliance_event_metadata_all` (correlation and causation, user name, headers) and
  * `compliance_event_metadata_none`.
  *
- * `the_typed_event_wrapper_exposes_the_same_metadata` loads one event by its id, which is the reads node's.
  * In its default append mode the JVM's store takes its timestamps from the application's clock, so both
  * timestamp-override facts run (`SupportsEventTimestampOverrides`); under the `Quick` mode they are skipped, as in
  * C#. A session carries headers (`SupportsSessionHeaders`).
@@ -189,6 +188,24 @@ abstract class EventMetadataComplianceBase<F : StoreFixture>(fixtureType: Class<
     }
 
     // ---- opt-in metadata (jasperfx#1472) ----
+
+    @Test
+    fun the_typed_event_wrapper_exposes_the_same_metadata() {
+        val streamId = UUID.randomUUID()
+
+        val session = openSession()
+        session.events.startStream(streamId, ShipmentBooked("SHP-1"))
+        session.saveChanges()
+
+        val stored = session.events.fetchStream(streamId).single()
+        val typed = shouldNotBeNull(session.events.load(ShipmentBooked::class.java, stored.id()))
+
+        assertEquals(stored.id(), typed.id())
+        assertEquals(stored.version(), typed.version())
+        assertEquals(stored.sequence(), typed.sequence())
+        assertEquals(stored.streamId(), typed.streamId())
+        assertEquals("SHP-1", typed.data().reference)
+    }
 
     // Marten: flexible_event_metadata.check_metadata_correlation_id_enabled, check_metadata_causation_id_enabled
     @Test

@@ -10,6 +10,7 @@ import net.jasperfx.events.ExistingStreamIdCollisionException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamIdentity
+import net.jasperfx.events.StreamState
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.ArchivedStreamException
 import net.jasperfx.events.EventDeserializationFailureException
@@ -43,6 +44,7 @@ import net.jasperfx.weasel.StorageOperation
 import net.jasperfx.weasel.UnitOfWork
 import org.postgresql.util.PSQLException
 import org.postgresql.util.ServerErrorMessage
+import java.lang.reflect.Modifier
 import java.sql.ResultSet
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -295,8 +297,91 @@ internal class EventStorage(
 
     // ---- reading ----
 
-    /** The events of one stream in the order they were appended, archived and skipped ones left out. */
-    fun streamEvents(id: UUID?, key: String?, tenantId: String): QueryHandler<List<Event<*>>> = StreamEvents(this, id, key, tenantId)
+    /**
+     * The events of one stream in the order they were appended, archived and skipped ones left out, within the
+     * bounds Marten's `FetchStreamAsync` takes: up to [version], stamped no later than [timestamp], from
+     * [fromVersion]. 0 and null are no bound.
+     */
+    fun streamEvents(
+        id: UUID?,
+        key: String?,
+        tenantId: String,
+        version: Long = 0,
+        timestamp: Instant? = null,
+        fromVersion: Long = 0,
+    ): QueryHandler<List<Event<*>>> = StreamEvents(this, id, key, tenantId, version, timestamp?.let(::timestampBound), fromVersion)
+
+    /** The stream's row as its state, or null: Marten's `FetchStreamStateAsync`. */
+    fun streamState(id: UUID?, key: String?, tenantId: String): QueryHandler<StreamState> = StreamStateRead(this, id, key, tenantId)
+
+    /** The event of that id, or null: Marten's `LoadAsync(Guid)`. */
+    fun singleEvent(eventId: UUID): QueryHandler<Event<*>> = SingleEvent(this, eventId)
+
+    /**
+     * A time to compare the `timestamp` column with, as text for `?::timestamptz`: cut to microseconds as Npgsql
+     * cuts the `DateTimeOffset` it binds, so that the bound and the stored time are compared at the precision the
+     * column has. A bound before the year 1 or after the year 9999, which no event of either runtime is stamped
+     * with, is the column's own extreme.
+     */
+    fun timestampBound(bound: Instant): String {
+        // by the seconds, since an Instant reaches years no OffsetDateTime holds
+        if (bound.epochSecond < FIRST_SECOND_OF_YEAR_1) return "-infinity"
+        if (bound.epochSecond >= FIRST_SECOND_OF_YEAR_10000) return "infinity"
+        return timestampText(bound)
+    }
+
+    /**
+     * Marten's `LoadAsync<T>` adds `T` to the event types before it reads, so that a row another process wrote
+     * under the type's alias is read as a `T`. Only a class an event can be an instance of is registered: a
+     * supertype asked for (an interface, an abstract class) names no alias.
+     */
+    fun registerLoadedType(eventType: Class<*>) {
+        val abstractType = eventType.isInterface || Modifier.isAbstract(eventType.modifiers)
+        if (eventType == Any::class.java || (abstractType && !eventType.isSealed)) return
+        // a sealed family registers what it permits, as at an append
+        registry.addEventType(eventType)
+    }
+
+    /**
+     * [event] as an event of [eventType], or a `ClassCastException` that names both types: Marten's
+     * `As<IEvent<T>>()`, which fails with `InvalidCastException`. Never null: the caller asked for an event by
+     * its id and named its type, and a different type is a mistake to hear about.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> typed(eventType: Class<T>, event: Event<*>): Event<T> {
+        val data = event.data()
+        if (!eventType.isInstance(data)) {
+            throw ClassCastException(
+                "The event with the id " + event.id() + " is a " + data?.javaClass?.name + " (event type " + event.eventTypeName() +
+                    "), and cannot be read as a " + eventType.name,
+            )
+        }
+        return event as Event<T>
+    }
+
+    /** `select <the event columns> from mt_events as d`, the select every read of whole events starts with. */
+    fun appendEventSelect(builder: CommandBuilder): CommandBuilder =
+        builder.append(
+            "select d.id, d.type, d.version, d.data, d.seq_id, d.stream_id, d.timestamp, d.tenant_id, d.mt_dotnet_type, " +
+                "d.correlation_id, d.causation_id, d.headers, d.user_name, d.is_archived from ",
+        ).appendIdentifier(eventsTable).append(" as d")
+
+    /** One row of the streams table as a state: Marten's `ISelector<StreamState>.Resolve`. */
+    fun readStreamState(rs: ResultSet): StreamState {
+        val typeName = rs.getString(3)
+        return StreamState(
+            if (isGuid) rs.getObject(1, UUID::class.java) else null,
+            if (isGuid) null else rs.getString(1),
+            rs.getLong(2),
+            // never an error: a stream another deployment started still reports its version and its times
+            if (typeName.isNullOrEmpty()) null else registry.tryResolveAggregateType(typeName),
+            NpgsqlMoments.instantRead(rs.getObject(4, OffsetDateTime::class.java)),
+            NpgsqlMoments.instantRead(rs.getObject(5, OffsetDateTime::class.java)),
+            rs.getBoolean(6),
+            // NOT NULL DEFAULT 0, and read as 0 from a database in the middle of a migration, as Marten reads it
+            rs.getLong(7),
+        )
+    }
 
     /**
      * The stream's version, 0 when it is not stored: Marten's `BuildCommandForReadingVersionForStream`, the first
@@ -416,6 +501,10 @@ internal class EventStorage(
     private companion object {
         val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
         val NO_MEMBER = DocumentMember("", Void.TYPE, { null }, null)
+
+        /** 0001-01-01T00:00:00Z and 10000-01-01T00:00:00Z in seconds of the epoch: the years a `DateTimeOffset` holds lie between them. */
+        const val FIRST_SECOND_OF_YEAR_1 = -62_135_596_800L
+        const val FIRST_SECOND_OF_YEAR_10000 = 253_402_300_800L
     }
 }
 
@@ -749,12 +838,16 @@ internal class StreamEvents(
     private val id: UUID?,
     private val key: String?,
     private val tenantId: String,
+    private val version: Long = 0,
+    private val timestamp: String? = null,
+    private val fromVersion: Long = 0,
 ) : QueryHandler<List<Event<*>>> {
     override fun configureCommand(builder: CommandBuilder) {
-        builder.append(
-            "select d.id, d.type, d.version, d.data, d.seq_id, d.stream_id, d.timestamp, d.tenant_id, d.mt_dotnet_type, " +
-                "d.correlation_id, d.causation_id, d.headers, d.user_name, d.is_archived from ",
-        ).appendIdentifier(storage.eventsTable).append(" as d where d.is_archived = FALSE and d.is_skipped = FALSE")
+        storage.appendEventSelect(builder).append(" where d.is_archived = FALSE and d.is_skipped = FALSE")
+        // Marten's order (EventStatement.writeWhereClause); 0 and null are no bound
+        if (version != 0L) builder.append(" and d.version <= ").appendParameter(version)
+        if (fromVersion != 0L) builder.append(" and d.version >= ").appendParameter(fromVersion)
+        if (timestamp != null) builder.append(" and d.timestamp <= ").appendParameter(timestamp).append("::timestamptz")
         if (storage.conjoined) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
         builder.append(" and d.stream_id = ")
         if (id != null) builder.appendParameter(id) else builder.appendParameter(key)
@@ -766,6 +859,39 @@ internal class StreamEvents(
         while (rs.next()) events.add(storage.readEvent(rs))
         return events
     }
+}
+
+/**
+ * One event by its id: Marten's `SingleEventQueryHandler`, `<the event select> where id = ?` and nothing else. No
+ * filter on the tenant, on archived or on skipped events: an id names one row.
+ */
+internal class SingleEvent(private val storage: EventStorage, private val eventId: UUID) : QueryHandler<Event<*>> {
+    override fun configureCommand(builder: CommandBuilder) {
+        storage.appendEventSelect(builder).append(" where d.id = ").appendParameter(eventId)
+    }
+
+    override fun handle(rs: ResultSet, index: Int): Event<*>? = if (rs.next()) storage.readEvent(rs) else null
+}
+
+/**
+ * A stream's row: Marten's `StreamStateSql` and its closed-shape handler,
+ * `select id, version, type, timestamp, created, is_archived, compacted_version from mt_streams where id = ?
+ * [and tenant_id = ?]`. No filter on archived streams: an archived stream has a state.
+ */
+internal class StreamStateRead(
+    private val storage: EventStorage,
+    private val id: UUID?,
+    private val key: String?,
+    private val tenantId: String,
+) : QueryHandler<StreamState> {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select id, version, type, timestamp, created, is_archived, compacted_version from ")
+            .appendIdentifier(storage.streamsTable).append(" where id = ")
+        if (id != null) builder.appendParameter(id) else builder.appendParameter(key)
+        if (storage.conjoined) builder.append(" and tenant_id = ").appendParameter(tenantId)
+    }
+
+    override fun handle(rs: ResultSet, index: Int): StreamState? = if (rs.next()) storage.readStreamState(rs) else null
 }
 
 /**

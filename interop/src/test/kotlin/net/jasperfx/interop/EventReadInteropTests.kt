@@ -1,0 +1,425 @@
+package net.jasperfx.interop
+
+import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.StreamState
+import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.testing.TestDataSource
+import net.jasperfx.weasel.testing.Results
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.databind.JsonNode
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+
+/**
+ * The reads of a stream, of a stream's state and of one event, both ways against released .NET Marten (#44): ten
+ * store configurations (the default append mode and `Quick`, each with no metadata setting and with all four, and
+ * the default mode with the streams' aggregate registered as an inline snapshot; each for Guid ids and for string
+ * keys), each in a schema .NET created.
+ *
+ * In each one Marten starts a stream and appends to it, starts a second one and archives it, and the JVM writes
+ * the first stream again as its own. Then both runtimes make the same reads of the same rows, and the answers are
+ * compared: `FetchStreamAsync` and `fetchStream` within fourteen bounds (a version, a first version, a time, and
+ * combinations; zero, negative and past the end), `FetchStreamStateAsync` and `fetchStreamState`, `LoadAsync(Guid)`
+ * and `load(id)` for every event, and `LoadAsync<T>` and `load(type, id)` for an event of the type, of another type
+ * and for an id that is not stored. The streams read are Marten's, the JVM's, the archived one and one nobody wrote.
+ *
+ * The two streams hold times out of order on purpose: the second event of a start, and of an append under the
+ * default mode, carries a timestamp of its own, years ahead. A timestamp bound is a filter and not a cut.
+ *
+ * **The JVM reads through a store that wrote none of the streams,** as each of the console's processes is one: a
+ * store that started a stream of a type knows the type's alias from then on, on both runtimes, and a store that
+ * did not finds it among its projections or not at all. So the state's aggregate type is compared between two
+ * stores that have to find it, and the store that wrote is asked beside them.
+ *
+ * The console runs the ten configurations in two processes (`batch`).
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class EventReadInteropTests {
+    private companion object {
+        const val SESSION = """"correlationId":"corr-s","causationId":"cause-s","userName":"user-s","headers":{"region":"eu"}"""
+        const val OWN_TIMESTAMP = "2031-05-06T07:08:09.123456Z"
+
+        /** The end of every string stream key of these tests: a key is a value, and is only ever bound. */
+        const val QUOTED_SUFFIX = "-o'k"
+    }
+
+    private val file = "event-read-interop"
+
+    /** The bounds of one `fetchStream`, Marten's three: zero and null are no bound. */
+    data class Bound(val version: Long = 0, val timestamp: Instant? = null, val fromVersion: Long = 0) {
+        fun json(): String = """{"version":$version,"fromVersion":$fromVersion""" + (if (timestamp == null) "" else ""","timestamp":"$timestamp"""") + "}"
+    }
+
+    /** What one stream is asked: its bounds, the events to load by id, and the events to load as a trip leg. */
+    class Reads(val stream: String, val bounds: List<Bound>, val load: List<UUID>, val loadLegs: List<UUID>) {
+        lateinit var dotnet: JsonNode
+
+        fun step(quoted: String): String =
+            """{"op":"reads","stream":$quoted,"bounds":[${bounds.joinToString(",") { it.json() }}],""" +
+                """"load":[${load.joinToString(",") { "\"$it\"" }}],"loadLegs":[${loadLegs.joinToString(",") { "\"$it\"" }}]}"""
+    }
+
+    /** One store configuration: an append mode, the metadata settings all off or all on, and a stream identity. */
+    inner class Config(val shape: String, val keyed: Boolean, val metadata: Boolean, val quick: Boolean, val registered: Boolean = false) {
+        val schema = InteropShapes.schemaFor(shape, "_reads")
+        val dotnetStream = newStream()
+        val jvmStream = newStream()
+        val archivedStream = newStream()
+        val missingStream = newStream()
+
+        /** The store that wrote the JVM's stream. */
+        lateinit var writer: DocumentStore
+
+        /** A store that wrote nothing: every read of the tests is its. */
+        lateinit var store: DocumentStore
+        lateinit var archivedIds: List<UUID>
+        lateinit var reads: List<Reads>
+
+        fun newStream(): String = if (keyed) "read/" + UUID.randomUUID() + QUOTED_SUFFIX else UUID.randomUUID().toString()
+
+        fun quoted(stream: String): String = DotnetHarness.json.writeValueAsString(stream)
+
+        fun open(): DocumentStore {
+            writer = DocumentStore.forOptions(JvmStoreSchema.optionsFor(shape, schema, TestDataSource()))
+            store = DocumentStore.forOptions(JvmStoreSchema.optionsFor(shape, schema, TestDataSource()))
+            return writer
+        }
+
+        fun jvmEvents(stream: String, bound: Bound = Bound(), store: DocumentStore = this.store): List<EventEnvelope<*>> = store.querySession().use { session ->
+            if (keyed) session.events.fetchStream(stream, bound.version, bound.timestamp, bound.fromVersion)
+            else session.events.fetchStream(UUID.fromString(stream), bound.version, bound.timestamp, bound.fromVersion)
+        }
+
+        fun jvmState(stream: String, store: DocumentStore = this.store): StreamState? = store.querySession().use { session ->
+            if (keyed) session.events.fetchStreamState(stream) else session.events.fetchStreamState(UUID.fromString(stream))
+        }
+
+        fun readsOf(stream: String): Reads = reads.single { it.stream == stream }
+
+        fun live(): List<Reads> = listOf(readsOf(dotnetStream), readsOf(jvmStream))
+
+        fun close() {
+            if (::writer.isInitialized) writer.close()
+            if (::store.isInitialized) store.close()
+        }
+
+        override fun toString(): String = shape
+    }
+
+    private val all: List<Config> = listOf(false, true).flatMap { keyed ->
+        listOf(
+            Config(EventOptionShapes.metadata(keyed, 0), keyed, metadata = false, quick = false),
+            Config(EventOptionShapes.metadata(keyed, 15), keyed, metadata = true, quick = false),
+            Config(EventOptionShapes.append(EventOptionShapes.QUICK, keyed), keyed, metadata = false, quick = true),
+            Config(EventOptionShapes.append(EventOptionShapes.QUICK_METADATA, keyed), keyed, metadata = true, quick = true),
+            Config(if (keyed) InteropShapes.EVENT_SLICE_STRING else InteropShapes.EVENT_SLICE, keyed, metadata = false, quick = false, registered = true),
+        )
+    }
+
+    fun configs(): List<Config> = all
+
+    private fun steps(steps: List<String>): String = """{"steps":[${steps.joinToString(",")}]}"""
+
+    /** The bounds asked of a stream of five events whose third and fourth were stamped at [third] and [fourth]. */
+    private fun boundsOf(third: Instant, fourth: Instant): List<Bound> {
+        val own = Instant.parse(OWN_TIMESTAMP)
+        return listOf(
+            Bound(),
+            Bound(version = 2),
+            Bound(fromVersion = 3),
+            Bound(version = 4, fromVersion = 2),
+            Bound(version = 2, fromVersion = 3),
+            Bound(version = -1),
+            Bound(fromVersion = -1),
+            Bound(version = 99),
+            Bound(timestamp = third),
+            Bound(timestamp = third.minus(1, ChronoUnit.MICROS)),
+            Bound(timestamp = own),
+            Bound(timestamp = own.minus(1, ChronoUnit.MICROS)),
+            Bound(version = 4, timestamp = fourth, fromVersion = 2),
+            Bound(timestamp = Instant.parse("2000-01-01T00:00:00Z")),
+        )
+    }
+
+    @BeforeAll
+    fun writeAndRead() {
+        DotnetHarness.assumeAvailable()
+        Results.line(file, "# The reads of a stream, its state and one event, both ways with Marten ${DotnetHarness.martenVersion} (PostgreSQL ${postgresMajor()})")
+
+        // 1. Marten creates each schema, starts its stream and appends to it (the second event of each call with a
+        //    timestamp of its own), and starts and archives a second stream
+        val first = DotnetHarness.batch(all.flatMap { c ->
+            val session = if (c.metadata) "$SESSION," else ""
+            listOf(
+                DotnetHarness.Call("create-schema", c.shape, c.schema),
+                DotnetHarness.Call("event-calls", c.shape, c.schema, steps(listOf(
+                    """{"op":"start","stream":${c.quoted(c.dotnetStream)},"aggregate":"trip",$session"events":[""" +
+                        """{"kind":"started","rider":"ann","seats":2},{"kind":"leg","km":4,"own":{"timestamp":"$OWN_TIMESTAMP"}},{"kind":"ended","paid":true}]}""",
+                    """{"op":"append","stream":${c.quoted(c.dotnetStream)},$session"events":[""" +
+                        """{"kind":"leg","km":6},{"kind":"leg","km":7,"own":{"timestamp":"$OWN_TIMESTAMP"}}]}""",
+                    """{"op":"start","stream":${c.quoted(c.archivedStream)},"aggregate":"trip",$session"events":[{"kind":"started","rider":"bea","seats":1},{"kind":"leg","km":9}]}""",
+                    """{"op":"archive","stream":${c.quoted(c.archivedStream)}}""",
+                ))),
+            )
+        })
+        all.forEachIndexed { i, c ->
+            val written = first[2 * i + 1]["steps"].items()
+            for (step in written) assertTrue(step["ok"].asBoolean(), "Marten's write for ${c.shape}: $step")
+            c.archivedIds = written[2]["events"].items().map { UUID.fromString(it["id"].asString()) }
+        }
+
+        // 2. the JVM writes the same stream into the schema Marten created, and says what is to be read
+        for (c in all) {
+            c.open().lightweightSession().use { session ->
+                if (c.metadata) {
+                    session.correlationId = "corr-s"
+                    session.causationId = "cause-s"
+                    session.lastModifiedBy = "user-s"
+                    session.setHeader("region", "eu")
+                }
+                val started = arrayOf<Any>(TripStarted("ann", 2), TripLeg(4), TripEnded(true))
+                val start = if (c.keyed) session.events.startStream(InteropKeyedTrip::class.java, c.jvmStream, *started)
+                else session.events.startStream(InteropTrip::class.java, UUID.fromString(c.jvmStream), *started)
+                start.events()[1].atTimestamp(Instant.parse(OWN_TIMESTAMP))
+                session.saveChanges()
+
+                val appended = arrayOf<Any>(TripLeg(6), TripLeg(7))
+                val append = if (c.keyed) session.events.append(c.jvmStream, *appended) else session.events.append(UUID.fromString(c.jvmStream), *appended)
+                append.events()[1].atTimestamp(Instant.parse(OWN_TIMESTAMP))
+                session.saveChanges()
+            }
+
+            val nobody = UUID.randomUUID()
+            c.reads = listOf(c.dotnetStream, c.jvmStream).map { stream ->
+                val events = c.jvmEvents(stream, store = c.writer)
+                check(events.size == 5) { "${c.shape}: $stream holds ${events.size} events" }
+                Reads(stream, boundsOf(events[2].timestamp(), events[3].timestamp()), events.map { it.id() } + nobody,
+                    loadLegs = listOf(events[1].id(), events[0].id(), nobody))
+            } + Reads(c.archivedStream, listOf(Bound(), Bound(version = 1), Bound(fromVersion = 2)), c.archivedIds, loadLegs = listOf(c.archivedIds[1])) +
+                Reads(c.missingStream, listOf(Bound(), Bound(version = 1)), emptyList(), emptyList())
+        }
+
+        // 3. Marten makes every read
+        val second = DotnetHarness.batch(all.map { c ->
+            DotnetHarness.Call("event-calls", c.shape, c.schema, steps(c.reads.map { it.step(c.quoted(it.stream)) }))
+        })
+        all.forEachIndexed { i, c ->
+            val answers = second[i]["steps"].items()
+            c.reads.forEachIndexed { r, reads ->
+                assertTrue(answers[r]["ok"].asBoolean(), "Marten's reads of ${reads.stream} for ${c.shape}: ${answers[r]}")
+                reads.dotnet = answers[r]
+            }
+        }
+    }
+
+    @AfterAll
+    fun close() {
+        for (c in all) c.close()
+    }
+
+    private fun instant(node: JsonNode): Instant = OffsetDateTime.parse(node.asString()).toInstant()
+
+    private fun text(node: JsonNode?): String? = if (node == null || node.isNull) null else node.asString()
+
+    // ---------------------------------------------------------------- a stream within its bounds
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("configs")
+    fun `both runtimes read the same events of a stream within every bound`(c: Config) {
+        for (reads in c.reads) {
+            val answers = reads.dotnet["bounded"].items()
+            assertEquals(reads.bounds.size, answers.size)
+            reads.bounds.forEachIndexed { i, bound ->
+                val dotnet = answers[i]["versions"].items().map { it.asLong() }
+                val jvm = c.jvmEvents(reads.stream, bound).map { it.version() }
+                assertEquals(dotnet, jvm, "${c.shape}, ${reads.stream}, $bound: Marten's FetchStreamAsync and the JVM's fetchStream")
+            }
+        }
+
+        // and what Marten answers is what the bounds mean: checked on Marten's answers, which the JVM's equal
+        for (reads in c.live()) {
+            val versions = reads.dotnet["bounded"].items().map { answer -> answer["versions"].items().map { it.asLong() } }
+            assertEquals(listOf(1L, 2L, 3L, 4L, 5L), versions[0], "no bound")
+            assertEquals(listOf(1L, 2L), versions[1], "up to version 2")
+            assertEquals(listOf(3L, 4L, 5L), versions[2], "from version 3")
+            assertEquals(listOf(2L, 3L, 4L), versions[3], "versions 2 to 4")
+            assertEquals(emptyList<Long>(), versions[4], "a window that ends before it starts")
+            assertEquals(emptyList<Long>(), versions[5], "a version of -1 is compared as it is")
+            assertEquals(listOf(1L, 2L, 3L, 4L, 5L), versions[6], "a first version of -1 is compared as it is")
+            assertEquals(listOf(1L, 2L, 3L, 4L, 5L), versions[7], "a version past the end")
+            // the third event's own time: it is read, and the second, stamped years ahead, is not
+            assertTrue(3L in versions[8] && 2L !in versions[8], "the time of the third event, inclusive: ${versions[8]}")
+            assertFalse(3L in versions[9], "a microsecond before the third event: ${versions[9]}")
+            assertEquals(listOf(1L, 2L, 3L, 4L, 5L), versions[10], "the latest time any event carries")
+            assertFalse(2L in versions[11], "a microsecond before the second event's own time: ${versions[11]}")
+            assertTrue(versions[12].all { it in 2L..4L } && 2L !in versions[12], "versions 2 to 4 no later than the fourth: ${versions[12]}")
+            assertEquals(emptyList<Long>(), versions[13], "before every event")
+        }
+        // an archived stream and a stream nobody wrote have no events to fetch, whatever the bound
+        for (stream in listOf(c.archivedStream, c.missingStream)) {
+            for (answer in c.readsOf(stream).dotnet["bounded"].items()) assertEquals(0, answer["versions"].size(), "$stream: $answer")
+        }
+
+        if (!c.keyed) {
+            val versions = c.readsOf(c.jvmStream).dotnet["bounded"].items().map { answer -> answer["versions"].items().map { it.asLong() } }
+            Results.line(file, "- `${c.shape}`: fourteen bounds over each of four streams answer the same from `FetchStreamAsync` and `fetchStream`. " +
+                "Of the JVM's stream, the events no later than its third event's time: ${versions[8]}; a microsecond earlier: ${versions[9]}; " +
+                "no later than `$OWN_TIMESTAMP`: ${versions[10]}; a microsecond earlier: ${versions[11]}.")
+        }
+    }
+
+    // ---------------------------------------------------------------- a stream's state
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("configs")
+    fun `both runtimes read the same state of a stream`(c: Config) {
+        for (reads in c.reads) {
+            val dotnet = reads.dotnet["state"]
+            val jvm = c.jvmState(reads.stream)
+            if (reads.stream == c.missingStream) {
+                assertTrue(dotnet.isNull, "Marten's state of a stream nobody wrote: $dotnet")
+                assertNull(jvm)
+                continue
+            }
+            assertNotNull(jvm, "${c.shape}: the JVM's state of ${reads.stream}")
+            if (c.keyed) {
+                assertEquals(reads.stream, text(dotnet["key"]))
+                assertEquals(reads.stream, jvm!!.key())
+                assertNull(jvm.id())
+            } else {
+                assertEquals(reads.stream, text(dotnet["id"]))
+                assertEquals(UUID.fromString(reads.stream), jvm!!.id())
+                assertNull(jvm.key())
+                assertNull(text(dotnet["key"]))
+            }
+            assertEquals(dotnet["version"].asLong(), jvm.version(), "${c.shape}, ${reads.stream}: the version")
+            assertEquals(text(dotnet["aggregateType"]), jvm.aggregateType()?.simpleName, "${c.shape}, ${reads.stream}: the aggregate type")
+            assertEquals(instant(dotnet["lastTimestamp"]), jvm.lastTimestamp(), "${c.shape}, ${reads.stream}: the last timestamp")
+            assertEquals(instant(dotnet["created"]), jvm.created(), "${c.shape}, ${reads.stream}: created")
+            assertEquals(dotnet["isArchived"].asBoolean(), jvm.isArchived, "${c.shape}, ${reads.stream}: archived")
+            assertEquals(dotnet["compactedVersion"].asLong(), jvm.compactedVersion(), "${c.shape}, ${reads.stream}: the compacted version")
+        }
+
+        val trip = if (c.keyed) "InteropKeyedTrip" else "InteropTrip"
+        for (reads in c.live()) {
+            assertEquals(5L, reads.dotnet["state"]["version"].asLong())
+            assertFalse(reads.dotnet["state"]["isArchived"].asBoolean())
+            // a store that started no stream of the type finds the type among its projections, or not at all
+            assertEquals(if (c.registered) trip else null, text(reads.dotnet["state"]["aggregateType"]), "${c.shape}: Marten's aggregate type of ${reads.stream}")
+        }
+        // the store that started a stream of the type knows its alias from then on, as a Marten store does
+        assertEquals(trip, c.jvmState(c.jvmStream, c.writer)!!.aggregateType()?.simpleName)
+        val archived = c.readsOf(c.archivedStream).dotnet["state"]
+        assertTrue(archived["isArchived"].asBoolean(), "the state of an archived stream is read, and says so: $archived")
+        assertEquals(2L, archived["version"].asLong())
+        if (!c.keyed) {
+            Results.line(file, "- `${c.shape}`: `FetchStreamStateAsync` and `fetchStreamState` give the same state for Marten's stream, the JVM's, " +
+                "the archived one (`isArchived` true, version 2) and one nobody wrote (none); the aggregate type of a stream typed `interop_trip`, " +
+                "from a store that started no such stream: ${text(c.readsOf(c.jvmStream).dotnet["state"]["aggregateType"])} on both.")
+        }
+    }
+
+    // ---------------------------------------------------------------- one event by its id
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("configs")
+    fun `both runtimes load the same event by its id`(c: Config) {
+        var compared = 0
+        for (reads in c.reads) {
+            val answers = reads.dotnet["loaded"].items()
+            assertEquals(reads.load.size, answers.size)
+            reads.load.forEachIndexed { i, id ->
+                val dotnet = answers[i]
+                val jvm = c.store.querySession().use { it.events.load(id) }
+                if (dotnet.isNull) {
+                    assertNull(jvm, "${c.shape}: Marten finds no event $id")
+                    return@forEachIndexed
+                }
+                assertNotNull(jvm, "${c.shape}: Marten finds the event $id")
+                val what = "${c.shape}, version ${jvm!!.version()} of ${reads.stream}"
+                assertEquals(id, jvm.id())
+                assertEquals(dotnet["version"].asLong(), jvm.version(), what)
+                assertEquals(dotnet["sequence"].asLong(), jvm.sequence(), what)
+                assertEquals(dotnet["eventTypeName"].asString(), jvm.eventTypeName(), what)
+                assertEquals(dotnet["clrType"].asString(), jvm.data()!!.javaClass.simpleName, what)
+                assertEquals(instant(dotnet["timestamp"]), jvm.timestamp(), what)
+                assertEquals(dotnet["tenantId"].asString(), jvm.tenantId(), what)
+                if (c.keyed) assertEquals(text(dotnet["streamKey"]), jvm.streamKey(), what) else assertEquals(text(dotnet["streamId"]), jvm.streamId().toString(), what)
+                assertEquals(text(dotnet["correlationId"]), jvm.correlationId(), what)
+                assertEquals(text(dotnet["causationId"]), jvm.causationId(), what)
+                assertEquals(text(dotnet["userName"]), jvm.userName(), what)
+                val dotnetHeaders = dotnet["headers"].let { if (it == null || it.isNull || it.size() == 0) emptyMap() else it.propertyNames().associateWith { name -> it[name].asString() } }
+                assertEquals(dotnetHeaders, (jvm.headers() ?: emptyMap()).mapValues { it.value.toString() }, what)
+                assertEquals(dotnet["isArchived"].asBoolean(), jvm.isArchived, what)
+                when (val data = jvm.data()) {
+                    is TripStarted -> assertEquals(listOf<Any>(dotnet["data"]["Rider"].asString(), dotnet["data"]["Seats"].asInt()), listOf<Any>(data.rider, data.seats), what)
+                    is TripLeg -> assertEquals(dotnet["data"]["Kilometres"].asInt(), data.kilometres, what)
+                    is TripEnded -> assertEquals(dotnet["data"]["Paid"].asBoolean(), data.paid, what)
+                    else -> throw AssertionError("$what: an event of ${data?.javaClass}")
+                }
+                compared++
+            }
+        }
+        // five of each live stream and two archived ones
+        assertEquals(12, compared, c.shape)
+
+        // the metadata each event carries, on Marten's answers, which the JVM's equal
+        for (reads in c.live()) {
+            for (event in reads.dotnet["loaded"].items().take(5)) {
+                assertEquals(if (c.metadata) "corr-s" else null, text(event["correlationId"]), "${c.shape}: $event")
+                assertEquals(if (c.metadata) "cause-s" else null, text(event["causationId"]), "${c.shape}: $event")
+                assertEquals(if (c.metadata) "user-s" else null, text(event["userName"]), "${c.shape}: $event")
+                assertFalse(event["isArchived"].asBoolean())
+            }
+            assertTrue(reads.dotnet["loaded"].items()[5].isNull, "an id that is not stored")
+        }
+        for (event in c.readsOf(c.archivedStream).dotnet["loaded"].items()) {
+            assertTrue(event["isArchived"].asBoolean(), "an archived event is loaded by its id, and says so: $event")
+        }
+        if (!c.keyed) {
+            Results.line(file, "- `${c.shape}`: `LoadAsync(Guid)` and `load(id)` give the same event for each of the twelve stored ones " +
+                "(version, sequence, type, time, tenant, stream, the four metadata values, the archived flag, the data), two of them archived, and none for an id that is not stored.")
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("configs")
+    fun `both runtimes load an event as its type and refuse another type`(c: Config) {
+        for (reads in c.live()) {
+            val (leg, started, nobody) = reads.dotnet["legs"].items()
+            val (legId, startedId, nobodyId) = reads.loadLegs
+
+            assertEquals(2L, leg["version"].asLong())
+            assertEquals(4, leg["kilometres"].asInt())
+            val jvmLeg = c.store.querySession().use { it.events.load(TripLeg::class.java, legId) }!!
+            assertEquals(2L, jvmLeg.version())
+            assertEquals(4, jvmLeg.data().kilometres)
+
+            // Marten's As<IEvent<T>>() and the JVM's twin of it
+            assertEquals("System.InvalidCastException", text(started["error"]), "${c.shape}: Marten's LoadAsync<TripLeg> of a TripStarted: $started")
+            assertThrows(ClassCastException::class.java) { c.store.querySession().use { it.events.load(TripLeg::class.java, startedId) } }
+
+            assertTrue(nobody.isNull, "${c.shape}: $nobody")
+            assertNull(c.store.querySession().use { it.events.load(TripLeg::class.java, nobodyId) })
+        }
+        val archivedLeg = c.readsOf(c.archivedStream).dotnet["legs"].items().single()
+        assertEquals(9, archivedLeg["kilometres"].asInt())
+        assertEquals(9, c.store.querySession().use { it.events.load(TripLeg::class.java, c.archivedIds[1]) }!!.data().kilometres)
+        if (!c.keyed) {
+            Results.line(file, "- `${c.shape}`: `LoadAsync<TripLeg>` and `load(TripLeg, id)` give the leg, refuse a `TripStarted` " +
+                "(`System.InvalidCastException`, `ClassCastException`) and give none for an id that is not stored.")
+        }
+    }
+}

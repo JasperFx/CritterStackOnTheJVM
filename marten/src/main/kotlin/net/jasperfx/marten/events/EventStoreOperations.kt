@@ -4,6 +4,8 @@ import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamAction
+import net.jasperfx.events.StreamState
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -32,13 +34,70 @@ interface QueryEventStore {
      * stream that is not stored: Marten's `FetchStreamAsync(Guid)` with no bound. One round trip. An event another
      * runtime wrote is read by its alias, so its type must be registered (`events { it.addEventType(…) }`); an alias
      * no registered type has, on a row whose `mt_dotnet_type` names no class either, fails with
-     * `UnknownEventTypeException`. The bounds (a version, a time), the stream's state and the queries are the reads
-     * node's.
+     * `UnknownEventTypeException`.
+     *
+     * An event marked as skipped is left out with the archived ones, so an archived stream reads as empty. The
+     * events of the tombstone stream (the events that fill the sequence numbers of a failed save) are read like any
+     * other stream's, and are never among the events of another stream.
      */
     fun fetchStream(streamId: UUID): List<EventEnvelope<*>>
 
+    /**
+     * The events of the stream [streamId] up to and including [version]: Marten's `FetchStreamAsync(Guid, version)`.
+     * A [version] of 0 is no bound.
+     */
+    fun fetchStream(streamId: UUID, version: Long): List<EventEnvelope<*>>
+
+    /**
+     * The events of the stream [streamId] within the bounds, Marten's
+     * `FetchStreamAsync(Guid, version, timestamp, fromVersion)` with its parameters in its order:
+     *
+     * - [version]: no event of a later version (0 is no bound);
+     * - [timestamp]: no event stamped after it (null is no bound; an event stamped exactly then is in);
+     * - [fromVersion]: no event of an earlier version (0 is no bound).
+     *
+     * The bounds are joined with "and", in one statement and one round trip. In Kotlin they can be named:
+     * `fetchStream(id, fromVersion = 3)`. A time is compared as the events table holds it, to the microsecond.
+     */
+    fun fetchStream(streamId: UUID, version: Long = 0, timestamp: Instant? = null, fromVersion: Long = 0): List<EventEnvelope<*>>
+
     /** [fetchStream] for a store whose streams are named by a string. */
     fun fetchStream(streamKey: String): List<EventEnvelope<*>>
+
+    /** [fetchStream] up to a version, for a store whose streams are named by a string. */
+    fun fetchStream(streamKey: String, version: Long): List<EventEnvelope<*>>
+
+    /** [fetchStream] within bounds, for a store whose streams are named by a string. */
+    fun fetchStream(streamKey: String, version: Long = 0, timestamp: Instant? = null, fromVersion: Long = 0): List<EventEnvelope<*>>
+
+    /**
+     * What the store keeps about the stream [streamId] apart from its events (its version, the aggregate type it
+     * was started as, when it was started and last appended to, whether it is archived), or null for a stream that
+     * is not stored: Marten's `FetchStreamStateAsync(Guid)`. One round trip, and no event is read.
+     *
+     * An archived stream's state is returned, with `isArchived` true. The aggregate type is null for a stream
+     * started with no type and for one whose type this store has not registered.
+     */
+    fun fetchStreamState(streamId: UUID): StreamState?
+
+    /** [fetchStreamState] for a store whose streams are named by a string: Marten's `FetchStreamStateAsync(string)`. */
+    fun fetchStreamState(streamKey: String): StreamState?
+
+    /**
+     * The event with the id [eventId], with its metadata, or null when there is none: Marten's `LoadAsync(Guid)`.
+     * One round trip.
+     *
+     * An event is named by its id alone, as in Marten: an archived event and one marked as skipped are returned
+     * (the event says `isArchived`), and so is an event of another tenant.
+     */
+    fun load(eventId: UUID): EventEnvelope<*>?
+
+    /**
+     * [load] for an event known to be a [eventType]: Marten's `LoadAsync<T>(Guid)`. The type is registered as an
+     * event type, as an append registers it. An event of another type fails with `ClassCastException`, as Marten's
+     * fails with `InvalidCastException`; it is never read as null.
+     */
+    fun <T : Any> load(eventType: Class<T>, eventId: UUID): EventEnvelope<T>?
 }
 
 /**
@@ -221,6 +280,9 @@ inline fun <reified T : Any> QueryEventStore.aggregateStream(streamId: UUID): T?
 
 /** `session.events.aggregateStream<Trip>(key)`. */
 inline fun <reified T : Any> QueryEventStore.aggregateStream(streamKey: String): T? = aggregateStream(T::class.java, streamKey)
+
+/** [QueryEventStore.load] with the event type from the call site: `session.events.load<TripStarted>(eventId)`. */
+inline fun <reified T : Any> QueryEventStore.load(eventId: UUID): EventEnvelope<T>? = load(T::class.java, eventId)
 
 /** `session.events.startStream<Trip>(id, started)`. */
 inline fun <reified T : Any> EventStoreOperations.startStream(id: UUID, vararg events: Any): StreamAction =
