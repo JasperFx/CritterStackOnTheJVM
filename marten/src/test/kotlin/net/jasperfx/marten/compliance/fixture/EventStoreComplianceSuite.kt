@@ -191,6 +191,13 @@ class ComplianceFetchWritingLiveFixture : StoreFixture("compliance_fetch_writing
     }
 }
 
+/** `EventFailureCategoryCompliance`'s configuration, in `compliance_failures`. */
+class ComplianceFailuresFixture : StoreFixture("compliance_failures") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addEventTypes(listOf(AccountOpened::class.java, MoneyDeposited::class.java, MoneyWithdrawn::class.java)) }
+    }
+}
+
 /** `StringKeyedLiveFetchForWritingCompliance`'s configuration, in `compliance_fetch_writing_live_string`. */
 class ComplianceFetchWritingLiveStringFixture : StoreFixture("compliance_fetch_writing_live_string") {
     override fun configure(options: StoreOptions.Builder) {

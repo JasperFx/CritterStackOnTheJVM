@@ -60,7 +60,7 @@ Ten methods on `DocumentStore`. Each of the three kinds opens with no argument, 
 
 | Level | Reads | `saveChanges()` | Held between calls |
 |---|---|---|---|
-| `READ_COMMITTED` | a pooled connection in autocommit, one round trip, returned | its own transaction on its own connection; re-run by the store's write retry rules, each attempt on a new connection | **nothing**, except after an exclusive fetch for writing (below) |
+| `READ_COMMITTED` | a pooled connection in autocommit, one round trip, returned | its own transaction on its own connection; re-run by the store's write retry rules, each attempt on a new connection | **nothing**, except after an exclusive fetch for writing or an exclusive append (below) |
 | `REPEATABLE_READ`, `SERIALIZABLE` | on the held transaction | on the held transaction, **one attempt**, then commit | a connection and its transaction, from the first read until `saveChanges()` or `close()` |
 
 A repeatable-read or serializable session has one snapshot: what it reads does not change while it is open. Its
@@ -68,9 +68,10 @@ save is never re-run, because a re-run would write decisions made on a snapshot 
 `40001` reaches the caller as `ConcurrentUpdateException`. After a save, committed or failed, the connection goes back
 to the pool and the next call starts a new transaction and a new snapshot.
 
-**The one case where a read-committed session holds a connection: an exclusive fetch for writing.**
-`session.events.fetchForExclusiveWriting(…)` locks the stream's row, and a lock lives as long as its transaction, so
-from that call the session keeps the connection and the transaction of the fetch until `saveChanges()` or `close()`
+**The two cases where a read-committed session holds a connection: an exclusive fetch for writing and an
+exclusive append.** `session.events.fetchForExclusiveWriting(…)` and `session.events.appendExclusive(…)` (#43) each
+lock the stream's row with the statement that reads its version, and a lock lives as long as its transaction, so
+from that call the session keeps the connection and the transaction of that read until `saveChanges()` or `close()`
 ([Events](EVENTS.md)). The save then runs on that transaction and is attempted once, as at the held levels, and after
 it, committed or failed, the session holds nothing again. `close()` without a save rolls the transaction back, which
 releases the lock, and returns the connection (`FetchForWritingRoundTripTests`: the connection is out while the
@@ -79,6 +80,12 @@ that waits for the row longer than its command timeout gets `StreamLockedExcepti
 its session is closed, as Marten's is, and the session rolls it back before it returns the connection: the
 driver's transaction state at the moment of the return is idle (`FetchForWritingTests`, with a data source that
 asks the driver), so nothing is left to the pool, and the same store reads on and later takes the lock.
+
+The exclusive append has the same three properties, each with its own test (`VersionedAndLockedAppendTests`, for
+Guid ids and for string keys): `close()` without a save gives up the lock and returns the connection, proved by a
+second session that then takes the lock; a writer that waits out its command timeout is refused with
+`StreamLockedException` and returns a connection whose transaction state is idle; and the save runs on the held
+transaction, once.
 
 The held levels set the isolation on the connection with JDBC's `setTransactionIsolation`, as `OwnedTransactions`
 does, and rely on the pool to reset it when the connection is returned. *(inferred)*: HikariCP resets the isolation

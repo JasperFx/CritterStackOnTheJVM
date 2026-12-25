@@ -1,7 +1,9 @@
 package net.jasperfx.marten.compliance
 
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.events.EmptyEventStreamException
 import net.jasperfx.events.ExistingStreamIdCollisionException
+import net.jasperfx.events.NonExistentStreamException
 import net.jasperfx.marten.compliance.fixture.ComplianceGuidFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceStringFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
@@ -35,8 +37,8 @@ class AppendLedger {
  * because the refusal is thrown before anything reaches the store.
  *
  * The C# configurations name the schemas `compliance_event_append` and `compliance_event_append_string` and register
- * the event types, so the facts run on the default store of their stream identity. The facts on the expected-version
- * and exclusive appends, on several streams in one unit of work and on conjoined tenancy wait for their nodes.
+ * the event types, so the facts run on the default store of their stream identity. The fact on conjoined tenancy waits for its
+ * node. Where the C# reads a stream's state for its version, these read the last event's version.
  */
 class EventAppendCompliance : EventStoreComplianceSuite<ComplianceGuidFixture>(ComplianceGuidFixture::class.java) {
     private fun newKey(): String = "ledger-" + UUID.randomUUID().toString().replace("-", "")
@@ -97,5 +99,130 @@ class EventAppendCompliance : EventStoreComplianceSuite<ComplianceGuidFixture>(C
 
         assertThrows(EmptyEventStreamException::class.java) { session.events.startStream(newKey()) }
         assertThrows(EmptyEventStreamException::class.java) { session.events.startStream(AppendLedger::class.java, newKey()) }
+    }
+
+    // ---- appendOptimistic / appendExclusive against a stream that does not exist ----
+
+    // The Guid-keyed pair is pinned by EventFailureCategoryCompliance; only the string-keyed pair is new here.
+
+    // Marten: append_events_optimistic_or_exclusive_with_string_identity
+    //   .append_optimistic_sad_path_because_the_stream_does_not_already_exist
+    @Test
+    fun appending_optimistically_to_a_string_key_that_does_not_exist_is_refused(stringConfiguration: ComplianceStringFixture) {
+        use(stringConfiguration)
+
+        val session = openSession()
+
+        assertThrows(NonExistentStreamException::class.java) { session.events.appendOptimistic(newKey(), AppendLedgerCredited(BigDecimal(10))) }
+    }
+
+    // Marten: append_events_optimistic_or_exclusive_with_string_identity
+    //   .append_exclusive_sad_path_because_the_stream_does_not_already_exist
+    @Test
+    fun appending_exclusively_to_a_string_key_that_does_not_exist_is_refused(stringConfiguration: ComplianceStringFixture) {
+        use(stringConfiguration)
+
+        val session = openSession()
+
+        assertThrows(NonExistentStreamException::class.java) { session.events.appendExclusive(newKey(), AppendLedgerCredited(BigDecimal(10))) }
+    }
+
+    // ---- appendOptimistic losing a race ----
+
+    // Marten: append_events_optimistic_or_exclusive_with_guid_identity.append_optimistic_sad_path_with_concurrency_issue
+    @Test
+    fun an_optimistic_append_fails_when_another_write_commits_first() {
+        val streamId = UUID.randomUUID()
+
+        val first = openSession()
+        first.events.startStream(streamId, AppendLedgerOpened("Ada"), AppendLedgerCredited(BigDecimal(10)))
+        first.saveChanges()
+
+        // Reads the stream's version now, and checks it at commit
+        first.events.appendOptimistic(streamId, AppendLedgerCredited(BigDecimal(20)))
+
+        openSession().use { second ->
+            second.events.append(streamId, AppendLedgerNoted("in between"))
+            second.saveChanges()
+        }
+
+        assertThrows(ConcurrencyException::class.java) { first.saveChanges() }
+
+        val query = openSession()
+        assertEquals(3L, query.events.fetchStream(streamId).last().version())
+    }
+
+    // Marten: append_events_optimistic_or_exclusive_with_string_identity.append_optimistic_sad_path_with_concurrency_issue
+    @Test
+    fun an_optimistic_append_to_a_string_key_fails_when_another_write_commits_first(stringConfiguration: ComplianceStringFixture) {
+        use(stringConfiguration)
+
+        val key = newKey()
+
+        val first = openSession()
+        first.events.startStream(key, AppendLedgerOpened("Ada"), AppendLedgerCredited(BigDecimal(10)))
+        first.saveChanges()
+
+        first.events.appendOptimistic(key, AppendLedgerCredited(BigDecimal(20)))
+
+        openSession().use { second ->
+            second.events.append(key, AppendLedgerNoted("in between"))
+            second.saveChanges()
+        }
+
+        assertThrows(ConcurrencyException::class.java) { first.saveChanges() }
+
+        val query = openSession()
+        assertEquals(3L, query.events.fetchStream(key).last().version())
+    }
+
+    // ---- Several streams in one unit of work ----
+
+    // Marten: event_store_with_string_identifiers_for_stream.store_on_multiple_streams_at_a_time
+    @Test
+    fun several_string_keyed_streams_commit_in_one_unit_of_work(stringConfiguration: ComplianceStringFixture) {
+        use(stringConfiguration)
+
+        val first = newKey()
+        val second = newKey()
+
+        openSession().use { session ->
+            session.events.append(first, AppendLedgerNoted("a"), AppendLedgerNoted("b"))
+            session.events.append(second, AppendLedgerNoted("c"), AppendLedgerNoted("d"), AppendLedgerNoted("e"))
+            session.saveChanges()
+        }
+
+        val query = openSession()
+
+        val firstEvents = query.events.fetchStream(first)
+        assertEquals(first, firstEvents.last().streamKey())
+        assertEquals(2L, firstEvents.last().version())
+
+        val secondEvents = query.events.fetchStream(second)
+        assertEquals(second, secondEvents.last().streamKey())
+        assertEquals(3L, secondEvents.last().version())
+    }
+
+    // The Guid twin of store_on_multiple_streams_at_a_time, mixing a started stream with appends to an existing one
+    @Test
+    fun several_streams_commit_in_one_unit_of_work() {
+        val existing = UUID.randomUUID()
+        openSession().use { session ->
+            session.events.startStream(existing, AppendLedgerOpened("Ada"))
+            session.saveChanges()
+        }
+
+        val started = UUID.randomUUID()
+        openSession().use { session ->
+            session.events.startStream(started, AppendLedgerOpened("Grace"), AppendLedgerCredited(BigDecimal(5)))
+            session.events.append(existing, AppendLedgerCredited(BigDecimal(10)), AppendLedgerCredited(BigDecimal(20)))
+            session.saveChanges()
+        }
+
+        val query = openSession()
+        assertEquals(2L, query.events.fetchStream(started).last().version())
+
+        val events = query.events.fetchStream(existing)
+        assertEquals(listOf(1L, 2L, 3L), events.map { it.version() })
     }
 }

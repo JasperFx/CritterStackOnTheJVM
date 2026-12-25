@@ -17,8 +17,8 @@ row then says what), so a node's count below is what it really has to port.
 
 | Node | Plan assigned | Ported | Adapted | Deferred | Out of scope | Owns |
 |---|---|---|---|---|---|---|
-| `event-append-complete` | 99 | 4 | 0 | 58 | 0 | 62 |
-| `event-reads` | 76 | 0 | 0 | 56 | 0 | 56 |
+| `event-append-complete` | 99 | 18 | 0 | 40 | 0 | 58 |
+| `event-reads` | 76 | 0 | 0 | 60 | 0 | 60 |
 | `aggregation-live-inline` | 48 | 21 | 0 | 31 | 0 | 52 |
 | `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 193 | 0 | 1444 | 1 | 1638 |
+| **Total** | 1638 | 207 | 0 | 1430 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -88,7 +88,7 @@ row then says what), so a node's count below is what it really has to port.
 | `SoftDeleteCompliance.OrPredicates` | `documents-versioning-metadata` | 2 | `query-where-order` 2 |
 | `StreamIdentityGuardCompliance` | `event-append-complete` | 12 | `event-append-complete` 4, `fetch-for-writing` 3, `stream-lifecycle` 3, `aggregation-live-inline` 2 |
 | `StreamStateQueryCompliance` | `event-linq-queries` | 15 | `event-linq-queries` 10, `stream-lifecycle` 5 |
-| `StringStreamIdentityCompliance` | `event-append-complete` | 21 | `event-append-complete` 9, `fetch-for-writing` 8, `aggregation-live-inline` 3, `stream-lifecycle` 1 |
+| `StringStreamIdentityCompliance` | `event-append-complete` | 21 | `fetch-for-writing` 8, `event-append-complete` 5, `event-reads` 4, `aggregation-live-inline` 3, `stream-lifecycle` 1 |
 | `StrongTypedDocumentIdCompliance` | `documents-core` | 16 | `documents-core` 11, `query-where-order` 5 |
 | `StrongTypedIdentityCompliance` | `event-append-complete` | 12 | `fetch-for-writing` 8, `aggregation-live-inline` 2, `daemon-core` 2 |
 | `TagValueListingCompliance` | `dcb-core` | 16 | `dcb-core` 15, `stream-lifecycle` 1 |
@@ -969,12 +969,12 @@ Node: `event-append-complete`.
 | `a_stream_cannot_be_started_without_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
 | `a_string_keyed_stream_cannot_be_started_without_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
 | `under_conjoined_tenancy_starting_an_existing_stream_in_its_own_tenant_is_refused` | deferred | `event-conjoined-tenancy` | gated by `SupportsConjoinedEventTenancy`; uses conjoined event tenancy |
-| `appending_optimistically_to_a_string_key_that_does_not_exist_is_refused` | deferred | `event-append-complete` |  |
-| `appending_exclusively_to_a_string_key_that_does_not_exist_is_refused` | deferred | `event-append-complete` |  |
-| `an_optimistic_append_fails_when_another_write_commits_first` | deferred | `event-append-complete` |  |
-| `an_optimistic_append_to_a_string_key_fails_when_another_write_commits_first` | deferred | `event-append-complete` |  |
-| `several_string_keyed_streams_commit_in_one_unit_of_work` | deferred | `event-append-complete` |  |
-| `several_streams_commit_in_one_unit_of_work` | deferred | `event-append-complete` |  |
+| `appending_optimistically_to_a_string_key_that_does_not_exist_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
+| `appending_exclusively_to_a_string_key_that_does_not_exist_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
+| `an_optimistic_append_fails_when_another_write_commits_first` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
+| `an_optimistic_append_to_a_string_key_fails_when_another_write_commits_first` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
+| `several_string_keyed_streams_commit_in_one_unit_of_work` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
+| `several_streams_commit_in_one_unit_of_work` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
 
 ## EventDataMaskingCompliance
 
@@ -1024,12 +1024,12 @@ Node: `event-append-complete`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `append_optimistic_to_a_stream_that_does_not_exist_fails_as_a_non_existent_stream` | deferred | `event-append-complete` |  |
-| `append_exclusive_to_a_stream_that_does_not_exist_fails_as_a_non_existent_stream` | deferred | `event-append-complete` |  |
+| `append_optimistic_to_a_stream_that_does_not_exist_fails_as_a_non_existent_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventFailureCategoryCompliance.kt |  |
+| `append_exclusive_to_a_stream_that_does_not_exist_fails_as_a_non_existent_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventFailureCategoryCompliance.kt |  |
 | `reading_a_stream_with_an_event_of_an_unknown_type_fails_as_an_unknown_event_type` | deferred | `event-append-complete` | gated by `SupportsUnknownEventTypes` |
 | `reading_a_stream_with_an_unreadable_event_fails_as_a_deserialization_failure` | deferred | `event-append-complete` | gated by `SupportsUnreadableEvents` |
 | `an_exclusive_fetch_of_a_stream_another_session_holds_fails_as_stream_locked` | deferred | `fetch-for-writing` | gated by `SupportsStreamLocking`; uses the fetch-for-writing family |
-| `append_exclusive_to_a_stream_another_session_holds_fails_as_stream_locked` | deferred | `event-append-complete` | gated by `SupportsStreamLocking` |
+| `append_exclusive_to_a_stream_another_session_holds_fails_as_stream_locked` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventFailureCategoryCompliance.kt | gated by `SupportsStreamLocking` |
 
 ## EventMetadataCompliance
 
@@ -2447,13 +2447,13 @@ Node: `event-append-complete`. Its shared configuration also registers an inline
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `start_stream_and_read_it_back_by_key` | deferred | `event-append-complete` |  |
-| `appending_to_an_existing_string_keyed_stream_continues_its_versions` | deferred | `event-append-complete` |  |
-| `events_on_a_string_keyed_stream_carry_the_key` | deferred | `event-append-complete` |  |
-| `stream_state_reports_the_key_and_version` | deferred | `event-append-complete` |  |
-| `stream_state_for_an_unknown_key_is_null` | deferred | `event-append-complete` |  |
-| `fetch_stream_bounded_by_version_on_a_string_key` | deferred | `event-append-complete` |  |
-| `fetch_stream_from_a_starting_version_on_a_string_key` | deferred | `event-append-complete` |  |
+| `start_stream_and_read_it_back_by_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `appending_to_an_existing_string_keyed_stream_continues_its_versions` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `events_on_a_string_keyed_stream_carry_the_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `stream_state_reports_the_key_and_version` | deferred | `event-reads` | Set by hand (#43). Reads a stream with a bound, or its state: the reads node provides `fetchStream` with bounds and `fetchStreamState` for both stream identities, and the issue of `event-append-complete` leaves them out |
+| `stream_state_for_an_unknown_key_is_null` | deferred | `event-reads` | Set by hand (#43). Reads a stream with a bound, or its state: the reads node provides `fetchStream` with bounds and `fetchStreamState` for both stream identities, and the issue of `event-append-complete` leaves them out |
+| `fetch_stream_bounded_by_version_on_a_string_key` | deferred | `event-reads` | Set by hand (#43). Reads a stream with a bound, or its state: the reads node provides `fetchStream` with bounds and `fetchStreamState` for both stream identities, and the issue of `event-append-complete` leaves them out |
+| `fetch_stream_from_a_starting_version_on_a_string_key` | deferred | `event-reads` | Set by hand (#43). Reads a stream with a bound, or its state: the reads node provides `fetchStream` with bounds and `fetchStreamState` for both stream identities, and the issue of `event-append-complete` leaves them out |
 | `aggregate_a_string_keyed_stream_live` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `aggregate_a_string_keyed_stream_at_an_earlier_version` | deferred | `aggregation-live-inline` | uses live aggregation |
 | `aggregate_an_unknown_string_key_is_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
@@ -2462,8 +2462,8 @@ Node: `event-append-complete`. Its shared configuration also registers an inline
 | `fetch_for_writing_a_string_key_with_a_stale_expected_version_fails` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `fetch_for_exclusive_writing_a_string_keyed_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `write_to_aggregate_by_string_key` | deferred | `fetch-for-writing` | uses live aggregation, the fetch-for-writing family |
-| `append_optimistic_against_an_existing_string_keyed_stream` | deferred | `event-append-complete` |  |
-| `append_exclusive_against_an_existing_string_keyed_stream` | deferred | `event-append-complete` |  |
+| `append_optimistic_against_an_existing_string_keyed_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `append_exclusive_against_an_existing_string_keyed_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `fetch_latest_by_string_key` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
 | `archive_a_string_keyed_stream` | deferred | `stream-lifecycle` | uses stream archiving |
 | `fetch_many_for_writing_by_key_returns_one_handle_per_key_in_order` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |

@@ -8,6 +8,7 @@ import net.jasperfx.marten.events.fetchForExclusiveWriting
 import net.jasperfx.marten.events.fetchForWriting
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
@@ -52,8 +53,9 @@ class StringLedger {
  * analogy. No capability gates: a store that declares string identity owes the same contract on the same methods as
  * it does for Guids; the only thing that changes is which column carries the identity.
  *
- * The facts on the reads, on `writeToAggregate`, `fetchLatest` and `fetchManyForWriting`, on the optimistic and
- * exclusive appends and on archiving wait for their nodes.
+ * The facts on a stream's state and on the bounded reads, on `writeToAggregate`, `fetchLatest` and
+ * `fetchManyForWriting` and on archiving wait for their nodes. Where the C# reads a stream's state for its version,
+ * these read the last event's version.
  */
 class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStringStreamsFixture>(ComplianceStringStreamsFixture::class.java) {
     /**
@@ -75,6 +77,74 @@ class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStrin
         }
 
         return key
+    }
+
+    @Test
+    fun start_stream_and_read_it_back_by_key() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(25)), StringLedgerEntryPosted(BigDecimal(75)))
+
+        val query = openSession()
+        val events = query.events.fetchStream(key)
+
+        assertEquals(3, events.size)
+        assertEquals(listOf(1L, 2L, 3L), events.map { it.version() })
+        assertEquals(StringLedgerOpened::class.java, events[0].data()!!.javaClass)
+    }
+
+    @Test
+    fun appending_to_an_existing_string_keyed_stream_continues_its_versions() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(10)))
+
+        openSession().use { session ->
+            session.events.append(key, StringLedgerEntryPosted(BigDecimal(5)))
+            session.saveChanges()
+        }
+
+        val query = openSession()
+        val events = query.events.fetchStream(key)
+
+        assertEquals(3, events.size)
+        assertEquals(3L, events.last().version())
+    }
+
+    @Test
+    fun events_on_a_string_keyed_stream_carry_the_key() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(1)))
+
+        val query = openSession()
+        val events = query.events.fetchStream(key)
+
+        assertTrue(events.all { it.streamKey() == key })
+
+        // The negative half of the contract: on a string-keyed stream the Guid slot is left at its default rather
+        // than being filled with a synthesized value. .NET's default is Guid.Empty; the JVM's is null (#7).
+        assertTrue(events.all { it.streamId() == null })
+    }
+
+    @Test
+    fun append_optimistic_against_an_existing_string_keyed_stream() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(10)))
+
+        openSession().use { session ->
+            session.events.appendOptimistic(key, StringLedgerEntryPosted(BigDecimal(5)))
+            session.saveChanges()
+        }
+
+        val query = openSession()
+        assertEquals(3L, query.events.fetchStream(key).last().version())
+    }
+
+    @Test
+    fun append_exclusive_against_an_existing_string_keyed_stream() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(10)))
+
+        openSession().use { session ->
+            session.events.appendExclusive(key, StringLedgerEntryPosted(BigDecimal(5)))
+            session.saveChanges()
+        }
+
+        val query = openSession()
+        assertEquals(3L, query.events.fetchStream(key).last().version())
     }
 
     @Test

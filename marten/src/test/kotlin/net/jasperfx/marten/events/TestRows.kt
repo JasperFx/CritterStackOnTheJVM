@@ -43,6 +43,23 @@ internal class TestRows(private val dataSource: () -> DataSource, private val sc
         }
     }
 
+    /** The database's own text of a function of the test's schema (`pg_get_functiondef`). */
+    fun functionDefinition(name: String): String = dataSource().connection.use { connection ->
+        connection.prepareStatement(
+            "select pg_get_functiondef(p.oid) from pg_proc p join pg_namespace n on n.oid = p.pronamespace " +
+                "where p.proname = ? and n.nspname = ?",
+        ).use { statement ->
+            statement.setString(1, name)
+            statement.setString(2, schemaName())
+            statement.executeQuery().use { rs -> check(rs.next()) { "the schema has no function of that name" }; rs.getString(1) }
+        }
+    }
+
+    /** Runs a definition the test read back from the database with [functionDefinition] and edited: never a value. */
+    fun runDefinition(definition: String) {
+        dataSource().connection.use { connection -> connection.createStatement().use { it.execute(definition) } }
+    }
+
     /** How many rows [table] has. */
     fun count(table: String): Long = select("count(*)", table)[0][0] as Long
 

@@ -8,6 +8,7 @@ import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.events.EventTypeNames
 import net.jasperfx.events.ExistingStreamIdCollisionException
 import net.jasperfx.events.StreamAction
+import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.UnknownEventTypeException
@@ -64,6 +65,7 @@ internal class StoreEventRegistry(options: EventStoreOptions, private val aggreg
     /** Marten's `EventGraph.BuildEvent`: an event the application wrapped itself keeps its own id, time and metadata. */
     override fun buildEvent(eventData: Any): Event<*> {
         if (eventData !is Event<*>) return super.buildEvent(eventData)
+        eventData.data()?.let { assertEventData(it) }
         val mapping = eventMappingFor(eventData.eventType())
         eventData.eventTypeName(mapping.eventTypeName())
         eventData.javaTypeName(mapping.javaTypeName())
@@ -158,7 +160,11 @@ internal class EventStorage(
      * Marten's `AssertStreamVersion`, for a stream handle that asked for its version to be checked and appended
      * nothing (`alwaysEnforceConsistency`): the save reads the stream's version and fails when it has moved.
      */
-    fun assertVersionOperation(stream: StreamAction): StorageOperation = AssertStreamVersion(this, stream)
+    fun assertVersionOperation(stream: StreamAction): StorageOperation {
+        // Marten hands the operation out from the session's event storage, which exists by then
+        ensureStorage()
+        return AssertStreamVersion(this, stream)
+    }
 
     /**
      * An event's timestamp as `mt_quick_append_events` takes it: cut to microseconds as Npgsql cuts a
@@ -374,7 +380,9 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
      * Marten's `QuickAppendEventsOperationBase.TryTransform`. The function's own version check (MT003), or the
      * streams' key refusing a start that lost a race with another start, is a stream id already in use for a start
      * (`ExistingStreamIdCollisionException`) and a version that moved for anything else
-     * (`EventStreamUnexpectedMaxEventIdException`, with the version the function found). The events' key on
+     * (`EventStreamUnexpectedMaxEventIdException`, with the version the function found). A start is the action's
+     * type and nothing else, as in Marten: an append that expects version 0 (`appendExpectingVersion(id, n, …)`
+     * with `n` events) of a stream that is stored is a version that moved, not a collision. The events' key on
      * the stream and the version refusing a row is two appends that could not see each other: Marten's
      * `EventStreamUnexpectedMaxEventIdExceptionTransform`, which reads the version out of the detail.
      *
@@ -385,9 +393,10 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
         val state = e.sqlState
         val identity = storage.identityOf(stream)
         val unique = state == SqlStates.UNIQUE_VIOLATION
-        val lostStartRace = stream.isStarting && unique && sem?.table.let { it == EventTables.STREAMS || it?.startsWith(EventTables.STREAMS + "_") == true }
+        val start = stream.actionType() == StreamActionType.START
+        val lostStartRace = start && unique && sem?.table.let { it == EventTables.STREAMS || it?.startsWith(EventTables.STREAMS + "_") == true }
         if (state == VERSION_MISMATCH || lostStartRace) {
-            if (stream.isStarting) return ExistingStreamIdCollisionException(identity, stream.aggregateType(), e)
+            if (start) return ExistingStreamIdCollisionException(identity, stream.aggregateType(), e)
             val actual = if (state == VERSION_MISMATCH) numberAfter(sem?.message, "actual ") else -1L
             return EventStreamUnexpectedMaxEventIdException(identity, stream.aggregateType(), stream.expectedVersionOnServer() ?: -1L, actual, e)
         }

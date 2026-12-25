@@ -94,6 +94,51 @@ interface EventStoreOperations : QueryEventStore {
     fun append(streamKey: String, events: Iterable<*>): StreamAction
 
     /**
+     * Append [events] to the stream [streamId], expecting it to be at [expectedVersion] **after** the append:
+     * Marten's `Append(Guid, long, …)`. The save fails with `EventStreamUnexpectedMaxEventIdException` when the
+     * stream is at another version than [expectedVersion] less the events this session has for the stream, and
+     * writes nothing. An expected version below that number of events is refused here (`IllegalArgumentException`);
+     * as in Marten, the events are with the session's stream by then.
+     *
+     * It has a name of its own, where Marten overloads `Append`: beside `append(stream, vararg events)` a call
+     * with an `Int` version would compile in Kotlin and append the number as an event.
+     */
+    fun appendExpectingVersion(streamId: UUID, expectedVersion: Long, vararg events: Any): StreamAction
+    fun appendExpectingVersion(streamId: UUID, expectedVersion: Long, events: Iterable<*>): StreamAction
+
+    /** [appendExpectingVersion] for a store whose streams are named by a string. */
+    fun appendExpectingVersion(streamKey: String, expectedVersion: Long, vararg events: Any): StreamAction
+    fun appendExpectingVersion(streamKey: String, expectedVersion: Long, events: Iterable<*>): StreamAction
+
+    /**
+     * Append [events] to the stream [streamId] only if nothing else writes to it before this session saves:
+     * Marten's `AppendOptimistic(Guid, …)`. **Reads the stream's version now,** in one round trip, and the save
+     * checks it: a stream that moved in between fails the save with `EventStreamUnexpectedMaxEventIdException`. A
+     * stream that is not stored is refused here, with `NonExistentStreamException`.
+     */
+    fun appendOptimistic(streamId: UUID, vararg events: Any): StreamAction
+    fun appendOptimistic(streamId: UUID, events: Iterable<*>): StreamAction
+
+    /** [appendOptimistic] for a store whose streams are named by a string. */
+    fun appendOptimistic(streamKey: String, vararg events: Any): StreamAction
+    fun appendOptimistic(streamKey: String, events: Iterable<*>): StreamAction
+
+    /**
+     * Append [events] to the stream [streamId] holding its row locked until this session saves: Marten's
+     * `AppendExclusive(Guid, …)`. **Reads the stream's version now with `for update`,** in a transaction the
+     * session keeps, with its connection, until `saveChanges()` or `close()`, as an exclusive fetch for writing
+     * does: other writers of the stream wait. A read that waits longer than the command timeout, as it does while
+     * another transaction holds the stream, fails with `StreamLockedException`; a stream that is not stored with
+     * `NonExistentStreamException`.
+     */
+    fun appendExclusive(streamId: UUID, vararg events: Any): StreamAction
+    fun appendExclusive(streamId: UUID, events: Iterable<*>): StreamAction
+
+    /** [appendExclusive] for a store whose streams are named by a string. */
+    fun appendExclusive(streamKey: String, vararg events: Any): StreamAction
+    fun appendExclusive(streamKey: String, events: Iterable<*>): StreamAction
+
+    /**
      * The stream [id] and its aggregate of [aggregateType], to decide on and append to: Marten's
      * `FetchForWriting<T>(Guid)`. One round trip. The handle carries the aggregate (null for a stream that is not
      * stored) and the stream's version; events appended to it are written by `saveChanges()`, which fails with a

@@ -1,4 +1,4 @@
-# Events: start a stream, append, read it, aggregate it, snapshot it and fetch it for writing (#8)
+# Events: start a stream, append, read it, aggregate it, snapshot it and fetch it for writing (#8, #43)
 
 The first event slice on the real store. A session starts a stream or appends to one through `session.events`; the
 save writes each stream's events with one call of the store's own `mt_quick_append_events`, in the same composite and
@@ -30,7 +30,9 @@ Kotlin has the same calls, `session.events`, and the reified `startStream<Trip>(
 **Scope.** This page grows with the slice. Built so far: starting a stream, appending, reading a whole stream,
 live aggregation, inline single-stream snapshots, `fetchForWriting` and `fetchForExclusiveWriting` for live and
 inline aggregates, and the command pipeline on these statements, for Guid stream ids and for string keys. That is
-the slice. The nodes after it own the rest: the appends that expect a version or take the stream exclusively,
+the slice (#8). The whole append contract (#43) is being added in pushes; so far the appends that name a version or
+a lock ([below](#appends-that-name-a-version-or-a-lock)) and the guard on what is handed over as an event. The nodes
+after it own the rest:
 `fetchLatest`, `fetchManyForWriting`, the fetches in a batch, the write cache, the identity guards, strong-typed stream ids, event reads with
 bounds and queries, `fetchLatest`, conjoined tenancy for events, archiving, multi-stream and async projections, DCB.
 
@@ -76,6 +78,9 @@ StoreOptions.builder(dataSource)
 | `startStream(id, events…)`, `startStream(key, events…)` | `StartStream(Guid, …)`, `StartStream(string, …)` |
 | `startNewStream(aggregateType, events…)` | `StartStream<T>(…)`, `StartStream(Type, …)`: the store makes the id |
 | `append(id, events…)`, `append(key, events…)` | `Append(Guid, …)`, `Append(string, …)` |
+| `appendExpectingVersion(id \| key, expectedVersion, events…)` | `Append(Guid \| string, long expectedVersion, …)`: a name of its own ([why](#appends-that-name-a-version-or-a-lock)) |
+| `appendOptimistic(id \| key, events…)` | `AppendOptimistic(Guid \| string, …)` |
+| `appendExclusive(id \| key, events…)` | `AppendExclusive(Guid \| string, …)` |
 | `fetchStream(id)`, `fetchStream(key)` | `FetchStreamAsync(Guid)`, `FetchStreamAsync(string)`, with no bound |
 | `aggregateStream(aggregateType, id)`, `aggregateStream(aggregateType, key)` | `AggregateStreamAsync<T>(Guid)`, `AggregateStreamAsync<T>(string)`, with no bound |
 | `fetchForWriting(aggregateType, id \| key)`, the same with an expected version | `FetchForWriting<T>(Guid \| string)`, `FetchForWriting<T>(…, long)` ([fetch for writing](#fetch-for-writing)) |
@@ -103,6 +108,10 @@ StoreOptions.builder(dataSource)
 | a call with a `UUID` on a store with string keys, or with a key on a store with Guid ids | `IllegalStateException` (Marten: `InvalidOperationException`) |
 | a start or an append with the empty `UUID`, or an empty key | `IllegalArgumentException` (Marten: `ArgumentOutOfRangeException`) |
 | a start with no event | `EmptyEventStreamException` |
+| an event that is a `Number`, a `String`, a `UUID`, a `Boolean`, a `Character` or a collection (an `Iterable`, a `Map`, an array), on every call that takes events and through a handle | `IllegalArgumentException`, naming the value's class and what was probably meant, never the value ([the guard](#what-is-handed-over-as-an-event)) |
+| `appendExpectingVersion` with a version lower than the number of events the session has for the stream | `IllegalArgumentException` (Marten: `ArgumentOutOfRangeException`), with Marten's message |
+| `appendOptimistic` or `appendExclusive` to a stream that is not stored | `NonExistentStreamException` (`net.jasperfx.events`), with the id; nothing is queued |
+| `appendExclusive` that waited for the stream's row longer than the session's command timeout | `StreamLockedException`; nothing is queued |
 | a write on a query session, or on a closed one | as every session write |
 | a start or an append from a before-save listener, also through a handle | `IllegalStateException`: the save's events are prepared before its listeners run ([where the JVM differs](#where-the-jvm-differs-from-marten-1070)) |
 
@@ -154,7 +163,11 @@ the class names are bound parameters, and the function's and tables' names go th
 | two appends that could not see each other (the key of `mt_events` on the stream and the version) | `EventStreamUnexpectedMaxEventIdException`, a `ConcurrencyException` |
 
 Both are Marten's, from the same conditions (`QuickAppendEventsOperationBase.TryTransform`,
-`EventStreamUnexpectedMaxEventIdExceptionTransform`). `ConcurrencyException` is now in `jasperfx`
+`EventStreamUnexpectedMaxEventIdExceptionTransform`). **A start is the action's type and nothing else,** as in
+Marten: an append that expects version 0 (`appendExpectingVersion(id, 3, three events)`) of a stream that is stored
+is `EventStreamUnexpectedMaxEventIdException`, not a collision (Marten's `ScenarioAggregateAndRepository.CanGuardVersion`).
+Until #43 the JVM took any action whose first event is version 1 for a start there, which no call of #8 could
+reach with a stored stream. `ConcurrencyException` is now in `jasperfx`
 (`net.jasperfx.ConcurrencyException`), where JasperFx has it, so that the event exceptions and the document ones
 derive from one type; it was in `weasel`. `weasel` had a class of its own called
 `EventStreamUnexpectedMaxEventIdException` for the spike-era event operations: it is gone, and those operations
@@ -168,6 +181,69 @@ statement by Npgsql and gives the error to the same operation.
 **A refused save writes nothing and keeps the session's streams,** as it keeps the session's documents: the next
 `saveChanges()` sends them again, each once, and `ejectAllPendingChanges()` drops them.
 `pendingChanges.streams()` lists them, and a commit's `ChangeSet.streams()` is what a listener is told.
+
+## Appends that name a version or a lock
+
+Three more ways to append (#43), each Marten's, for Guid ids and for string keys, with the events one by one or as a
+collection. Each returns the `StreamAction`, whose `expectedVersionOnServer()` is the version the save will ask the
+stream to be at.
+
+| Call | What it reads | What the save checks |
+|---|---|---|
+| `appendExpectingVersion(stream, expectedVersion, events…)` | nothing | the stream is at `expectedVersion` less the events the session has for it |
+| `appendOptimistic(stream, events…)` | the stream's version, in one round trip | the stream is still at the version read |
+| `appendExclusive(stream, events…)` | the stream's version ` for update`, in one round trip, in a transaction the session keeps | the same, and no other writer can have moved it |
+
+- **`expectedVersion` is the version the stream is to be at after the append,** as in Marten: an append of one
+  event to a stream at version 2 names 3. The version sent to `mt_quick_append_events` is that less the events of
+  the stream's action (JasperFx's `expecting`), so a second `appendExpectingVersion` to one stream in one session
+  counts both calls' events. A version lower than the number of events is refused at the call; as in JasperFx, the
+  events have joined the session's action by then, and `ejectAllPendingChanges()` drops them.
+- **A mismatch fails the save** with `EventStreamUnexpectedMaxEventIdException` (the function's own
+  version check, `MT003`), and the save writes nothing. With the default append mode a version of 1 for a stream that is
+  not stored starts the stream, as in Marten: the function reads a missing stream as version 0.
+- **`appendOptimistic` and `appendExclusive` need the stream to be stored.** A stream that is not (version 0) is
+  `NonExistentStreamException`, Marten's, at the call. The read is Marten's version statement, bound by the
+  session's tenant.
+- **`appendExclusive` holds a connection,** exactly as an exclusive fetch does ([below](#the-exclusive-fetch),
+  [Sessions](SESSIONS.md)): the row is locked from the call until `saveChanges()` or `close()`, also at read
+  committed; another writer's plain append waits for the row; a second exclusive append or exclusive fetch waits for
+  at most its command timeout and is then refused with `StreamLockedException`, and its connection goes back clean.
+  A plain append whose save times out behind the lock is weasel's `CommandException`, the twin of Marten's
+  `MartenCommandException`.
+- **A plain `append` after `appendExclusive` or `appendOptimistic` to the same stream** joins the same action and
+  keeps its expected version (Marten's `Bug_2143`).
+
+**Why the first has a name of its own.** Marten's is an overload of `Append`. On the JVM an overload
+`append(stream, expectedVersion: Long, vararg events)` beside `append(stream, vararg events)` binds some calls to the
+wrong one: in Kotlin, which does not widen an `Int` to a `Long`, `append(id, version, event)` with an `Int` variable,
+an `Int` member read from Java, an `Int` expression or a `Short` compiles, runs the plain append and stores the number
+as an event; in Java every such call with the events one by one is refused as ambiguous. Measured with a throwaway
+of both shapes (86 call shapes with the shared name, 43 with a name of its own): under `appendExpectingVersion` no
+shape binds to another method, the Kotlin `Int` shapes do not compile, and every Java shape (an `int`, an `Integer`,
+a `long`, a `Long`, a literal) compiles and binds as meant. `startNewStream` has its own name for the same class of
+reason.
+
+### What is handed over as an event
+
+An event is an object of the application's own. A `java.lang.Number`, a `String`, a `UUID`, a `Boolean` or a
+`Character` handed over as one is refused with `IllegalArgumentException` at the call, on every call that takes
+events (`startStream`, `startNewStream`, `append`, `appendExpectingVersion`, `appendOptimistic`, `appendExclusive`,
+a handle's `appendOne` and `appendMany`), and also when it is the data of an `Event` the application wrapped itself.
+The check is `EventRegistry.assertEventData` in `jasperfx`. The message names the value's class and what was
+probably meant (a version or an id in the wrong place), never the value. No event type is registered for a refused
+value, and nothing is queued.
+
+**A collection is refused the same way:** a value among the events that is an `Iterable`, a `Map` or an array
+("An event cannot be a collection: pass the events one by one, or use the call that takes a collection of
+events"). `append(id, event, listOf(event2))` compiles in Kotlin and in Java, binds to the call that takes the
+events one by one, and would store the list as one event; so would a Kotlin array that is not spread. The calls
+that take a collection of events are unchanged: they unpack it first, so the check sees each event and never the
+collection, and a collection inside a collection is refused. **Marten 10.7.0 stores the collection as one event**
+(measured in all three append modes, on `StartStream` and `Append`): a `List<object>`, a `List<T>`, an `object[]`,
+a `T[]`, a `Dictionary<string, object>` or a `HashSet<object>` among the events becomes one row of `mt_events`
+whose `type` is `List<object>`, `object_[]`, `ev_[]`, … and whose `data` is the JSON array or object, and
+`FetchStreamAsync` reads it back as that collection. The JVM refuses where Marten stores, by the lead's call.
 
 ## Reading a stream
 
@@ -598,6 +674,30 @@ What both runtimes need, for one stream to be shared:
   the session API writes. Marten reads the event by its alias (measured); with the alias not registered on the
   .NET side it is not measured.
 
+- **The append that names a version is `appendExpectingVersion`,** not an overload of `append` (#43): on the JVM
+  the overload binds some calls to the plain append with the number as an event
+  ([measured](#appends-that-name-a-version-or-a-lock)).
+- **A number, a text, an id, a flag, a character or a collection is refused as an event** (#43), at the call.
+  Marten 10.7.0 stores none of the first five either, but by its types and not by a guard of its own (measured in
+  all three append modes, on `StartStream` and `Append`): a boxed number, Guid, bool or char fails `EventMapping<T>`'s class
+  constraint (`ArgumentException`: "GenericArguments[0], 'System.Int32', on 'Marten.Events.EventMapping`1[T]'
+  violates the constraint of type 'T'"), and a string fails the document mapping an event mapping is built on
+  (`TargetInvocationException` over `ArgumentOutOfRangeException`: "This type cannot be used as a Marten
+  document"). The JVM has no such constraint to lean on, so it has the guard, and its message says what was
+  probably meant. A collection among the events Marten stores as one event (measured,
+  [above](#what-is-handed-over-as-an-event)); the JVM refuses it.
+- **`appendOptimistic` and `appendExclusive` return the `StreamAction`,** where Marten's return nothing (a `Task`):
+  every other write call of `session.events` returns it, and its `expectedVersionOnServer()` is the version the
+  call read.
+- **The messages of `ExistingStreamIdCollisionException` and `NonExistentStreamException` name the JVM's calls**
+  (`startStream`, `append`, `fetchForWriting`, `appendOptimistic`, `appendExclusive`), where Marten's name the .NET
+  ones; they keep what Marten's tests pin: the id, and the alternatives. The collision's message was Marten's wording
+  with .NET names until #43.
+- **Marten's batch-attribution theory has no twin** (`Bug_5914`'s `batch_exception_attribution` over the two session
+  lifetimes): Npgsql names the failed statement of a batch and pgJDBC does not, so the JVM gives an error to the
+  operation the server's message singles out ([what a save refuses](#what-a-save-refuses)). The four outcomes that
+  theory pins are tested, and the same for an optimistic append and an append that names a version.
+
 ## Marten's tests
 
 Ported by name, in `marten/src/test/kotlin/net/jasperfx/marten/events/EventAppendTests.kt` (schema `events_append`;
@@ -612,6 +712,30 @@ the wire counts are `EventRoundTripTests`, in `events_round_trips`):
 | `capturing_event_versions_on_existing_streams_after_append.cs` | 1 | `running_synchronously` is the same test on the JVM, which has one way to save |
 
 A test that reads a stream's state (`FetchStreamStateAsync`) reads `mt_streams` here: that call is the reads node's.
+
+The appends that name a version or a lock (#43), in `VersionedAndLockedAppendTests.kt`, `EndToEndEventCaptureTests.kt`,
+`ScenarioAggregateAndRepositoryTests.kt` and `QuickAppendWithZeroEventsTests.kt` (schemas `events_append_locks`,
+`events_append_locks_string`, `events_append_expected_version`, `events_append_attribution`,
+`events_append_start_race`, `events_append_concurrency`, `events_append_occ_gap`, `events_end_to_end`,
+`events_end_to_end_string`, `events_aggregate_repository`, `events_append_zero_events`). Marten runs most of them
+once per append mode; here each runs on the store's one mode, and the `Quick` rows come with that mode:
+
+| Marten (`src/EventSourcingTests` unless said) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `append_events_with_optimistic_or_exclusive_locks.cs` | 9 of 9 (5 names, for Guid ids and string keys) | its second store profile (`Quick`): this node's `Quick` push |
+| `asserting_on_expected_event_version_on_append.cs` | 7 of 7 | - |
+| `DocumentDbTests/Bugs/Storage/Bug_673_multiple_version_assertions.cs` | 2 of 2 | - |
+| `Bugs/Appending/Bug_2143_append_exclusive_then_append_throws_when_saving_changes.cs` | 1 of 1 | - |
+| `FetchForWriting/assert_stream_version.cs` | 6 of 6 | - |
+| `Bugs/Bug_5914_batch_exception_attribution.cs` | 4 of 5 | the theory over the session lifetimes (above) |
+| `Bugs/Appending/concurrent_start_stream_collision.cs` | 1 | its `Quick` row: the `Quick` push; `Rich`: not in scope |
+| `CoreTests/Exceptions/stream_lifecycle_exception_messages.cs` | 2 of 2, in `jasperfx` | - |
+| `Bugs/AppendConcurrency/Bug_6083_multi_stream_appends_lock_streams_in_a_stable_order.cs` | the first theory, 4 rows (Guid and string, with and without expected versions); the second was ported in #8 (`EventAppendTests`) | the `Quick` rows: the `Quick` push |
+| `Bugs/AppendConcurrency/Bug_6066_appends_and_exclusive_fetches_queue_on_the_stream_row.cs` | 2 of 2: the theory on the default mode, and `an_existing_database_gets_the_function_that_locks_the_stream_row_first` (a function without the lock is read as changed and migrated) on the default mode's function | the `Quick` rows: the `Quick` push |
+| `Bugs/AppendConcurrency/Bug_5539_quick_append_with_zero_events.cs` | 2 of 2, on the default mode's function | - |
+| `Bugs/Bug_4765_quick_occ_no_sequence_gap.cs` | 3 (`occ_loser_leaves_no_sequence_gap`, `quick_append_function_is_idempotent_with_expected_version`, `quick_with_server_timestamps_uses_client_timestamp_on_optimistic_path`) | `quick_mode_uses_server_timestamp_on_optimistic_path` and the `Quick` rows: the `Quick` push; `async_daemon_recovers_after_occ_loss`: the daemon's; `concurrent_occ_appends_to_same_stream_leave_no_sequence_gap`: this node's tombstone push |
+| `ScenarioAggregateAndRepository.cs` | 3 of 4 | `CanStoreAndHydrateAggregatePreviousVersion` aggregates at a version: the reads node |
+| `end_to_end_event_capture_and_fetching_the_stream.cs`, `…_with_string_identifiers.cs` | 10 names of 14, for each identity (the four `…_in_another_database_schema` among them, with the events in a schema apart from the store's) | `…_async`: the same call on the JVM; `…_async_with_linq`, `query_before_saving`: `event-linq-queries`; `live_aggregate_equals_inlined_aggregate_without_hidden_contracts`, `open_persisted_stream_in_new_store_with_same_settings`: they aggregate at a version and a time, `aggregation-live-inline` |
 
 The inline snapshots, in `InlineSnapshotTests.kt` (schema `events_inline_snapshots`; the wire counts are
 `InlineSnapshotRoundTripTests`, in `events_snapshot_round_trips`):
@@ -642,7 +766,9 @@ the generated aggregator, with no store, so their twins are the generator's own 
 and the four with an asynchronous `Create` or `Apply` taking a session are `aggregation-live-inline`'s.
 
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 3 of 7,
-`EventAppendCompliance` 4, `StringStreamIdentityCompliance` 6, `SnapshotLifecycleCompliance` 10,
+`EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 11 (6 and 5; four that read a
+stream's state or a bounded stream are the reads node's), `EventFailureCategoryCompliance` 3 of 6 (two on reading
+come with this node's second push, the exclusive fetch is `fetch-for-writing`'s), `SnapshotLifecycleCompliance` 10,
 `StringIdentitySingleStreamCompliance` 6, and `FetchForWritingCompliance` 10 of 28 on four leaves (inline and live,
 Guid ids and string keys; the row of each theory that fetches directly, the batched row being `fetch-for-writing`'s). The event half of the compliance fixture is
 `EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
@@ -665,7 +791,22 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
   after a save that failed behind its append, what it does with a snapshot type stored before any event, and with
   what a before-save listener sets and appends (`build/spike-results/event-slice-marten-rows.md`).
 - `:marten-javac-it:test --tests '*PlainJavaEventTests*'`: every call from plain Java, with an explicit `evolve`,
-  and an inline snapshot registered and loaded from plain Java.
+  and an inline snapshot registered and loaded from plain Java; `appendExpectingVersion` with an `int`, an
+  `Integer`, a `long` and a `Long`, with the events one by one and as a collection, `appendOptimistic`,
+  `appendExclusive`, and the guard on what is handed over as an event: a number, a text, an id or a flag, and a
+  collection among the events one by one (`append(id, event, List.of(event2))`), with a collection of events and
+  an array of them stored event by event.
+- `:marten:test --tests '*VersionedAndLockedAppend*' --tests '*AppendEventsOptimisticOrExclusive*' …` (the classes
+  of `VersionedAndLockedAppendTests.kt`): the version each call sends, the refusals at the call and at the save
+  with nothing written, the lock of an exclusive append (held until the save, given up by a close, a second
+  session then taking it; a writer that waits out its command timeout refused, with the driver's transaction state
+  idle when its connection goes back), writers of four kinds on one stream and sessions appending to the same
+  streams in opposite orders never deadlocking, a start race lost as a collision, a save refused on its
+  expected version drawing no sequence, and the guard on every call that takes events and through a handle (a
+  scalar, a collection among the events, a collection inside a collection; nothing queued, no type registered).
+- `:interop:test --tests '*EventLockedAppendInteropTests*'`: each runtime's append that names a version, optimistic
+  append and exclusive append against the other's writer, for both stream identities
+  (`build/spike-results/event-locked-append-interop.md`).
 - `:marten:test --tests '*InlineSnapshot*'`: the snapshot's row beside its stream's (`mt_version`, the JSON's
   `version`), the mapping a snapshot type is given and the one an ordinary document keeps, a refused save writing
   no snapshot, and counted on the wire: a start with a snapshot is the composite and the `COMMIT`; an append is one

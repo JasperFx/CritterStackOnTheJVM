@@ -18,8 +18,8 @@ public class ExistingStreamIdCollisionException extends RuntimeException {
 
     /** With what the database said, kept as the cause. */
     public ExistingStreamIdCollisionException(Object id, Class<?> aggregateType, Throwable cause) {
-        super("Stream with id '" + id + "' already exists. StartStream requires a new id; to add events to an existing stream use "
-            + "Append (which starts the stream if it is missing) or FetchForWriting, and make create commands idempotent on the stream id.",
+        super("Stream with id '" + id + "' already exists. startStream requires a new id; to add events to an existing stream use "
+            + "append (which starts the stream if it is missing) or fetchForWriting, and make create commands idempotent on the stream id.",
             cause);
         this.id = id;
         this.aggregateType = aggregateType;

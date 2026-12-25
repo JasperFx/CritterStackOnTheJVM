@@ -152,13 +152,76 @@ public static partial class Program
         return new { op = "start", stream, ok = true, events = Stamped(action.Events) };
     }
 
+    /// <summary>
+    /// An append. <c>mode</c> picks Marten's call: <c>plain</c> (the default) is <c>Append</c>, <c>expecting</c>
+    /// is <c>Append(stream, expected, events)</c>, <c>optimistic</c> is <c>AppendOptimistic</c> and
+    /// <c>exclusive</c> is <c>AppendExclusive</c>. As for a fetch, <c>fetched</c> names a stream this step starts
+    /// once the call has returned (the signal that the version is read, or the lock is held),
+    /// <c>waitForVersion</c> waits for another writer to move the stream, and <c>holdMs</c> waits before the save.
+    /// <c>timeout</c> is the session's command timeout in seconds.
+    /// </summary>
     private static async Task<object> AppendStep(DocumentStore store, bool keyed, string stream, JsonNode step)
     {
         var events = TripEvents(step);
-        await using var session = store.LightweightSession();
-        var action = keyed ? session.Events.Append(stream, events) : session.Events.Append(Guid.Parse(stream), events);
+        var mode = step["mode"]?.GetValue<string>() ?? "plain";
+        var timeout = step["timeout"]?.GetValue<int>();
+        await using var session = timeout.HasValue
+            ? store.LightweightSession(new Marten.Services.SessionOptions { Timeout = timeout.Value })
+            : store.LightweightSession();
+
+        StreamAction? action = null;
+        switch (mode)
+        {
+            case "plain":
+                action = keyed ? session.Events.Append(stream, events) : session.Events.Append(Guid.Parse(stream), events);
+                break;
+            case "expecting":
+                var expected = step["expected"]!.GetValue<long>();
+                action = keyed ? session.Events.Append(stream, expected, events) : session.Events.Append(Guid.Parse(stream), expected, events);
+                break;
+            case "optimistic":
+                if (keyed) await session.Events.AppendOptimistic(stream, events);
+                else await session.Events.AppendOptimistic(Guid.Parse(stream), events);
+                break;
+            case "exclusive":
+                if (keyed) await session.Events.AppendExclusive(stream, events);
+                else await session.Events.AppendExclusive(Guid.Parse(stream), events);
+                break;
+            default:
+                throw new ArgumentException($"Unknown append mode '{mode}'");
+        }
+
+        var fetched = step["fetched"]?.GetValue<string>();
+        if (fetched != null)
+        {
+            // The signal: a stream of its own, started in a session of its own, once the call above has returned.
+            await using var signal = store.LightweightSession();
+            if (keyed) signal.Events.StartStream(fetched, new TripLeg(0));
+            else signal.Events.StartStream(Guid.Parse(fetched), new TripLeg(0));
+            await signal.SaveChangesAsync();
+        }
+
+        var waitFor = step["waitForVersion"]?.GetValue<long>();
+        if (waitFor.HasValue)
+        {
+            var clock = Stopwatch.StartNew();
+            while (true)
+            {
+                await using var other = store.QuerySession();
+                var state = keyed ? await other.Events.FetchStreamStateAsync(stream) : await other.Events.FetchStreamStateAsync(Guid.Parse(stream));
+                if (state != null && state.Version >= waitFor.Value) break;
+                if (clock.Elapsed > TimeSpan.FromSeconds(30)) throw new TimeoutException($"The stream never reached version {waitFor.Value}");
+                await Task.Delay(50);
+            }
+        }
+
+        var hold = step["holdMs"]?.GetValue<int>();
+        if (hold.HasValue) await Task.Delay(hold.Value);
+
+        action ??= session.PendingChanges.Streams().Single();
+        var expectedOnServer = action.ExpectedVersionOnServer;
         await session.SaveChangesAsync();
-        return new { op = "append", stream, ok = true, events = Stamped(action.Events) };
+        return new { op = "append", stream, ok = true, mode, expectedVersionOnServer = expectedOnServer, events = Stamped(action.Events) };
     }
 
     /// <summary>

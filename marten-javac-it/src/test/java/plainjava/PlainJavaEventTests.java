@@ -6,6 +6,7 @@ import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.events.EventStream;
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException;
 import net.jasperfx.events.ExistingStreamIdCollisionException;
+import net.jasperfx.events.NonExistentStreamException;
 import net.jasperfx.events.StreamAction;
 import net.jasperfx.events.StreamIdentity;
 import net.jasperfx.marten.DocumentSession;
@@ -28,6 +29,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -160,6 +162,167 @@ class PlainJavaEventTests {
             .databaseSchemaName("plain_java_events_inline")
             .projections(projections -> projections.add(new RideSummaryProjection(), ProjectionLifecycle.INLINE))
             .buildStore();
+    }
+
+    // ------------------------------------------------------------ #43: appends that name a version or a lock
+
+    @Test
+    void an_append_names_the_version_the_stream_is_to_be_at_with_the_events_one_by_one_or_as_a_collection() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("kit"));
+            session.saveChanges();
+        }
+        // every numeric form Java has for the version picks the same method: an int, an Integer, a long, a Long
+        int asInt = 2;
+        Integer boxedInt = 3;
+        long asLong = 4L;
+        Long boxedLong = 6L;
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            StreamAction action = events.appendExpectingVersion(id, asInt, new RideExtended(1));
+            assertEquals(1L, action.expectedVersionOnServer());
+            session.saveChanges();
+            events.appendExpectingVersion(id, boxedInt, new RideExtended(2));
+            session.saveChanges();
+            events.appendExpectingVersion(id, asLong, List.of(new RideExtended(3)));
+            session.saveChanges();
+            events.appendExpectingVersion(id, boxedLong, new RideExtended(4), new RideExtended(5));
+            session.saveChanges();
+        }
+        try (QuerySession session = store.querySession()) {
+            assertEquals(Arrays.asList(1L, 2L, 3L, 4L, 5L, 6L), versions(session.getEvents().fetchStream(id)));
+            assertEquals(15, session.getEvents().aggregateStream(Ride.class, id).kilometres);
+        }
+
+        // a version the stream is not at fails the save, and a version below the events appended fails the call
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().appendExpectingVersion(id, 9, new RideExtended(1));
+            EventStreamUnexpectedMaxEventIdException refused = assertThrows(EventStreamUnexpectedMaxEventIdException.class, session::saveChanges);
+            assertEquals(id, refused.id());
+        }
+        try (DocumentSession session = store.lightweightSession()) {
+            assertThrows(IllegalArgumentException.class,
+                () -> session.getEvents().appendExpectingVersion(id, 1, new RideExtended(1), new RideExtended(2)));
+        }
+    }
+
+    @Test
+    void an_append_at_the_version_read_now_is_optimistic_or_exclusive() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("lou"));
+            session.saveChanges();
+        }
+        try (DocumentSession session = store.lightweightSession()) {
+            StreamAction action = session.getEvents().appendOptimistic(id, new RideExtended(1), new RideExtended(2));
+            assertEquals(1L, action.expectedVersionOnServer());
+            session.saveChanges();
+        }
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().appendOptimistic(id, List.of(new RideExtended(3)));
+            session.saveChanges();
+        }
+        try (DocumentSession session = store.lightweightSession()) {
+            // the stream's row is locked from this call until the save
+            StreamAction action = session.getEvents().appendExclusive(id, new RideExtended(4));
+            assertEquals(4L, action.expectedVersionOnServer());
+            session.saveChanges();
+            session.getEvents().appendExclusive(id, List.of(new RideExtended(5)));
+            session.saveChanges();
+        }
+        try (QuerySession session = store.querySession()) {
+            assertEquals(15, session.getEvents().aggregateStream(Ride.class, id).kilometres);
+        }
+
+        // a writer that committed since the version was read fails the optimistic save
+        try (DocumentSession mine = store.lightweightSession(); DocumentSession theirs = store.lightweightSession()) {
+            mine.getEvents().appendOptimistic(id, new RideExtended(1));
+            theirs.getEvents().append(id, new RideExtended(1));
+            theirs.saveChanges();
+            assertThrows(EventStreamUnexpectedMaxEventIdException.class, mine::saveChanges);
+        }
+
+        // and both need the stream to be stored
+        UUID missing = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            NonExistentStreamException refused = assertThrows(NonExistentStreamException.class,
+                () -> session.getEvents().appendOptimistic(missing, new RideExtended(1)));
+            assertEquals(missing, refused.id());
+            assertThrows(NonExistentStreamException.class, () -> session.getEvents().appendExclusive(missing, new RideExtended(1)));
+            assertTrue(session.getPendingChanges().streams().isEmpty());
+        }
+    }
+
+    @Test
+    void a_stream_named_by_a_string_takes_the_appends_that_name_a_version_or_a_lock() {
+        String key = "ride/" + UUID.randomUUID();
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            events.startStream(KeyedRide.class, key, new RideRequested("mia"));
+            session.saveChanges();
+            events.appendExpectingVersion(key, 2, new RideExtended(1));
+            session.saveChanges();
+            events.appendExpectingVersion(key, 3L, List.of(new RideExtended(2)));
+            session.saveChanges();
+            events.appendOptimistic(key, new RideExtended(3));
+            session.saveChanges();
+            events.appendOptimistic(key, List.of(new RideExtended(4)));
+            session.saveChanges();
+            events.appendExclusive(key, new RideExtended(5));
+            session.saveChanges();
+            events.appendExclusive(key, List.of(new RideExtended(6)));
+            session.saveChanges();
+            assertThrows(NonExistentStreamException.class, () -> events.appendOptimistic(key + "/missing", new RideExtended(1)));
+        }
+        try (QuerySession session = keyedStore.querySession()) {
+            assertEquals(Arrays.asList(1L, 2L, 3L, 4L, 5L, 6L, 7L), versions(session.getEvents().fetchStream(key)));
+            assertEquals(21, session.getEvents().aggregateStream(KeyedRide.class, key).kilometres);
+        }
+    }
+
+    @Test
+    void a_number_a_text_an_id_or_a_flag_handed_over_as_an_event_is_refused_at_the_call() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            // the slip the guard is for: the version handed to the plain append, where it would be an event
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> events.append(id, 3, new RideExtended(1)));
+            assertTrue(refused.getMessage().contains("java.lang.Integer"), refused.getMessage());
+            assertThrows(IllegalArgumentException.class, () -> events.append(id, 3L));
+            assertThrows(IllegalArgumentException.class, () -> events.startStream(id, "ride"));
+            assertThrows(IllegalArgumentException.class, () -> events.startStream(Ride.class, id, UUID.randomUUID()));
+            assertThrows(IllegalArgumentException.class, () -> events.append(id, List.of(true)));
+            assertThrows(IllegalArgumentException.class, () -> events.appendExpectingVersion(id, 1, 'x'));
+        }
+    }
+
+    @Test
+    void a_collection_among_the_events_of_a_call_is_refused_and_a_collection_of_events_is_stored() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            // a list among the events one by one: it would be one event
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                () -> events.append(id, new RideRequested("ann"), List.of(new RideExtended(1))));
+            assertTrue(refused.getMessage().contains("An event cannot be a collection"), refused.getMessage());
+            assertThrows(IllegalArgumentException.class, () -> events.startStream(Ride.class, id, new RideRequested("ann"), List.of(new RideExtended(1))));
+            assertThrows(IllegalArgumentException.class, () -> events.startStream(Ride.class, id, (Object) List.of(new RideRequested("ann"))));
+            assertThrows(IllegalArgumentException.class, () -> events.append(id, new RideRequested("ann"), Map.of("km", 1)));
+            assertThrows(IllegalArgumentException.class, () -> events.append(id, new RideRequested("ann"), new Object[] {new RideExtended(1)}));
+            assertThrows(IllegalArgumentException.class, () -> events.appendExpectingVersion(id, 2, new RideRequested("ann"), List.of(new RideExtended(1))));
+            // a collection whose element is a collection
+            assertThrows(IllegalArgumentException.class, () -> events.append(id, List.of(new RideRequested("ann"), List.of(new RideExtended(1)))));
+            assertTrue(session.getPendingChanges().streams().isEmpty());
+
+            // the two ways the message names: a collection of events, and the events one by one (an array is that)
+            events.startStream(Ride.class, id, List.of(new RideRequested("ann"), new RideExtended(5)));
+            events.append(id, new Object[] {new RideExtended(7), new RideExtended(9)});
+            session.saveChanges();
+        }
+        try (QuerySession query = store.querySession()) {
+            assertEquals(Arrays.asList(1L, 2L, 3L, 4L), versions(query.getEvents().fetchStream(id)));
+        }
     }
 
     private static List<Long> versions(List<EventEnvelope<?>> events) {

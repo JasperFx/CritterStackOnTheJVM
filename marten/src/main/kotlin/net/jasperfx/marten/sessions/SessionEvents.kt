@@ -5,6 +5,7 @@ import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStream
+import net.jasperfx.events.NonExistentStreamException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamLockedException
@@ -138,6 +139,82 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         storage.assertStreamKey(key)
         val existing = find { it.key() == key }
         return existing?.addEvents(wrap(events)) ?: track(StreamAction.append(storage.registry, key, *events))
+    }
+
+    // ---- appending at an expected version ----
+
+    override fun appendExpectingVersion(streamId: UUID, expectedVersion: Long, vararg events: Any): StreamAction =
+        expecting(appendTo(streamId, events), expectedVersion)
+    override fun appendExpectingVersion(streamId: UUID, expectedVersion: Long, events: Iterable<*>): StreamAction =
+        expecting(appendTo(streamId, arrayOf(events)), expectedVersion)
+    override fun appendExpectingVersion(streamKey: String, expectedVersion: Long, vararg events: Any): StreamAction =
+        expecting(appendTo(streamKey, events), expectedVersion)
+    override fun appendExpectingVersion(streamKey: String, expectedVersion: Long, events: Iterable<*>): StreamAction =
+        expecting(appendTo(streamKey, arrayOf(events)), expectedVersion)
+
+    /**
+     * JasperFx's `expecting` (jasperfx#1047): [expectedVersion] is the stream's version after the append, so the
+     * version the server must be at is that less the events the session has for the stream. As in JasperFx the
+     * events have joined the action before an impossible version is refused.
+     */
+    private fun expecting(action: StreamAction, expectedVersion: Long): StreamAction {
+        val starting = expectedVersion - action.events().size
+        require(starting >= 0) { "The expected version cannot be less than the number of events being appended" }
+        return action.expectedVersionOnServer(starting)
+    }
+
+    // ---- appending at the version read now ----
+
+    override fun appendOptimistic(streamId: UUID, vararg events: Any): StreamAction = appendAtVersionRead(streamId, events, false)
+    override fun appendOptimistic(streamId: UUID, events: Iterable<*>): StreamAction = appendAtVersionRead(streamId, arrayOf(events), false)
+    override fun appendOptimistic(streamKey: String, vararg events: Any): StreamAction = appendAtVersionRead(streamKey, events, false)
+    override fun appendOptimistic(streamKey: String, events: Iterable<*>): StreamAction = appendAtVersionRead(streamKey, arrayOf(events), false)
+
+    override fun appendExclusive(streamId: UUID, vararg events: Any): StreamAction = appendAtVersionRead(streamId, events, true)
+    override fun appendExclusive(streamId: UUID, events: Iterable<*>): StreamAction = appendAtVersionRead(streamId, arrayOf(events), true)
+    override fun appendExclusive(streamKey: String, vararg events: Any): StreamAction = appendAtVersionRead(streamKey, events, true)
+    override fun appendExclusive(streamKey: String, events: Iterable<*>): StreamAction = appendAtVersionRead(streamKey, arrayOf(events), true)
+
+    /** JasperFx's `AppendOptimistic` / `AppendExclusive`: the guards, the stream's version read now, then the append. */
+    private fun appendAtVersionRead(id: UUID, events: Array<out Any>, exclusive: Boolean): StreamAction {
+        session.assertWritable()
+        assertAppendable()
+        storage.assertGuidIdentity()
+        storage.assertStreamId(id)
+        val version = readVersionForAppend(id, null, exclusive)
+        return appendTo(id, events).expectedVersionOnServer(version)
+    }
+
+    private fun appendAtVersionRead(key: String, events: Array<out Any>, exclusive: Boolean): StreamAction {
+        session.assertWritable()
+        assertAppendable()
+        storage.assertStringIdentity()
+        storage.assertStreamKey(key)
+        val version = readVersionForAppend(null, key, exclusive)
+        return appendTo(key, events).expectedVersionOnServer(version)
+    }
+
+    /**
+     * Marten's `readVersionForAppendAsync`: the stream's version in one round trip, `for update` in a transaction
+     * the session keeps when [exclusive]. A stream that is not stored (version 0) is refused; a read that timed
+     * out, most likely waiting for a locked row, is `StreamLockedException`.
+     */
+    private fun readVersionForAppend(id: UUID?, key: String?, exclusive: Boolean): Long {
+        val identity: Any = id ?: key!!
+        storage.ensureStorage()
+        val version = Capture(storage.streamVersion(id, key, session.tenantId, exclusive))
+        try {
+            // Marten's BeginTransactionAsync: the lock has to last until the save
+            if (exclusive) core.lifetime.holdTransaction()
+            core.batch.enlist(version)
+            core.read()
+        } catch (e: Throwable) {
+            if (maybeLocked(e)) throw StreamLockedException(identity, e)
+            throw e
+        }
+        val stored = version.value ?: 0L
+        if (stored == 0L) throw NonExistentStreamException(identity)
+        return stored
     }
 
     private fun wrap(events: Array<out Any>): List<Event<*>> = events.map(storage.registry::buildEvent)

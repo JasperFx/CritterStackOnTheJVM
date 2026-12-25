@@ -65,7 +65,34 @@ public class EventRegistry {
     /** Wrap event data in an {@link Event} stamped with its type's alias and class name. */
     public Event<?> buildEvent(Object eventData) {
         Objects.requireNonNull(eventData, "eventData");
+        assertEventData(eventData);
         return eventMappingFor(eventData.getClass()).wrap(eventData);
+    }
+
+    /**
+     * Refuse a value no application's event is: a number, a string, a {@code UUID}, a boolean or a character, and a
+     * collection ({@code Iterable}, {@code Map} or array). Where an event is expected such a value is a slip at the
+     * call, most often an expected version, an id or a key among the events of a varargs call, or a list of events
+     * handed over as one of them, and it would be stored as an event. A call that takes a collection of events
+     * unpacks it first, so this sees each of its events and never the collection. The message names the value's
+     * type and what was probably meant, never the value.
+     *
+     * @throws IllegalArgumentException for such a value
+     */
+    public static void assertEventData(Object eventData) {
+        String meant;
+        if (eventData instanceof Number) {
+            meant = "If it is the version the stream is expected to be at, call appendExpectingVersion(stream, expectedVersion, events) with a long";
+        } else if (eventData instanceof String || eventData instanceof java.util.UUID) {
+            meant = "If it is the stream's id or key, it is the first argument of the call and not one of its events";
+        } else if (eventData instanceof Boolean || eventData instanceof Character) {
+            meant = "Pass the application's own event objects";
+        } else if (eventData instanceof Iterable || eventData instanceof java.util.Map || eventData.getClass().isArray()) {
+            meant = "An event cannot be a collection: pass the events one by one, or use the call that takes a collection of events";
+        } else {
+            return;
+        }
+        throw new IllegalArgumentException("A " + eventData.getClass().getTypeName() + " cannot be appended as an event. " + meant + ".");
     }
 
     /** The mapping for an event type, built on first use. When two threads race, the first mapping in wins. */
