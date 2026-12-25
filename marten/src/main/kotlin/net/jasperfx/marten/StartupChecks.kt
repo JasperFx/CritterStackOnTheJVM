@@ -14,22 +14,15 @@ open class StoreStartupCheckException(message: String) : IllegalStateException(m
 class SessionTimeoutNotConfiguredException(message: String) : StoreStartupCheckException(message)
 
 /**
- * The database holds `mt_quick_append_events` in another form than this store's: another store (a .NET Marten store,
- * usually) with different event settings shares the schema.
- */
-class SharedDatabaseMismatchException(message: String) : StoreStartupCheckException(message)
-
-/**
- * What a store checks about its database before it migrates or uses it, in one round trip:
- *
- * 1. **The session timeout.** [WriteRetryRuleSet.BEYOND_MARTEN] (the default) retries a unit of work whose connection
+ * What a store checks about its database before it migrates or uses it, in one round trip: **the session timeout.** [WriteRetryRuleSet.BEYOND_MARTEN] (the default) retries a unit of work whose connection
  *    died before the commit was sent. After a network partition the old backend sits idle in its transaction, holding
  *    its row locks, until the server ends it, so the retry is only safe to wait for when the server has
  *    `idle_in_transaction_session_timeout`, or the connection `tcp_user_timeout` (TCP keepalives do not help; spike 1).
  *    With neither, the check fails naming both. Under [WriteRetryRuleSet.MARTEN_PARITY] it is not made.
- * 2. **The shared database.** A store never adapts its append call to the `mt_quick_append_events` it finds, and its
- *    migration would replace a form another store depends on. So when the function exists with other parameters, the
- *    check fails and names the .NET settings that produce the form this store needs.
+ *
+ * The same round trip reads the forms of `mt_quick_append_events` the events schema holds. A form other than the
+ * store's own stops nothing (#43): the store's migration replaces it, as Marten's does, and a failed assert says
+ * which .NET settings give the form this store needs ([StartupCheckMessages.otherForm]).
  */
 internal object StartupChecks {
     /** What the checks read. Kept apart from the judgement so that the messages can be tested without a database. */
@@ -69,17 +62,16 @@ internal object StartupChecks {
         }
     }
 
-    /** Throw the first failed check. */
+    /**
+     * Throw the failed check. Only the session timeout stops a store: a function in another form is migrated, not
+     * refused (#43).
+     */
     fun assertPassed(findings: Findings, options: StoreOptions) {
         sessionTimeoutFailure(findings, options)?.let { throw SessionTimeoutNotConfiguredException(it) }
-        sharedDatabaseFailure(findings, options)?.let { throw SharedDatabaseMismatchException(it) }
     }
 
-    /** The message of check 1, or null when it passes. */
+    /** The message of the session timeout check, or null when it passes. */
     fun sessionTimeoutFailure(findings: Findings, options: StoreOptions): String? = StartupCheckMessages.sessionTimeout(findings, options)
-
-    /** The message of check 2, or null when it passes. */
-    fun sharedDatabaseFailure(findings: Findings, options: StoreOptions): String? = StartupCheckMessages.sharedDatabase(findings, options)
 
     /** A statement timeout in whole seconds, as JDBC takes it: never 0, which would mean none. */
     fun queryTimeoutSeconds(options: StoreOptions): Int =

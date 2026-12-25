@@ -5,6 +5,8 @@ import net.jasperfx.internal.ClassLookup
 import net.jasperfx.internal.KeyLookup
 import net.jasperfx.marten.DocumentMapping
 import net.jasperfx.marten.InvalidDocumentException
+import net.jasperfx.marten.QuickAppendSignature
+import net.jasperfx.marten.StartupCheckMessages
 import net.jasperfx.marten.StartupChecks
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.events.schema.EventStoreFeature
@@ -12,12 +14,14 @@ import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.locks.AdvisoryLocks
 import net.jasperfx.weasel.migrations.AttainLockResult
+import net.jasperfx.weasel.migrations.DatabaseValidationException
 import net.jasperfx.weasel.migrations.FeatureSchema
 import net.jasperfx.weasel.migrations.GlobalLock
 import net.jasperfx.weasel.migrations.PostgresqlDatabase
 import net.jasperfx.weasel.migrations.ReconnectionOptions
 import net.jasperfx.weasel.schema.AutoCreate
 import net.jasperfx.weasel.schema.PostgresqlMigrator
+import net.jasperfx.weasel.schema.SchemaMigration
 import net.jasperfx.weasel.schema.SchemaPatchDifference
 import java.sql.Connection
 import java.time.Duration
@@ -122,9 +126,26 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
         return applyAllConfiguredChangesToDatabase(applyLock, override, reconnectionOptions)
     }
 
+    /**
+     * Weasel's assert, after the startup checks. When it fails and the events schema holds the append function in
+     * another form than this store's, the failure also says which settings of a .NET store give this store's form.
+     */
     override fun assertDatabaseMatchesConfiguration() {
-        runStartupChecks()
-        super.assertDatabaseMatchesConfiguration()
+        val findings = runStartupChecks()
+        try {
+            super.assertDatabaseMatchesConfiguration()
+        } catch (e: DatabaseValidationException) {
+            throw StartupCheckMessages.otherForm(findings, options)?.let(e::withNote) ?: e
+        }
+    }
+
+    /**
+     * The observer is told when a migration replaced the append function it found in another form (#43): another
+     * store with different event settings shares the schema, or this store's settings changed.
+     */
+    override fun migrationApplied(migration: SchemaMigration) {
+        val found = StartupCheckMessages.replacedForms(migration, options) ?: return
+        options.observer.eventAppendFunctionReplaced(found, QuickAppendSignature.expected(options.events).arguments)
     }
 
     /**
@@ -146,11 +167,12 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
         sequences.reset()
     }
 
-    /** Make the [StartupChecks] on a connection of their own, and throw the first that fails. */
-    fun runStartupChecks() {
+    /** Make the [StartupChecks] on a connection of their own, throw the one that fails, and answer what they read. */
+    fun runStartupChecks(): StartupChecks.Findings {
         val findings = createConnection().use { StartupChecks.read(it, options) }
         StartupChecks.assertPassed(findings, options)
         startupChecked = true
+        return findings
     }
 }
 

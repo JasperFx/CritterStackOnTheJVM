@@ -169,12 +169,14 @@ JVM store always includes it.
 The helpers an application's tests build on these (fixtures, the JUnit extension, the SQL logger) are in
 `TEST_SUPPORT.md`.
 
-## The two startup checks
+## The startup check, and a function in another form
 
 A store checks its database in one round trip before it applies, before it asserts, and once before its first use, in
-every AutoCreate mode. A failed check throws a `StoreStartupCheckException` and changes nothing.
+every AutoCreate mode. A failed check throws a `StoreStartupCheckException` and changes nothing. There is one check
+today: the session timeout. Until #43 there was a second, which refused an `mt_quick_append_events` in another form;
+the store now migrates it (below).
 
-### 1. The session timeout
+### The session timeout
 
 The default write retry rules (`BEYOND_MARTEN`) retry a unit of work whose connection died before its commit was
 sent. After a network partition the old backend can sit idle in its transaction, holding row locks, until the server
@@ -186,13 +188,42 @@ ends it. So the rules need one of two settings:
 TCP keepalives do not help (spike 1). With neither, `SessionTimeoutNotConfiguredException` names both settings and the
 alternative, `writeRetryRules(WriteRetryRuleSet.MARTEN_PARITY)`, under which the check is not made.
 
-### 2. The shared database
+### The shared database: a changed event setting is migrated, not refused
 
-**A .NET Marten store that shares a schema with a JVM store must use the same event settings.** The JVM store does not
-adapt its append call to the `mt_quick_append_events` it finds, and applying its schema would replace the function
-the other store calls. So when the function exists in the events schema with other parameters,
-`SharedDatabaseMismatchException` is thrown on apply, on assert and on first use, and names the .NET settings to
-change:
+The owner's decision (#43): "the jvm should migrate the metadata changes. In all cases, all database schema objects
+should be created or migrated by the jvm version of weasel." So an `mt_quick_append_events` in another form than the
+store's own, left by another store or by this store under earlier settings, stops nothing. The store's migration
+replaces it, as Weasel on .NET does: every form of the function the catalog holds is dropped (`drop function if
+exists <schema>.mt_quick_append_events(<the catalog's identity arguments>) cascade`) and the store's own is created,
+in the migration's one transaction. Marten 10.7.0 was measured first on each change, and the JVM's result is compared
+with Marten's object by object (`SharedDatabaseCheckTests`, `EventMetadataTests`):
+
+| The change | What the migration does, on both runtimes |
+|---|---|
+| A metadata setting on or off (any of the sixteen combinations to any other) | The function is the one delta, and it is replaced. The four metadata columns of `mt_events` exist whatever the settings, so no column is added or dropped and every row stays, readable by both runtimes |
+| Rich or Quick append to the default mode, `EnableBigIntEvents` off to on | The function is replaced (it gains `timestamps`, or `bigint`); the other objects those settings change are migrated by their own deltas |
+| Guid stream ids to string keys, or back | **Not migratable on either runtime.** The type of `mt_streams.id` cannot change under the foreign key from `mt_events`: PostgreSQL refuses with `42804` (`foreign key constraint "fkey_mt_events_stream_id" cannot be implemented`). Marten's apply fails with `MartenSchemaException` ("DDL Execution for 'All Configured Changes' Failed!"), the JVM's with the driver's `SQLException` over the same SQLSTATE (a failed statement of a migration is the driver's own exception on the JVM: there is no twin of `MartenSchemaException`), and the migration's transaction leaves the schema as it was |
+
+When the migration runs is the store's `autoCreate`, as in Weasel:
+
+| `autoCreate` | An apply (`applyAllConfiguredChangesToDatabase`) | The first use of the event storage |
+|---|---|---|
+| `ALL`, `CREATE_OR_UPDATE` | replaces the function | replaces the function |
+| `CREATE_ONLY` | refused: weasel's `SchemaMigrationException`, naming the function; nothing changes | refused the same way |
+| `NONE` | replaces the function (an explicit apply always applies) | nothing is migrated; the store's append then fails on the server (below) |
+
+`assertDatabaseMatchesConfiguration()` changes nothing and reports the delta: weasel's `DatabaseValidationException`
+with the DDL, Weasel's message. When the function it found is in another form, the store adds what it knows:
+
+```
+Store 'orders' found store_startup.mt_quick_append_events in another form than its own: another store with different event settings shares this schema, or this store's event settings changed.
+  found:    (stream uuid, …, headers jsonb[], expected_version integer) returns integer[]
+  expected: (stream uuid, …, timestamps timestamp with time zone[], expected_version bigint) returns bigint[]
+This store's migration replaces the function (…). If a .NET Marten store shares this database, give it the same event settings:
+  - Events.AppendMode = EventAppendMode.QuickWithServerTimestamps (the function found takes no timestamps parameter, as Rich and Quick append create it)
+  - Events.EnableBigIntEvents = true, Marten 10's default (the function found has expected_version integer and returns integer[])
+  - Events.MetadataConfig: HeadersEnabled = false (the event metadata settings must be the same in both stores)
+```
 
 | What was found | The .NET setting named |
 |---|---|
@@ -202,14 +233,38 @@ change:
 | `stream` of the other type | `Events.StreamIdentity` |
 | Parameters the JVM store does not send | DCB tag types, per-tenant partitioning and strict stream identity, which the JVM does not support yet |
 
-The check compares the function's parameters and result type with the form the store's own settings give. A function
-with the same parameters passes, whoever created it.
+**The observer is told when a migration replaced another form:**
+`StoreObserver.eventAppendFunctionReplaced(found, expected)`, once per migration that did it, with the parameter
+lists as the catalog prints them (several forms found are separated by `"; "`). It is not called when the store
+creates the function, or replaces one with its own parameters whose body differed. Nothing has failed when it is
+called; it is how an operator learns that two stores with different event settings share a schema, because then it
+is called at every start of either.
 
-It also fails when no other store is involved and the JVM store's own event settings changed. The message says how to
-start over then: drop the function, or call `advanced.clean.completelyRemoveAll()`, and apply again.
+**The requirement stays: a .NET Marten store that shares a schema with a JVM store must use the same event
+settings.** The JVM store does not adapt its append call to the function it finds, and neither does Marten. The
+measured consequence of breaking it (Marten 10.7.0, PostgreSQL latest and 15; `SharedDatabaseCheckTests`):
 
-The interop harness runs this check against schemas released .NET Marten created in Rich mode, in Quick mode, with
-`EnableBigIntEvents` off, with all metadata on, and with string stream ids (`SharedDatabaseCheckTests`).
+- Each store's migration replaces the other's form of `mt_quick_append_events`. There is one function of the name
+  afterwards, in the form of whichever store migrated last.
+- The store whose form is gone fails its next append on the server, since no function of the name takes its
+  parameters: `42883` (`function <schema>.mt_quick_append_events(uuid, …) does not exist`). On Marten that is
+  `Marten.Exceptions.MartenCommandException`; on the JVM weasel's `CommandException`, its twin, with the driver's
+  `SQLException` as the cause. Neither runtime names the failure further, and nothing is written.
+- Its assert reports the function as the one change (`mt_quick_append_events: Update`), and an apply restores its
+  own form, which breaks the first store in turn.
+- No event, stream or column is lost at any point: only the function changes hands.
+
+Marten's own test of two stores on one schema,
+`always_create_event_store_objects.a_flags_off_store_does_not_drop_what_a_flags_on_store_created`, is green in
+Marten's CI and ends with the first store's assert passing. Run step by step on Marten 10.7.0 with the test's own
+options (the console's `two-store-apply`), every step passes, and the function is in the second store's form when
+the first store's assert passes: neither store registers an event type, and a Marten store's migration and assert
+hold the event store only while it is active (`StorageFeatures.AllActiveFeatures`: an event type or a projection
+registered). With one event type registered in
+both stores the first store's assert fails with `Weasel.Core.Migrations.DatabaseValidationException` over the
+function (reported upstream as JasperFx/marten#6459). **The JVM store always holds the event store in an apply and an assert** (the difference noted under
+"Schema operations" above), so its assert reports the function in both cases; the twin of Marten's test asserts
+everything up to that last step (`EventMetadataTests`).
 
 ## Several stores in one JVM
 

@@ -250,7 +250,10 @@ abstract class DatabaseBase(
 
                 initializeSchema(conn!!)
                 val patch = SchemaMigration.determine(conn, migrator, objects)
-                if (patch.difference != SchemaPatchDifference.NONE) migrator.applyAll(conn, patch, autoCreate, migrationLogger)
+                if (patch.difference != SchemaPatchDifference.NONE) {
+                    migrator.applyAll(conn, patch, autoCreate, migrationLogger)
+                    migrationApplied(patch)
+                }
 
                 if (fingerprint != null) SchemaFingerprint.record(conn, migrator, fingerprint)
 
@@ -365,8 +368,18 @@ abstract class DatabaseBase(
             if (migration.difference == SchemaPatchDifference.NONE) return
             migration.assertPatchingIsValid(autoCreate)
             migrator.applyAll(conn, migration, autoCreate, migrationLogger)
+            migrationApplied(migration)
         }
     }
+
+    /**
+     * A migration was applied, by an apply of every configured change or at a feature's first use: [migration] holds
+     * the deltas it was computed from, so each object as the database held it before. For a database that has
+     * something to say about what it replaced; the statements themselves go to the [migrationLogger]. Nothing by
+     * default. Called on the migrating thread, before the migration's connection is closed and, for an apply, while
+     * the global lock is held: it must not use the database.
+     */
+    protected open fun migrationApplied(migration: SchemaMigration) {}
 
     private fun registerCheck(featureType: Class<*>, feature: FeatureSchema) {
         checks.put(featureType, true)

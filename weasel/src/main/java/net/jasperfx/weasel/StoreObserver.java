@@ -71,6 +71,18 @@ public interface StoreObserver {
     default void sequencePrefetchFailed(String sequenceName, Throwable failure) { }
 
     /**
+     * A migration of this store replaced the event append function it found in another form (#43): another store
+     * with different event settings shares the schema, or this store's own event settings changed. Nothing failed.
+     * A store that still calls the form found fails its appends on the server from now on, until it migrates the
+     * function back, so two stores with different event settings on one schema show up here on every start of
+     * either. Called once per migration that replaced the function, on the migrating thread (an apply of the
+     * configured changes, or the first use of the event storage). {@code found} and {@code expected} are the
+     * functions' parameter lists as the catalog prints them, several forms found separated by {@code "; "}:
+     * schema text, never data.
+     */
+    default void eventAppendFunctionReplaced(String found, String expected) { }
+
+    /**
      * The tombstones of a failed save were not written (#43): the background write failed on each of its attempts,
      * or the store was closed before it could start. It is not part of any command and the failure is handled:
      * nothing else fails, and the sequence numbers the save drew stay unfilled, which a reader of the events in

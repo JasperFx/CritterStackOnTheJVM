@@ -430,11 +430,16 @@ order: causation, correlation, headers, user names) and its array to what an app
 combinations is a function signature of its own, and each is checked against Marten's by the interop harness, for
 both stream identities.
 
-**A change of these settings on a schema that has the function is refused** by the shared-database startup check
-([store options](STORE_OPTIONS.md#2-the-shared-database)), since a .NET store may be calling the function: the
-message names each setting that differs, and after a change of this store's own settings the function is dropped
-and the schema applied again. The rows stay, and one function of the name is left. Marten migrates the function in
-place ([below](#where-the-jvm-differs-from-marten-1070)).
+**A change of these settings on a schema that has the function is migrated** (#43, the owner's decision: "the jvm
+should migrate the metadata changes"), as Marten migrates it: the function is the one delta, the store's migration
+drops the form it found and creates its own, by an apply or at the first use of the event storage under the store's
+`autoCreate`, and no column and no row changes (`EventMetadataTests`: every move between combinations on a schema
+with events, and the twins of Marten's `Bug_2103…should_add_new_metadata_table` and
+`always_create_event_store_objects.a_flags_off_store_does_not_drop_what_a_flags_on_store_created`). The observer is
+told (`StoreObserver.eventAppendFunctionReplaced`). **Two stores on one schema must have the same settings:** the
+one whose form was replaced fails its appends over `42883` until it migrates again
+([store options](STORE_OPTIONS.md#the-shared-database-a-changed-event-setting-is-migrated-not-refused)). A changed
+stream identity is not migratable, on either runtime (`42804`).
 
 - **The session's values go on every event** of a save: `session.correlationId`, `session.causationId`,
   `session.lastModifiedBy` (the `user_name`) and the headers of `session.setHeader(name, value)`. They are read
@@ -1034,12 +1039,6 @@ What both runtimes need, for one stream to be shared:
   [above](#a-stream-id-of-the-applications-own-type)), where Marten finds a strong-typed id by the aggregate's
   identity member. Only the calls that write take one; a value of an undeclared type where the stream id is
   expected is refused, because such a call is most often one that left the id out.
-- **A change of the metadata settings is refused until the function is dropped** (#43, on #32's shared-database
-  startup check; [metadata](#metadata)). Marten migrates `mt_quick_append_events` in place when a store's
-  `MetadataConfig` changes (`Bug_2103…should_add_new_metadata_table`). The JVM store refuses a function in another
-  form than its settings give, on apply, on assert and on first use, because it cannot tell its own earlier
-  settings from a .NET store's that is still calling the function; the message names each setting and says to
-  drop the function and apply again. No row and no column differs afterwards (`EventMetadataTests`).
 - **The full naming style writes the JVM's name of the class** (#43): `FULL_TYPE_NAME` is the class's canonical
   name (`com.acme.UserEvents.Created`), where Marten's `FullTypeName` is the .NET full name. The two can never be
   equal, so under this style a JVM store that shares streams with a .NET store maps each shared type to the .NET

@@ -95,6 +95,7 @@ public static partial class Program
                 "create-schema" => await CreateSchema(options),
                 "apply-schema" => await ApplySchema(options),
                 "assert-schema" => await AssertSchema(options),
+                "two-store-apply" => await TwoStoreApply(options),
                 "probe-schema" => await ProbeSchema(options),
                 "write-fixtures" => await WriteFixtures(options),
                 "read" => await Read(options),
@@ -189,6 +190,130 @@ public static partial class Program
         var planned = Describe(before);
         await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync(AutoCreate.CreateOrUpdate);
         return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], applied = planned };
+    }
+
+    /// <summary>
+    /// Two stores with different event settings on one schema, in one process, in the order of Marten's own test
+    /// always_create_event_store_objects.a_flags_off_store_does_not_drop_what_a_flags_on_store_created (#43): the
+    /// first store ensures its event storage and applies, the second ensures, applies and asserts, and then the
+    /// first asserts again. Each step answers with what it threw, as data, and with the parameter lists of
+    /// mt_quick_append_events as the catalog holds them after it.
+    /// --in: { "second": shape } builds both stores from shapes (the first is --shape), with AutoCreate.All.
+    /// --in: { "as": "marten-test", ... } builds them as that test does, with no shape: the first as the test
+    /// harness's StoreOptions(...) (AutoCreate.All, NameDataLength 100, both Enable flags on, the metadata settings
+    /// of "firstMetadata", by default all four), the second as SeparateStore(...) (a plain StoreOptions with the
+    /// schema name, DisableNpgsqlLogging, both Enable flags off, AutoCreate left at Marten's default, the metadata
+    /// settings of "secondMetadata", by default none set). "secondAutoCreate": "All" and "eventTypes": true are
+    /// there to tell which difference from the test changes the answer. The metadata bits are 1 correlation,
+    /// 2 causation, 4 headers, 8 user name; -1 leaves Marten's defaults untouched.
+    /// </summary>
+    private static async Task<object> TwoStoreApply(Dictionary<string, string> o)
+    {
+        var schema = o["schema"];
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using (var conn = new NpgsqlConnection(ConnectionString(o)))
+        {
+            await conn.OpenAsync();
+            // The schema name is the harness's own (interop_*), quoted as an identifier.
+            await using var drop = new NpgsqlCommand($"drop schema if exists {Quote(schema)} cascade", conn);
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        async Task<List<string>> FunctionForms()
+        {
+            var forms = new List<string>();
+            await using var conn = new NpgsqlConnection(ConnectionString(o));
+            await conn.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                "select pg_get_function_identity_arguments(p.oid) from pg_proc p join pg_namespace n on n.oid = p.pronamespace " +
+                "where n.nspname = $1 and p.proname = 'mt_quick_append_events' order by 1", conn);
+            command.Parameters.AddWithValue(schema);
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) forms.Add(reader.GetString(0));
+            return forms;
+        }
+
+        var steps = new List<object>();
+        async Task Attempt(string step, Func<Task> action)
+        {
+            try
+            {
+                await action();
+                steps.Add(new { step, ok = true, function = await FunctionForms() });
+            }
+            catch (Exception e)
+            {
+                var message = e.Message.Length > 400 ? e.Message[..400] : e.Message;
+                steps.Add(new { step, ok = false, error = e.GetType().FullName, message, function = await FunctionForms() });
+            }
+        }
+
+        static void Metadata(StoreOptions options, int bits)
+        {
+            if (bits < 0) return;
+            options.Events.MetadataConfig.CorrelationIdEnabled = (bits & 1) != 0;
+            options.Events.MetadataConfig.CausationIdEnabled = (bits & 2) != 0;
+            options.Events.MetadataConfig.HeadersEnabled = (bits & 4) != 0;
+            options.Events.MetadataConfig.UserNameEnabled = (bits & 8) != 0;
+        }
+
+        DocumentStore first;
+        DocumentStore second;
+        object configuration;
+        if (request["as"]?.GetValue<string>() == "marten-test")
+        {
+            var firstMetadata = request["firstMetadata"]?.GetValue<int>() ?? 15;
+            var secondMetadata = request["secondMetadata"]?.GetValue<int>() ?? -1;
+            var secondAutoCreate = request["secondAutoCreate"]?.GetValue<string>() ?? "default";
+            var eventTypes = request["eventTypes"]?.GetValue<bool>() ?? false;
+
+            // Marten.Testing's OneOffConfigurationsContext.StoreOptions(...)
+            var firstOptions = new StoreOptions();
+            firstOptions.Connection(ConnectionString(o));
+            firstOptions.AutoCreateSchemaObjects = AutoCreate.All;
+            firstOptions.NameDataLength = 100;
+            firstOptions.DatabaseSchemaName = schema;
+            firstOptions.Events.EnableAdvancedAsyncTracking = true;
+            firstOptions.Events.EnableEventSkippingInProjectionsOrSubscriptions = true;
+            Metadata(firstOptions, firstMetadata);
+            if (eventTypes) firstOptions.Events.AddEventType<TaskStarted>();
+            first = new DocumentStore(firstOptions);
+
+            // Marten.Testing's OneOffConfigurationsContext.SeparateStore(...)
+            var secondOptions = new StoreOptions { DatabaseSchemaName = schema };
+            secondOptions.Connection(ConnectionString(o));
+            secondOptions.DisableNpgsqlLogging = true;
+            secondOptions.Events.EnableAdvancedAsyncTracking = false;
+            secondOptions.Events.EnableEventSkippingInProjectionsOrSubscriptions = false;
+            Metadata(secondOptions, secondMetadata);
+            if (secondAutoCreate == "All") secondOptions.AutoCreateSchemaObjects = AutoCreate.All;
+            if (eventTypes) secondOptions.Events.AddEventType<TaskStarted>();
+            second = new DocumentStore(secondOptions);
+            configuration = new
+            {
+                @as = "marten-test", firstMetadata, secondMetadata, secondAutoCreate = secondOptions.AutoCreateSchemaObjects.ToString(), eventTypes,
+                firstAppendMode = firstOptions.Events.AppendMode.ToString(), secondAppendMode = secondOptions.Events.AppendMode.ToString(),
+                secondCorrelationIdEnabled = secondOptions.Events.MetadataConfig.CorrelationIdEnabled,
+                secondHeadersEnabled = secondOptions.Events.MetadataConfig.HeadersEnabled
+            };
+        }
+        else
+        {
+            var other = new Dictionary<string, string>(o) { ["shape"] = request["second"]!.GetValue<string>() };
+            first = OpenStore(o, AutoCreate.All);
+            second = OpenStore(other, AutoCreate.All);
+            configuration = new { first = o["shape"], second = other["shape"], autoCreate = "All" };
+        }
+
+        await using var disposeFirst = first;
+        await using var disposeSecond = second;
+        await Attempt("first ensures the event storage", async () => await first.Storage.Database.EnsureStorageExistsAsync(typeof(JasperFx.Events.IEvent)));
+        await Attempt("first applies", () => first.Storage.ApplyAllConfiguredChangesToDatabaseAsync());
+        await Attempt("second ensures the event storage", async () => await second.Storage.Database.EnsureStorageExistsAsync(typeof(JasperFx.Events.IEvent)));
+        await Attempt("second applies", () => second.Storage.ApplyAllConfiguredChangesToDatabaseAsync());
+        await Attempt("second asserts", () => second.Storage.Database.AssertDatabaseMatchesConfigurationAsync());
+        await Attempt("first asserts", () => first.Storage.Database.AssertDatabaseMatchesConfigurationAsync());
+        return new { martenVersion = MartenVersion, configuration, schema, steps };
     }
 
     /// <summary>

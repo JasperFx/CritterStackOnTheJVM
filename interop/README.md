@@ -65,6 +65,7 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `create-schema` | Drops the schema and creates it from the shape (`ApplyAllConfiguredChangesToDatabaseAsync`) |
 | `apply-schema` | Migrates an existing schema to the shape, as a second store with `AutoCreate.CreateOrUpdate` would |
 | `assert-schema` | Marten's own migration of the shape against a schema it did not necessarily create: the deltas, and the DDL it would run |
+| `two-store-apply` | Two stores in one process on one schema (#43), as Marten's own two-store test runs them. Drops the schema; the first store ensures its event storage and applies, the second does the same and asserts, then the first asserts. The answer lists each step with whether it passed, the exception's type and message when not, and the parameters of `mt_quick_append_events` as the catalog holds them after it. `--in` holds `{ "second": "<shape>" }` for two stores built from shapes (the first is `--shape`), or `{ "as": "marten-test" }` for the stores of `always_create_event_store_objects.a_flags_off_store_does_not_drop_what_a_flags_on_store_created` with that test's own options and no shape, with `"eventTypes": true`, `"secondAutoCreate": "All"`, `"firstMetadata"` and `"secondMetadata"` to change one thing at a time |
 | `probe-schema` | What Marten does with a shape that may not be buildable (#42): drops the schema (unless `keep` is set, for a shape applied over tables another shape created), builds the store, writes its script, applies it and then runs Marten's own check of what it applied, and answers with how far that got (`configure`, `script`, `apply`, `check`; `applied` when all four passed, with the check's difference and SQL), the exception that stopped it with its SQLSTATE, and the script's statements for the tables named. `--in` is `{ "tables": [...], "keep": bool }`. A failure is data, not an exit code |
 | `write-fixtures` | Writes the fixture streams and document through Marten's session, and answers with their ids |
 | `read` | Reads streams (events, live aggregate) and documents through Marten's session, whoever wrote them |
@@ -145,7 +146,7 @@ the member annotation.
 |---|---|---|
 | **Schema parity, .NET to JVM**: weasel's diff of the JVM store's schema objects against a schema .NET Marten created is empty, and .NET created nothing the store does not define | `SchemaParityTests` | **Live** (#32), on the store's own objects (`DocumentStore.storage.allObjects()`), for seventeen shapes: `default`, `metadata`, `string-streams`, `conjoined`, `string-streams-conjoined`, `string-conjoined-metadata`, `event-indexes`, `numeric-ids`, and since #42 `indexes` and `indexes-string-enums`, the four `duplicated*` shapes, `foreign-keys`, `search-indexes` and `search-indexes-unaccent`. The store's own `assertDatabaseMatchesConfiguration()` runs against the same schemas. The stand-in (weasel's model of the schema, read back by introspection) still runs beside it, as the check on weasel's introspection |
 | **Schema parity, JVM to .NET**: .NET Marten's migration finds nothing to change in a schema the JVM created | `SchemaParityTests` | **Live**, twice per shape: the store's objects written with weasel's DDL, and a schema the store applies itself (`applyAllConfiguredChangesToDatabase()`, under its advisory lock) |
-| **The shared-database check**: a .NET store whose event settings differ from the JVM store's is refused, naming the setting | `SharedDatabaseCheckTests` | **Live** (#32): the JVM store with default settings against schemas .NET created as `rich`, `quick`, `no-bigint-events`, `metadata` and `string-streams`; and it passes against `default` |
+| **A schema created with other event settings is migrated, not refused** (#43; this was the shared-database check of #32) | `SharedDatabaseCheckTests` | **Live** (`docs/marten/STORE_OPTIONS.md`, "The shared database"). **The migration, object by object:** for each of `rich`, `quick`, `no-bigint-events` and `metadata`, .NET creates the schema twice; Marten migrates one copy to the default settings and the JVM store the other; then Marten's default store finds no difference in the schema the JVM migrated, the JVM store finds none in the one Marten migrated, and the store with the old settings finds the same differences in both. For `string-streams` neither runtime can migrate: Marten's apply fails over `42804` and the JVM's over the same, and both leave the schema as it was. Against `default` the JVM store asserts and applies and changes nothing. **The consequence, both ways:** Marten with all four metadata settings on creates a schema and starts a stream; the JVM store with none migrates at its first use and appends; Marten's next append fails (`MartenCommandException`, `42883`) and its assert reports `mt_quick_append_events: Update`; Marten migrates back and appends; the JVM's next append is weasel's `CommandException` over `42883` and its assert fails; an apply restores its form, and the stream holds every event either wrote |
 | **.NET writes, the JVM reads**: event type aliases, metadata, JSON shapes, enum storage | `DotnetWritesJvmReadsTests` | **Live** at the row level: read through weasel's batched query and the spike's `StreamVersion` and `LoadJson`, JSON compared as trees, bound to the JVM twins of the fixtures with the store's serializer, and held token for token against what that serializer writes for the same values (#31). The .NET store is on Marten's default casing (`TaskId`), which no JVM setting stores, so the twins name every member with `@JsonProperty` |
 | **The JVM writes, .NET reads** | `JvmWritesDotnetReadsTests` | **Live**: the JVM appends through Marten's real `mt_quick_append_events` and upserts a document in one composite; Marten reads the stream, builds its aggregate, loads the document, and appends on from there. The bodies are written by the store's serializer from the JVM twins of the fixtures, whose members carry their .NET names with `@JsonProperty` (#31). The append is a harness-side operation (`MartenQuickAppend`); the store's own append operation **replaces it in a later node** |
 | **Documents, both directions** (#34) | `DocumentInteropTests` | **Live**, on the store's own document storage in one schema .NET created: .NET loads what the JVM stored and the JVM loads (`load`, `loadMany`) what .NET stored, for the default mapping, numeric revisions, conjoined tenancy with a string id, and conjoined tenancy with numeric revisions; each side writes over the other's revision; a conjoined document is seen in its tenant only. The JVM stores through the public `store` (#36) |
@@ -216,7 +217,7 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
 
 ## Findings
 
-All eleven are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
+All twelve are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
 into `build/spike-results/` on every run. Anything not measured is marked *(inferred)*.
 
 ### 1. Can a JVM store in the default append mode run beside a .NET store in Rich append mode?
@@ -250,7 +251,8 @@ in the JVM's form and stays there: the .NET store runs with `AutoCreate.None` (o
 from that function), and the JVM store or a script owns the schema. Two stores that both migrate will take turns
 breaking each other. The other way round, adapting the JVM's call to the function it finds, is *(inferred, not
 built)*: the form a Rich store creates takes no timestamps, so the JVM's events would carry the server's `now()`.
-Which of these to support is the owner's decision.
+The owner's decision since (#43): the JVM store migrates the function to its own form, as Marten does, and does not
+adapt its call ([finding 12](#12-what-happens-when-two-stores-with-different-event-settings-share-a-schema)).
 
 *Not measured:* the async daemon and its high-water mark with two writers, conjoined tenancy, archived streams, and
 any append shape other than a plain append with or without an expected version. Until the JVM store has schema
@@ -750,8 +752,9 @@ the first and is not refused.
 **Metadata, names and indexes (#43, measured).**
 
 - **The two stores need the same metadata settings.** Each combination is another parameter list of
-  `mt_quick_append_events`, and the JVM store refuses a function in another form than its own settings give
-  (`SharedDatabaseCheckTests`). With the same settings both write the same four columns for the same calls.
+  `mt_quick_append_events`, and each store's migration replaces a function in another form with its own, so the
+  other store's appends fail until it migrates back ([finding 12](#12-what-happens-when-two-stores-with-different-event-settings-share-a-schema),
+  `SharedDatabaseCheckTests`). With the same settings both write the same four columns for the same calls.
 - **Marten keeps an event's own timestamp** in `QuickWithServerTimestamps` (`IEvent.Timestamp` set before the
   save), as the JVM does, and an event's own id; a session with the headers on and no header set writes NULL, not
   an empty object, on both sides.
@@ -769,3 +772,78 @@ the first and is not refused.
 **What the documentation can say.** A .NET service and a JVM service can append to the same streams. Each must
 register the event types it reads, under the same aliases, and store the same member names; both keep the same
 metadata settings, and an index either side adds by hand is ignored by name on both.
+
+### 12. What happens when two stores with different event settings share a schema?
+
+**Measured: each store's migration replaces the other's `mt_quick_append_events`, the other's appends then fail over
+`42883`, and nothing else is touched.** Marten 10.7.0 on PostgreSQL latest and 15, through the console's
+`create-schema`, `apply-schema`, `assert-schema`, `event-calls` and `two-store-apply`; the JVM's side is
+`SharedDatabaseCheckTests` and marten's `EventMetadataTests` and `StoreStartupCheckTests`, written to
+`build/spike-results/interop-shared-database-check.md`. The JVM store migrated nothing here before #43: it refused a
+function in another form. The owner's decision replaced that ("the jvm should migrate the metadata changes. In all
+cases, all database schema objects should be created or migrated by the jvm version of weasel").
+
+**What Marten's migration does for a changed event setting.**
+
+| From, to | Marten's delta | The DDL | Rows and columns |
+|---|---|---|---|
+| no metadata, to headers on (`Bug_2103`'s change) | `mt_quick_append_events: Update`, nothing else | `DROP FUNCTION IF EXISTS <schema>.mt_quick_append_events(<the catalog's identity arguments>) cascade;` then `CREATE OR REPLACE FUNCTION …` in the new form | unchanged: the four metadata columns are on `mt_events` whatever the settings |
+| all four on, to none | the same | the same, to the form without the four arrays | unchanged; the values the columns held stay |
+| none, to all four, to none | the same each time | one function of the name after each | unchanged |
+| `Quick` to the default mode | the same | the function gains `timestamps timestamp with time zone[]` | unchanged |
+| Guid stream ids to string keys | `mt_streams`, `mt_events`, `mt_archive_stream`, `mt_unarchive_stream`, `mt_quick_append_events`: all `Update` | **the apply fails**: `Marten.Exceptions.MartenSchemaException: DDL Execution for 'All Configured Changes' Failed!` over `42804: foreign key constraint "fkey_mt_events_stream_id" cannot be implemented` | the schema is left as it was |
+
+The JVM's weasel writes the same statements for the function (`FunctionDelta`: each drop the catalog reports, with
+`cascade`, then the create), and its migration of each of those schemas is compared with Marten's by both runtimes'
+own diffs, and so are the function as the catalog holds it (`pg_get_function_identity_arguments`,
+`pg_get_function_result`, `pg_get_functiondef`) and every column of the rows that were there, for five moves between
+metadata settings over a stream of two events, on both stream identities. The stream identity change fails on the
+JVM over the same SQLSTATE, with nothing half applied; the JVM's failure is the driver's `SQLException`, since it
+has no twin of `MartenSchemaException`.
+
+**What the store whose form was replaced is left with.**
+
+- Its assert, for a store with an event type registered: `Weasel.Core.Migrations.DatabaseValidationException`, "Configuration to Schema Validation for Database
+  'Main' Failed! These changes detected:" and the drop and create of the function. The JVM's is weasel's
+  `DatabaseValidationException` with the same text for its database, and after it the form found, the form
+  expected, and the .NET settings that give the JVM's form.
+- Its next append, when it does not migrate first (a store checks its storage once per process):
+  `Marten.Exceptions.MartenCommandException` over `42883`, "function <schema>.mt_quick_append_events(uuid, character
+  varying, …) does not exist". On the JVM: weasel's `CommandException` with the driver's `SQLException` (`42883`) as
+  its cause. Nothing is written by the failed save. A Marten store that appends this way and fails leaves its empty
+  tombstone stream row, as after any failed save.
+- An apply by that store puts its own form back, and breaks the other in turn.
+
+**Marten's own two-store test, step by step.**
+`always_create_event_store_objects.a_flags_off_store_does_not_drop_what_a_flags_on_store_created` (Marten 10.7.0)
+builds a store with all four metadata settings on, ensures its event storage and applies; builds a second store on
+the same schema with the metadata settings left at their default, which is off; ensures, applies and asserts the
+second; and ends with the first store's assert ("and the original store still matches"). The test is green in
+Marten's CI. The console's `two-store-apply` runs those steps in one process with the test's own options (the first
+store as the test harness builds it, the second a plain `StoreOptions` with the schema name, neither with an event
+type registered) and prints the function's parameters as the catalog holds them after each step
+(`SharedDatabaseCheckTests`):
+
+| Step | With the test's options | With one event type registered in both stores |
+|---|---|---|
+| the first store ensures its event storage and applies | pass; the function has `causation_ids`, `correlation_ids`, `headers`, `user_names` | the same |
+| the second store ensures its event storage | passes; **the function is now the second store's**, without the four | the same |
+| the second store applies and asserts | pass | pass |
+| the first store asserts | **passes**, with the function still in the second store's form | **fails**: `Weasel.Core.Migrations.DatabaseValidationException` over `mt_quick_append_events` |
+
+The same on PostgreSQL 15, and the same with the second store on `AutoCreate.All` or with its metadata settings set
+off explicitly. The reason is in Marten's `StorageFeatures.AllActiveFeatures`: a store's migration and assert
+hold the event store only while it is active (`EventGraph.IsActive`: an event type other than `Archived` is
+registered, or a projection). The test's stores register none, so their asserts cover no event object, and the test shows what it
+is named for: the second store drops no table, no column and no row of the first. A store that uses its event
+store has its types registered, and its assert then reports the function, as in the table before this one.
+Reported upstream as JasperFx/marten#6459.
+
+**The JVM store always holds the event store in an apply and an assert** (`docs/marten/STORE_OPTIONS.md`, a
+difference since #32). So the JVM's twin of the test asserts everything up to the last step, and a test beside it
+pins what the first store is left with, which is what Marten's store is left with once a type is registered.
+
+**What the documentation can say.** Stores that share a schema keep the same event settings. A store whose settings
+change migrates the function on its next apply or first use; a second store still running on the old settings fails
+its appends from that moment, so change the settings of every store on the schema together. A JVM store's observer
+hears each replacement (`StoreObserver.eventAppendFunctionReplaced`), which is the signal that two stores disagree.

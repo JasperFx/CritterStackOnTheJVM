@@ -4,10 +4,14 @@ import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.events.schema.EventFunctions
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
+import net.jasperfx.weasel.functions.FunctionDelta
+import net.jasperfx.weasel.schema.SchemaMigration
+import net.jasperfx.weasel.schema.SchemaPatchDifference
 
 /**
- * The text of a failed startup check ([StartupChecks]): which setting to change, and where. Kept apart from the code
- * that reads the database, because nothing here is SQL: these are messages for a person.
+ * The text of a failed startup check ([StartupChecks]), and of what a store says about an append function in another
+ * form than its own: which setting to change, and where. Kept apart from the code that reads the database, because
+ * nothing here is SQL: these are messages for a person.
  */
 internal object StartupCheckMessages {
     /** The message of check 1, or null when it passes. */
@@ -23,8 +27,11 @@ internal object StartupCheckMessages {
             "choose Marten's own rules with resilience(r -> r.writeRetryRules(WriteRetryRuleSet.MARTEN_PARITY))."
     }
 
-    /** The message of check 2, or null when it passes. */
-    fun sharedDatabase(findings: StartupChecks.Findings, options: StoreOptions): String? {
+    /**
+     * What the store knows about an `mt_quick_append_events` it found in another form than its own, for the message
+     * of a failed assert; null when the function is missing or one of the forms found is the store's own.
+     */
+    fun otherForm(findings: StartupChecks.Findings, options: StoreOptions): String? {
         if (findings.quickAppendForms.isEmpty()) return null
         val expected = QuickAppendSignature.expected(options.events)
         if (findings.quickAppendForms.any { expected.matches(it) }) return null
@@ -33,15 +40,48 @@ internal object StartupCheckMessages {
         val function = DbObjectName(Identifier.of(options.events.databaseSchemaName), Identifier.of(EventFunctions.QUICK_APPEND))
         val message = StringBuilder()
         message.append("Store '").append(options.storeName).append("' found ").append(function.qualifiedName)
-            .append(" in another form than its own, so another store with different event settings shares this schema.\n")
+            .append(" in another form than its own: another store with different event settings shares this schema, ")
+            .append("or this store's event settings changed.\n")
             .append("  found:    (").append(found.arguments).append(") returns ").append(found.result).append('\n')
             .append("  expected: (").append(expected.arguments).append(") returns ").append(expected.result).append('\n')
-            .append("The JVM store does not adapt its append to the function it finds, and applying its schema would replace ")
-            .append("the function the other store calls. If a .NET Marten store shares this database, change its settings:\n")
+            .append("This store's migration replaces the function (an apply of its schema, or its first use of the event ")
+            .append("storage unless it creates nothing), and a store that calls the form found then fails its appends until ")
+            .append("it migrates the function back. If a .NET Marten store shares this database, give it the same event settings:\n")
         for (line in expected.dotnetSettingsFor(found, options.events)) message.append("  - ").append(line).append('\n')
-        message.append("If no other store uses this schema and this store's own event settings changed, drop the function ")
-            .append("(or call the store's advanced.clean.completelyRemoveAll()) and apply the schema again.")
-        return message.toString()
+        return message.toString().trimEnd()
+    }
+
+    /**
+     * The forms of the append function a migration replaced, as the catalog printed them, when none of them is the
+     * store's own; null when the migration did not replace the function, or replaced one with the store's own
+     * parameters (a body that differed).
+     */
+    fun replacedForms(migration: SchemaMigration, options: StoreOptions): String? {
+        val function = DbObjectName(Identifier.of(options.events.databaseSchemaName), Identifier.of(EventFunctions.QUICK_APPEND))
+        val expected = QuickAppendSignature.expected(options.events).arguments
+        for (delta in migration.deltas) {
+            if (delta !is FunctionDelta || delta.expected.identifier != function) continue
+            val actual = delta.actual ?: return null
+            if (delta.difference != SchemaPatchDifference.UPDATE || delta.expected.isRemoved) return null
+            val forms = actual.dropStatements().mapNotNull(::argumentsOfDrop)
+            if (forms.isEmpty() || forms.any { it == expected }) return null
+            return forms.joinToString("; ")
+        }
+        return null
+    }
+
+    /** The parameter list of `drop function … name(parameters);`: what is inside the statement's last parentheses. */
+    internal fun argumentsOfDrop(drop: String): String? {
+        val close = drop.lastIndexOf(')')
+        if (close < 0) return null
+        var depth = 0
+        for (i in close downTo 0) {
+            when (drop[i]) {
+                ')' -> depth++
+                '(' -> if (--depth == 0) return drop.substring(i + 1, close)
+            }
+        }
+        return null
     }
 
     /** A timeout setting is on unless it is missing or `0` (disabled). */

@@ -76,8 +76,8 @@ in, and what cost time. The Marten paths are relative to Marten's `src/Marten`.
 - **A store built in a test's initializer must not touch the database.** `store.documents.find(type)` reads the
   registry; `storageFor(type)` checks the schema.
 - `SpikeStore.reset()` must run in `@BeforeAll` of any class using the spike-era operations: weasel's
-  `Db.resetSchema()` puts the spike's six-argument `mt_quick_append_events` back in `public`, and the store's
-  shared-database check refuses a function of another form. The pre-push order (modules, the database layer, then
+  `Db.resetSchema()` puts the spike's six-argument `mt_quick_append_events` back in `public`, a function of another
+  form than the store's (refused by the shared-database check until #43; since then the store's migration replaces it). The pre-push order (modules, the database layer, then
   the PostgreSQL 15 legs) exercises both directions.
 - `DbObjectName.sql` is a field; `qualifiedName` concatenates on every read. Do not append it per command.
 - Marten's test fixtures reach the module's internals through `associateWith` in `marten/build.gradle.kts`.

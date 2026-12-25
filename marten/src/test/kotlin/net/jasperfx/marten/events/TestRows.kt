@@ -123,12 +123,6 @@ internal class TestRows(private val dataSource: () -> DataSource, private val sc
         dataSource().connection.use { connection -> connection.createStatement().use { it.execute(sql.toString()) } }
     }
 
-    /** Drops the one function called [name] in the schema: what the startup check's message asks for after a change of event settings. */
-    fun dropFunction(name: String) {
-        val sql = SqlText().append("drop function ").appendIdentifier(table(name))
-        dataSource().connection.use { connection -> connection.createStatement().use { it.execute(sql.toString()) } }
-    }
-
     /** How many rows [table] has. */
     fun count(table: String): Long = select("count(*)", table)[0][0] as Long
 

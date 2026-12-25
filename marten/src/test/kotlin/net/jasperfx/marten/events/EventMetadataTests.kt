@@ -1,11 +1,13 @@
 package net.jasperfx.marten.events
 
 import net.jasperfx.events.StreamIdentity
-import net.jasperfx.marten.SharedDatabaseMismatchException
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.marten.testing.NoDatabase
+import net.jasperfx.weasel.CommandException
+import net.jasperfx.weasel.migrations.DatabaseValidationException
 import net.jasperfx.weasel.schema.AutoCreate
+import net.jasperfx.weasel.schema.SchemaMigrationException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.sql.SQLException
 import java.util.UUID
 
 /**
@@ -212,31 +215,75 @@ class EventMetadataTests : OneOffConfigurationsContext("events_metadata") {
     }
 
     // Marten: always_create_event_store_objects.a_flags_off_store_does_not_drop_what_a_flags_on_store_created. The
-    // flags of that test are always on in the JVM store; the settings a JVM store can differ in are the metadata's,
-    // and a store with other ones is refused by the shared-database startup check before it changes anything.
+    // flags of that test are always on in the JVM store; the settings a JVM store can differ in are the metadata's.
+    // A store with other ones migrates the function to its own form, as Marten's does (#43, measured on Marten
+    // 10.7.0: the one delta is the function), and drops no column and no row. Marten's test ends with the first
+    // store's assert, which passes there: its stores register no event type, and a Marten store's assert then
+    // leaves the event store out (JasperFx/marten#6459). The JVM store's assert always holds the event store
+    // (#32), so that step is the next test's.
     @Test
-    fun a_store_with_other_metadata_settings_is_refused_and_drops_nothing() {
+    fun a_flags_off_store_does_not_drop_what_a_flags_on_store_created() {
         val on = combination(15)
+        on.storage.ensureEventStorageExists()
         on.storage.applyAllConfiguredChangesToDatabase()
         session.correlationId = "kept"
         val streamId = session.events.startNewStream(Quest::class.java, QuestStarted("On")).id()
         session.saveChanges()
 
         val off = separateStore { it.autoCreate(AutoCreate.ALL) }
-        val refused = assertThrows(SharedDatabaseMismatchException::class.java) { off.storage.applyAllConfiguredChangesToDatabase() }
-        assertTrue(refused.message!!.contains("Events.MetadataConfig: CorrelationIdEnabled = false, CausationIdEnabled = false, HeadersEnabled = false, UserNameEnabled = false"), refused.message)
-        assertThrows(SharedDatabaseMismatchException::class.java) { off.lightweightSession().use { it.events.fetchStream(streamId) } }
+        off.storage.ensureEventStorageExists()
+        off.storage.applyAllConfiguredChangesToDatabase()
+        off.storage.assertDatabaseMatchesConfiguration()
 
         for (column in listOf("correlation_id", "causation_id", "headers", "user_name")) {
-            assertTrue(rows.columnType("mt_events", column) != null, "the refused store dropped nothing: $column")
+            assertTrue(rows.columnType("mt_events", column) != null, "the store with the settings off dropped nothing: $column")
         }
-        assertFunctionTakes(15)
         assertEquals("kept", rows.select("correlation_id", "mt_events", "where stream_id = ?", streamId).single()[0], "and what the column held")
+        assertEquals(1L, rows.functionCount("mt_quick_append_events"), "one function of the name: the other form is gone")
+        assertFunctionTakes(0)
+
+        // the store with the settings off reads what is there and appends in its own form
+        off.lightweightSession().use { s ->
+            assertEquals("kept", s.events.fetchStream(streamId).single().correlationId(), "the columns are read whatever is on")
+            s.events.append(streamId, MembersJoined(2, "Off", emptyList()))
+            s.saveChanges()
+        }
+        assertEquals(2L, rows.streamVersion(streamId))
     }
 
-    // Marten: Bug_2103_able_to_add_metadata_tables_in_migrations_to_events_table.should_add_new_metadata_table.
-    // Marten migrates the function in place. The JVM store's shared-database startup check (#32) refuses a function
-    // of another form, since a .NET store may be calling it, and asks for the function to be dropped first.
+    /**
+     * What the store whose form was replaced is left with, which is what a Marten store with an event type
+     * registered is left with (measured on Marten 10.7.0 with the interop console): its assert reports the function
+     * as the one change, and an append it makes without migrating again fails on the server, which has no function
+     * of that name with its parameters (42883).
+     */
+    @Test
+    fun the_store_whose_form_was_replaced_reports_the_function_and_fails_its_append() {
+        val on = combination(15)
+        val streamId = session.events.startNewStream(Quest::class.java, QuestStarted("On")).id()
+        session.saveChanges()
+
+        separateStore { it.autoCreate(AutoCreate.ALL) }.storage.applyAllConfiguredChangesToDatabase()
+
+        val drift = assertThrows(DatabaseValidationException::class.java) { on.storage.assertDatabaseMatchesConfiguration() }
+        assertTrue(drift.message.contains("mt_quick_append_events"), drift.message)
+        assertFalse(drift.message.contains("alter table", ignoreCase = true), "the function is the one change: " + drift.message)
+
+        // this store checked its storage at its first use, and does not look again
+        session.events.append(streamId, MembersJoined(2, "On", emptyList()))
+        val failed = assertThrows(CommandException::class.java) { session.saveChanges() }
+        assertEquals("42883", (failed.cause as SQLException).sqlState, failed.message)
+        assertEquals(1L, rows.streamVersion(streamId), "nothing was written")
+
+        // an apply by the first store brings its form back, and the append goes through
+        on.storage.applyAllConfiguredChangesToDatabase()
+        on.storage.assertDatabaseMatchesConfiguration()
+        assertFunctionTakes(15)
+        session.saveChanges()
+        assertEquals(2L, rows.streamVersion(streamId))
+    }
+
+    // Marten: Bug_2103_able_to_add_metadata_tables_in_migrations_to_events_table.should_add_new_metadata_table
     @Test
     fun should_add_new_metadata_table() {
         storeOptions(true) {
@@ -249,13 +296,9 @@ class EventMetadataTests : OneOffConfigurationsContext("events_metadata") {
             it.autoCreate(AutoCreate.NONE)
             it.events { e -> e.streamIdentity(StreamIdentity.AS_STRING).addEventType(AEvent::class.java).headersEnabled(true) }
         }
-        val refused = assertThrows(SharedDatabaseMismatchException::class.java) { store.storage.applyAllConfiguredChangesToDatabase() }
-        assertTrue(refused.message!!.contains("Events.MetadataConfig: HeadersEnabled = true"), refused.message)
-        assertTrue(refused.message!!.contains("drop the function"), refused.message)
-
-        rows.dropFunction("mt_quick_append_events")
         store.storage.applyAllConfiguredChangesToDatabase()
         store.storage.assertDatabaseMatchesConfiguration()
+        assertEquals(1L, rows.functionCount("mt_quick_append_events"), "the form without the headers is gone")
 
         session.setHeader("color", "blue")
         val key = UUID.randomUUID().toString()
@@ -265,8 +308,8 @@ class EventMetadataTests : OneOffConfigurationsContext("events_metadata") {
     }
 
     /**
-     * Every move from one combination to another on a schema that has events: the store with the new settings is
-     * refused until the function is dropped, then writes its own, one function of the name, and the rows stay.
+     * Every move from one combination to another on a schema that has events: the store with the new settings
+     * migrates the function, by an apply or at its first use, to one function of the name, and the rows stay.
      */
     @Test
     fun a_store_can_move_between_the_metadata_settings_on_a_schema_with_events() {
@@ -274,16 +317,15 @@ class EventMetadataTests : OneOffConfigurationsContext("events_metadata") {
         val streamId = session.events.startNewStream(Quest::class.java, QuestStarted("First")).id()
         session.saveChanges()
 
-        for (next in listOf(15, 5, 10, 0, 8, 7)) {
+        for ((move, next) in listOf(15, 5, 10, 0, 8, 7).withIndex()) {
             combination(next, cleanAll = false)
-            assertThrows(SharedDatabaseMismatchException::class.java) { store.storage.applyAllConfiguredChangesToDatabase() }
-            rows.dropFunction("mt_quick_append_events")
-            store.storage.applyAllConfiguredChangesToDatabase()
-            assertEquals(1L, rows.functionCount("mt_quick_append_events"), "one function of the name after the move to $next")
+            // every other move is left to the first use: the append below migrates under the store's auto-create setting
+            if (move % 2 == 0) store.storage.applyAllConfiguredChangesToDatabase()
 
             stampSession()
             session.events.append(streamId, MembersJoined(next, "Somewhere", emptyList()))
             session.saveChanges()
+            assertEquals(1L, rows.functionCount("mt_quick_append_events"), "one function of the name after the move to $next")
             assertFunctionTakes(next)
             store.storage.assertDatabaseMatchesConfiguration()
 
@@ -294,5 +336,66 @@ class EventMetadataTests : OneOffConfigurationsContext("events_metadata") {
             assertEquals(if (headers(next)) "session" else null, last.header("origin")?.toString(), "combination $next")
         }
         assertEquals(7L, rows.streamVersion(streamId))
+    }
+
+    /**
+     * The auto-create settings that do not migrate, as in Weasel: a store that creates nothing leaves the function as
+     * it found it and fails its append on the server; a store that only creates refuses the update.
+     */
+    @Test
+    fun a_store_that_may_not_update_leaves_the_other_form_alone() {
+        combination(15).storage.applyAllConfiguredChangesToDatabase()
+        val streamId = session.events.startNewStream(Quest::class.java, QuestStarted("On")).id()
+        session.saveChanges()
+
+        val nothing = separateStore { it.autoCreate(AutoCreate.NONE) }
+        nothing.lightweightSession().use { s ->
+            s.events.append(streamId, MembersJoined(2, "None", emptyList()))
+            val failed = assertThrows(CommandException::class.java) { s.saveChanges() }
+            assertEquals("42883", (failed.cause as SQLException).sqlState, failed.message)
+        }
+        assertFunctionTakes(15)
+
+        val createOnly = separateStore { it.autoCreate(AutoCreate.CREATE_ONLY) }
+        createOnly.lightweightSession().use { s ->
+            val refused = assertThrows(SchemaMigrationException::class.java) {
+                s.events.append(streamId, MembersJoined(2, "Create only", emptyList()))
+                s.saveChanges()
+            }
+            assertTrue(refused.message!!.contains("mt_quick_append_events"), refused.message)
+        }
+        val applied = assertThrows(SchemaMigrationException::class.java) { createOnly.storage.applyAllConfiguredChangesToDatabase() }
+        assertTrue(applied.message!!.contains("mt_quick_append_events"), "an explicit apply of a store that only creates is refused too: " + applied.message)
+        assertFunctionTakes(15)
+        assertEquals(1L, rows.streamVersion(streamId), "neither wrote")
+
+        // an explicit apply of the store that creates nothing does migrate, as Weasel's does
+        nothing.storage.applyAllConfiguredChangesToDatabase()
+        assertFunctionTakes(0)
+    }
+
+    /**
+     * A changed stream identity is not a change a migration can make, on either runtime: the type of `mt_streams.id`
+     * cannot change under the foreign key from `mt_events` (42804; measured on Marten 10.7.0, whose apply fails with
+     * `MartenSchemaException` over the same state). Nothing is left half changed. The JVM's failure is the driver's
+     * own exception, as for any statement of a migration the server refuses: there is no twin of
+     * `MartenSchemaException`.
+     */
+    @Test
+    fun a_changed_stream_identity_fails_the_migration_and_changes_nothing() {
+        combination(0).storage.applyAllConfiguredChangesToDatabase()
+        val streamId = session.events.startNewStream(Quest::class.java, QuestStarted("Guid")).id()
+        session.saveChanges()
+
+        val keyed = separateStore { it.events { e -> e.streamIdentity(StreamIdentity.AS_STRING) } }
+        val failed = assertThrows(Exception::class.java) { keyed.storage.applyAllConfiguredChangesToDatabase() }
+        val sqlStates = generateSequence(failed as Throwable) { it.cause }.filterIsInstance<SQLException>().map { it.sqlState }.toList()
+        assertTrue("42804" in sqlStates, "the server's refusal, with the foreign key it names: $failed")
+
+        assertEquals("uuid", rows.columnType("mt_streams", "id"))
+        assertEquals("uuid", rows.columnType("mt_events", "stream_id"))
+        assertTrue(rows.functionDefinition("mt_quick_append_events").contains("stream uuid"), "the function is as it was")
+        store.storage.assertDatabaseMatchesConfiguration()
+        assertEquals(1L, rows.streamVersion(streamId))
     }
 }
