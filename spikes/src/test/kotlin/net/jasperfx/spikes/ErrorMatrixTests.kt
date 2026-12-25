@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 @TestMethodOrder(MethodOrderer.OrderAnnotation::class)
 class ErrorMatrixTests {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear() }
+        @JvmStatic @BeforeAll fun schema() { PipelineStore.reset(); Toxi.clear() }
         @JvmStatic @AfterAll fun cleanup() { Toxi.clear() }
     }
 
@@ -150,7 +150,7 @@ class ErrorMatrixTests {
     }
 
     private fun prepareRows(table: String, vararg ids: UUID) {
-        val sql = SqlText().append("insert into ").appendIdentifier(Identifier.of(table)).append(" (id, data, mt_version) values (?, '{}', gen_random_uuid())").toString()
+        val sql = SqlText().append("insert into ").appendIdentifier(PipelineStore.table(table)).append(" (id, data, mt_version) values (?, '{}', gen_random_uuid())").toString()
         Db.connect().use { c -> ids.forEach { id -> Db.execOn(c, sql, id) } }
     }
 
@@ -160,12 +160,12 @@ class ErrorMatrixTests {
         prepareRows("mt_doc_target", a, b)
         val c1 = Db.connect(); val c2 = Db.connect()
         c1.autoCommit = false; c2.autoCommit = false
-        row(c1, "update mt_doc_target set data = '{}' where id = ?", a)
-        row(c2, "update mt_doc_target set data = '{}' where id = ?", b)
+        row(c1, "update command_pipeline.mt_doc_target set data = '{}' where id = ?", a)
+        row(c2, "update command_pipeline.mt_doc_target set data = '{}' where id = ?", b)
         val pool = Executors.newFixedThreadPool(2)
-        val f1 = pool.submit<Throwable?> { runCatching { row(c1, "update mt_doc_target set data = '{}' where id = ?", b) }.exceptionOrNull() }
+        val f1 = pool.submit<Throwable?> { runCatching { row(c1, "update command_pipeline.mt_doc_target set data = '{}' where id = ?", b) }.exceptionOrNull() }
         Thread.sleep(100)
-        val f2 = pool.submit<Throwable?> { runCatching { row(c2, "update mt_doc_target set data = '{}' where id = ?", a) }.exceptionOrNull() }
+        val f2 = pool.submit<Throwable?> { runCatching { row(c2, "update command_pipeline.mt_doc_target set data = '{}' where id = ?", a) }.exceptionOrNull() }
         val e = f1.get(10, TimeUnit.SECONDS) ?: f2.get(10, TimeUnit.SECONDS)!!
         val loser = if (f1.get() != null) c1 else c2
         Matrix.row("deadlock (two transactions, opposite order)", e, Phase.Execute, loser, "loser's transaction is FAILED; the winner proceeds")
@@ -179,10 +179,10 @@ class ErrorMatrixTests {
         prepareRows("mt_doc_target", a)
         Db.connect().use { holder ->
             holder.autoCommit = false
-            row(holder, "select * from mt_doc_target where id = ? for update", a)
+            row(holder, "select * from command_pipeline.mt_doc_target where id = ? for update", a)
             Db.connect(extra = mapOf("options" to "-c lock_timeout=200")).use { c ->
                 c.autoCommit = false
-                val e = failing { row(c, "update mt_doc_target set data = '{}' where id = ?", a) }
+                val e = failing { row(c, "update command_pipeline.mt_doc_target set data = '{}' where id = ?", a) }
                 Matrix.row("lock timeout (`lock_timeout`=200ms + held row lock)", e, Phase.Execute, c)
                 assertEquals("55P03", (e as SQLException).sqlState)
                 c.rollback()
@@ -197,11 +197,11 @@ class ErrorMatrixTests {
         prepareRows("mt_doc_target", a)
         val c1 = Db.connect(); val c2 = Db.connect()
         for (c in listOf(c1, c2)) { c.autoCommit = false; c.transactionIsolation = Connection.TRANSACTION_SERIALIZABLE }
-        row(c1, "select * from mt_doc_target where id = ?", a)
-        row(c2, "select * from mt_doc_target where id = ?", a)
-        row(c1, "update mt_doc_target set data = '{\"v\":1}' where id = ?", a)
+        row(c1, "select * from command_pipeline.mt_doc_target where id = ?", a)
+        row(c2, "select * from command_pipeline.mt_doc_target where id = ?", a)
+        row(c1, "update command_pipeline.mt_doc_target set data = '{\"v\":1}' where id = ?", a)
         c1.commit()
-        val e = failing { row(c2, "update mt_doc_target set data = '{\"v\":2}' where id = ?", a) }
+        val e = failing { row(c2, "update command_pipeline.mt_doc_target set data = '{\"v\":2}' where id = ?", a) }
         Matrix.row("serialization failure (Serializable, conflicting writes)", e, Phase.Execute, c2)
         assertEquals("40001", (e as SQLException).sqlState)
         c2.rollback(); c1.close(); c2.close()
@@ -210,14 +210,14 @@ class ErrorMatrixTests {
     private fun bigUow(n: Int): UnitOfWork {
         val u = UnitOfWork()
         val payload = "x".repeat(2_000)
-        repeat(n) { u.add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), """{"p":"$payload"}""", UUID.randomUUID())) }
+        repeat(n) { u.add(UpsertDocument(PipelineStore.TARGET, UUID.randomUUID(), """{"p":"$payload"}""", UUID.randomUUID())) }
         u.build()
         return u
     }
 
     @Test @Order(12)
     fun connection_cut_mid_batch() {
-        val before = Db.scalarLong("select count(*) from mt_doc_target")
+        val before = Db.scalarLong("select count(*) from command_pipeline.mt_doc_target")
         Db.connect(proxied = true).use { c ->
             c.autoCommit = false
             row(c, "select 1")
@@ -225,7 +225,7 @@ class ErrorMatrixTests {
             Toxi.resetPeerUpstream(afterBytes = 50_000) // Toxiproxy limit_data: close after 50 KB upstream
             val e = failing { BatchExecutor(Db.dataSource()).executePage(c, uow.pages[0], uow.failures) }
             Toxi.clear()
-            val after = Db.scalarLong("select count(*) from mt_doc_target")
+            val after = Db.scalarLong("select count(*) from command_pipeline.mt_doc_target")
             Matrix.row("connection cut mid-batch (Toxiproxy `limit_data` 50 KB upstream of a ~200 KB composite)", e, Phase.Execute, c,
                 "rows committed: ${after - before} (expected 0)")
             assertEquals(before, after)
@@ -234,7 +234,7 @@ class ErrorMatrixTests {
 
     @Test @Order(13)
     fun connection_cut_mid_commit_request_lost() {
-        val before = Db.scalarLong("select count(*) from mt_doc_target")
+        val before = Db.scalarLong("select count(*) from command_pipeline.mt_doc_target")
         Db.connect(proxied = true).use { c ->
             c.autoCommit = false
             val uow = bigUow(3)
@@ -243,7 +243,7 @@ class ErrorMatrixTests {
             val e = failing { c.commit() }
             Toxi.clear()
             Thread.sleep(300)
-            val after = Db.scalarLong("select count(*) from mt_doc_target")
+            val after = Db.scalarLong("select count(*) from command_pipeline.mt_doc_target")
             Matrix.row("connection cut during `commit()`: COMMIT never reaches the server (`reset_peer` upstream)", e, Phase.Commit, c,
                 "rows committed: ${after - before}. Unknown to the client")
         }
@@ -251,7 +251,7 @@ class ErrorMatrixTests {
 
     @Test @Order(14)
     fun connection_cut_mid_commit_response_lost() {
-        val before = Db.scalarLong("select count(*) from mt_doc_target")
+        val before = Db.scalarLong("select count(*) from command_pipeline.mt_doc_target")
         Db.connect(proxied = true, extra = mapOf("socketTimeout" to "2")).use { c ->
             c.autoCommit = false
             val uow = bigUow(3)
@@ -260,7 +260,7 @@ class ErrorMatrixTests {
             val e = failing { c.commit() }
             Toxi.clear()
             Thread.sleep(300)
-            val after = Db.scalarLong("select count(*) from mt_doc_target")
+            val after = Db.scalarLong("select count(*) from command_pipeline.mt_doc_target")
             Matrix.row("connection cut during `commit()`: COMMIT ran, the response was lost (`timeout` toxic downstream)", e, Phase.Commit, c,
                 "rows committed: ${after - before} (3 = committed although the client saw a failure)")
             assertEquals(before + 3, after) // the reason a commit-phase wire failure is Unknown, never retried
@@ -272,8 +272,8 @@ class ErrorMatrixTests {
         Db.connect().use { c ->
             c.autoCommit = false
             val id = UUID.randomUUID()
-            row(c, "insert into mt_doc_target (id, data, mt_version) values (?, '{}', gen_random_uuid())", id)
-            val first = failing { row(c, "insert into mt_doc_target (id, data, mt_version) values (?, '{}', gen_random_uuid())", id) }
+            row(c, "insert into command_pipeline.mt_doc_target (id, data, mt_version) values (?, '{}', gen_random_uuid())", id)
+            val first = failing { row(c, "insert into command_pipeline.mt_doc_target (id, data, mt_version) values (?, '{}', gen_random_uuid())", id) }
             val e = failing { row(c, "select 1") }
             Matrix.row("statement after a failure in the transaction (`25P02`)", e, Phase.Execute, c,
                 "cause is the first error (${(first as SQLException).sqlState}): ${e.cause === first}")
@@ -290,7 +290,7 @@ class ErrorMatrixTests {
         for (autoCommit in listOf(false, true)) {
             val tag = "guard-${UUID.randomUUID()}"
             val u = UnitOfWork()
-            repeat(299) { u.add(RawStatement("insert into mt_doc_target (id, data, mt_version) values (gen_random_uuid(), ?::jsonb, gen_random_uuid())", "{\"t\":\"$tag\"}")) }
+            repeat(299) { u.add(RawStatement("insert into command_pipeline.mt_doc_target (id, data, mt_version) values (gen_random_uuid(), ?::jsonb, gen_random_uuid())", "{\"t\":\"$tag\"}")) }
             u.add(RawStatement("insert into no_such_table values (1)"))
             u.build()
             Db.connect().use { c ->
@@ -298,7 +298,7 @@ class ErrorMatrixTests {
                 WireCounter().use { w ->
                     val e = failing { BatchExecutor(Db.dataSource()).executePage(c, u.pages[0], u.failures) }
                     if (!autoCommit) c.rollback()
-                    val left = Db.scalarLong("select count(*) from mt_doc_target where data->>'t' = ?", tag)
+                    val left = Db.scalarLong("select count(*) from command_pipeline.mt_doc_target where data->>'t' = ?", tag)
                     Matrix.row("failure after the deadlock guard's intermediate Sync (300 statements, autocommit=$autoCommit)", e, Phase.Execute, c,
                         "Syncs sent: ${w.syncs}; rows left after the failure${if (!autoCommit) " + rollback" else ""}: $left")
                     assertTrue(w.syncs.get() >= 2, "the guard did not fire")

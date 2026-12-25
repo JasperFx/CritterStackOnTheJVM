@@ -355,9 +355,11 @@ two concurrent appends to one stream end in (`mt_events`' stream-and-version key
 both started the stream) are `EventStreamUnexpectedMaxEventIdException`, so the pipeline re-runs the command.
 
 `spike-schema.sql` now serves only the database layer's own tests (`weasel`). The tests of these operations and of
-the pipeline run on `SpikeStore` (marten's test fixtures): a store with every default, so in `public`, with
-`mt_doc_target` and `mt_doc_user` as schema objects of the store. Its `reset()` drops every `mt_` object in
-`public`, whatever made it, and applies the store's schema.
+the pipeline run on `PipelineStore` (marten's test fixtures, #43; it was `SpikeStore`, in `public`): a store with
+every default in the schema `command_pipeline`, built by `marten-test`'s `StoreFixture`, with `mt_doc_target` and
+`mt_doc_user` as schema objects of the store. Its `reset()` removes the store's objects and applies its schema.
+The executor's tests append through the store's own operation (`AppendEvents`, what a save queues), with the
+events prepared as a save prepares them.
 
 ## Internals
 

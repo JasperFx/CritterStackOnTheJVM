@@ -75,14 +75,13 @@ in, and what cost time. The Marten paths are relative to Marten's `src/Marten`.
   command pays its startup and storage checks, so counts are taken after a warm-up command.
 - **A store built in a test's initializer must not touch the database.** `store.documents.find(type)` reads the
   registry; `storageFor(type)` checks the schema.
-- `SpikeStore.reset()` must run in `@BeforeAll` of any class using the spike-era operations: weasel's
-  `Db.resetSchema()` puts the spike's six-argument `mt_quick_append_events` back in `public`, a function of another
-  form than the store's (refused by the shared-database check until #43; since then the store's migration replaces it). The pre-push order (modules, the database layer, then
-  the PostgreSQL 15 legs) exercises both directions.
+- `PipelineStore.reset()` runs in `@BeforeAll` of any class on the store of the pipeline's and the executor's tests.
+  Until #43 that store was `SpikeStore`, in `public`, where weasel's `Db.resetSchema()` put the spike's six-argument
+  `mt_quick_append_events` back; the store is in the schema `command_pipeline` now, which nothing else writes.
 - `DbObjectName.sql` is a field; `qualifiedName` concatenates on every read. Do not append it per command.
 - Marten's test fixtures reach the module's internals through `associateWith` in `marten/build.gradle.kts`.
-- JMH: `EndToEndBenchmark`'s hand-written floors bind the append's parameters by position. If the append's
-  parameter list changes, the floors change with it.
+- JMH: `EndToEndBenchmark`'s hand-written write floors bound the spike append's parameters by position; they went
+  with the spike (#43), and their numbers are in spike 1's findings.
 - The allocation profile commands in `CLAUDE.md` need a path to async-profiler.
 
 ## Since this note: test support (#35)

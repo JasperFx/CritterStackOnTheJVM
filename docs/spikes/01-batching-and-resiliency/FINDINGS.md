@@ -355,6 +355,15 @@ the spike's and are not re-measured; the write shape differs from theirs in one 
 | `readRawJdbcThroughHikari` / `readLibraryThroughHikari` | 181 ± 2 / 181 ± 1 | 2,611 ± 8 / 2,611 ± 8 | **0** | — |
 | `readLibraryFutures` | 183 ± 5 | 2,523 ± 8 | +72 | ours, as before: 3 × 24 B `CompletableFuture` |
 
+**The write variants are no longer in the benchmark (#43).** `rawJdbcComposite`, `rawJdbcThroughHikari`,
+`rawJdbcNaiveArrays`, `libraryOnConnection`, `libraryThroughHikari`, `separateExecutes` and `executeBatchLiterals`
+measured the Q1 commit shape on the spike's append operation, and the hand-written floors bound that operation's
+rented arrays by position. The operation went with the spike, and the variants with it, not measured again. What
+they produced is the two tables of writes in this section: the spike's (the floor at 3,061 B/op, the library 0 B
+above it on a connection and through the pool, 4,539 B/op for separate executes, 14,112 B/op for literal batches)
+and the one above on the store's own function (the floor at 3,095 B/op, the library 0 B above it both ways).
+`EndToEndBenchmark` keeps the reads, the command pipeline and the session, on the store of the pipeline's tests.
+
 **One allocation of ours was found and removed.** The first run after the move showed the library **88 B/op above
 the floor** on writes (3,183 vs 3,095; 3,319 vs 3,231 through the pool). `DbObjectName.sql` built the quoted
 `schema.name` text on every read, and the operations append a schema-qualified name per command since #33: two names

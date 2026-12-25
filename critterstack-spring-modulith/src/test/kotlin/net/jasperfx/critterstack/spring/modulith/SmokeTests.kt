@@ -16,7 +16,7 @@ import java.util.UUID
 import javax.sql.DataSource
 
 class SmokeTests {
-    companion object { @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear() } }
+    companion object { @JvmStatic @BeforeAll fun schema() { PipelineStore.reset(); Toxi.clear() } }
 
     @Test
     fun mode_b_with_modulith_commits_events_and_publications_together() {

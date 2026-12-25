@@ -6,6 +6,7 @@ import net.jasperfx.marten.PipelineOptions
 import net.jasperfx.marten.SessionOptions
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.WriteRetryRuleSet
+import net.jasperfx.marten.test.StoreFixture
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.WriteRetryRules
 import net.jasperfx.weasel.schema.AutoCreate
@@ -17,32 +18,33 @@ import java.util.IdentityHashMap
 import javax.sql.DataSource
 
 /**
- * The store the spike-era tests run on (#33): a store with every default, so in the schema `public`, plus the two
- * document tables those tests write (`mt_doc_target`, `mt_doc_user`) as schema objects of the store. It replaces
- * `spike-schema.sql` for every test of the Marten-shaped operations and the command pipeline: the events go through
- * the store's own `mt_streams`, `mt_events` and `mt_quick_append_events`.
+ * The store the tests of the command pipeline and of the executor run on: a store with the default settings in the
+ * schema `command_pipeline`, built by `marten-test`'s [StoreFixture], plus the two tables those tests write beside
+ * the events (`mt_doc_target`, `mt_doc_user`) as schema objects of the store. The events go through the store's own
+ * `mt_streams`, `mt_events` and `mt_quick_append_events`; the pipeline writes a decider's snapshot to `mt_doc_target`.
  *
- * It is the one set of store tests that works in `public`: these tests' own SQL names their tables without a schema.
+ * It replaced the spike's store in `public` (#43). The tests' own SQL names its tables with the schema, written out:
+ * `command_pipeline.mt_events`.
  */
-object SpikeStore {
-    const val SCHEMA: String = "public"
+object PipelineStore {
+    const val SCHEMA: String = "command_pipeline"
 
-    /** `public.mt_doc_target`. */
+    /** `command_pipeline.mt_doc_target`. */
     @JvmField val TARGET: DbObjectName = DbObjectName(SCHEMA, "mt_doc_target")
 
-    /** `public.mt_doc_user`. */
+    /** `command_pipeline.mt_doc_user`. */
     @JvmField val USER: DbObjectName = DbObjectName(SCHEMA, "mt_doc_user")
 
-    /** [name] in `public`. */
+    /** [name] in the store's schema. */
     @JvmStatic fun table(name: String): DbObjectName = DbObjectName(SCHEMA, name)
 
-    /** A builder with the settings of the spike tests' store over [dataSource]. */
+    /** A builder with the settings of these tests' store over [dataSource]. */
     @JvmStatic
-    fun builder(dataSource: DataSource): StoreOptions.Builder = StoreOptions.builder(dataSource)
-        .addSchemaObject(target())
-        .addSchemaObject(user())
+    fun builder(dataSource: DataSource): StoreOptions.Builder = configure(StoreOptions.builder(dataSource).databaseSchemaName(SCHEMA))
 
-    /** `mt_doc_target`: the inline snapshot of the spike deciders, and the plain upsert's table. */
+    private fun configure(options: StoreOptions.Builder): StoreOptions.Builder = options.addSchemaObject(target()).addSchemaObject(user())
+
+    /** `mt_doc_target`: the snapshot of the pipeline's deciders, and the plain upsert's table. */
     private fun target(): Table {
         val table = Table(TARGET)
         table.addColumn("id", "uuid").asPrimaryKey()
@@ -67,16 +69,18 @@ object SpikeStore {
         return table
     }
 
-    /** The store that creates and resets the schema, on connections of its own that set the session timeout. */
-    private val owner: DocumentStore by lazy { builder(TestDataSource()).buildStore() }
+    /** The fixture whose store creates and resets the schema, on the test database's own connections. */
+    private val fixture: StoreFixture = object : StoreFixture(SCHEMA) {
+        override fun configure(options: StoreOptions.Builder) { PipelineStore.configure(options) }
+    }
 
-    /** The store's options: what the event operations name their tables and function from. */
+    /** The store that owns the schema: for a test that reads through the store's own statements. */
+    @JvmStatic val owner: DocumentStore get() = fixture.store
+
+    /** The store's options. */
     @JvmStatic val options: StoreOptions get() = owner.options
 
-    /**
-     * Drop every `mt_` object in `public`, whatever made it (this store, or `spike-schema.sql` in the database
-     * layer's own test run), and create the store's objects again. What `Db.resetSchema()` was to these tests.
-     */
+    /** Drop every object of the store in its schema, the two tables included, and create them again. */
     @JvmStatic
     fun reset() {
         owner.advanced.clean.completelyRemoveAll()

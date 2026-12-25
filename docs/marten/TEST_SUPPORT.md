@@ -265,5 +265,7 @@ Kept, and why:
   that builds the store would hide. They drop their schemas with `TestSchemas.drop`.
 - `StoreTesting` (`relationExists`, `martenObjects`, `scalarLong`, `appendEvents`): reading the catalog and standing
   in for the event append until `event-append-complete`. Not something Marten ships to applications.
-- `SpikeStore`: the spike-era tests work in `public`, which a helper never does.
+- `PipelineStore` (it was `SpikeStore`, in `public`, until #43): the store of the command pipeline's and the
+  executor's tests, a `StoreFixture` in the schema `command_pipeline` with two tables of its own, plus the
+  pipelines those tests build over their own pools.
 - `TestDataSource`: the repository's lane-aware data source, now also what `LaneTestDatabase` hands the helpers.
