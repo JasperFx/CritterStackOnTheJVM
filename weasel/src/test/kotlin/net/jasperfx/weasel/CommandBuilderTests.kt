@@ -15,7 +15,6 @@ import java.util.UUID
 class CommandBuilderTests {
     companion object {
         @JvmStatic @BeforeAll fun schema() {
-            Db.ensureSchema()
             Db.exec("create schema if not exists batching; drop table if exists batching.thing; create table batching.thing (id int primary key, tag varchar, age int)")
         }
     }
