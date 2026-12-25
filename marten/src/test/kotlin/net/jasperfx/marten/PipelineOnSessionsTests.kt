@@ -3,7 +3,8 @@ package net.jasperfx.marten
 import net.jasperfx.marten.test.SingleConnectionDataSource
 import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.Accounts
-import net.jasperfx.marten.testing.SpikeStore
+import net.jasperfx.marten.testing.InsertUser
+import net.jasperfx.marten.testing.PipelineStore
 import net.jasperfx.marten.testing.StoreTesting
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.CallerOwnedTransaction
@@ -30,33 +31,33 @@ class PipelineOnSessionsTests {
     companion object {
         const val METADATA_SCHEMA = "pipeline_metadata"
 
-        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset() }
+        @JvmStatic @BeforeAll fun schema() { PipelineStore.reset() }
     }
 
     @Test
     fun a_command_writes_through_the_stores_own_function_into_its_own_tables() {
         Db.dataSource().use { ds ->
-            val pipeline = SpikeStore.pipeline(ds)
+            val pipeline = PipelineStore.pipeline(ds)
             val stream = UUID.randomUUID()
             pipeline.handle(Accounts, Accounts.Open(stream))
             val result = pipeline.handle(Accounts, Accounts.Deposit(stream, 40))
 
             assertEquals(2L, result.version)
-            // Marten's columns, which the spike's own table never had: the tenant, the timestamp, the archive flag
+            // Marten's columns: the tenant, the timestamp, the archive flag
             assertEquals(2L, Db.scalarLong(
-                "select count(*) from public.mt_events where stream_id = ? and tenant_id = '*DEFAULT*' and timestamp > now() - interval '1 hour' and not is_archived", stream))
-            assertEquals(2L, Db.scalarLong("select version from public.mt_streams where id = ? and tenant_id = '*DEFAULT*'", stream))
-            assertEquals(40L, Db.scalarLong("select (data->>'balance')::bigint from public.mt_doc_target where id = ?", stream))
+                "select count(*) from command_pipeline.mt_events where stream_id = ? and tenant_id = '*DEFAULT*' and timestamp > now() - interval '1 hour' and not is_archived", stream))
+            assertEquals(2L, Db.scalarLong("select version from command_pipeline.mt_streams where id = ? and tenant_id = '*DEFAULT*'", stream))
+            assertEquals(40L, Db.scalarLong("select (data->>'balance')::bigint from command_pipeline.mt_doc_target where id = ?", stream))
             assertEquals(1L, Db.scalarLong(
-                "select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'mt_quick_append_events' and p.pronargs > 6"),
-                "Marten's function, not the spike's six-argument one")
+                "select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'command_pipeline' and p.proname = 'mt_quick_append_events' and p.pronargs > 6"),
+                "Marten's function, with Marten's parameters")
         }
     }
 
     @Test
     fun one_command_is_a_load_a_save_and_a_commit_on_the_wire() {
         SingleConnectionDataSource().use { connection ->
-            val pipeline = SpikeStore.pipeline(connection)
+            val pipeline = PipelineStore.pipeline(connection)
             val stream = UUID.randomUUID()
             pipeline.handle(Accounts, Accounts.Open(stream)) // the store's first use makes its startup check
             WireCounter().use { wire ->
@@ -75,9 +76,9 @@ class PipelineOnSessionsTests {
                 override fun beforeSaveChanges(session: DocumentSession) { calls.add("before:" + session.pendingChanges.operations().size) }
                 override fun afterCommit(session: DocumentSession, commit: ChangeSet) { calls.add("after:" + commit.operations().size) }
             }
-            val pipeline = SpikeStore.pipelineBuilder(ds)
+            val pipeline = PipelineStore.pipelineBuilder(ds)
                 .sessionOptions(SessionOptions.builder().timeout(Duration.ZERO).listener(listener).build()).build()
-            val other = SpikeStore.pipeline(ds)
+            val other = PipelineStore.pipeline(ds)
             val stream = UUID.randomUUID().also { other.handle(Accounts, Accounts.Open(it)) }
 
             // attempt 1 loses to another writer and is rolled back: its after-commit never runs
@@ -96,7 +97,7 @@ class PipelineOnSessionsTests {
             val listener = object : DocumentSessionListener {
                 override fun afterCommit(session: DocumentSession, commit: ChangeSet) { calls.add("after") }
             }
-            val pipeline = SpikeStore.pipelineBuilder(ds)
+            val pipeline = PipelineStore.pipelineBuilder(ds)
                 .sessionOptions(SessionOptions.builder().timeout(Duration.ZERO).listener(listener).build()).build()
             val stream = UUID.randomUUID()
             ds.connection.use { conn ->
@@ -112,20 +113,20 @@ class PipelineOnSessionsTests {
     @Test
     fun a_session_handler_is_given_the_session_and_its_work_is_saved_in_the_attempts_transaction() {
         Db.dataSource().use { ds ->
-            val pipeline = SpikeStore.pipeline(ds)
+            val pipeline = PipelineStore.pipeline(ds)
             val id = UUID.randomUUID()
             val handler = SessionHandler<String, Int> { name, session ->
-                session.queueOperation(InsertUser(SpikeStore.USER, id, "{}", UUID.randomUUID(), name, 30))
-                session.queueSqlCommand("update public.mt_doc_user set age = age + ? where id = ?", 1, id)
+                session.queueOperation(InsertUser(PipelineStore.USER, id, "{}", UUID.randomUUID(), name, 30))
+                session.queueSqlCommand("update command_pipeline.mt_doc_user set age = age + ? where id = ?", 1, id)
                 session.pendingChanges.operations().size
             }
             val queued = pipeline.execute("handler-" + id, handler)
 
             assertEquals(2, queued)
-            assertEquals(31L, Db.scalarLong("select age from public.mt_doc_user where id = ?", id))
+            assertEquals(31L, Db.scalarLong("select age from command_pipeline.mt_doc_user where id = ?", id))
             // the same command again violates the primary key: nothing of the second attempt stays
             assertThrows(net.jasperfx.weasel.DocumentAlreadyExistsException::class.java) { pipeline.execute("handler-" + id, handler) }
-            assertEquals(31L, Db.scalarLong("select age from public.mt_doc_user where id = ?", id))
+            assertEquals(31L, Db.scalarLong("select age from command_pipeline.mt_doc_user where id = ?", id))
         }
     }
 
@@ -206,11 +207,11 @@ class PipelineOnSessionsTests {
     @Test
     fun a_statement_past_the_sessions_timeout_is_cancelled_and_the_command_is_not_re_run() {
         Db.dataSource().use { ds ->
-            val stream = UUID.randomUUID().also { SpikeStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
-            val pipeline = SpikeStore.pipelineBuilder(ds).sessionOptions(SessionOptions.builder().timeout(Duration.ofMillis(300)).build()).build()
+            val stream = UUID.randomUUID().also { PipelineStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
+            val pipeline = PipelineStore.pipelineBuilder(ds).sessionOptions(SessionOptions.builder().timeout(Duration.ofMillis(300)).build()).build()
             ds.connection.use { holder ->
                 holder.autoCommit = false
-                Db.execOn(holder, "select 1 from public.mt_streams where id = ? for update", stream)
+                Db.execOn(holder, "select 1 from command_pipeline.mt_streams where id = ? for update", stream)
                 val started = System.nanoTime()
                 val failure = assertThrows(Exception::class.java) { pipeline.handle(Accounts, Accounts.Deposit(stream, 5)) }
                 val ms = (System.nanoTime() - started) / 1_000_000
@@ -220,7 +221,7 @@ class PipelineOnSessionsTests {
                 assertTrue(cancelled, "cancelled by the session's timeout (57014): $failure")
                 assertTrue(ms < 3_000, "one attempt, cancelled after $ms ms")
             }
-            assertEquals(1L, Db.scalarLong("select version from public.mt_streams where id = ?", stream))
+            assertEquals(1L, Db.scalarLong("select version from command_pipeline.mt_streams where id = ?", stream))
         }
     }
 }

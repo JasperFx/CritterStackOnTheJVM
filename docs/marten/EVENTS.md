@@ -1,4 +1,4 @@
-# Events: start a stream, append, read it, aggregate it, snapshot it and fetch it for writing (#8, #43)
+# Events: start a stream, append, read it, aggregate it, snapshot it and fetch it for writing (#8, #43, #44)
 
 The first event slice on the real store. A session starts a stream or appends to one through `session.events`; the
 save writes each stream's events with one call of the store's own `mt_quick_append_events`, in the same composite and
@@ -36,9 +36,13 @@ on a stream's identity and type, the read failures, stream ids of the applicatio
 [metadata](#metadata), [event type names](#event-type-names) and the
 [indexes on the event tables](#indexes-on-the-event-tables), the [tombstones](#tombstones) of a failed save, and
 the [`Quick` append mode](#the-quick-append-mode) with the exclusive lock on concurrent appends.
-Still to come on that node: the spike's retirement. The nodes after it own the rest: `fetchLatest`, `fetchManyForWriting`, the
-fetches in a batch, the write cache, event reads with bounds and queries, conjoined tenancy for events, archiving,
-multi-stream and async projections, DCB.
+The spike is retired (#43, [below](#the-command-pipeline)). The reads (#44) are
+[a stream within its bounds, a stream's state and one event by its id](#reads), the same
+[in a batch](#in-a-batch), the [stream query plans](#query-plans) and
+[a query over the events of every stream](#a-query-over-the-events-of-every-stream) by a criteria object. The nodes
+after them own
+the rest: `fetchLatest`, `fetchManyForWriting`, the fetches for writing in a batch, the write cache, conjoined
+tenancy for events, archiving, multi-stream and async projections, DCB.
 
 ## Configuration
 
@@ -99,7 +103,12 @@ StoreOptions.builder(dataSource)
 | `appendExpectingVersion(id \| key, expectedVersion, events…)` | `Append(Guid \| string, long expectedVersion, …)`: a name of its own ([why](#appends-that-name-a-version-or-a-lock)) |
 | `appendOptimistic(id \| key, events…)` | `AppendOptimistic(Guid \| string, …)` |
 | `appendExclusive(id \| key, events…)` | `AppendExclusive(Guid \| string, …)` |
-| `fetchStream(id)`, `fetchStream(key)` | `FetchStreamAsync(Guid)`, `FetchStreamAsync(string)`, with no bound |
+| `fetchStream(id \| key)`, `fetchStream(id \| key, version)`, `fetchStream(id \| key, version, timestamp, fromVersion)` | `FetchStreamAsync(Guid \| string, long version = 0, DateTimeOffset? timestamp = null, long fromVersion = 0)` ([reads](#reads)) |
+| `fetchStreamState(id \| key)` | `FetchStreamStateAsync(Guid \| string)` |
+| `load(eventId)`, `load(eventType, eventId)` | `LoadAsync(Guid)`, `LoadAsync<T>(Guid)` |
+| `queryEvents(EventQuery)` | `QueryEventsAsync(EventQuery)` (JasperFx's `IReadOnlyEventStore`; [a query over the events of every stream](#a-query-over-the-events-of-every-stream)) |
+| `batch.events`: `load(eventId)`, `fetchStreamState(id \| key)`, `fetchStream(id \| key[, version[, timestamp, fromVersion]])` | `IBatchedQuery.Events`: `Load`, `FetchStreamState`, `FetchStream` ([in a batch](#in-a-batch)) |
+| `session.queryByPlan(plan)`, `batch.queryByPlan(plan)`, `FetchStreamPlan`, `FetchStreamStatePlan` | `QueryByPlanAsync`, `IBatchedQuery.QueryByPlan`, `FetchStreamPlan`, `FetchStreamStatePlan` ([query plans](#query-plans)) |
 | `aggregateStream(aggregateType, id)`, `aggregateStream(aggregateType, key)` | `AggregateStreamAsync<T>(Guid)`, `AggregateStreamAsync<T>(string)`, with no bound |
 | `fetchForWriting(aggregateType, id \| key)`, the same with an expected version | `FetchForWriting<T>(Guid \| string)`, `FetchForWriting<T>(…, long)` ([fetch for writing](#fetch-for-writing)) |
 | `fetchForExclusiveWriting(aggregateType, id \| key)` | `FetchForExclusiveWriting<T>(Guid \| string)` |
@@ -115,9 +124,10 @@ StoreOptions.builder(dataSource)
   with string keys, as in Marten.
 - **A stream id of the application's own type** (`OrderId`) is taken by the calls that write, once the type is
   declared ([below](#a-stream-id-of-the-applications-own-type)).
-- **`fetchStream`** reads the whole stream. It is here because the ported tests, and the interop checks, read
-  streams back; its bounds (a version, a time, a starting point), the stream's state and the queries over events
-  are the reads node's.
+- **`fetchStream`** reads a stream, whole or within Marten's three bounds, **`fetchStreamState`** the stream's row
+  and **`load`** one event by its id ([reads](#reads)), alone, as items of a batch or through a query plan.
+  **`queryEvents`** pages through the events of every stream that an `EventQuery` matches
+  ([below](#a-query-over-the-events-of-every-stream)).
 - **An event the application wrapped itself** (`Event.of(data)`, with its own id, timestamp or headers) is taken as
   it is, as in Marten's `BuildEvent`.
 
@@ -245,8 +255,8 @@ Until #43 the JVM took any action whose first event is version 1 for a start the
 reach with a stored stream. `ConcurrencyException` is now in `jasperfx`
 (`net.jasperfx.ConcurrencyException`), where JasperFx has it, so that the event exceptions and the document ones
 derive from one type; it was in `weasel`. `weasel` had a class of its own called
-`EventStreamUnexpectedMaxEventIdException` for the spike-era event operations: it is gone, and those operations
-raise this one, so a catch or an assertion names one class whichever path wrote the events.
+`EventStreamUnexpectedMaxEventIdException` for the spike-era event operations: it is gone, and so are those
+operations (#43), so a catch or an assertion names one class.
 
 pgJDBC does not say which statement of a composite failed, so an error is given to the operation that the
 server's message singles out: the function names the stream, and, when two operations of one save are on one stream
@@ -579,21 +589,231 @@ anything of the refused save (`EventIndexInteropTests`). The same test makes a G
 outside both stores: with the name ignored neither migration changes anything, and without it both would drop the
 index.
 
-## Reading a stream
+## Reads
+
+Every read is on `session.events` of a query session and of a document session alike, is one round trip, and at
+read committed leaves the session holding no connection. A stream, a state and an event are one statement each
+(Marten 10.7.0 sends one command for each too, measured); a query is two statements in one composite, where Marten
+sends two commands. A read sees the stored rows: what the session has queued and not saved is not in it.
+
+Under conjoined tenancy a stream and a stream's state are the session's tenant's, an event loaded by its id is
+anybody's (Marten's statement is `where id = ?` and nothing else), and a query is the session's tenant's unless it
+names one. Each is Marten 10.7.0's statement, and each answer is compared with Marten's over rows of both runtimes
+(`EventReadTenancyInteropTests`).
+
+### A stream, whole or within bounds
+
+```java
+List<EventEnvelope<?>> all = events.fetchStream(tripId);
+List<EventEnvelope<?>> firstTwo = events.fetchStream(tripId, 2);                 // up to version 2
+List<EventEnvelope<?>> window = events.fetchStream(tripId, 4, asOf, 2);          // versions 2 to 4, stamped no later than asOf
+```
 
 ```sql
 select d.id, d.type, d.version, d.data, d.seq_id, d.stream_id, d.timestamp, d.tenant_id, d.mt_dotnet_type,
        d.correlation_id, d.causation_id, d.headers, d.user_name, d.is_archived
 from <schema>.mt_events as d
-where d.is_archived = FALSE and d.is_skipped = FALSE and d.stream_id = ?
+where d.is_archived = FALSE and d.is_skipped = FALSE
+  [and d.version <= ?] [and d.version >= ?] [and d.timestamp <= ?::timestamptz] and d.stream_id = ?
 order by d.seq_id
 ```
 
-Marten's `EventStatement` for a stream: archived and skipped events are left out, and the order is by sequence. One
-round trip. An event's class is found by its alias among the registered types, then by the row's `mt_dotnet_type`
-when that names a class this JVM can load (an event this store appended, of a type a new process has not registered
-yet). When two registered types carry the alias, the row's `mt_dotnet_type` picks between them
+Marten's `EventStatement` for a stream, with its filters in its order: archived and skipped events are left out,
+and the order is by sequence. An event's class is found by its alias among the registered types, then by the row's
+`mt_dotnet_type` when that names a class this JVM can load (an event this store appended, of a type a new process
+has not registered yet). When two registered types carry the alias, the row's `mt_dotnet_type` picks between them
 ([event type names](#event-type-names)).
+
+**The bounds are Marten's three, in Marten's order:** `version` (the last version read), `timestamp` (events
+stamped no later, inclusive) and `fromVersion` (the first version read). Kotlin names them
+(`fetchStream(id, fromVersion = 3)`); Java has the three overloads above and passes `0` and `null` for a bound it
+does not set. Each as Marten 10.7.0 was measured to read it:
+
+| The bound | What is read |
+|---|---|
+| `version` or `fromVersion` of 0, `timestamp` of null | no bound |
+| `version` past the stream's end | the whole stream |
+| `fromVersion` past the stream's end, or a window that ends before it starts | nothing |
+| a negative `version` | nothing: any bound that is not zero is compared as it is (`version <= -1`) |
+| a negative `fromVersion` | everything (`version >= -1`) |
+| a `timestamp` | a filter, not a cut: an event stamped later is left out wherever it is in the stream |
+| a stream that is not stored, or archived | no events |
+
+**A timestamp bound is an `Instant`,** bound as text for `?::timestamptz` and cut to microseconds as Npgsql cuts
+the `DateTimeOffset` it binds (toward the earlier microsecond), so the bound and the stored time are compared at
+the precision the column has. A bound before the year 1 or from the year 10000 on, which no event of either runtime
+is stamped with, is `-infinity` or `infinity`; every [tombstone](#tombstones) is at `-infinity`, so every bound
+reads them.
+
+### A stream's state
+
+```java
+StreamState state = events.fetchStreamState(tripId);     // null when the stream is not stored
+long version = state.version();
+```
+
+```sql
+select id, version, type, timestamp, created, is_archived, compacted_version
+from <schema>.mt_streams where id = ?
+```
+
+Marten's `StreamStateSql` and its handler. `StreamState` (`net.jasperfx.events`, a Java record) is JasperFx's:
+`id()` in a store of Guid ids and `key()` in a store of string keys (the other is null), `version()`,
+`aggregateType()`, `lastTimestamp()` (the stream's `timestamp`, the server's time of its last append), `created()`,
+`isArchived()` and `compactedVersion()`. JasperFx's `TenantId` and `ColdVersion` are not in the record: Marten
+10.7.0's read fills neither.
+
+- **An archived stream has a state,** which says so: there is no filter on `is_archived`, as in Marten (measured).
+- **The aggregate type is found, never demanded.** The stream's `type` column holds the aggregate's alias. A store
+  that started a stream of the type knows the alias from then on; one that did not finds the type among the
+  aggregates of its projections (`projections.add`, `snapshot`, `liveStreamAggregation`), as Marten's
+  `FindAggregateType` does. A stream with no type, or with an alias this store cannot place, has an
+  `aggregateType()` of null, and its version and times are read all the same.
+- **The tombstone stream** has a state like any stream: version 0 and no type, whatever is under it.
+
+### One event by its id
+
+```java
+EventEnvelope<?> event = events.load(eventId);                          // null when no event has the id
+EventEnvelope<TripLeg> leg = events.load(TripLeg.class, eventId);       // the same event, its data typed
+```
+
+```sql
+select <the event columns> from <schema>.mt_events as d where d.id = ?
+```
+
+Marten's `SingleEventQueryHandler`, with no other filter: **an id names one row, archived or skipped or not**, of
+any stream. Kotlin also has `events.load<TripLeg>(eventId)`.
+
+- **`load(eventType, eventId)` adds `eventType` to the store's event types before it reads,** as Marten's
+  `LoadAsync<T>` does, so a store that never appended one reads a row written under the type's alias. A supertype
+  (an interface, an abstract class, `Object`) names no alias and registers nothing; the event is returned when its
+  data is an instance of it.
+- **An event of another type is refused** with `ClassCastException`, whose message names both classes and the
+  event's id, never its data: Marten's `As<IEvent<T>>()` fails with `InvalidCastException` (measured).
+
+### What a read does with the other identity's id
+
+`fetchStream` refuses it (`IllegalStateException`, naming the setting and the calls to use), as every call that
+names a stream does. **`fetchStreamState` has Marten 10.7.0's two results** until the lead answers the question on
+the node: a key against a store of Guid ids is null, where Marten binds the empty Guid and finds nothing (the JVM
+sends nothing); a `UUID` against a store of string keys is `IllegalStateException`, where Marten fails in its
+driver with `InvalidOperationException`.
+
+### In a batch
+
+```java
+QueryBatch batch = session.createBatchQuery();
+BatchResult<StreamState> state = batch.getEvents().fetchStreamState(tripId);
+BatchResult<List<EventEnvelope<?>>> events = batch.getEvents().fetchStream(tripId, 0, null, 3);
+BatchResult<EventEnvelope<?>> event = batch.getEvents().load(eventId);
+BatchResult<Invoice> invoice = batch.load(Invoice.class, invoiceId);
+batch.execute();                                   // one round trip for the four
+```
+
+`batch.events` (`BatchEvents`) is Marten's `IBatchedQuery.Events` for the reads: `load(eventId)`,
+`fetchStreamState` and `fetchStream` with the same overloads as the session's. **Each enlists the statement the
+session's own call sends,** bounds included, and the batch sends them with its document reads in one composite and
+one round trip (Marten 10.7.0: one command, measured). An answer is read from its `BatchResult` after `execute()`,
+and is what the session's call answers: an archived stream has a state and no events, an id finds its row whatever
+its flags, the session's pending events are neither read nor saved. A row that cannot be made an event fails
+`execute()`.
+
+- **A call is checked where it is made.** `fetchStream` with the other identity's id is `IllegalStateException` at
+  the call, as on the session, and the batch stays usable; Marten 10.7.0 has no guard there, sends the statement
+  and fails the whole batch at `Execute` over 42883 (`uuid = text`, measured). `fetchStreamState` has the session's
+  two results.
+- **The batch's execute is the first use of the event storage,** not the call that enlists a read: the tables are
+  created there under the store's `autoCreate`, and under `NONE` the batch fails over 42P01 with the driver's
+  `SQLException`, as Marten's with `PostgresException` (measured for each setting).
+- There is no typed `load` in a batch, as Marten has none. The fetches for writing in a batch are a later node's.
+
+### Query plans
+
+```java
+StreamState state = session.queryByPlan(new FetchStreamStatePlan(tripId));
+List<EventEnvelope<?>> firstTwo = session.queryByPlan(new FetchStreamPlan(tripId, 2));
+
+QueryBatch batch = session.createBatchQuery();
+BatchResult<StreamState> s = batch.queryByPlan(new FetchStreamStatePlan(tripId));
+BatchResult<List<EventEnvelope<?>>> e = batch.queryByPlan(new FetchStreamPlan(tripId));
+batch.execute();                                   // the two plans in one round trip
+```
+
+A query plan is the reusable form of a query (the JVM has no compiled queries): a class of the application's that
+holds the query's arguments. `QueryPlan<T>` (`net.jasperfx.marten`) is Marten's `IQueryPlan<T>`, one method
+`fetch(QuerySession)`, run by `session.queryByPlan(plan)`; `BatchQueryPlan<T>` is Marten's `IBatchQueryPlan<T>`,
+one method `fetch(QueryBatch)` returning the `BatchResult`, run by `batch.queryByPlan(plan)`. Both are functional
+interfaces, so a plan can be a lambda in Java and in Kotlin; a plan run alone reads through the session it is
+handed, in as many round trips as its calls make.
+
+`FetchStreamStatePlan(id | key)` and `FetchStreamPlan(id | key[, version[, timestamp[, fromVersion]]])`
+(`net.jasperfx.marten.events`) are Marten's two stream plans, each both kinds of plan: alone they are
+`fetchStreamState` and `fetchStream`, in a batch one statement of its round trip, with every bound carried either
+way. Marten's `QueryListPlan<T>` is over a LINQ query and waits for the query model.
+
+### A query over the events of every stream
+
+```java
+EventQuery query = EventQuery.builder()
+    .streamId(tripId.toString())
+    .eventTypeNames("trip_leg", "trip_ended")
+    .timestampFrom(since)
+    .pageNumber(2).pageSize(20)
+    .build();
+PagedEvents page = session.getEvents().queryEvents(query);   // one round trip
+page.events();       // the second twenty, by sequence
+page.totalCount();   // how many the query matches across every page
+```
+
+`queryEvents(EventQuery)` is Marten's `QueryEventsAsync(EventQuery)`, which Marten's session has through
+JasperFx's `IReadOnlyEventStore`. `EventQuery`, `PagedEvents` and `EventQueryFilter` are JasperFx's, in
+`net.jasperfx.events` (pure Java): the query is immutable and made by a builder (`EventQuery.builder()`,
+`EventQuery.all()`, `toBuilder()`), since on the JVM a criteria object with setters is neither a Java nor a Kotlin
+idiom; `PagedEvents` is a record.
+
+| Member | Filters on | Marten's SQL |
+|---|---|---|
+| `eventTypeName`, `eventTypeNames` | the `type` column: one filter in two spellings, the union of both, each name once; a name no event has adds nothing | `d.type = ?`, or `d.type = ANY(?)` for several |
+| `streamId` | the stream, as text | `d.stream_id = ?` |
+| `correlationId`, `causationId`, `userName` | the metadata column, exactly | `d.correlation_id = ?` … |
+| `tenantId` | the tenant, in place of the session's | `tenant_id = ANY(?)` |
+| `timestampFrom`, `timestampTo` | the event's time, inclusive at both ends | `d.timestamp >= ?`, `d.timestamp <= ?` |
+| `sequenceFloor`, `sequenceCeiling` | the store-wide sequence, inclusive at both ends | `d.seq_id >= ?`, `d.seq_id <= ?` |
+| `pageNumber` (1), `pageSize` (50) | the page; not a filter | `order by d.seq_id OFFSET ? LIMIT ?` |
+
+- **The filters given are combined with AND, and the answer is ordered by sequence.** A window that is inverted or
+  matches nothing is an empty page, never an error. A time is compared at the microsecond the column holds, and a
+  bound outside the years 1 to 9999 is before or after every event.
+- **The count and the page are one round trip:** `select count(*) as number from mt_events as d where …` and the
+  page's select, each with Marten's `where` in Marten's order, in one composite. Marten 10.7.0 sends them as two
+  commands (measured).
+- **Archived events are left out; skipped events and tombstones are not,** as in Marten (measured): the `where`
+  ends in `d.is_archived = FALSE` and has nothing on `is_skipped`, unlike a stream read.
+- **A filter the store cannot honor is refused, never ignored.** A filter on the correlation id, the causation id
+  or the user name of a store that does not write that column is `UnsupportedOperationException`, naming each such
+  filter (`EventQuery.causationId`), before anything is sent: JasperFx's `AssertFiltersAreSupported`, with which
+  Marten refuses the same three (`NotSupportedException`).
+- **The stream filter is text, and is read by its shape, as Marten reads it** (`Guid.TryParse`): a text that is a
+  Guid's names a stream of Guid ids, any other text a stream key. On a store of Guid ids the Guid may be in any
+  form .NET takes (hyphenated, 32 digits, in braces or parentheses, the hexadecimal form, either case, white space
+  around it; `GuidText` is checked against a table measured on .NET). **A text of the other identity matches
+  nothing**, and the JVM sends nothing for it: on a store of string keys that includes a key that is a Guid's
+  text, which is what `startNewStream` gives a stream. That is Marten 10.7.0's result (measured), kept until the
+  lead answers the question on the node.
+- **Paging is Marten's:** a page number below 1 is page 1, and is reported as 1; a page past the end and a page of
+  size 0 are empty and keep the total. A negative page size is `IllegalArgumentException` at the call.
+- **A row that cannot be made an event fails the page it is on** ([below](#a-row-that-cannot-be-made-an-event));
+  a page or a filter that leaves the row out reads the rest, and the total counts the row.
+- JasperFx's tag filters (`TagConditions`, `TagValues`, `IncludeTags`) are not members yet: they join with the
+  tags (`dcb-core`). A query in a batch is not there, as Marten's batch has none.
+
+### A store with no event tables
+
+A read is a first use of the event storage, so it creates what is missing under the store's `autoCreate`, as
+Marten's does (measured, each setting): under `CREATE_ONLY`, `CREATE_OR_UPDATE` and `ALL` the tables are created
+and the read finds nothing; under `NONE` the read fails over 42P01 with the driver's `SQLException` as it comes,
+where Marten lets Npgsql's `PostgresException` through the same way.
 
 ### A row that cannot be made an event
 
@@ -607,8 +827,9 @@ say their own `category()` (`UNKNOWN_EVENT_TYPE`, `EVENT_SERIALIZATION`), the ro
 `eventTypeName()`, so that code which decides what to do with a failed event reads the failure and does not match
 exception classes. The deserialization failure also carries the stream (`streamId()` or `streamKey()`) and the
 tenant. Its message is JasperFx's (`Event deserialization error on sequence = 12 for event type trip_started`) and
-never holds the body. The same failures come out of `aggregateStream` and of a fetch for writing, which read the
-stream the same way.
+never holds the body. The same failures come out of `load`, of `aggregateStream` and of a fetch for writing, which
+read events the same way. A bound that leaves the row out reads the rest of the stream, and `fetchStreamState`
+reads no event.
 
 **What the unknown-type failure is named by.** Marten names it by the row's `mt_dotnet_type` when the row has one
 and by the alias when it has none (`EventGraph.eventMappingForDotNetTypeName`). The JVM's `eventTypeName()` is
@@ -864,8 +1085,27 @@ string it raises `UnknownEventTypeException` (naming the column's value, or the 
 read fails either way, and only the exception differs; the JVM raises `UnknownEventTypeException` for the same row
 (`EventReadFailureTests`). The finding went to the lead, who files what belongs upstream.
 
-The spike's own event operations (`QuickAppendEvents`, `AssertStreamVersion` in `Operations.kt`) stay for spike 1's
-execution and retry tests and its benchmark until `event-append-complete`.
+**The spike is retired (#43).** The spike's own event operations (`QuickAppendEvents`, `AssertStreamVersion` and
+the `StreamVersion` handler in `Operations.kt` and `QueryHandlers.kt`) are deleted, with the interop harness's
+append operation (`MartenQuickAppend`) and `spike-schema.sql`. Nothing a production path stores changed: the
+command pipeline was on the event store's statements already. What read them moved:
+
+- **The interop tests** of the first nodes (`JvmWritesDotnetReadsTests`, `DotnetWritesJvmReadsTests`,
+  `RichAppendCoexistenceTests`, `MemberTypeRoundTripTests`) write through a JVM store and `session.events`.
+- **Spike 1's tests of the executor** (`ExecutionTests`, `RetryTests`, and `spikes`' experiments) append through
+  the store's own operation, `AppendEvents`, with the events prepared as a save prepares them
+  (`Fixtures.quickAppend` in marten's test fixtures), and check a version with the store's `AssertStreamVersion`.
+  One assertion changed with it: releasing the rented arrays between two attempts lost the events silently on the
+  spike's append, and is a failed save on the store's, which compares the function's answer with its events.
+- **The pipeline's and the Spring modules' tests** run on `PipelineStore`, a `marten-test` `StoreFixture` in the
+  schema `command_pipeline`, where they ran on a store in `public`.
+- **The database layer's tests** never used the file's tables: one class loaded it and wrote to a table it creates.
+- **`EndToEndBenchmark`** keeps its reads, the pipeline and the session; its write floors bound the spike append's
+  arrays by position and went with it, their numbers recorded in spike 1's findings.
+
+What is left in `Operations.kt` is `UpsertDocument`, which the command pipeline writes a decider's snapshot with
+until document storage takes that over (`snapshot-documents`); the operations only tests used (`InsertUser`,
+`OptimisticUpdate`, `LoadJson`, `CountRows`) are in marten's test fixtures.
 
 ### With a .NET store
 
@@ -1126,6 +1366,32 @@ What both runtimes need, for one stream to be shared:
 - **A schema version is an `int`** (#43), refused below zero, where Marten's is a `uint`.
 - **`events.ignoreIndex` refuses a blank name with `IllegalArgumentException`** (#43), Marten's message with the
   JVM's exception.
+- **A batched stream read with the other identity's id is refused at the call** (#44), with the session's
+  `IllegalStateException`; Marten 10.7.0 sends it and fails the whole batch over 42883 (measured).
+- **A read's failure types are the JVM's** (#44): a typed `load` of an event of another type is
+  `ClassCastException` (Marten: `InvalidCastException`); a read of a missing table under `AutoCreate.NONE` is the
+  driver's `SQLException` over 42P01 (Marten: `PostgresException`).
+- **`fetchStreamState` of a key against a store of Guid ids sends nothing** (#44) and answers null, Marten's
+  result, which Marten reaches by a statement that binds the empty Guid. Whether the call should refuse the other
+  identity's id is a question on the node.
+- **A query's count and page are one round trip** (#44), where Marten sends two commands.
+- **A stream filter of the other identity sends nothing** (#44) and answers an empty page. Marten sends a statement
+  that compares a member of the event's body (`d.data ->> 'StreamKey'`, or `CAST(d.data ->> 'StreamId' as uuid)`):
+  the member that is not the store's identity is not mapped to a column there. It finds nothing unless an event's
+  own data has a member of that name with that value, an accident the JVM does not have.
+- **A negative page size is refused at the call** (#44) with `IllegalArgumentException`; Marten sends the query,
+  and the server refuses the page's `LIMIT` after the count has run (`MartenCommandException` over 2201W).
+- **A page number times a page size beyond an `int` is an offset past the end** (#44); Marten's offset is an `int`
+  that wraps.
+- **`EventQuery` is immutable, made by a builder** (#44), where JasperFx's has settable properties; its tag members
+  wait for the tags. `EventQueryFilter` is an enum used as a set, where JasperFx's `EventQueryFilters` is a flags
+  enum. An unsupported filter is `UnsupportedOperationException`, the JVM's twin of `NotSupportedException`, and
+  names the member as the builder spells it.
+- **`StreamState` has no `tenantId` and no `coldVersion`** (#44): Marten 10.7.0's `FetchStreamStateAsync` fills
+  neither (measured: `TenantId` null on a conjoined store too).
+- **A timestamp bound outside the years 1 to 9999 is taken** (#44) as before or after every event; a
+  `DateTimeOffset` cannot hold one. A bound with an offset is no case on the JVM: an `Instant` has none, where
+  Marten's call with a `DateTimeOffset` that is not UTC fails in Npgsql (measured).
 - **Marten's batch-attribution theory has no twin** (`Bug_5914`'s `batch_exception_attribution` over the two session
   lifetimes): Npgsql names the failed statement of a batch and pgJDBC does not, so the JVM gives an error to the
   operation the server's message singles out ([what a save refuses](#what-a-save-refuses)). The four outcomes that
@@ -1144,7 +1410,8 @@ the wire counts are `EventRoundTripTests`, in `events_round_trips`):
 | `start_stream_should_enforce_that_it_is_a_new_stream.cs` | 1 | the conjoined rows are the event tenancy node's |
 | `capturing_event_versions_on_existing_streams_after_append.cs` | 1 | `running_synchronously` is the same test on the JVM, which has one way to save |
 
-A test that reads a stream's state (`FetchStreamStateAsync`) reads `mt_streams` here: that call is the reads node's.
+A test that reads a stream's state (`FetchStreamStateAsync`) reads `mt_streams` here: these tests were ported
+before the reads (#44), and the row is what that call reads.
 
 The appends that name a version or a lock (#43), in `VersionedAndLockedAppendTests.kt`, `EndToEndEventCaptureTests.kt`,
 `ScenarioAggregateAndRepositoryTests.kt` and `QuickAppendWithZeroEventsTests.kt` (schemas `events_append_locks`,
@@ -1260,20 +1527,51 @@ The `Quick` append mode and the exclusive lock (#43), in `EventQuickAppendTests.
 | `EventGraphTests.cs` | `switch_to_quick` | above |
 | (the JVM's own) | the function's form under `Quick` and under the exclusive lock; a start as the stream's row and an insert per event, counted in the composite's text; an append and an append that starts its stream as one call of the function; the lock statement ahead of a start and an append in one save; a start's and an append's timestamps, from the clock and from the application; the metadata columns of a start; a start of a stored stream that draws nothing; a start the server refuses and a collision behind another start, each leaving its sequences unfilled and the observer told; the events of a failed start drawing new sequences at the next save; the mode changed and changed back over rows, with the assert's note; an append behind a key-share lock under each lock; the lock turned on and off | - |
 
+The reads (#44), in `EventStreamReadTests.kt` (schema `events_stream_reads`, and `events_stream_reads_quick` for
+its `Quick` leaf; the wire counts are `EventStreamReadRoundTripTests`, in `events_read_round_trips`):
+
+| Marten (`src/EventSourcingTests`) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `fetching_stream_state.cs` | `bug_705_order_of_operation`, `other_try`, `can_fetch_the_stream_version_and_aggregate_type` for Guid ids and for string keys, `call_fetch_stream_state_on_new_stream`; `can_fetch_the_stream_version_through_batch_query` and `can_fetch_the_stream_events_through_batch_query` for Guid ids and for string keys (`EventBatchedReadTests`) | the `_async` twins are the same tests on the JVM |
+| `fetch_a_single_event_with_metadata.cs` | 3 of 3 (`fetch_in_batch_query` in `EventBatchedReadTests`) | - |
+| `fetching_stream_query_plans.cs` | 8 of 8 (`EventBatchedReadTests`) | - |
+| `event_storage_stream_state_selector.cs` | 2 of 2: the columns of the row against the state, and the statement's text as the observer hears it | - |
+| `Bugs/Bug_2011_streams_should_be_getting_correct_timestamp.cs` | 1 of 1 | - |
+| `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream` was ported with #43; `the_batched_fetch_of_the_empty_guid_reads_nothing_when_there_is_no_such_stream` and `the_batched_fetch_of_an_empty_or_null_key_reads_nothing` for the empty key (`EventBatchedReadTests`) | a null key is the language's refusal; the two on `FetchLatest` and `FetchForWriting` in a batch: `fetch-for-writing` |
+| (the JVM's own) | each bound as Marten was measured to read it (zero, negative, past the end, a window that ends before it starts), the timestamp bound inclusive, cut to the microsecond, combined with the versions and beyond the years a column holds; the same for a string key; a query session, a lightweight and an identity session; a read not seeing the session's pending events; a closed session; the state of an untyped stream, of a type nobody knows and of an archived stream; a skipped event left out of its stream and loaded by its id; the other identity's id; a loaded event against the same row from the stream; a typed load of another type, of a supertype, and by a store that never registered the type; a row with no stored class name on every read, and a row of a type nobody knows; the tombstone stream read as any stream, for both identities; a store with no event tables under each `autoCreate` | - |
+| (the JVM's own, the batch and the plans) | `EventBatchedReadTests` (schemas `events_batched_reads` and `events_batched_reads_quick`; the wire counts are `EventBatchedReadRoundTripTests`, in `events_batched_read_round_trips`): every bound in a batch against the session's own read, for both identities; a batched event against the session's, column for column; events and a document in one batch on every kind of session; the session's pending events neither read nor saved; an archived stream; a row nobody can make an event of failing the execute; the other identity's id; a result before the batch ran and a read added after; a closed session; a plan of the application's own alone and in a batch; the stream plans with every bound alone and in a batch; a batch on a store with no event tables under each `autoCreate` | - |
+
+The queries (#44), in `EventQueryTests.kt` (schemas `events_query` and `events_query_quick`; every read under
+conjoined tenancy is `EventReadTenancyTests`, in `events_read_tenancy`; the wire counts are
+`EventQueryRoundTripTests`, in `events_query_round_trips`):
+
+| Marten, JasperFx | Ported | Not ported, and where it goes |
+|---|---|---|
+| Marten `DocumentDbTests/Metadata/event_diagnostics_metadata_filter_tests.cs` | 7 of 7: the theory over the eight combinations of the three metadata filters, the unmatched value, the three refusals by name, the refusal beside filters the store has, and the composition with the type and the stream | - |
+| Marten `EventSourcingTests/Explorer/event_store_explorer_tests.cs` | `query_events_honours_event_query_tenant_id_on_conjoined_store` (`EventReadTenancyTests`) | the rest is the explorer's, with CritterWatch |
+| Marten `TenantPartitionedEventsTests/ReadQuery/read_query_deferred_items.cs` | `QueryEventsAsync_pages_only_within_the_querying_tenant` (`EventReadTenancyTests`), on conjoined tenancy | Marten's managed tenant partitions: `partitioning-tenancy` |
+| JasperFx `EventTests/EventQueryTests.cs` | 10 (`:jasperfx:test`, `EventQueryTests.java`): the specified filters, paging as no filter, the baseline, the guard rail's message, the combined type names | the facts on the two tag spellings: `dcb-core`; the two JSON round trips: `jasperfx` has no serializer |
+| Marten `EventSourcingTests/Dcb/event_query_tag_*`, `event_query_command_end_to_end.cs` | - | `dcb-core`; the command line |
+| (the JVM's own) | the two statements as Marten writes them, in one composite; one type compared and several as an array; the default page of fifty; a page number below one; a page past the end, an offset beyond an `int`, a page of size 0; a negative page size; a Guid in each form .NET reads; a text of the other identity for both identities, sending nothing; a key as it is; a time cut to the microsecond and beyond the years a column holds; sequence bounds at the extremes; a queried event against the same row from a stream read, with its metadata; archived events left out; a skipped event and tombstones returned; a row of a type nobody knows; the tenant filter on a single-tenanted store; every kind of session; the session's pending events; a closed session; a store with no event tables under each `autoCreate`; under conjoined tenancy a stream, its state, an event by id, a batch and a query, with the statements; `GuidTextTests` against 90 texts measured on .NET 10 | - |
+
 `Aggregation/when_doing_live_aggregations.cs` (9) is not ported here: its tests fold events held in memory through
 the generated aggregator, with no store, so their twins are the generator's own tests; the two that bound a version
 and the four with an asynchronous `Create` or `Apply` taking a session are `aggregation-live-inline`'s.
 
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 3 of 7,
-`EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 11 (6 and 5; four that read a
-stream's state or a bounded stream are the reads node's), `EventFailureCategoryCompliance` 5 of 6 (the exclusive
+`EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 15 (6, 5, and the four that
+read a stream's state or a bounded stream with #44), `StreamReadCompliance` 11 of 11, `StreamQueryPlanCompliance` 7 of 7
+(each theory alone and in a batch), `EventQueryCompliance` 33 of 53 (every fact that uses no tag; the other twenty
+are `dcb-core`'s; `filters_by_causation_id` sets the session's causation id where the C# fact starts an `Activity`)
+and `DocumentSessionEventsCompliance` 5 of 5 (#44; the second on `PendingStreamActionsCompliance`'s store, the document
+fixture with string keys), `EventFailureCategoryCompliance` 5 of 6 (the exclusive
 fetch is `fetch-for-writing`'s), `StreamIdentityGuardCompliance` 4 of 12 (two on live aggregation are
 `aggregation-live-inline`'s, three on the fetch-for-writing family `fetch-for-writing`'s and three on compacting
 `stream-lifecycle`'s; of the two rows of each theory over a key the JVM has the empty key, a null key being the
 language's refusal), `PendingStreamActionsCompliance` 8 of 9 (the ninth is the document node's),
 `SnapshotLifecycleCompliance` 10,
-`StringIdentitySingleStreamCompliance` 6, `EventMetadataCompliance` 22 of 23 (the typed event wrapper is the
-reads node's), `EventTypeMappingCompliance` 3 of 5 (the two that aggregate live are `aggregation-live-inline`'s),
+`StringIdentitySingleStreamCompliance` 6, `EventMetadataCompliance` 23 of 23 (the typed event wrapper with #44),
+`EventTypeMappingCompliance` 3 of 5 (the two that aggregate live are `aggregation-live-inline`'s),
 and `FetchForWritingCompliance` 10 of 28 on four leaves (inline and live,
 Guid ids and string keys; the row of each theory that fetches directly, the batched row being `fetch-for-writing`'s). The event half of the compliance fixture is
 `EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
@@ -1290,6 +1588,23 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
 - `:marten:test --tests '*EventRoundTripTests*'`: counted on the wire, over one connection: a save of events and a
   document is the composite and the `COMMIT`, however many streams it writes; a read of a stream and a live
   aggregation are one round trip each.
+- `:marten:test --tests '*EventStreamRead*'` (#44): each read against rows written under both append modes, and
+  counted on the wire over one connection: a stream with or without bounds, a stream's state, an event by its id
+  with or without its type, each one round trip whether it finds anything or not, on a query session and on a
+  document session, which takes the connection for the read and gives it back.
+- `:marten:test --tests '*EventBatchedRead*'` (#44): a batch of nine event reads, two of them plans, and a document
+  load is one round trip on one checkout of the connection, and enlisting sends nothing; a stream plan alone is
+  one round trip.
+- `:marten:test --tests '*EventQuery*'` (#44): a query is one round trip whatever its filters, on a query session
+  and on a document session, which takes the connection and gives it back; a stream filter of the other identity
+  and a refused query send nothing.
+- `:interop:test --tests '*EventReadInterop*'` (#44): the same reads by both runtimes of the same rows, alone, in
+  one batch and through the stream plans, and 39 queries over the events of every stream (the total, the page as
+  reported and the page's events by id, or the same refusal), in ten store configurations
+  (`build/spike-results/event-read-interop.md`).
+- `:interop:test --tests '*EventReadTenancyInterop*'` (#44): the same reads under conjoined tenancy, for both stream
+  identities, by a session of each of two tenants and of the default tenant on both runtimes, over one stream id
+  each tenant has a stream of (`build/spike-results/event-read-tenancy-interop.md`).
 - `:interop:test --tests '*EventSlice*'`: the rows of either runtime column by column, both appending at once and
   in turn, Marten's two refusals of a version a JVM append has passed, and an alias the reader has not registered
   (`build/spike-results/event-slice-interop.md`); what Marten itself writes for the slice, what it leaves

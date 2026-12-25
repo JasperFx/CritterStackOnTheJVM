@@ -17,12 +17,12 @@ import java.util.UUID
 /** Step 2: execution and per-statement result dispatch (Q1, Q2; baseline statements 5-8, 24). */
 class ExecutionTests {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear() }
+        @JvmStatic @BeforeAll fun schema() { PipelineStore.reset(); Toxi.clear() }
     }
 
     @AfterEach fun clearToxics() = Toxi.clear()
 
-    private fun count(table: String) = Db.scalarLong(SqlText().append("select count(*) from ").appendIdentifier(Identifier.of(table)).toString())
+    private fun count(table: String) = Db.scalarLong(SqlText().append("select count(*) from ").appendIdentifier(PipelineStore.table(table)).toString())
 
     @Test
     fun q1_the_marten_shaped_commit_is_one_composite_with_one_sync() {
@@ -52,7 +52,7 @@ class ExecutionTests {
         assertTrue(uow.failures.isEmpty(), uow.failures.toString())
         assertEquals(listOf(1L, 2L, 3L), append.versions.take(3))
         assertTrue(append.sequences[0] > 0 && append.sequences[1] == append.sequences[0] + 1)
-        assertEquals(3, Db.scalarLong("select version from mt_streams where id = ?", stream))
+        assertEquals(3, Db.scalarLong("select version from command_pipeline.mt_streams where id = ?", stream))
     }
 
     @Test @Tag("disruptive") // adds Toxiproxy toxics, shared across lanes
@@ -118,7 +118,7 @@ class ExecutionTests {
             c.autoCommit = false
             for (n in listOf(100, 255, 256, 300, 500, 1000)) {
                 val u = UnitOfWork()
-                repeat(n) { u.add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), "{}", UUID.randomUUID())) }
+                repeat(n) { u.add(UpsertDocument(PipelineStore.TARGET, UUID.randomUUID(), "{}", UUID.randomUUID())) }
                 u.build()
                 Toxi.latency(20)
                 val w = WireCounter()
@@ -139,7 +139,7 @@ class ExecutionTests {
         val exec = BatchExecutor(ds)
         val before = count("mt_doc_target")
         val uow = UnitOfWork()
-        repeat(1200) { uow.add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
+        repeat(1200) { uow.add(UpsertDocument(PipelineStore.TARGET, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
         uow.build()
         assertEquals(listOf(500, 500, 200), uow.pages.map { it.operationCount })
         exec.execute(uow)
@@ -147,7 +147,7 @@ class ExecutionTests {
 
         // Page 3 fails: pages 1 and 2 roll back with it.
         val bad = UnitOfWork()
-        repeat(1100) { bad.add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
+        repeat(1100) { bad.add(UpsertDocument(PipelineStore.TARGET, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
         bad.add(RawStatement("insert into no_such_table values (1)"))
         assertThrows(CommandException::class.java) { exec.execute(bad) }
         assertEquals(before + 1200, count("mt_doc_target"))
@@ -186,17 +186,17 @@ class ExecutionTests {
     fun statement_7_domain_failures_one_is_rethrown_several_are_aggregated_and_nothing_commits() {
         val exec = BatchExecutor(Db.dataSource())
         val id1 = UUID.randomUUID(); val id2 = UUID.randomUUID(); val v = UUID.randomUUID()
-        exec.execute(UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, id1, "{}", v)).add(UpsertDocument(SpikeStore.TARGET, id2, "{}", v)))
+        exec.execute(UnitOfWork().add(UpsertDocument(PipelineStore.TARGET, id1, "{}", v)).add(UpsertDocument(PipelineStore.TARGET, id2, "{}", v)))
         val before = count("mt_doc_target")
 
-        val one = UnitOfWork().add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), "{}", v))
-            .add(OptimisticUpdate(SpikeStore.TARGET, id1, """{"x":1}""", UUID.randomUUID(), UUID.randomUUID()))
+        val one = UnitOfWork().add(UpsertDocument(PipelineStore.TARGET, UUID.randomUUID(), "{}", v))
+            .add(OptimisticUpdate(PipelineStore.TARGET, id1, """{"x":1}""", UUID.randomUUID(), UUID.randomUUID()))
         assertThrows(ConcurrencyException::class.java) { exec.execute(one) }
         assertEquals(before, count("mt_doc_target"))
 
-        val two = UnitOfWork().add(OptimisticUpdate(SpikeStore.TARGET, id1, "{}", UUID.randomUUID(), UUID.randomUUID()))
-            .add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), "{}", v))
-            .add(OptimisticUpdate(SpikeStore.TARGET, id2, "{}", UUID.randomUUID(), UUID.randomUUID()))
+        val two = UnitOfWork().add(OptimisticUpdate(PipelineStore.TARGET, id1, "{}", UUID.randomUUID(), UUID.randomUUID()))
+            .add(UpsertDocument(PipelineStore.TARGET, UUID.randomUUID(), "{}", v))
+            .add(OptimisticUpdate(PipelineStore.TARGET, id2, "{}", UUID.randomUUID(), UUID.randomUUID()))
         val agg = assertThrows(AggregateFailureException::class.java) { exec.execute(two) }
         assertEquals(2, agg.failures.size)
         assertTrue(agg.failures.all { it is ConcurrencyException })
@@ -239,13 +239,13 @@ class ExecutionTests {
     fun statement_24_three_queries_one_round_trip_in_order() {
         val exec = BatchExecutor(Db.dataSource())
         val id = UUID.randomUUID(); val stream = UUID.randomUUID()
-        val uow = UnitOfWork().add(UpsertDocument(SpikeStore.USER, id, """{"n":1}""", UUID.randomUUID()))
+        val uow = UnitOfWork().add(UpsertDocument(PipelineStore.USER, id, """{"n":1}""", UUID.randomUUID()))
         uow.add(Fixtures.quickAppend(uow, stream, 2, null))
         exec.execute(uow)
 
         val q = BatchedQuery(Db.dataSource())
-        val doc = q.add(LoadJson(SpikeStore.USER, id))
-        val version = q.add(StreamVersion(SpikeStore.options, stream))
+        val doc = q.add(LoadJson(PipelineStore.USER, id))
+        val version = q.add(Fixtures.streamVersion(stream))
         val pair = q.add(TwoStatementHandler("select 7", "select 8"))
         WireCounter().use { w ->
             q.execute()
@@ -262,8 +262,8 @@ class ExecutionTests {
             override fun handle(rs: java.sql.ResultSet, index: Int): Long? { rs.next(); return rs.getLong(1) }
         }
         val q = BatchedQuery(Db.dataSource())
-        val a = q.add(CountRows(SpikeStore.table("mt_streams")))
-        val b = q.add(CountRows(SpikeStore.table("mt_events")))
+        val a = q.add(CountRows(PipelineStore.table("mt_streams")))
+        val b = q.add(CountRows(PipelineStore.table("mt_events")))
         val c = q.add(Lies())
         val e = assertThrows(IllegalStateException::class.java) { q.execute() }
         assertEquals("There is no next result to read over.", e.message)
@@ -274,9 +274,9 @@ class ExecutionTests {
     @Test
     fun statement_24_6034_a_failed_execute_completes_every_item_exceptionally() {
         val q = BatchedQuery(Db.dataSource(), RetryPolicy(baseDelayMs = 0))
-        val a = q.add(CountRows(SpikeStore.table("mt_streams")))
-        val b = q.add(CountRows(SpikeStore.table("no_such_table")))
-        val c = q.add(CountRows(SpikeStore.table("mt_events")))
+        val a = q.add(CountRows(PipelineStore.table("mt_streams")))
+        val b = q.add(CountRows(PipelineStore.table("no_such_table")))
+        val c = q.add(CountRows(PipelineStore.table("mt_events")))
         assertThrows(PSQLException::class.java) { q.execute() }
         assertTrue(listOf(a, b, c).all { it.isCompletedExceptionally })
         assertEquals(4, q.lastAttempts) // Marten parity: a deterministic 42P01 is still retried on reads
@@ -294,8 +294,8 @@ class ExecutionTests {
         // When neither the table nor a value identifies one operation, the failure is offered to NO operation and
         // surfaces as the built-in CommandException with statementIndex -1 (Marten #5914's rule).
         val bad = UnitOfWork()
-            .add(RawStatement("insert into mt_events(seq_id, id, stream_id, version, data, type) values (-1, gen_random_uuid(), gen_random_uuid(), 1, '{}', 'x')", tag = "mt_events"))
-            .add(RawStatement("insert into mt_events(seq_id, id, stream_id, version, data, type) values (-2, gen_random_uuid(), gen_random_uuid(), 1, '{}', 'x')", tag = "mt_events"))
+            .add(RawStatement("insert into command_pipeline.mt_events(seq_id, id, stream_id, version, data, type) values (-1, gen_random_uuid(), gen_random_uuid(), 1, '{}', 'x')", tag = "mt_events"))
+            .add(RawStatement("insert into command_pipeline.mt_events(seq_id, id, stream_id, version, data, type) values (-2, gen_random_uuid(), gen_random_uuid(), 1, '{}', 'x')", tag = "mt_events"))
         val e = assertThrows(CommandException::class.java) { BatchExecutor(Db.dataSource()).execute(bad) }
         assertEquals(-1, e.statementIndex)
         assertEquals("23503", (e.cause as PSQLException).sqlState)

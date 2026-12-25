@@ -2,20 +2,20 @@ package net.jasperfx.interop
 
 import com.zaxxer.hikari.HikariDataSource
 import net.jasperfx.events.EventRegistry
-import net.jasperfx.marten.LoadJson
+import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.StoreSerializer
-import net.jasperfx.marten.UpsertDocument
+import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.marten.testing.JsonShape
 import net.jasperfx.marten.testing.membertypes.JavaMemberTypes
 import net.jasperfx.marten.testing.membertypes.MemberTypeData
 import net.jasperfx.marten.testing.membertypes.MemberTypeShapes
 import net.jasperfx.marten.testing.membertypes.MemberTypesDocument
 import net.jasperfx.marten.testing.membertypes.MemberTypesRecorded
-import net.jasperfx.weasel.BatchExecutor
 import net.jasperfx.weasel.BatchedQuery
-import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.QueryHandler
-import net.jasperfx.weasel.UnitOfWork
+import net.jasperfx.weasel.schema.AutoCreate
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.JsonNode
-import java.time.OffsetDateTime
+import java.sql.ResultSet
 import java.time.ZoneOffset
 import java.util.UUID
 
@@ -47,16 +47,14 @@ import java.util.UUID
  * `JvmWritesDotnetReadsTests` cover that, with `@JsonProperty` on every member of a smaller fixture.
  *
  * For each pair, .NET Marten writes the event and the document through its session, and the JVM writes the same
- * values from both twins with the store's serializer ([StoreSerializer]) through Marten's real
- * `mt_quick_append_events` ([MartenQuickAppend]) and the spike's `UpsertDocument`. Then:
+ * values from both twins through two JVM stores with the pair's settings over the schema .NET created, a Kotlin
+ * application's and a Java application's: each starts a stream with its event class and stores its document in one
+ * session and one save. The stores change nothing in the schema (`AutoCreate.NONE`). Then:
  *
  * 1. the raw JSON the JVM serializer writes is, token for token, the raw JSON Marten's serializer writes;
  * 2. the JVM reads the rows .NET wrote into both twins, and writes them back the same;
  * 3. .NET Marten reads the rows the JVM wrote and finds the values of its own fixture;
  * 4. `data::text` of a row the JVM wrote equals `data::text` of the row .NET wrote.
- *
- * The append and the upsert are the harness's stand-ins: the store's own operations are later nodes, and they take
- * their JSON from the same serializer.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MemberTypeRoundTripTests {
@@ -67,6 +65,12 @@ class MemberTypeRoundTripTests {
         val serializer: StoreSerializer = MemberTypeShapes.serializer(shape)
         var pool: HikariDataSource? = null
         val ds: HikariDataSource get() = checkNotNull(pool) { "the schema for $shape was not created" }
+        val stores = ArrayList<DocumentStore>()
+
+        /** A JVM store with the pair's settings over the schema .NET created, which it uses as it finds it. */
+        fun store(configure: (StoreOptions.Builder) -> Unit): DocumentStore =
+            MemberTypeShapes.configure(shape, StoreOptions.builder(TestDataSource()).databaseSchemaName(schema).autoCreate(AutoCreate.NONE))
+                .also(configure).buildStore().also { stores += it }
         val dotnetStream: UUID = UUID.randomUUID()
         val dotnetDocument: UUID = UUID.randomUUID()
         val kotlinStream: UUID = UUID.randomUUID()
@@ -76,7 +80,8 @@ class MemberTypeRoundTripTests {
     }
 
     companion object {
-        const val DOCUMENT_TABLE = "mt_doc_membertypesdocument"
+        /** The alias of the Kotlin document class, and of .NET's: the Java record, a nested class, is given it. */
+        const val DOCUMENT_ALIAS = "membertypesdocument"
 
         @JvmStatic fun shapes(): List<String> = MemberTypeShapes.all
     }
@@ -90,7 +95,6 @@ class MemberTypeRoundTripTests {
     @BeforeAll
     fun bothSidesWrite() {
         DotnetHarness.assumeAvailable()
-        val commit = OffsetDateTime.of(2026, 5, 6, 7, 8, 9, 0, ZoneOffset.UTC)
         for (shape in MemberTypeShapes.all) {
             val round = Round(shape)
             DotnetHarness.run("create-schema", round.dotnetShape, round.schema)
@@ -100,21 +104,39 @@ class MemberTypeRoundTripTests {
             DotnetHarness.run("write-matrix", round.dotnetShape, round.schema,
                 json.writeValueAsString(mapOf("stream" to round.dotnetStream.toString(), "document" to round.dotnetDocument.toString())))
 
-            // the JVM: two streams and two documents in one unit of work, one composite, one commit
-            val serializer = round.serializer
-            val uow = UnitOfWork()
-            uow.add(MartenQuickAppend(uow, round.kotlinStream, null,
-                listOf(NewEvent(alias, MemberTypesRecorded::class.java.name, serializer.toJson(MemberTypeData.matrix()))), commit, expectedVersion = 0))
-            uow.add(MartenQuickAppend(uow, round.javaStream, null,
-                listOf(NewEvent(alias, JavaMemberTypes.MemberTypesRecorded::class.java.name, serializer.toJson(JavaMemberTypes.matrix()))), commit, expectedVersion = 0))
-            uow.add(UpsertDocument(DbObjectName(round.schema, DOCUMENT_TABLE), round.kotlinDocument, serializer.toJson(MemberTypeData.document(round.kotlinDocument)), UUID.randomUUID()))
-            uow.add(UpsertDocument(DbObjectName(round.schema, DOCUMENT_TABLE), round.javaDocument, serializer.toJson(JavaMemberTypes.document(round.javaDocument)), UUID.randomUUID()))
-            BatchExecutor(round.ds).execute(uow)
+            // the JVM, as a Kotlin application: a stream and a document in one session, one save, one composite
+            val kotlin = round.store { it.registerDocumentType(MemberTypesDocument::class.java) }
+            kotlin.lightweightSession().use { session ->
+                session.events.startStream(round.kotlinStream, MemberTypeData.matrix())
+                session.store(MemberTypeData.document(round.kotlinDocument))
+                session.saveChanges()
+            }
+            // and as a Java application, whose record is nested in a class: it names the table's alias
+            val java = round.store { it.document(JavaMemberTypes.MemberTypesDocument::class.java) { mapping -> mapping.alias(DOCUMENT_ALIAS) } }
+            java.lightweightSession().use { session ->
+                session.events.startStream(round.javaStream, JavaMemberTypes.matrix())
+                session.store(JavaMemberTypes.document(round.javaDocument))
+                session.saveChanges()
+            }
         }
     }
 
     @AfterAll
-    fun close() { rounds.values.forEach { it.pool?.close() } }
+    fun close() {
+        rounds.values.forEach { round ->
+            round.stores.forEach { it.close() }
+            round.pool?.close()
+        }
+    }
+
+    /** The `data` column of one row of the matrix document's table, as text. */
+    private class StoredDocumentData(private val id: UUID) : QueryHandler<String> {
+        override fun configureCommand(builder: CommandBuilder) {
+            builder.append("select data::text from mt_doc_membertypesdocument where id = ").appendParameter(id)
+        }
+
+        override fun handle(rs: ResultSet, index: Int): String? = if (rs.next()) rs.getString(1) else null
+    }
 
     private fun <T> read(round: Round, handler: QueryHandler<T>): T? {
         val batch = BatchedQuery(round.ds)
@@ -125,7 +147,7 @@ class MemberTypeRoundTripTests {
 
     private fun eventData(round: Round, stream: UUID): String = read(round, StoredEvents(stream))!!.single().data
 
-    private fun documentData(round: Round, id: UUID): String = read(round, LoadJson(DbObjectName(round.schema, DOCUMENT_TABLE), id))!!
+    private fun documentData(round: Round, id: UUID): String = read(round, StoredDocumentData(id))!!
 
     private fun assertSameJson(expected: String, actual: String, what: String) =
         assertEquals(emptyList<String>(), JsonShape.differences(expected, actual), what)

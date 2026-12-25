@@ -28,7 +28,7 @@ import kotlin.random.Random
  */
 class CompositeCachingExperiment {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear(); Db.exec("insert into mt_streams(id, version) values (?, 7) on conflict do nothing", PROBE) }
+        @JvmStatic @BeforeAll fun schema() { PipelineStore.reset(); Toxi.clear(); Db.exec("insert into command_pipeline.mt_streams(id, version) values (?, 7) on conflict do nothing", PROBE) }
         @JvmStatic @AfterAll fun clear() = Toxi.clear()
         val PROBE: UUID = UUID.fromString("00000000-0000-0000-0000-0000000000aa")
         const val UNITS = 1500
@@ -38,15 +38,14 @@ class CompositeCachingExperiment {
     class VersionProbe : StorageOperation {
         var binary = 0; var text = 0
         override val returnsRows get() = true
-        override fun configureCommand(builder: CommandBuilder) { builder.appendTemplate("select version from mt_streams where id = ?"); builder.bindUuid(PROBE) }
+        override fun configureCommand(builder: CommandBuilder) { builder.appendTemplate("select version from command_pipeline.mt_streams where id = ?"); builder.bindUuid(PROBE) }
         override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
             val rs = result.resultSet!!; rs.next(); if (rs.getBytes(1).size == 8 && rs.getLong(1) == 7L) binary++ else text++
         }
     }
 
     /** `insert ... select from unnest(uuid[], text[]::jsonb[], uuid[])`: one statement for any number of documents. */
-    class BulkUpsert(val table: Identifier, val ids: PooledUuidArray, val json: PooledStringArray, val versions: PooledUuidArray) : StorageOperation {
-        constructor(table: String, ids: PooledUuidArray, json: PooledStringArray, versions: PooledUuidArray) : this(Identifier.of(table), ids, json, versions)
+    class BulkUpsert(val table: DbObjectName, val ids: PooledUuidArray, val json: PooledStringArray, val versions: PooledUuidArray) : StorageOperation {
         override fun configureCommand(builder: CommandBuilder) {
             builder.append("insert into ").appendIdentifier(table).append(" (id, data, mt_version) select u.id, u.data::jsonb, u.v from unnest(")
                 .appendParameter(ids).append(", ").appendParameter(json).append(", ").appendParameter(versions)
@@ -85,17 +84,17 @@ class CompositeCachingExperiment {
     private fun build(variant: Char, shape: Shape, uow: UnitOfWork, probe: VersionProbe) {
         if (variant == 'C') {
             val r = uow.rentals
-            for (table in listOf("mt_doc_user" to shape.users, "mt_doc_target" to shape.targets)) {
+            for (table in listOf(PipelineStore.USER to shape.users, PipelineStore.TARGET to shape.targets)) {
                 val n = table.second
                 val ids = r.rentUuids(n); val js = r.rentStrings(n); val vs = r.rentUuids(n)
                 for (i in 0 until n) { ids[i] = UUID.randomUUID(); js[i] = Fixtures.json(i); vs[i] = UUID.randomUUID() }
                 uow.add(BulkUpsert(table.first, ids, js, vs))
             }
         } else if (shape.order != null) {
-            for ((i, k) in shape.order.withIndex()) uow.add(UpsertDocument(if (k == 'u') SpikeStore.USER else SpikeStore.TARGET, UUID.randomUUID(), Fixtures.json(i), UUID.randomUUID()))
+            for ((i, k) in shape.order.withIndex()) uow.add(UpsertDocument(if (k == 'u') PipelineStore.USER else PipelineStore.TARGET, UUID.randomUUID(), Fixtures.json(i), UUID.randomUUID()))
         } else {
-            repeat(shape.users) { uow.add(UpsertDocument(SpikeStore.USER, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
-            repeat(shape.targets) { uow.add(UpsertDocument(SpikeStore.TARGET, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
+            repeat(shape.users) { uow.add(UpsertDocument(PipelineStore.USER, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
+            repeat(shape.targets) { uow.add(UpsertDocument(PipelineStore.TARGET, UUID.randomUUID(), Fixtures.json(it), UUID.randomUUID())) }
         }
         for (events in shape.streams) uow.add(Fixtures.quickAppend(uow, UUID.randomUUID(), events, null))
         uow.add(probe)

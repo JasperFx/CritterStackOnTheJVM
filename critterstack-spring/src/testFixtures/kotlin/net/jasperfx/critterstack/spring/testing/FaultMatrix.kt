@@ -78,17 +78,17 @@ class FaultMatrix(
         object : Fault("lock timeout (55P03)") {
             var lock: Connection? = null
             override fun before(stream: UUID, ds: DataSource) {
-                lock = Db.connect().also { it.autoCommit = false; Db.execOn(it, "select * from mt_doc_target where id = ? for update", stream) }
+                lock = Db.connect().also { it.autoCommit = false; Db.execOn(it, "select * from command_pipeline.mt_doc_target where id = ? for update", stream) }
             }
             override fun onAcquire(attempt: Int) { if (attempt == 2) release() }
             fun release() { lock?.let { if (!it.isClosed) { it.rollback(); it.close() } } }
             override fun after() { release(); super.after() }
         },
         object : Fault("version conflict at ReadCommitted (MT003)") {
-            override fun beforeAppend(attempt: Int, conn: Connection, stream: UUID) { if (attempt == 1) SpikeStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
+            override fun beforeAppend(attempt: Int, conn: Connection, stream: UUID) { if (attempt == 1) PipelineStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
         },
         object : Fault("serialization failure at Serializable (40001)", iso = Connection.TRANSACTION_SERIALIZABLE) {
-            override fun beforeAppend(attempt: Int, conn: Connection, stream: UUID) { if (attempt == 1) SpikeStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
+            override fun beforeAppend(attempt: Int, conn: Connection, stream: UUID) { if (attempt == 1) PipelineStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
         },
         object : Fault("commit response lost (timeout toxic)") {
             override fun onCommit(attempt: Int) { if (attempt == 1) Toxi.timeout(ToxicDirection.DOWNSTREAM) }
@@ -101,8 +101,8 @@ class FaultMatrix(
         val ctx = if (fault.tinyPool) tiny else main
         val ds = ctx.getBean(DataSource::class.java)
         val stream = UUID.randomUUID()
-        SpikeStore.pipeline(direct).handle(Accounts, Accounts.Open(stream))
-        val p = SpikeStore.pipeline(ds, PipelineOptions.builder().isolation(fault.iso).build())
+        PipelineStore.pipeline(direct).handle(Accounts, Accounts.Open(stream))
+        val p = PipelineStore.pipeline(ds, PipelineOptions.builder().isolation(fault.iso).build())
         var firstFailure = "–"; var firstOutcome = "–"
         // The fault hooks and the failure record, through the StoreObserver (#10). Mode C reports no Acquire or Commit
         // phase (the caller owns both), as before; its commit fault is a Spring synchronization below.
@@ -145,7 +145,7 @@ class FaultMatrix(
         }
         if (firstOutcome != "–" && result == "committed") attempts = maxOf(attempts, 2)
         Thread.sleep(300)
-        val deposits = Db.scalarLong("select count(*) from mt_events where stream_id = ? and type = 'deposited' and (data->>'amount')::bigint = ?", stream, fault.amount)
+        val deposits = Db.scalarLong("select count(*) from command_pipeline.mt_events where stream_id = ? and type = 'deposited' and (data->>'amount')::bigint = ?", stream, fault.amount)
         val pubs = modulith?.publications(stream)
         val received = modulith?.let { m ->
             val deadline = System.currentTimeMillis() + 1500

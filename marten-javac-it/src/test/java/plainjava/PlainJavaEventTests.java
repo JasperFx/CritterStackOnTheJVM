@@ -6,18 +6,28 @@ import net.jasperfx.events.Event;
 import net.jasperfx.events.EventAppendMode;
 import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.events.EventNamingStyle;
+import net.jasperfx.events.EventQuery;
+import net.jasperfx.events.EventQueryFilter;
 import net.jasperfx.events.EventStream;
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException;
 import net.jasperfx.events.ExistingStreamIdCollisionException;
 import net.jasperfx.events.NonExistentStreamException;
+import net.jasperfx.events.PagedEvents;
 import net.jasperfx.events.StreamAction;
 import net.jasperfx.events.StreamIdentity;
+import net.jasperfx.events.StreamState;
 import net.jasperfx.events.Tombstone;
+import net.jasperfx.marten.BatchResult;
 import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.marten.DocumentStore;
+import net.jasperfx.marten.QueryBatch;
+import net.jasperfx.marten.QueryPlan;
 import net.jasperfx.marten.QuerySession;
 import net.jasperfx.marten.StoreOptions;
+import net.jasperfx.marten.events.BatchEvents;
 import net.jasperfx.marten.events.EventStoreOperations;
+import net.jasperfx.marten.events.FetchStreamPlan;
+import net.jasperfx.marten.events.FetchStreamStatePlan;
 import net.jasperfx.marten.events.MandatoryStreamTypeAppendException;
 import net.jasperfx.marten.events.QueryEventStore;
 import net.jasperfx.marten.events.StreamTypeMissingException;
@@ -54,7 +64,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * them, reads them and aggregates them live through {@code session.getEvents()}. Every call that takes events is an
  * overload Java can call, with the events one by one or as a collection, and the aggregate is built by an explicit
  * {@code evolve}: the path every language has. The fetches for writing return a handle Java reads and appends
- * through, for an aggregate built live and for one kept inline.
+ * through, for an aggregate built live and for one kept inline. The reads (#44) are overloads too: a stream within
+ * its bounds, a stream's state as a record, and one event by its id, with or without its type.
  */
 class PlainJavaEventTests {
     private static final Instant NOW = Instant.parse("2026-05-06T07:08:09.123456Z");
@@ -679,6 +690,251 @@ class PlainJavaEventTests {
             assertEquals(key, ride.id);
             assertEquals(9, session.getEvents().aggregateStream(KeyedRide.class, key + "/list").kilometres);
             assertTrue(session.getEvents().fetchStream("nobody").isEmpty());
+        }
+    }
+
+    // ------------------------------------------------------------ #44: the reads
+
+    @Test
+    void a_stream_is_read_within_bounds_its_state_is_read_and_an_event_is_loaded_by_its_id() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("eve"), new RideExtended(3), new RideExtended(4), new RideCancelled());
+            session.saveChanges();
+
+            // a document session reads as a query session does
+            assertEquals(4L, session.getEvents().fetchStreamState(id).version());
+        }
+
+        try (QuerySession session = store.querySession()) {
+            QueryEventStore events = session.getEvents();
+
+            // up to a version: an int or a long, as Java writes it
+            assertEquals(Arrays.asList(1L, 2L), versions(events.fetchStream(id, 2)));
+            assertEquals(Arrays.asList(1L, 2L, 3L), versions(events.fetchStream(id, 3L)));
+            // every bound, Marten's order: the version, the time, the first version; zero and null are no bound
+            assertEquals(Arrays.asList(3L, 4L), versions(events.fetchStream(id, 0, null, 3)));
+            assertEquals(Arrays.asList(2L, 3L), versions(events.fetchStream(id, 3, NOW, 2)));
+            assertTrue(events.fetchStream(id, 0, NOW.minusMillis(1), 0).isEmpty());
+
+            StreamState state = events.fetchStreamState(id);
+            assertEquals(id, state.id());
+            assertNull(state.key());
+            assertEquals(4L, state.version());
+            assertEquals(Ride.class, state.aggregateType());
+            // the stream's own times are the server's, whatever clock stamps the events
+            assertFalse(state.lastTimestamp().isBefore(state.created()));
+            assertFalse(state.isArchived());
+            assertEquals(0L, state.compactedVersion());
+            assertNull(events.fetchStreamState(UUID.randomUUID()));
+
+            List<EventEnvelope<?>> stream = events.fetchStream(id);
+            EventEnvelope<?> untyped = events.load(stream.get(1).id());
+            assertEquals(2L, untyped.version());
+            assertEquals(3, ((RideExtended) untyped.data()).kilometres);
+
+            // naming the type gives the event's data as that type
+            EventEnvelope<RideExtended> typed = events.load(RideExtended.class, stream.get(2).id());
+            assertEquals(4, typed.data().kilometres);
+            assertEquals(id, typed.streamId());
+            assertEquals("ride_called_off", events.load(RideCancelled.class, stream.get(3).id()).eventTypeName());
+
+            assertNull(events.load(UUID.randomUUID()));
+            assertNull(events.load(RideExtended.class, UUID.randomUUID()));
+            assertThrows(ClassCastException.class, () -> events.load(RideRequested.class, stream.get(1).id()));
+        }
+    }
+
+    @Test
+    void a_stream_named_by_a_string_is_read_within_bounds_and_has_a_state() {
+        String key = "ride/" + UUID.randomUUID();
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            session.getEvents().startStream(KeyedRide.class, key, new RideExtended(1), new RideExtended(2), new RideExtended(3));
+            session.saveChanges();
+        }
+        try (QuerySession session = keyedStore.querySession()) {
+            QueryEventStore events = session.getEvents();
+            assertEquals(Arrays.asList(1L, 2L), versions(events.fetchStream(key, 2)));
+            assertEquals(Arrays.asList(2L, 3L), versions(events.fetchStream(key, 0, null, 2)));
+            assertEquals(Arrays.asList(2L), versions(events.fetchStream(key, 2, Instant.now().plusSeconds(60), 2)));
+
+            StreamState state = events.fetchStreamState(key);
+            assertEquals(key, state.key());
+            assertNull(state.id());
+            assertEquals(3L, state.version());
+            assertEquals(KeyedRide.class, state.aggregateType());
+            assertNull(events.fetchStreamState("nobody"));
+
+            EventEnvelope<RideExtended> second = events.load(RideExtended.class, events.fetchStream(key).get(1).id());
+            assertEquals(2, second.data().kilometres);
+            assertEquals(key, second.streamKey());
+        }
+    }
+
+    @Test
+    void events_are_read_in_a_batch_and_by_query_plans() {
+        UUID id = UUID.randomUUID();
+        String key = "ride/" + UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("eve"), new RideExtended(3), new RideExtended(4), new RideCancelled());
+            session.saveChanges();
+        }
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            session.getEvents().startStream(key, new RideRequested("ann"), new RideExtended(2), new RideExtended(5));
+            session.saveChanges();
+        }
+
+        try (QuerySession session = store.querySession()) {
+            UUID second = session.getEvents().fetchStream(id).get(1).id();
+
+            // every event read of a batch, each overload, sent in one request
+            QueryBatch batch = session.createBatchQuery();
+            BatchEvents events = batch.getEvents();
+            BatchResult<StreamState> state = events.fetchStreamState(id);
+            BatchResult<List<EventEnvelope<?>>> whole = events.fetchStream(id);
+            BatchResult<List<EventEnvelope<?>>> upTo = events.fetchStream(id, 2);
+            BatchResult<List<EventEnvelope<?>>> bounded = events.fetchStream(id, 3, NOW, 2);
+            BatchResult<EventEnvelope<?>> loaded = events.load(second);
+            BatchResult<EventEnvelope<?>> missing = events.load(UUID.randomUUID());
+            // the stream plans as items of the batch
+            BatchResult<StreamState> stateByPlan = batch.queryByPlan(new FetchStreamStatePlan(id));
+            BatchResult<List<EventEnvelope<?>>> byPlan = batch.queryByPlan(new FetchStreamPlan(id, 0, null, 3));
+            // and a plan of the application's own, as a lambda
+            BatchResult<StreamState> byLambda = batch.queryByPlan(b -> b.getEvents().fetchStreamState(id));
+            assertFalse(state.isReady());
+            long before = session.getRequestCount();
+            batch.execute();
+            assertEquals(before + 1, session.getRequestCount());
+
+            assertEquals(4L, state.get().version());
+            assertEquals(Arrays.asList(1L, 2L, 3L, 4L), versions(whole.get()));
+            assertEquals(Arrays.asList(1L, 2L), versions(upTo.get()));
+            assertEquals(Arrays.asList(2L, 3L), versions(bounded.get()));
+            assertEquals(3, ((RideExtended) loaded.get().data()).kilometres);
+            assertNull(missing.get());
+            assertEquals(state.get(), stateByPlan.get());
+            assertEquals(Arrays.asList(3L, 4L), versions(byPlan.get()));
+            assertEquals(Ride.class, byLambda.get().aggregateType());
+
+            // the plans alone: each constructor Java has
+            assertEquals(4L, session.queryByPlan(new FetchStreamStatePlan(id)).version());
+            assertEquals(4, session.queryByPlan(new FetchStreamPlan(id)).size());
+            assertEquals(2, session.queryByPlan(new FetchStreamPlan(id, 2)).size());
+            assertEquals(2, session.queryByPlan(new FetchStreamPlan(id, 2, NOW)).size());
+            assertEquals(1, session.queryByPlan(new FetchStreamPlan(id, 2, NOW, 2)).size());
+            // a plan of the application's own
+            QueryPlan<Integer> kilometres = q -> q.getEvents().fetchStream(id).stream()
+                .filter(e -> e.data() instanceof RideExtended).mapToInt(e -> ((RideExtended) e.data()).kilometres).sum();
+            assertEquals(7, session.queryByPlan(kilometres));
+        }
+
+        try (QuerySession session = keyedStore.querySession()) {
+            QueryBatch batch = session.createBatchQuery();
+            BatchResult<StreamState> state = batch.getEvents().fetchStreamState(key);
+            BatchResult<List<EventEnvelope<?>>> whole = batch.getEvents().fetchStream(key);
+            BatchResult<List<EventEnvelope<?>>> upTo = batch.getEvents().fetchStream(key, 2);
+            BatchResult<List<EventEnvelope<?>>> bounded = batch.getEvents().fetchStream(key, 3, null, 2);
+            BatchResult<StreamState> stateByPlan = batch.queryByPlan(new FetchStreamStatePlan(key));
+            BatchResult<List<EventEnvelope<?>>> byPlan = batch.queryByPlan(new FetchStreamPlan(key, 2));
+            batch.execute();
+
+            assertEquals(key, state.get().key());
+            assertEquals(3L, state.get().version());
+            assertEquals(Arrays.asList(1L, 2L, 3L), versions(whole.get()));
+            assertEquals(Arrays.asList(1L, 2L), versions(upTo.get()));
+            assertEquals(Arrays.asList(2L, 3L), versions(bounded.get()));
+            assertEquals(3L, stateByPlan.get().version());
+            assertEquals(Arrays.asList(1L, 2L), versions(byPlan.get()));
+
+            assertEquals(3, session.queryByPlan(new FetchStreamPlan(key)).size());
+            assertEquals(1, session.queryByPlan(new FetchStreamPlan(key, 0, null, 3)).size());
+            assertEquals(3L, session.queryByPlan(new FetchStreamStatePlan(key)).version());
+        }
+    }
+
+    @Test
+    void events_are_queried_by_a_criteria_object() throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists plain_java_events_query cascade");
+        }
+        DocumentStore queried = StoreOptions.builder(dataSource())
+            .databaseSchemaName("plain_java_events_query")
+            .events(events -> events
+                .addEventTypes(List.of(RideRequested.class, RideExtended.class, RideCancelled.class))
+                .correlationIdEnabled(true)
+                .userNameEnabled(true))
+            .buildStore();
+        try {
+            UUID one = UUID.randomUUID();
+            UUID two = UUID.randomUUID();
+            try (DocumentSession session = queried.lightweightSession()) {
+                session.setCorrelationId("trace-1");
+                session.setLastModifiedBy("ann");
+                session.getEvents().startStream(one, new RideRequested("eve"), new RideExtended(3), new RideExtended(4));
+                session.saveChanges();
+            }
+            try (DocumentSession session = queried.lightweightSession()) {
+                session.setCorrelationId("trace-2");
+                session.getEvents().startStream(two, new RideRequested("bob"), new RideCancelled());
+                session.saveChanges();
+            }
+
+            try (QuerySession session = queried.querySession()) {
+                long before = session.getRequestCount();
+                PagedEvents all = session.getEvents().queryEvents(EventQuery.all());
+                assertEquals(before + 1, session.getRequestCount());
+                assertEquals(5L, all.totalCount());
+                assertEquals(1, all.pageNumber());
+                assertEquals(EventQuery.DEFAULT_PAGE_SIZE, all.pageSize());
+                List<EventEnvelope<?>> events = all.events();
+                assertEquals(Arrays.asList(1L, 2L, 3L, 4L, 5L), events.stream().map(EventEnvelope::sequence).collect(Collectors.toList()));
+
+                // every member of the builder
+                EventQuery everything = EventQuery.builder()
+                    .eventTypeName("ride_requested")
+                    .eventTypeNames("ride_extended", "ride_cancelled")
+                    .streamId(one.toString())
+                    .correlationId("trace-1")
+                    .userName("ann")
+                    .tenantId("*DEFAULT*")
+                    .timestampFrom(events.get(0).timestamp())
+                    .timestampTo(events.get(4).timestamp())
+                    .sequenceFloor(2L)
+                    .sequenceCeiling(events.get(2).sequence())
+                    .pageNumber(1)
+                    .pageSize(10)
+                    .build();
+                PagedEvents page = session.getEvents().queryEvents(everything);
+                assertEquals(2L, page.totalCount());
+                assertEquals(Arrays.asList(3, 4),
+                    page.events().stream().map(e -> ((RideExtended) e.data()).kilometres).collect(Collectors.toList()));
+                assertEquals(EventQueryFilter.all().size() - 1, everything.specifiedFilters().size());
+                assertEquals(List.of("ride_requested", "ride_extended", "ride_cancelled"), everything.combinedEventTypeNames());
+
+                // the names as a collection, and paging through a copy of a query
+                EventQuery requested = EventQuery.builder().eventTypeNames(List.of("ride_requested")).pageSize(1).build();
+                assertEquals("eve", ((RideRequested) session.getEvents().queryEvents(requested).events().get(0).data()).rider);
+                PagedEvents second = session.getEvents().queryEvents(requested.toBuilder().pageNumber(2).build());
+                assertEquals("bob", ((RideRequested) second.events().get(0).data()).rider);
+                assertEquals(2L, second.totalCount());
+                assertEquals(2, second.pageNumber());
+
+                // a filter on a column the store does not write is refused by its name, with nothing sent
+                long sent = session.getRequestCount();
+                UnsupportedOperationException refused = assertThrows(UnsupportedOperationException.class,
+                    () -> session.getEvents().queryEvents(EventQuery.builder().causationId("command-9").correlationId("trace-1").build()));
+                assertTrue(refused.getMessage().contains("EventQuery.causationId"), refused.getMessage());
+                assertFalse(refused.getMessage().contains("EventQuery.correlationId"), refused.getMessage());
+                assertThrows(IllegalArgumentException.class, () -> session.getEvents().queryEvents(EventQuery.builder().pageSize(-1).build()));
+                assertEquals(sent, session.getRequestCount());
+            }
+
+            // a document session queries too
+            try (DocumentSession session = queried.lightweightSession()) {
+                assertEquals(2L, session.getEvents().queryEvents(EventQuery.builder().streamId(two.toString()).build()).totalCount());
+            }
+        } finally {
+            queried.close();
         }
     }
 

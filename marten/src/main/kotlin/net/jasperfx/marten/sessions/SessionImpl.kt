@@ -1,8 +1,14 @@
 package net.jasperfx.marten.sessions
 
 import net.jasperfx.documents.PatchExpression
+import net.jasperfx.events.Event
+import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamAction
+import net.jasperfx.events.StreamState
+import net.jasperfx.marten.events.BatchEvents
 import net.jasperfx.marten.events.EventStoreOperations
+import net.jasperfx.marten.BatchQueryPlan
+import net.jasperfx.marten.QueryPlan
 import net.jasperfx.marten.AdvancedSql
 import net.jasperfx.marten.storage.DocumentPatch
 import net.jasperfx.documents.DocumentDeletion
@@ -34,6 +40,7 @@ import net.jasperfx.weasel.StorageOperation
 import net.jasperfx.weasel.UnitOfWork
 import java.sql.ResultSet
 import java.sql.Types
+import java.time.Instant
 import java.util.Collections
 import java.util.UUID
 import java.util.stream.Stream
@@ -442,6 +449,11 @@ internal open class SessionImpl(
     final override fun createBatchQuery(): QueryBatch {
         core.assertOpen()
         return QueryBatchImpl(this)
+    }
+
+    final override fun <T> queryByPlan(plan: QueryPlan<T>): T {
+        core.assertOpen()
+        return plan.fetch(this)
     }
 
     /** For [QueryBatchImpl]: the identity map of [type], or null. */
@@ -898,7 +910,7 @@ internal class LoadManyRequest<T : Any>(
 }
 
 /** [QueryBatch] over a session: each item answers from the identity map where it can, the rest go in one composite. */
-internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
+internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, BatchEvents {
     private val items = ArrayList<Item>()
     private var executed = false
 
@@ -995,6 +1007,81 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch {
             override fun complete() = result.complete(capture.value)
         })
         return result
+    }
+
+    // ---- events (#44): Marten's IBatchedQuery.Events ----
+
+    override val events: BatchEvents get() = this
+
+    override fun <T> queryByPlan(plan: BatchQueryPlan<T>): BatchResult<T> {
+        assertPending()
+        return plan.fetch(this)
+    }
+
+    private val eventStorage get() = session.core.store.events
+
+    /** One event statement of the batch; a null answer of the handler is [whenNothing]. */
+    private fun <R, T : R> eventItem(handler: QueryHandler<T>, whenNothing: R): BatchResult<R> {
+        val result = BatchResult<R>()
+        items.add(object : Item() {
+            private val capture = Capture(handler)
+            override fun enlist(batch: BatchedQuery) {
+                // the first use of the event storage, as the session's own read is
+                eventStorage.ensureStorage()
+                batch.enlist(capture)
+            }
+            override fun complete() = result.complete(capture.value ?: whenNothing)
+        })
+        return result
+    }
+
+    private fun <T> answered(value: T): BatchResult<T> = BatchResult<T>().also { result ->
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) = Unit
+            override fun complete() = result.complete(value)
+        })
+    }
+
+    override fun load(eventId: UUID): BatchResult<EventEnvelope<*>?> {
+        assertPending()
+        return eventItem<EventEnvelope<*>?, Event<*>>(eventStorage.singleEvent(eventId), null)
+    }
+
+    override fun fetchStreamState(streamId: UUID): BatchResult<StreamState?> {
+        assertPending()
+        eventStorage.assertGuidIdentity()
+        return eventItem<StreamState?, StreamState>(eventStorage.streamState(streamId, null, session.tenantId), null)
+    }
+
+    override fun fetchStreamState(streamKey: String): BatchResult<StreamState?> {
+        assertPending()
+        // as the session's call: a key names no stream of a store of Guid ids, and nothing is sent for it
+        if (eventStorage.isGuid) return answered(null)
+        return eventItem<StreamState?, StreamState>(eventStorage.streamState(null, streamKey, session.tenantId), null)
+    }
+
+    override fun fetchStream(streamId: UUID): BatchResult<List<EventEnvelope<*>>> = fetchStream(streamId, 0L, null, 0L)
+
+    override fun fetchStream(streamId: UUID, version: Long): BatchResult<List<EventEnvelope<*>>> = fetchStream(streamId, version, null, 0L)
+
+    override fun fetchStream(streamId: UUID, version: Long, timestamp: Instant?, fromVersion: Long): BatchResult<List<EventEnvelope<*>>> {
+        assertPending()
+        eventStorage.assertGuidIdentity()
+        return eventItem<List<EventEnvelope<*>>, List<Event<*>>>(
+            eventStorage.streamEvents(streamId, null, session.tenantId, version, timestamp, fromVersion), emptyList(),
+        )
+    }
+
+    override fun fetchStream(streamKey: String): BatchResult<List<EventEnvelope<*>>> = fetchStream(streamKey, 0L, null, 0L)
+
+    override fun fetchStream(streamKey: String, version: Long): BatchResult<List<EventEnvelope<*>>> = fetchStream(streamKey, version, null, 0L)
+
+    override fun fetchStream(streamKey: String, version: Long, timestamp: Instant?, fromVersion: Long): BatchResult<List<EventEnvelope<*>>> {
+        assertPending()
+        eventStorage.assertStringIdentity()
+        return eventItem<List<EventEnvelope<*>>, List<Event<*>>>(
+            eventStorage.streamEvents(null, streamKey, session.tenantId, version, timestamp, fromVersion), emptyList(),
+        )
     }
 
     override fun execute() {

@@ -42,7 +42,7 @@ class AppendLedger {
  *
  * The C# configurations name the schemas `compliance_event_append` and `compliance_event_append_string` and register
  * the event types, so the facts run on the default store of their stream identity. The fact on conjoined tenancy waits for its
- * node. Where the C# reads a stream's state for its version, these read the last event's version.
+ * node.
  */
 abstract class EventAppendComplianceBase<F : StoreFixture>(fixtureType: Class<F>) : EventStoreComplianceSuite<F>(fixtureType) {
     private fun newKey(): String = "ledger-" + UUID.randomUUID().toString().replace("-", "")
@@ -153,7 +153,7 @@ abstract class EventAppendComplianceBase<F : StoreFixture>(fixtureType: Class<F>
         assertThrows(ConcurrencyException::class.java) { first.saveChanges() }
 
         val query = openSession()
-        assertEquals(3L, query.events.fetchStream(streamId).last().version())
+        assertEquals(3L, shouldNotBeNull(query.events.fetchStreamState(streamId)).version())
     }
 
     // Marten: append_events_optimistic_or_exclusive_with_string_identity.append_optimistic_sad_path_with_concurrency_issue
@@ -177,7 +177,7 @@ abstract class EventAppendComplianceBase<F : StoreFixture>(fixtureType: Class<F>
         assertThrows(ConcurrencyException::class.java) { first.saveChanges() }
 
         val query = openSession()
-        assertEquals(3L, query.events.fetchStream(key).last().version())
+        assertEquals(3L, shouldNotBeNull(query.events.fetchStreamState(key)).version())
     }
 
     // ---- Several streams in one unit of work ----
@@ -198,13 +198,13 @@ abstract class EventAppendComplianceBase<F : StoreFixture>(fixtureType: Class<F>
 
         val query = openSession()
 
-        val firstEvents = query.events.fetchStream(first)
-        assertEquals(first, firstEvents.last().streamKey())
-        assertEquals(2L, firstEvents.last().version())
+        val firstState = shouldNotBeNull(query.events.fetchStreamState(first))
+        assertEquals(first, firstState.key())
+        assertEquals(2L, firstState.version())
 
-        val secondEvents = query.events.fetchStream(second)
-        assertEquals(second, secondEvents.last().streamKey())
-        assertEquals(3L, secondEvents.last().version())
+        val secondState = shouldNotBeNull(query.events.fetchStreamState(second))
+        assertEquals(second, secondState.key())
+        assertEquals(3L, secondState.version())
     }
 
     // The Guid twin of store_on_multiple_streams_at_a_time, mixing a started stream with appends to an existing one
@@ -224,7 +224,8 @@ abstract class EventAppendComplianceBase<F : StoreFixture>(fixtureType: Class<F>
         }
 
         val query = openSession()
-        assertEquals(2L, query.events.fetchStream(started).last().version())
+        assertEquals(2L, shouldNotBeNull(query.events.fetchStreamState(started)).version())
+        assertEquals(3L, shouldNotBeNull(query.events.fetchStreamState(existing)).version())
 
         val events = query.events.fetchStream(existing)
         assertEquals(listOf(1L, 2L, 3L), events.map { it.version() })

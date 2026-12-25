@@ -9,7 +9,8 @@ import java.sql.DriverManager
 import java.util.Properties
 
 /**
- * Connections for the spike. `docker compose up -d` first.
+ * Connections for the tests. `docker compose up -d` first. A test makes the tables it needs itself, in a schema of
+ * its own; nothing here creates any.
  *  direct : localhost:15432 (PostgreSQL latest), proxied : localhost:16432 through Toxiproxy ("pg").
  *  -Dspike.pg=15 switches both to the PostgreSQL 15 pair (15433 / 16433).
  *  The database is `spike`, or the name in SPIKE_DATABASE: Bobcat's JVM lanes hand each lane its own database there.
@@ -51,17 +52,6 @@ object Db {
         cfg.initializationFailTimeout = -1
         return HikariDataSource(cfg)
     }
-
-    @Volatile private var schemaReady = false
-
-    /** Rebuild the schema (idempotent drop/create). */
-    fun resetSchema() {
-        val sql = Db::class.java.getResource("/spike-schema.sql")!!.readText()
-        connect().use { c -> c.createStatement().use { it.execute(sql) } }
-        schemaReady = true
-    }
-
-    fun ensureSchema() { if (!schemaReady) resetSchema() }
 
     /** A single bigint. Values go in as `?` parameters, never into the text (issue #1). */
     fun scalarLong(sql: String, vararg parameters: Any?): Long = connect().use { c ->

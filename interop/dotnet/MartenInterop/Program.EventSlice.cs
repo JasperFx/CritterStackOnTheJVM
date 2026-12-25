@@ -20,6 +20,7 @@ public static partial class Program
     ///   { "op": "append-then-fail", "stream", "events": [event] }
     ///   { "op": "start-then-fail", "stream", "then": "sql" | "start", "second"?, "events": [event] }
     ///   { "op": "read", "stream", "snapshots": ["trip", ...] }
+    ///   { "op": "reads", "stream", "bounds": [{ "version"?, "timestamp"?, "fromVersion"? }], "load": [event id], "loadLegs": [event id] }
     /// and an event is { "kind": "started" | "leg" | "ended" | "refunded", "rider"?, "seats"?, "km"?, "paid"? };
     /// "refunded" is an event type no shape registers and the JVM has no class for. The cargo events of
     /// EventOptionFixtures.cs (#43) are "loaded", "unloaded", "weighed", "sealed", "inspected", "cleared" and
@@ -78,6 +79,8 @@ public static partial class Program
                     "start-then-fail" => await StartThenFailStep(store, keyed, stream, step),
                     "fetch" => await FetchStep(store, keyed, stream, step),
                     "read" => await ReadStep(store, keyed, stream, step),
+                    "reads" => await ReadsStep(store, keyed, stream, step),
+                    "query" => await QueryStep(store, stream, step),
                     "archive" => await ArchiveStep(store, keyed, stream),
                     "append-refused-then-save" => await AppendRefusedThenSaveStep(store, keyed, stream, step),
                     _ => throw new ArgumentException($"Unknown event step '{op}'")
@@ -204,11 +207,19 @@ public static partial class Program
         }
     }
 
+    /// <summary>A lightweight session of the step's "tenant", or of the default tenant when it names none (#44).</summary>
+    private static IDocumentSession WritingSession(DocumentStore store, JsonNode step) =>
+        step["tenant"]?.GetValue<string>() is { } tenant ? store.LightweightSession(tenant) : store.LightweightSession();
+
+    /// <summary>A query session of the step's "tenant", or of the default tenant when it names none (#44).</summary>
+    private static IQuerySession ReadingSession(DocumentStore store, JsonNode step) =>
+        step["tenant"]?.GetValue<string>() is { } tenant ? store.QuerySession(tenant) : store.QuerySession();
+
     private static async Task<object> StartStep(DocumentStore store, bool keyed, string stream, JsonNode step)
     {
         var aggregate = TripAggregate(step["aggregate"]?.GetValue<string>() ?? "none", keyed);
         var events = TripEvents(step);
-        await using var session = store.LightweightSession();
+        await using var session = WritingSession(store, step);
         SessionMetadata(session, step);
         StreamAction action;
         if (keyed) action = aggregate == null ? session.Events.StartStream(stream, events) : session.Events.StartStream(aggregate, stream, events);
@@ -280,7 +291,7 @@ public static partial class Program
         var timeout = step["timeout"]?.GetValue<int>();
         await using var session = timeout.HasValue
             ? store.LightweightSession(new Marten.Services.SessionOptions { Timeout = timeout.Value })
-            : store.LightweightSession();
+            : WritingSession(store, step);
 
         StreamAction? action = null;
         switch (mode)
@@ -877,6 +888,202 @@ public static partial class Program
             snapshots
         };
     }
+
+    /// <summary>
+    /// The reads of #44, each through Marten's own call on a query session: the stream's state
+    /// (<c>FetchStreamStateAsync</c>); for each of "bounds" (a "version", a "timestamp" as UTC text and a
+    /// "fromVersion", each optional) the versions <c>FetchStreamAsync</c> returns within it; for each event id of
+    /// "load" what <c>LoadAsync(Guid)</c> returns; and for each id of "loadLegs" what <c>LoadAsync&lt;TripLeg&gt;</c>
+    /// returns, or the exception it ends with.
+    /// </summary>
+    private static async Task<object> ReadsStep(DocumentStore store, bool keyed, string stream, JsonNode step)
+    {
+        await using var session = ReadingSession(store, step);
+        var state = keyed ? await session.Events.FetchStreamStateAsync(stream) : await session.Events.FetchStreamStateAsync(Guid.Parse(stream));
+
+        var bounded = new List<object>();
+        foreach (var bound in step["bounds"]?.AsArray() ?? [])
+        {
+            var version = bound!["version"]?.GetValue<long>() ?? 0;
+            var fromVersion = bound["fromVersion"]?.GetValue<long>() ?? 0;
+            var text = bound["timestamp"]?.GetValue<string>();
+            DateTimeOffset? timestamp = text == null
+                ? null
+                : DateTimeOffset.Parse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();
+            var events = keyed
+                ? await session.Events.FetchStreamAsync(stream, version, timestamp, fromVersion)
+                : await session.Events.FetchStreamAsync(Guid.Parse(stream), version, timestamp, fromVersion);
+            bounded.Add(new { version, timestamp = text, fromVersion, versions = events.Select(e => e.Version).ToArray() });
+        }
+
+        var loaded = new List<object?>();
+        foreach (var node in step["load"]?.AsArray() ?? [])
+        {
+            var e = await session.Events.LoadAsync(Guid.Parse(node!.GetValue<string>()));
+            loaded.Add(e == null
+                ? null
+                : new
+                {
+                    id = e.Id,
+                    version = e.Version,
+                    sequence = e.Sequence,
+                    eventTypeName = e.EventTypeName,
+                    clrType = e.EventType.Name,
+                    timestamp = e.Timestamp,
+                    tenantId = e.TenantId,
+                    streamId = e.StreamId,
+                    streamKey = e.StreamKey,
+                    correlationId = e.CorrelationId,
+                    causationId = e.CausationId,
+                    userName = e.UserName,
+                    headers = e.Headers,
+                    isArchived = e.IsArchived,
+                    data = JsonSerializer.SerializeToNode(e.Data, e.Data.GetType(), Report)
+                });
+        }
+
+        var legs = new List<object?>();
+        foreach (var node in step["loadLegs"]?.AsArray() ?? [])
+        {
+            try
+            {
+                var leg = await session.Events.LoadAsync<TripLeg>(Guid.Parse(node!.GetValue<string>()));
+                legs.Add(leg == null ? null : new { version = leg.Version, kilometres = leg.Data.Kilometres });
+            }
+            catch (Exception e)
+            {
+                legs.Add(new { error = e.GetType().FullName });
+            }
+        }
+
+        // The same reads again in ONE batch (#44): the state through FetchStreamStatePlan, every second bound
+        // through FetchStreamPlan and the others through batch.Events, the loads through batch.Events.Load.
+        var batch = session.CreateBatchQuery();
+        var batchedState = keyed
+            ? batch.QueryByPlan(new FetchStreamStatePlan(stream))
+            : batch.QueryByPlan(new FetchStreamStatePlan(Guid.Parse(stream)));
+        var batchedBounds = new List<Task<IReadOnlyList<IEvent>>>();
+        foreach (var bound in step["bounds"]?.AsArray() ?? [])
+        {
+            var version = bound!["version"]?.GetValue<long>() ?? 0;
+            var fromVersion = bound["fromVersion"]?.GetValue<long>() ?? 0;
+            var text = bound["timestamp"]?.GetValue<string>();
+            DateTimeOffset? timestamp = text == null
+                ? null
+                : DateTimeOffset.Parse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();
+            var byPlan = batchedBounds.Count % 2 == 1;
+            batchedBounds.Add((keyed, byPlan) switch
+            {
+                (true, true) => batch.QueryByPlan(new FetchStreamPlan(stream, version, timestamp, fromVersion)),
+                (true, false) => batch.Events.FetchStream(stream, version, timestamp, fromVersion),
+                (false, true) => batch.QueryByPlan(new FetchStreamPlan(Guid.Parse(stream), version, timestamp, fromVersion)),
+                (false, false) => batch.Events.FetchStream(Guid.Parse(stream), version, timestamp, fromVersion)
+            });
+        }
+
+        var batchedLoads = (step["load"]?.AsArray() ?? []).Select(node => batch.Events.Load(Guid.Parse(node!.GetValue<string>()))).ToList();
+        await batch.Execute();
+
+        var batchedStateValue = await batchedState;
+        var batchedVersions = new List<long[]>();
+        foreach (var events in batchedBounds) batchedVersions.Add((await events).Select(e => e.Version).ToArray());
+        var batchedLoaded = new List<object?>();
+        foreach (var load in batchedLoads)
+        {
+            var e = await load;
+            batchedLoaded.Add(e == null ? null : new { id = e.Id, version = e.Version, eventTypeName = e.EventTypeName, isArchived = e.IsArchived });
+        }
+
+        return new
+        {
+            op = "reads",
+            stream,
+            ok = true,
+            state = StateOf(state),
+            bounded,
+            loaded,
+            legs,
+            batched = new { state = StateOf(batchedStateValue), bounded = batchedVersions, loaded = batchedLoaded }
+        };
+    }
+
+    /// <summary>
+    /// QueryEventsAsync(EventQuery) for each query of the step, in one query session (#44): the total, the page
+    /// asked for as Marten reports it, and the page's events by id and sequence; or the exception a query fails
+    /// with. The step's stream names no stream: a query is over every stream of the store.
+    /// </summary>
+    private static async Task<object> QueryStep(DocumentStore store, string stream, JsonNode step)
+    {
+        await using var session = ReadingSession(store, step);
+        var reader = (IReadOnlyEventStore)session.Events;
+
+        var answers = new List<object>();
+        foreach (var node in step["queries"]!.AsArray())
+        {
+            var query = new EventQuery
+            {
+                EventTypeName = node!["eventTypeName"]?.GetValue<string>(),
+                StreamId = node["streamId"]?.GetValue<string>(),
+                CorrelationId = node["correlationId"]?.GetValue<string>(),
+                CausationId = node["causationId"]?.GetValue<string>(),
+                UserName = node["userName"]?.GetValue<string>(),
+                TenantId = node["tenantId"]?.GetValue<string>(),
+                TimestampFrom = Moment(node["timestampFrom"]),
+                TimestampTo = Moment(node["timestampTo"]),
+                SequenceFloor = node["sequenceFloor"]?.GetValue<long>(),
+                SequenceCeiling = node["sequenceCeiling"]?.GetValue<long>()
+            };
+            if (node["eventTypeNames"] != null) query.EventTypeNames = node["eventTypeNames"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+            if (node["pageNumber"] != null) query.PageNumber = node["pageNumber"]!.GetValue<int>();
+            if (node["pageSize"] != null) query.PageSize = node["pageSize"]!.GetValue<int>();
+
+            try
+            {
+                var page = await reader.QueryEventsAsync(query, CancellationToken.None);
+                answers.Add(new
+                {
+                    ok = true,
+                    total = page.TotalCount,
+                    pageNumber = page.PageNumber,
+                    pageSize = page.PageSize,
+                    ids = page.Events.Select(e => e.Id).ToArray(),
+                    sequences = page.Events.Select(e => e.Sequence).ToArray(),
+                    types = page.Events.Select(e => e.EventTypeName).ToArray()
+                });
+            }
+            catch (Exception e)
+            {
+                answers.Add(new
+                {
+                    ok = false,
+                    error = e.GetType().FullName,
+                    sqlState = SqlStateOf(e),
+                    message = e.Message.Length > 300 ? e.Message[..300] : e.Message
+                });
+            }
+        }
+
+        return new { op = "query", stream, ok = true, answers };
+
+        static DateTimeOffset? Moment(JsonNode? node) => node == null
+            ? null
+            : DateTimeOffset.Parse(node.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind)
+                .ToUniversalTime();
+    }
+
+    private static object? StateOf(StreamState? state) => state == null
+        ? null
+        : new
+        {
+            id = state.Id,
+            key = state.Key,
+            version = state.Version,
+            aggregateType = state.AggregateType?.Name,
+            lastTimestamp = state.LastTimestamp,
+            created = state.Created,
+            isArchived = state.IsArchived,
+            compactedVersion = state.CompactedVersion
+        };
 
     private static async Task<object> Snapshot<T>(IQuerySession session, object id) where T : class
     {

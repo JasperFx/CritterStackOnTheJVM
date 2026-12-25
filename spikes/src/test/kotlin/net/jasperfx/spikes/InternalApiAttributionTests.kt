@@ -17,7 +17,7 @@ import org.postgresql.util.PSQLException
  */
 class InternalApiAttributionTests {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear() }
+        @JvmStatic @BeforeAll fun schema() { PipelineStore.reset(); Toxi.clear() }
     }
 
     @Test

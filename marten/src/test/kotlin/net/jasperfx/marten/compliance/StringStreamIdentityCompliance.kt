@@ -53,9 +53,8 @@ class StringLedger {
  * analogy. No capability gates: a store that declares string identity owes the same contract on the same methods as
  * it does for Guids; the only thing that changes is which column carries the identity.
  *
- * The facts on a stream's state and on the bounded reads, on `writeToAggregate`, `fetchLatest` and
- * `fetchManyForWriting` and on archiving wait for their nodes. Where the C# reads a stream's state for its version,
- * these read the last event's version.
+ * The facts on `writeToAggregate`, `fetchLatest` and `fetchManyForWriting`, on aggregating at an earlier version and
+ * on archiving wait for their nodes.
  */
 class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStringStreamsFixture>(ComplianceStringStreamsFixture::class.java) {
     /**
@@ -122,6 +121,54 @@ class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStrin
     }
 
     @Test
+    fun stream_state_reports_the_key_and_version() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(1)), StringLedgerEntryPosted(BigDecimal(2)))
+
+        val query = openSession()
+        val state = shouldNotBeNull(query.events.fetchStreamState(key))
+
+        assertEquals(key, state.key())
+        assertEquals(3L, state.version())
+    }
+
+    @Test
+    fun stream_state_for_an_unknown_key_is_null() {
+        val query = openSession()
+
+        assertNull(query.events.fetchStreamState(streamKey()))
+    }
+
+    @Test
+    fun fetch_stream_bounded_by_version_on_a_string_key() {
+        val key = aLedger(
+            StringLedgerEntryPosted(BigDecimal(10)),
+            StringLedgerEntryPosted(BigDecimal(20)),
+            StringLedgerEntryPosted(BigDecimal(30)),
+        )
+
+        val query = openSession()
+        val events = query.events.fetchStream(key, 2)
+
+        assertEquals(2, events.size)
+        assertEquals(2L, events.last().version())
+    }
+
+    @Test
+    fun fetch_stream_from_a_starting_version_on_a_string_key() {
+        val key = aLedger(
+            StringLedgerEntryPosted(BigDecimal(10)),
+            StringLedgerEntryPosted(BigDecimal(20)),
+            StringLedgerEntryPosted(BigDecimal(30)),
+        )
+
+        val query = openSession()
+        val events = query.events.fetchStream(key, fromVersion = 3)
+
+        assertTrue(events.all { it.version() >= 3 })
+        assertEquals(2, events.size)
+    }
+
+    @Test
     fun append_optimistic_against_an_existing_string_keyed_stream() {
         val key = aLedger(StringLedgerEntryPosted(BigDecimal(10)))
 
@@ -131,7 +178,7 @@ class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStrin
         }
 
         val query = openSession()
-        assertEquals(3L, query.events.fetchStream(key).last().version())
+        assertEquals(3L, shouldNotBeNull(query.events.fetchStreamState(key)).version())
     }
 
     @Test
@@ -144,7 +191,7 @@ class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStrin
         }
 
         val query = openSession()
-        assertEquals(3L, query.events.fetchStream(key).last().version())
+        assertEquals(3L, shouldNotBeNull(query.events.fetchStreamState(key)).version())
     }
 
     @Test

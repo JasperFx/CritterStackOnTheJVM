@@ -8,7 +8,15 @@ import net.jasperfx.marten.compliance.AccountOpened
 import net.jasperfx.marten.compliance.AppendLedgerCredited
 import net.jasperfx.marten.compliance.AppendLedgerNoted
 import net.jasperfx.marten.compliance.AppendLedgerOpened
+import net.jasperfx.marten.compliance.CampMade
+import net.jasperfx.marten.compliance.CargoInspected
+import net.jasperfx.marten.compliance.CargoLoaded
+import net.jasperfx.marten.compliance.CargoUnloaded
 import net.jasperfx.marten.compliance.ComplianceAccount
+import net.jasperfx.marten.compliance.ExpeditionFinished
+import net.jasperfx.marten.compliance.ExpeditionPlanned
+import net.jasperfx.marten.compliance.ExpeditionStarted
+import net.jasperfx.marten.compliance.ExplorerJoined
 import net.jasperfx.marten.compliance.GuardLetterA
 import net.jasperfx.marten.compliance.GuardLetterB
 import net.jasperfx.marten.compliance.GuardLetterC
@@ -32,6 +40,7 @@ import net.jasperfx.marten.compliance.StringLedgerAudited
 import net.jasperfx.marten.compliance.StringLedgerEntryPosted
 import net.jasperfx.marten.compliance.StringLedgerOpened
 import net.jasperfx.marten.compliance.StringQuestPartyProjection
+import net.jasperfx.marten.compliance.SuppliesLoaded
 import net.jasperfx.marten.compliance.TrailAbandoned
 import net.jasperfx.marten.compliance.TrailStarted
 import net.jasperfx.marten.compliance.VersionedParcel
@@ -296,6 +305,51 @@ class ComplianceFailuresFixture : StoreFixture("compliance_failures") {
             "mt_events", "type = 'compliance_unknown', mt_dotnet_type = 'ComplianceTests.NotThere, ComplianceTests'", "where seq_id = ?", sequence,
         )
         check(changed == 1) { "no event at that sequence" }
+    }
+}
+
+/** `StreamReadCompliance`'s configuration, in the schema `compliance_stream_reads`. */
+class ComplianceStreamReadsFixture : StoreFixture("compliance_stream_reads") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(
+                listOf(ExpeditionPlanned::class.java, SuppliesLoaded::class.java, CampMade::class.java, ExpeditionFinished::class.java),
+            )
+        }
+    }
+}
+
+/**
+ * `EventQueryCompliance`'s configuration, in the schema `compliance_event_query`: the correlation id, the causation
+ * id and the user name are written (C#'s `EnableCorrelationTracking` and `EnableUserNameTracking`, as Marten's
+ * fixture reads them), since a store answers a metadata filter only for a column it writes. The tag types of the
+ * C# configuration join with the tags.
+ */
+class ComplianceEventQueryFixture : StoreFixture("compliance_event_query") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(listOf(CargoLoaded::class.java, CargoInspected::class.java, CargoUnloaded::class.java))
+            it.correlationIdEnabled(true)
+            it.causationIdEnabled(true)
+            it.userNameEnabled(true)
+        }
+    }
+}
+
+/** `StreamQueryPlanCompliance`'s configuration, in the schema `compliance_stream_plans`. */
+class ComplianceStreamPlansFixture : StoreFixture("compliance_stream_plans") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addEventTypes(listOf(ExpeditionStarted::class.java, ExplorerJoined::class.java)) }
+    }
+}
+
+/** The same with string stream keys, in `compliance_stream_plans_string`. */
+class ComplianceStreamPlansStringFixture : StoreFixture("compliance_stream_plans_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.streamIdentity(StreamIdentity.AS_STRING)
+                .addEventTypes(listOf(ExpeditionStarted::class.java, ExplorerJoined::class.java))
+        }
     }
 }
 

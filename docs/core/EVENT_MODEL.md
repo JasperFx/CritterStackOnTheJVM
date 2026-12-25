@@ -91,6 +91,6 @@ ported classes keep their original class and method names.
 - `weasel`'s spike 1 exception types predate this model. **Done with #8 for `ConcurrencyException`:** it is
   `net.jasperfx.ConcurrencyException` now, `EventStreamUnexpectedMaxEventIdException` derives from it as in JasperFx,
   and `ExistingStreamIdCollisionException` is beside it (`docs/marten/EVENTS.md`). There is one
-  `EventStreamUnexpectedMaxEventIdException`, JasperFx's: `weasel`'s own class of that name is gone, and the
-  spike-era event operations raise the `jasperfx` one. Still in `weasel`: `DocumentAlreadyExistsException`.
+  `EventStreamUnexpectedMaxEventIdException`, JasperFx's: `weasel`'s own class of that name is gone, and so are the
+  spike-era event operations (#43). Still in `weasel`: `DocumentAlreadyExistsException`.
 - `EventRecord` and its metadata mapping, when storage reads events back.

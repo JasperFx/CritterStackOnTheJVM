@@ -6,7 +6,7 @@ import net.jasperfx.weasel.*
 import net.jasperfx.marten.*
 import java.util.UUID
 
-/** A tiny bank-account decider for spike 2. Amounts are unique per command so lost or doubled updates show up. */
+/** A tiny bank-account decider for the command pipeline's tests (spike 2's). Amounts are unique per command so lost or doubled updates show up. */
 object Accounts : Decider<Accounts.Command, Accounts.State> {
     sealed interface Command { val stream: UUID }
     data class Open(override val stream: UUID) : Command
@@ -51,17 +51,17 @@ object Accounts : Decider<Accounts.Command, Accounts.State> {
     override fun fromSnapshot(json: String) =
         State(opened = true, balance = balance.find(json)!!.groupValues[1].toLong(), events = eventCount.find(json)!!.groupValues[1].toInt())
 
-    /** What the database says about a stream: event count, sum of deposits, stream version, snapshot balance. */
+    /** What the database says about a stream in [PipelineStore]'s schema: event count, sum of deposits, stream version, snapshot balance. */
     data class Persisted(val events: Long, val depositSum: Long, val version: Long, val snapshotBalance: Long?, val distinctAmounts: Long)
 
     fun persisted(stream: UUID): Persisted = Db.connect().use { c ->
         fun <T> query(sql: String, read: (java.sql.ResultSet) -> T): T =
             c.prepareStatement(sql).use { ps -> ps.setObject(1, stream); ps.executeQuery().use(read) }
-        val (events, sum, distinct) = query("select count(*), coalesce(sum((data->>'amount')::bigint) filter (where type = 'deposited'), 0), count(distinct data->>'amount') filter (where type = 'deposited') from mt_events where stream_id = ?") { rs ->
+        val (events, sum, distinct) = query("select count(*), coalesce(sum((data->>'amount')::bigint) filter (where type = 'deposited'), 0), count(distinct data->>'amount') filter (where type = 'deposited') from command_pipeline.mt_events where stream_id = ?") { rs ->
             rs.next(); Triple(rs.getLong(1), rs.getLong(2), rs.getLong(3))
         }
-        val version = query("select coalesce((select version from mt_streams where id = ?), 0)") { rs -> rs.next(); rs.getLong(1) }
-        val snap = query("select (data->>'balance')::bigint from mt_doc_target where id = ?") { rs -> if (rs.next()) rs.getLong(1) else null }
+        val version = query("select coalesce((select version from command_pipeline.mt_streams where id = ?), 0)") { rs -> rs.next(); rs.getLong(1) }
+        val snap = query("select (data->>'balance')::bigint from command_pipeline.mt_doc_target where id = ?") { rs -> if (rs.next()) rs.getLong(1) else null }
         Persisted(events, sum, version, snap, distinct)
     }
 }

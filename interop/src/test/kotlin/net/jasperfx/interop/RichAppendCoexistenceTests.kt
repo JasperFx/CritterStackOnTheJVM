@@ -1,9 +1,13 @@
 package net.jasperfx.interop
 
 import com.zaxxer.hikari.HikariDataSource
-import net.jasperfx.weasel.BatchExecutor
+import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.BatchedQuery
-import net.jasperfx.weasel.UnitOfWork
+import net.jasperfx.weasel.CommandKind
+import net.jasperfx.weasel.Outcome
+import net.jasperfx.weasel.StoreObserver
+import net.jasperfx.weasel.schema.AutoCreate
 import net.jasperfx.weasel.testing.Db
 import net.jasperfx.weasel.testing.Results
 import org.junit.jupiter.api.AfterAll
@@ -16,8 +20,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.TestMethodOrder
 import org.postgresql.util.PSQLException
-import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Finding of issue #24: can a JVM store, appending in the default mode (QuickWithServerTimestamps, through
@@ -31,8 +35,11 @@ import java.util.UUID
  *     migration then does about it;
  *  3. appends from both sides: taking turns on one stream, at once on separate streams, and at once on one stream.
  *
- * Until the JVM store has schema objects, "the JVM makes the function its own" is done by a .NET store with the
- * default settings migrating the shared schema (the same DDL, since it is Marten's).
+ * The JVM appends through a store with the default event settings that migrates nothing (`AutoCreate.NONE`), so
+ * that it meets the function as it finds it. "The function is made the one the JVM needs" is done by a .NET store
+ * with the default settings migrating the shared schema (the same DDL, since it is Marten's); what the JVM store's
+ * own migration does to a function in another form, and what two stores with different settings do to each other,
+ * is `SharedDatabaseCheckTests`.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation::class)
@@ -40,13 +47,22 @@ class RichAppendCoexistenceTests {
     private val schema = InteropShapes.schemaFor(InteropShapes.RICH, "_beside")
     private val file = "interop-rich-append"
     private lateinit var ds: HikariDataSource
-    private val now: OffsetDateTime get() = OffsetDateTime.now()
+    private lateinit var store: DocumentStore
+
+    /** Attempts beyond the first that the JVM store made on its own (its retry policy), across every append here. */
+    private val jvmRetries = AtomicInteger()
+
+    private val countingRetries = object : StoreObserver {
+        override fun committed(kind: CommandKind, attempts: Int, elapsedNanos: Long) { jvmRetries.addAndGet(maxOf(0, attempts - 1)) }
+        override fun commandFailed(kind: CommandKind, attempts: Int, outcome: Outcome, failure: Throwable) { jvmRetries.addAndGet(maxOf(0, attempts - 1)) }
+    }
 
     @BeforeAll
     fun aRichStoreCreatesTheSchema() {
         DotnetHarness.assumeAvailable()
         DotnetHarness.run("create-schema", InteropShapes.RICH, schema)
         ds = dataSourceIn(schema, maxPool = 8)
+        store = JvmStoreSchema.storeFor(InteropShapes.DEFAULT, schema, TestDataSource()) { it.autoCreate(AutoCreate.NONE).observer(countingRetries) }
         val marten = DotnetHarness.martenVersion
         val postgres = postgresMajor()
         Results.line(file, "Measured against Marten $marten on PostgreSQL $postgres. The schema was created by a .NET store with `Events.AppendMode = Rich`.")
@@ -54,7 +70,10 @@ class RichAppendCoexistenceTests {
     }
 
     @AfterAll
-    fun close() { if (::ds.isInitialized) ds.close() }
+    fun close() {
+        if (::store.isInitialized) store.close()
+        if (::ds.isInitialized) ds.close()
+    }
 
     private fun functionArguments(): String = Db.connect().use { conn ->
         conn.prepareStatement("select pg_get_function_identity_arguments(p.oid) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = ? and p.proname = 'mt_quick_append_events'").use { ps ->
@@ -63,16 +82,20 @@ class RichAppendCoexistenceTests {
         }
     }
 
-    /** Attempts beyond the first that the JVM's executor made on its own (its retry policy), across every append here. */
-    private var jvmRetries = 0
-
-    private fun jvmAppend(stream: UUID, number: Int, expectedVersion: Long? = null): MartenQuickAppend {
-        val uow = UnitOfWork()
-        val append = MartenQuickAppend(uow, stream, null, listOf(NewEvent("task_noted", TaskNoted::class.java.name, WrittenForm.taskNoted(number))), now, expectedVersion)
-        uow.add(append)
-        val executor = BatchExecutor(ds)
-        try { executor.execute(uow) } finally { jvmRetries += maxOf(0, executor.lastAttempts - 1) }
-        return append
+    /**
+     * One event appended through the JVM store, in a session and a save of its own. [expectedVersion] is the version
+     * the stream is to be at before the append: 0 starts the stream, null appends whatever its version. Returns the
+     * version the event was stored at.
+     */
+    private fun jvmAppend(stream: UUID, number: Int, expectedVersion: Long? = null): Long = store.lightweightSession().use { session ->
+        val event = FixtureData.noted(number)
+        val action = when (expectedVersion) {
+            null -> session.events.append(stream, event)
+            0L -> session.events.startStream(stream, event)
+            else -> session.events.appendExpectingVersion(stream, expectedVersion + 1, event)
+        }
+        session.saveChanges()
+        action.events().single().version()
     }
 
     private fun sqlStateOf(e: Throwable): String? = generateSequence(e) { it.cause }.filterIsInstance<PSQLException>().firstOrNull()?.sqlState
@@ -140,9 +163,9 @@ class RichAppendCoexistenceTests {
     @Order(3)
     fun `3 - with the function in the JVM's form, the two stores take turns on one stream`() {
         val stream = UUID.randomUUID()
-        assertEquals(1L, jvmAppend(stream, 1, expectedVersion = 0).version)
+        assertEquals(1L, jvmAppend(stream, 1, expectedVersion = 0))
         assertEquals(1, dotnetRichAppend(listOf(stream), 1, numberFrom = 2).get()["succeeded"].asInt(), "a Rich append onto a stream the JVM started")
-        assertEquals(3L, jvmAppend(stream, 3, expectedVersion = 2).version, "the JVM sees the version the Rich append left")
+        assertEquals(3L, jvmAppend(stream, 3, expectedVersion = 2), "the JVM sees the version the Rich append left")
         assertEquals(1, dotnetRichAppend(listOf(stream), 1, numberFrom = 4).get()["succeeded"].asInt())
         assertWhole(stream, 4)
 
@@ -180,7 +203,7 @@ class RichAppendCoexistenceTests {
     fun `5 - at once on one stream, a loser fails cleanly and the stream stays whole`() {
         val stream = UUID.randomUUID()
         jvmAppend(stream, 0, expectedVersion = 0)
-        jvmRetries = 0
+        jvmRetries.set(0)
         val rich = dotnetRichAppend(listOf(stream), 300)
         var jvmSucceeded = 0
         val jvmFailures = HashMap<String, Int>()
@@ -204,7 +227,7 @@ class RichAppendCoexistenceTests {
         val richFailed = if (richFailures.isEmpty()) "" else " and the rest failed as " + richFailures.entries.joinToString { it.value.toString() + " x " + it.key }
         val jvmFailed = if (jvmFailures.isEmpty()) "" else " and the rest failed as " + jvmFailures.entries.joinToString { it.value.toString() + " x " + it.key }
         Results.line(file, "5. At once on ONE stream, neither application retrying, the JVM pausing 4 ms between appends: the Rich store made 300 attempts, $richSucceeded succeeded$richFailed; " +
-            "the JVM made $jvmAttempts attempts, $jvmSucceeded succeeded$jvmFailed ($jvmRetries attempts were re-run by the retry policy of the JVM executor). " +
+            "the JVM made $jvmAttempts attempts, $jvmSucceeded succeeded$jvmFailed (${jvmRetries.get()} attempts were re-run by the retry policy of the JVM store). " +
             "The stream is whole afterwards: versions 1 to $total, `mt_streams.version` equal to the last, every success stored once.")
 
         // Every failure on either side is a concurrency failure, never a corrupt stream: a duplicate version (23505,

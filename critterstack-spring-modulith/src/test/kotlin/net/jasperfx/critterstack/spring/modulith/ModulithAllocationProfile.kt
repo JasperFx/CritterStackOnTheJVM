@@ -22,13 +22,13 @@ class ModulithAllocationProfile {
     @Test
     fun profile_mode_b_with_modulith() {
         assumeTrue(System.getProperty("spike.profile") == "true")
-        SpikeStore.reset()
+        PipelineStore.reset()
         SpringCtx.start(proxied = false, maxPool = 4).use { ctx ->
             val ds = ctx.getBean(DataSource::class.java)
-            val p = SpikeStore.pipeline(ds, PipelineOptions.builder().stateFromSnapshot(true).build())
+            val p = PipelineStore.pipeline(ds, PipelineOptions.builder().stateFromSnapshot(true).build())
             p.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds)
             p.eventSink = SpringEventSink(ctx)
-            val stream = UUID.randomUUID().also { SpikeStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
+            val stream = UUID.randomUUID().also { PipelineStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
             repeat(8_000) { p.handle(Accounts, Accounts.Deposit(stream, it + 1L)) }
         }
     }

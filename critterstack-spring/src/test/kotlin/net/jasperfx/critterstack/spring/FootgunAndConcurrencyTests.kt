@@ -26,7 +26,7 @@ class FootgunAndConcurrencyTests {
         lateinit var direct: DataSource
 
         @JvmStatic @BeforeAll fun start() {
-            SpikeStore.reset(); Toxi.clear()
+            PipelineStore.reset(); Toxi.clear()
             ctx = SpringCtx.start(proxied = false, maxPool = 16, connectionTimeoutMs = 10_000)
             ds = ctx.getBean(DataSource::class.java); svc = ctx.getBean(JoinedService::class.java)
             direct = Db.dataSource(maxPool = 4)
@@ -35,8 +35,8 @@ class FootgunAndConcurrencyTests {
         @JvmStatic @AfterAll fun stop() { ctx.close(); (direct as AutoCloseable).close() }
     }
 
-    private fun newStream(): UUID = UUID.randomUUID().also { SpikeStore.pipeline(direct).handle(Accounts, Accounts.Open(it)) }
-    private fun deposits(stream: UUID) = Db.scalarLong("select count(*) from mt_events where stream_id = ? and type = 'deposited'", stream)
+    private fun newStream(): UUID = UUID.randomUUID().also { PipelineStore.pipeline(direct).handle(Accounts, Accounts.Open(it)) }
+    private fun deposits(stream: UUID) = Db.scalarLong("select count(*) from command_pipeline.mt_events where stream_id = ? and type = 'deposited'", stream)
 
     // ---------------- #40: a bulk insert is owned mode too ----------------
 
@@ -69,7 +69,7 @@ class FootgunAndConcurrencyTests {
     fun q6_owned_mode_inside_an_active_transaction_on_the_same_data_source() {
         val stream = newStream()
         // 1. What it would do with the guard off: a second connection, a second transaction, committed independently.
-        val unguarded = SpikeStore.pipeline(ds, PipelineOptions.builder().allowAmbientTransaction(true).build())
+        val unguarded = PipelineStore.pipeline(ds, PipelineOptions.builder().allowAmbientTransaction(true).build())
         var storePid = -1
         unguarded.beforeAppend = CommandPipeline.AttemptHook { _, c -> storePid = c.unwrap(PGConnection::class.java).backendPID }
         var outerPid = -1
@@ -85,7 +85,7 @@ class FootgunAndConcurrencyTests {
         assertNotEquals(outerPid, storePid); assertEquals(1, survived)
 
         // 2. The guard (default): fail fast, naming the opt-ins.
-        val guarded = SpikeStore.pipeline(ds)
+        val guarded = PipelineStore.pipeline(ds)
         val guardedAttempts = java.util.concurrent.atomic.AtomicInteger()
         guarded.observer = PhaseHooks.attemptsFailed { _, _, _ -> guardedAttempts.incrementAndGet() }
         val e = assertThrows(AmbientTransactionException::class.java) { svc.inTransaction { guarded.handle(Accounts, Accounts.Deposit(stream, 2)) } }
@@ -97,10 +97,10 @@ class FootgunAndConcurrencyTests {
         Results.line("s2-q6", "Guard ON (the default): `AmbientTransactionException` before anything is acquired or sent; the message names both opt-ins and `allowAmbientTransaction`.")
 
         // 3. A transaction on a DIFFERENT DataSource is not this store's business.
-        svc.inTransaction { SpikeStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 3)) }
+        svc.inTransaction { PipelineStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 3)) }
         assertEquals(2, deposits(stream))
         // 4. Mode B refuses to start inside an existing transaction too.
-        val b = SpikeStore.pipeline(ds).also { it.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds) }
+        val b = PipelineStore.pipeline(ds).also { it.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds) }
         assertThrows(IllegalStateException::class.java) { svc.inTransaction { b.handle(Accounts, Accounts.Deposit(stream, 4)) } }
         Results.line("s2-q6", "A Spring transaction on a different DataSource does not trip the guard; mode B also refuses to start inside an active transaction (it would silently become mode C).")
 

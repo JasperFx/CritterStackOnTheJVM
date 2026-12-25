@@ -114,8 +114,9 @@ object StoreTesting {
 
     /**
      * Append [count] events to [stream] (a `UUID` or a `String`, as the store identifies streams) through the store's
-     * own `mt_quick_append_events`, as a .NET Marten store calls it, and return the stream's new version. The store
-     * has no append operation of its own yet (the node `event-append-complete`); this is the function it will call.
+     * own `mt_quick_append_events`, as a .NET Marten store calls it, and return the stream's new version. A seed for
+     * the tests of the store-level calls (cleaning, statistics, two stores): it needs no session and no event type,
+     * and writes under any tenant, which `session.events`, the store's own append, does not do yet.
      */
     @JvmStatic
     @JvmOverloads

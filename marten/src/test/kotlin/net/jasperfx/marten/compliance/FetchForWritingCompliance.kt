@@ -84,9 +84,6 @@ class StringComplianceAccount : ComplianceAccountState {
  *
  * The concurrency assertions wrap the whole fetch-append-save sequence and assert the shared
  * [ConcurrencyException] rather than the exact derived type or the call that throws, as in C#.
- *
- * Where C# reads the stream's state (`FetchStreamState`), these read the version of the stream's last event, with
- * `fetchStream`: the stream state is the reads node's.
  */
 abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAccountState>(
     fixture: Class<F>,
@@ -127,10 +124,10 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
 
     private fun identityOf(stream: EventStream<A>): Any? = if (keyed) stream.key() else stream.id()
 
-    /** The stream's version: C# reads `FetchStreamState`. */
+    /** The stream's version, as its state reports it, and 0 for a stream that is not stored. */
     private fun streamVersion(session: QuerySession, streamId: Any): Long {
-        val events = if (keyed) session.events.fetchStream(streamId as String) else session.events.fetchStream(streamId as UUID)
-        return if (events.isEmpty()) 0L else events[events.size - 1].version()
+        val state = if (keyed) session.events.fetchStreamState(streamId as String) else session.events.fetchStreamState(streamId as UUID)
+        return state?.version() ?: 0L
     }
 
     private fun committedAccount(session: QuerySession, streamId: Any): A? =

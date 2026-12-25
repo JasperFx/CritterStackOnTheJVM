@@ -185,8 +185,10 @@ target.get();
 - A batch is executed once. A batch the identity map answers completely makes no round trip.
 - `loadMany` leaves out an id with no document. Documents the identity map already holds come first, then the others
   as the database returned them.
-- The event store's batched reads (stream state, fetch for writing) join the same composite through the batch's
-  internal `query(QueryHandler)`.
+- The event store's reads join the same composite: `batch.events` (#44, `EVENTS.md`, "In a batch") enlists a
+  stream, a stream's state or one event, and `batch.queryByPlan(plan)` a query plan (`BatchQueryPlan`). The fetches
+  for writing in a batch are still to come, through the batch's internal `query(QueryHandler)`.
+- `session.queryByPlan(plan)` runs a `QueryPlan`, the reusable form of a query (`EVENTS.md`, "Query plans").
 
 Reads are re-run by the store's read retry rules at read committed (a timeout never is) and never on a held
 transaction.
@@ -339,25 +341,23 @@ that committed. `pipeline.load(session, decider, stream)` is the load step for s
 `RerunMode.BatchReplay`, the negative control for marten#5528, sends the composite built on the first attempt again
 without a session, so session listeners do not run on its replays.
 
-### The spike-era operations
+### What is left of the spike-era operations
 
-`UpsertDocument`, `InsertUser`, `OptimisticUpdate`, `LoadJson` and `CountRows` take a `DbObjectName`, so every table
-is schema-qualified and nothing falls back to the search path. `AssertStreamVersion` and `StreamVersion` take the
-store's options (or the `mt_streams` name) and `QuickAppendEvents` the store's options: it calls the store's own
-`mt_quick_append_events`, Marten 10's function, in the store's events schema, with the tenant of the session that
-appends and, for the metadata columns the store keeps, the session's correlation id, causation id, user name and
-headers, read when the command is written and therefore after the before-save listeners. It is still the spike's
-append (Guid stream ids, no stream type, no .NET type name, no tags, one metadata value for every event of the call).
-The store's own append is `session.events` ([Events](EVENTS.md), #8), and the command pipeline runs on it now.
-`QuickAppendEvents`, `AssertStreamVersion` and `StreamVersion` stay for spike 1's execution and retry tests and
-its benchmark until `event-append-complete`. A version check that fails in the function (`MT003`) and the unique violations
-two concurrent appends to one stream end in (`mt_events`' stream-and-version key, or the streams' primary key when
-both started the stream) are `EventStreamUnexpectedMaxEventIdException`, so the pipeline re-runs the command.
+`UpsertDocument` takes a `DbObjectName`, so its table is schema-qualified and nothing falls back to the search
+path; the command pipeline writes a decider's snapshot with it. The spike's event operations (`QuickAppendEvents`,
+`AssertStreamVersion`, `StreamVersion`) are deleted (#43): the store's own append is `session.events`
+([Events](EVENTS.md), #8), and the command pipeline runs on it. A version check that fails in the function (`MT003`)
+and the unique violations two concurrent appends to one stream end in (`mt_events`' stream-and-version key, or the
+streams' primary key when both started the stream) are `EventStreamUnexpectedMaxEventIdException`, so the pipeline
+re-runs the command. The operations only tests used (`InsertUser`, `OptimisticUpdate`, `LoadJson`, `CountRows`) are
+in marten's test fixtures.
 
-`spike-schema.sql` now serves only the database layer's own tests (`weasel`). The tests of these operations and of
-the pipeline run on `SpikeStore` (marten's test fixtures): a store with every default, so in `public`, with
-`mt_doc_target` and `mt_doc_user` as schema objects of the store. Its `reset()` drops every `mt_` object in
-`public`, whatever made it, and applies the store's schema.
+`spike-schema.sql` is deleted too (#43). The tests of the executor and of
+the pipeline run on `PipelineStore` (marten's test fixtures, #43; it was `SpikeStore`, in `public`): a store with
+every default in the schema `command_pipeline`, built by `marten-test`'s `StoreFixture`, with `mt_doc_target` and
+`mt_doc_user` as schema objects of the store. Its `reset()` removes the store's objects and applies its schema.
+The executor's tests append through the store's own operation (`AppendEvents`, what a save queues), with the
+events prepared as a save prepares them.
 
 ## Internals
 

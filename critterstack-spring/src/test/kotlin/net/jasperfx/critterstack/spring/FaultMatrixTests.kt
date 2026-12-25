@@ -1,6 +1,6 @@
 package net.jasperfx.critterstack.spring
 
-import net.jasperfx.marten.testing.SpikeStore
+import net.jasperfx.marten.testing.PipelineStore
 import net.jasperfx.critterstack.spring.testing.FaultMatrix
 import net.jasperfx.weasel.testing.*
 import org.junit.jupiter.api.*
@@ -24,7 +24,7 @@ class FaultMatrixTests {
         val rows = ArrayList<FaultMatrix.Row>()
 
         @JvmStatic @BeforeAll fun start() {
-            SpikeStore.reset(); Toxi.clear()
+            PipelineStore.reset(); Toxi.clear()
             main = SpringCtx.start()
             tiny = SpringCtx.start(maxPool = 1, connectionTimeoutMs = 300)
             direct = Db.dataSource(maxPool = 4)

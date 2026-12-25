@@ -23,8 +23,9 @@ import java.util.UUID
  * Marten's `EventSourcingTests.event_statistics`, `EventSourcingTests.delete_single_event_stream` and
  * `CoreTests.DocumentCleanerTests`; a fact that has an original keeps its name.
  *
- * Events are appended through the store's own `mt_quick_append_events`, called as .NET Marten calls it: the store's
- * append operation is the node `event-append-complete`.
+ * Events are seeded through the store's own `mt_quick_append_events`, called as .NET Marten calls it
+ * (`StoreTesting.appendEvents`), so that a test can write under any tenant; the store's own append is
+ * `session.events`.
  */
 class StoreCleanerAndStatisticsTests : OneOffConfigurationsContext(SCHEMA) {
     private val dataSource = TestDataSource()

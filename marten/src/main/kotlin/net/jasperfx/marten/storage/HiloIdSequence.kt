@@ -13,6 +13,7 @@ import net.jasperfx.weasel.schema.Migrator
 import net.jasperfx.weasel.schema.SchemaObject
 import net.jasperfx.weasel.tables.Table
 import java.sql.Connection
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -131,6 +132,9 @@ internal class HiloIdSequence(private val database: MartenDatabase, val entityNa
 
     // The one prefetch slot, read and replaced under prefetchLock. The future never fails: a failed prefetch is -1.
     private var prefetch: CompletableFuture<Long>? = null
+
+    // The thread of the prefetch in the slot, set with it under prefetchLock: what awaitPrefetch joins
+    private var prefetchThread: Thread? = null
 
     private val synchronousFetches = AtomicLong()
     private val prefetchedBlocks = AtomicLong()
@@ -266,6 +270,7 @@ internal class HiloIdSequence(private val database: MartenDatabase, val entityNa
             }
             startedPrefetches.incrementAndGet()
             prefetch = future
+            prefetchThread = thread
         }
     }
 
@@ -293,11 +298,18 @@ internal class HiloIdSequence(private val database: MartenDatabase, val entityNa
     /**
      * Wait for the prefetch in flight, if there is one, for at most the store's command timeout. Never throws. For
      * [reset], the store's close and tests.
+     *
+     * The prefetch's thread gives its answer and then unregisters, its last act, so a prefetch whose answer is in
+     * is for a moment still counted as in flight ([HiloSequences.prefetchesInFlight]). This waits for the thread
+     * too: a prefetch that was waited for is not in flight.
      */
     fun awaitPrefetch() {
-        val pending = prefetchLock.withLock { prefetch } ?: return
+        val (pending, thread) = prefetchLock.withLock { prefetch to prefetchThread }
+        if (pending == null) return
+        val deadline = System.nanoTime() + database.options.commandTimeout.toNanos()
         try {
             pending.get(database.options.commandTimeout.toMillis(), TimeUnit.MILLISECONDS)
+            thread?.join(Duration.ofNanos((deadline - System.nanoTime()).coerceAtLeast(1L)))
         } catch (_: TimeoutException) {
             // Left to end by itself
         } catch (_: ExecutionException) {

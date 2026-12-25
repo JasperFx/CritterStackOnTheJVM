@@ -1,6 +1,6 @@
 package net.jasperfx.marten
 
-import net.jasperfx.marten.testing.SpikeStore
+import net.jasperfx.marten.testing.PipelineStore
 import net.jasperfx.marten.testing.Accounts
 import net.jasperfx.marten.testing.NoDatabase
 import net.jasperfx.ConcurrencyException
@@ -21,7 +21,7 @@ import java.util.UUID
  */
 class ConflictRerunSettingTests {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset() }
+        @JvmStatic @BeforeAll fun schema() { PipelineStore.reset() }
     }
 
     private fun resilience(configure: (ResilienceOptions.Builder) -> Unit = {}): ResilienceOptions =
@@ -39,8 +39,8 @@ class ConflictRerunSettingTests {
 
     /** A pipeline whose first attempt of the next command loses a race for the stream. */
     private fun contended(ds: javax.sql.DataSource, options: PipelineOptions, stream: UUID): CommandPipeline {
-        val other = SpikeStore.pipeline(ds)
-        val pipeline = SpikeStore.pipeline(ds, options)
+        val other = PipelineStore.pipeline(ds)
+        val pipeline = PipelineStore.pipeline(ds, options)
         pipeline.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) other.handle(Accounts, Accounts.Deposit(stream, 1000)) }
         return pipeline
     }
@@ -48,7 +48,7 @@ class ConflictRerunSettingTests {
     @Test
     fun by_default_a_version_conflict_reruns_the_handler() {
         Db.dataSource(maxPool = 4).use { ds ->
-            val stream = UUID.randomUUID().also { SpikeStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
+            val stream = UUID.randomUUID().also { PipelineStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
             val pipeline = contended(ds, resilience().pipelineOptions(), stream)
 
             val result = pipeline.handle(Accounts, Accounts.Deposit(stream, 5))
@@ -61,7 +61,7 @@ class ConflictRerunSettingTests {
     @Test
     fun with_conflict_reruns_off_the_conflict_fails_the_command_on_its_first_attempt() {
         Db.dataSource(maxPool = 4).use { ds ->
-            val stream = UUID.randomUUID().also { SpikeStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
+            val stream = UUID.randomUUID().also { PipelineStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
             val pipeline = contended(ds, resilience { it.conflictRerunEnabled(false) }.pipelineOptions(), stream)
 
             val failure = assertThrows(Throwable::class.java) { pipeline.handle(Accounts, Accounts.Deposit(stream, 5)) }

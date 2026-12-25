@@ -136,7 +136,7 @@ class EventSliceMartenRowsTests {
      * sequences in a batch of its own, so the rolled-back sequences leave no gap (marten#5454, #4765,
      * `EventGraph.TryCreateTombstoneBatch`). A tombstone's version is its sequence, not the version its event would
      * have had: another stream is started first here, so that the two differ. Recorded here; the JVM's side of this
-     * case is `event-append-complete`'s.
+     * case is `EventTombstoneInteropTests` (#43).
      *
      * Marten queues the tombstone write off the failing save's path (marten#5688), and the console waits for it
      * before it disposes its store: left to itself, a process that ends right after a failed save can end without

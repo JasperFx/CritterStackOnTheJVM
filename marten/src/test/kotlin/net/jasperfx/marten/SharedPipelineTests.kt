@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class SharedPipelineTests {
     companion object {
-        @JvmStatic @BeforeAll fun schema() { SpikeStore.reset(); Toxi.clear() }
+        @JvmStatic @BeforeAll fun schema() { PipelineStore.reset(); Toxi.clear() }
         const val THREADS = 32
         const val PER_THREAD = 25
         const val ROUNDS = 3
@@ -34,7 +34,7 @@ class SharedPipelineTests {
     @Test
     fun a_shared_pipeline_survives_concurrent_commands() {
         Db.dataSource(maxPool = 16, connectionTimeoutMs = 10_000).use { ds ->
-            val p = SpikeStore.pipeline(ds) // ONE pipeline, shared by every thread
+            val p = PipelineStore.pipeline(ds) // ONE pipeline, shared by every thread
             val next = AtomicLong(1)
             val problems = ArrayList<String>()
             repeat(ROUNDS) { round ->
