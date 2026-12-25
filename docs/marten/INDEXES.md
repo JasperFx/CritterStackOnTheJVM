@@ -930,6 +930,11 @@ An enum array or list held in another storage than the serializer's gets the sam
 - **The tenancy at the declaration decides the key**, as in Marten, so the order of `multiTenanted()` and
   `foreignKey(…)` inside one `document(type, …)` matters. The JVM could instead always decide from the finished
   mapping, which would differ from Marten for a key declared first.
+- **The same foreign key declared twice is one key** (the lead's call on the node, 2026-12-25), where Marten
+  10.7.0 creates the one constraint and then throws from every schema check and migration. It could be refused
+  instead, as a second declaration that differs is; a .NET store on the same schema has to declare it once either
+  way. An outside-table key on the id member and a second, different declaration stay refused, each measured on
+  Marten first.
 - **The declaration names** `foreignKey`, `@ForeignKey` and `DocumentForeignKey` are provisional with the rest.
 - **`fullTextIndex(String)` is the text search configuration**, as Marten's `FullTextIndex(string regConfig)` is,
   and members are a list (`fullTextIndex(List.of("title"))`). The other reading, a string as a member path, is what
