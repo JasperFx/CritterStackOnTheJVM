@@ -74,7 +74,7 @@ public static class Shapes
         // The serializer settings a .NET store shares JSON with a JVM store under (#31), each with the member-type
         // matrix registered. The JVM store's default names are the JVM's own (taskId), which is what Casing.CamelCase
         // stores here; no JVM setting stores Casing.Default's names (TaskId), so no shape has them. These are not
-        // schema-parity shapes: the matrix document's table is the harness's, not the JVM store's.
+        // schema-parity shapes: the matrix document's table is mapped by the JVM stores of MemberTypeRoundTripTests only.
         new("json-camel", "UseSystemTextJsonForSerialization(casing: Casing.CamelCase), with the member-type matrix.", o =>
         {
             o.UseSystemTextJsonForSerialization(casing: Casing.CamelCase);

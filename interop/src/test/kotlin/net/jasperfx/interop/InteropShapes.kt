@@ -193,7 +193,10 @@ object JvmStoreSchema {
      * operations run on, with the default mapping. The numeric ids of #38 are not among them: two shapes of
      * their own register them, as in `Shapes.cs`, so that every other shape is a store with no `mt_hilo`.
      */
-    fun optionsFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource, duplicatedOwnerNotNull: Boolean = true): StoreOptions =
+    fun optionsFor(
+        shape: String, schema: String, dataSource: DataSource = defaultDataSource, duplicatedOwnerNotNull: Boolean = true,
+        configure: (StoreOptions.Builder) -> Unit = {},
+    ): StoreOptions =
         StoreOptions.builder(dataSource)
             .databaseSchemaName(schema)
             .also { options ->
@@ -282,6 +285,8 @@ object JvmStoreSchema {
                     else -> throw IllegalArgumentException("The JVM store has no settings for the shape '" + shape + "'")
                 }
             }
+            // a test's own settings beside the shape's: a clock, an observer, whether the store creates schema
+            .also(configure)
             .build()
 
     /**
@@ -298,8 +303,8 @@ object JvmStoreSchema {
         }
     }
 
-    fun storeFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource): DocumentStore =
-        DocumentStore.forOptions(optionsFor(shape, schema, dataSource))
+    fun storeFor(shape: String, schema: String, dataSource: DataSource = defaultDataSource, configure: (StoreOptions.Builder) -> Unit = {}): DocumentStore =
+        DocumentStore.forOptions(optionsFor(shape, schema, dataSource, configure = configure))
 
     fun objectsFor(shape: String, schema: String): List<SchemaObject> {
         val objects = storeFor(shape, schema).storage.allObjects()

@@ -290,7 +290,16 @@ class StoredUserMetadata(private val id: UUID) : QueryHandler<Pair<UUID?, String
         if (rs.next()) Pair(rs.getObject(1, UUID::class.java), rs.getString(2)) else null
 }
 
-/** A pool whose connections resolve unqualified names in [schema]: the spike's operations name tables without one. */
+/** The `data` column of one `mt_doc_interopuser` row, as text. */
+class StoredUserData(private val id: UUID) : QueryHandler<String> {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select data::text from mt_doc_interopuser where id = ").appendParameter(id)
+    }
+
+    override fun handle(rs: ResultSet, index: Int): String? = if (rs.next()) rs.getString(1) else null
+}
+
+/** A pool whose connections resolve unqualified names in [schema]: the harness's readers of a row name tables without one. */
 fun dataSourceIn(schema: String, maxPool: Int = 4): HikariDataSource = Db.dataSource(maxPool = maxPool, extra = mapOf("currentSchema" to schema))
 
 /** The server's major version (18, 15), for the heading of a findings file. */

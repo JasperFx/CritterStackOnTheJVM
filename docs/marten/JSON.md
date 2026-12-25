@@ -65,9 +65,9 @@ name every member with `@JsonProperty("TaskId")`: `DotnetWritesJvmReadsTests` an
 and write them against a default .NET store in both directions, and compare the JSON token for token (**measured**;
 not as `data::text` bytes).
 
-The JVM rows are written by the harness's stand-ins for the append and the upsert, with JSON from the store's
-serializer. The store's own operations are later nodes (`event-append-complete`, `documents-core`,
-`sessions-unit-of-work`); they take their JSON from `store.serializer`.
+The JVM rows are written by JVM stores through their sessions (`session.events.startStream`, `session.store`), which
+take their JSON from `store.serializer`. Until #43 they were written by the harness's own stand-ins for the append
+and the upsert, with JSON from the same serializer.
 
 ## The two settings
 
