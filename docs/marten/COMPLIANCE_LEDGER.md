@@ -17,7 +17,7 @@ row then says what), so a node's count below is what it really has to port.
 
 | Node | Plan assigned | Ported | Adapted | Deferred | Out of scope | Owns |
 |---|---|---|---|---|---|---|
-| `event-append-complete` | 99 | 18 | 0 | 40 | 0 | 58 |
+| `event-append-complete` | 99 | 32 | 0 | 26 | 0 | 58 |
 | `event-reads` | 76 | 0 | 0 | 60 | 0 | 60 |
 | `aggregation-live-inline` | 48 | 21 | 0 | 31 | 0 | 52 |
 | `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 207 | 0 | 1430 | 1 | 1638 |
+| **Total** | 1638 | 221 | 0 | 1416 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -1026,8 +1026,8 @@ Node: `event-append-complete`.
 |---|---|---|---|
 | `append_optimistic_to_a_stream_that_does_not_exist_fails_as_a_non_existent_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventFailureCategoryCompliance.kt |  |
 | `append_exclusive_to_a_stream_that_does_not_exist_fails_as_a_non_existent_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventFailureCategoryCompliance.kt |  |
-| `reading_a_stream_with_an_event_of_an_unknown_type_fails_as_an_unknown_event_type` | deferred | `event-append-complete` | gated by `SupportsUnknownEventTypes` |
-| `reading_a_stream_with_an_unreadable_event_fails_as_a_deserialization_failure` | deferred | `event-append-complete` | gated by `SupportsUnreadableEvents` |
+| `reading_a_stream_with_an_event_of_an_unknown_type_fails_as_an_unknown_event_type` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventFailureCategoryCompliance.kt | gated by `SupportsUnknownEventTypes` |
+| `reading_a_stream_with_an_unreadable_event_fails_as_a_deserialization_failure` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventFailureCategoryCompliance.kt | gated by `SupportsUnreadableEvents` |
 | `an_exclusive_fetch_of_a_stream_another_session_holds_fails_as_stream_locked` | deferred | `fetch-for-writing` | gated by `SupportsStreamLocking`; uses the fetch-for-writing family |
 | `append_exclusive_to_a_stream_another_session_holds_fails_as_stream_locked` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventFailureCategoryCompliance.kt | gated by `SupportsStreamLocking` |
 
@@ -1981,15 +1981,15 @@ Node: `event-append-complete`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_session_with_nothing_enlisted_has_no_pending_streams` | deferred | `event-append-complete` |  |
+| `a_session_with_nothing_enlisted_has_no_pending_streams` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PendingStreamActionsCompliance.kt |  |
 | `enlisting_documents_alone_does_not_produce_a_pending_stream` | deferred | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | uses a document written through the session |
-| `a_started_stream_is_pending_before_the_commit` | deferred | `event-append-complete` |  |
-| `pending_streams_carry_every_event_enlisted_for_a_stream_in_order` | deferred | `event-append-complete` |  |
-| `several_streams_are_all_pending_together` | deferred | `event-append-complete` |  |
-| `appending_to_an_existing_stream_is_pending_too` | deferred | `event-append-complete` |  |
-| `committing_clears_the_pending_streams` | deferred | `event-append-complete` |  |
-| `pending_streams_are_reported_per_session` | deferred | `event-append-complete` |  |
-| `a_pending_stream_reports_whether_it_starts_a_stream_or_appends` | deferred | `event-append-complete` |  |
+| `a_started_stream_is_pending_before_the_commit` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PendingStreamActionsCompliance.kt |  |
+| `pending_streams_carry_every_event_enlisted_for_a_stream_in_order` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PendingStreamActionsCompliance.kt |  |
+| `several_streams_are_all_pending_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PendingStreamActionsCompliance.kt |  |
+| `appending_to_an_existing_stream_is_pending_too` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PendingStreamActionsCompliance.kt |  |
+| `committing_clears_the_pending_streams` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PendingStreamActionsCompliance.kt |  |
+| `pending_streams_are_reported_per_session` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PendingStreamActionsCompliance.kt |  |
+| `a_pending_stream_reports_whether_it_starts_a_stream_or_appends` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/PendingStreamActionsCompliance.kt |  |
 
 ## ProjectionCoordinatorCompliance
 
@@ -2345,18 +2345,18 @@ Node: `event-append-complete`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `fetching_the_empty_guid_reads_nothing` | deferred | `event-append-complete` |  |
+| `fetching_the_empty_guid_reads_nothing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamIdentityGuardCompliance.kt |  |
 | `aggregating_the_empty_guid_does_not_fold_the_whole_store` | deferred | `aggregation-live-inline` | uses live aggregation |
 | `fetching_the_latest_of_the_empty_guid_does_not_fold_the_whole_store` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
 | `compacting_the_empty_guid_is_refused` | deferred | `stream-lifecycle` | uses stream compacting |
 | `compacting_the_empty_guid_leaves_every_other_stream_alone` | deferred | `stream-lifecycle` | uses stream compacting |
-| `the_empty_guid_cannot_be_started_or_appended_to` | deferred | `event-append-complete` |  |
-| `fetching_an_empty_or_null_key_reads_nothing` | deferred | `event-append-complete` | theory, 2 rows |
+| `the_empty_guid_cannot_be_started_or_appended_to` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamIdentityGuardCompliance.kt |  |
+| `fetching_an_empty_or_null_key_reads_nothing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamIdentityGuardCompliance.kt | theory, 2 rows |
 | `aggregating_an_empty_or_null_key_does_not_fold_the_whole_store` | deferred | `aggregation-live-inline` | theory, 2 rows; uses live aggregation |
 | `fetching_the_latest_of_an_empty_or_null_key_does_not_fold_the_whole_store` | deferred | `fetch-for-writing` | theory, 2 rows; uses the fetch-for-writing family |
 | `fetching_an_empty_or_null_key_for_writing_is_refused` | deferred | `fetch-for-writing` | theory, 2 rows; uses the fetch-for-writing family |
 | `compacting_an_empty_or_null_key_is_refused_and_leaves_every_stream_alone` | deferred | `stream-lifecycle` | theory, 2 rows; uses stream compacting |
-| `an_empty_or_null_key_cannot_be_started_or_appended_to` | deferred | `event-append-complete` | theory, 2 rows |
+| `an_empty_or_null_key_cannot_be_started_or_appended_to` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamIdentityGuardCompliance.kt | theory, 2 rows |
 
 ## StreamQueryPlanCompliance
 

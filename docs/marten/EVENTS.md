@@ -58,6 +58,8 @@ StoreOptions.builder(dataSource)
 - **The clock** is `java.time.Clock`. Marten's default append mode, `QuickWithServerTimestamps`, takes each event's
   timestamp from the store's `TimeProvider`; this is its twin. It is the only append mode (the owner's scope
   decisions: no rich append).
+- **`useMandatoryStreamTypeDeclaration(true)`** (off by default, as in Marten) asks every new stream for its
+  stream type ([below](#a-store-that-asks-every-stream-for-its-type)).
 - **Projections.** `add(projection, LIVE)` registers a `SingleStreamProjection` with an explicit `evolve`, the path
   every language has: plain `javac`, no annotation processor. The aggregate type is read from the projection's
   first type argument, or named with `add(aggregateType, projection, LIVE)`. An aggregate with conventional
@@ -95,6 +97,8 @@ StoreOptions.builder(dataSource)
   the JVM, a first event that is a `UUID` or a `String` would otherwise pick the overload that takes an id. The id
   is a sequential Guid (`SequentialGuid`, as Marten's `StreamIdGenerator`), or a random Guid as text for a store
   with string keys, as in Marten.
+- **A stream id of the application's own type** (`OrderId`) is taken by the calls that write, once the type is
+  declared ([below](#a-stream-id-of-the-applications-own-type)).
 - **`fetchStream`** reads the whole stream. It is here because the ported tests, and the interop checks, read
   streams back; its bounds (a version, a time, a starting point), the stream's state and the queries over events
   are the reads node's.
@@ -108,8 +112,9 @@ StoreOptions.builder(dataSource)
 | a call with a `UUID` on a store with string keys, or with a key on a store with Guid ids | `IllegalStateException` (Marten: `InvalidOperationException`) |
 | a start or an append with the empty `UUID`, or an empty key | `IllegalArgumentException` (Marten: `ArgumentOutOfRangeException`) |
 | a start with no event | `EmptyEventStreamException` |
+| a start that names no aggregate type, in a store with `useMandatoryStreamTypeDeclaration` | `StreamTypeMissingException` (`net.jasperfx.marten.events`, Marten's); nothing is queued |
 | an event that is a `Number`, a `String`, a `UUID`, a `Boolean`, a `Character` or a collection (an `Iterable`, a `Map`, an array), on every call that takes events and through a handle | `IllegalArgumentException`, naming the value's class and what was probably meant, never the value ([the guard](#what-is-handed-over-as-an-event)) |
-| `appendExpectingVersion` with a version lower than the number of events the session has for the stream | `IllegalArgumentException` (Marten: `ArgumentOutOfRangeException`), with Marten's message |
+| `appendExpectingVersion` with a version lower than the number of events the session has for the stream | `IllegalArgumentException` (Marten: `ArgumentOutOfRangeException`), with Marten's message; nothing of the call stays in the session |
 | `appendOptimistic` or `appendExclusive` to a stream that is not stored | `NonExistentStreamException` (`net.jasperfx.events`), with the id; nothing is queued |
 | `appendExclusive` that waited for the stream's row longer than the session's command timeout | `StreamLockedException`; nothing is queued |
 | a write on a query session, or on a closed one | as every session write |
@@ -161,9 +166,11 @@ the class names are bound parameters, and the function's and tables' names go th
 |---|---|
 | a start of a stream that is stored (the function's `MT003`, or the streams' key when two starts race) | `ExistingStreamIdCollisionException` (`net.jasperfx.events`), with the id and the aggregate type |
 | two appends that could not see each other (the key of `mt_events` on the stream and the version) | `EventStreamUnexpectedMaxEventIdException`, a `ConcurrencyException` |
+| an append to a stream that is archived (the function's `MT001`) | `ArchivedStreamException` (`net.jasperfx.events`), with the id; not a `ConcurrencyException`, as in JasperFx |
+| a plain append that would start its stream with no stream type, in a store with `useMandatoryStreamTypeDeclaration` | `MandatoryStreamTypeAppendException` (`net.jasperfx.marten.events`), a `NonExistentStreamException` |
 
-Both are Marten's, from the same conditions (`QuickAppendEventsOperationBase.TryTransform`,
-`EventStreamUnexpectedMaxEventIdExceptionTransform`). **A start is the action's type and nothing else,** as in
+All are Marten's, from the same conditions (`QuickAppendEventsOperationBase.TryTransform` and its
+`PostprocessAsync`, `EventStreamUnexpectedMaxEventIdExceptionTransform`). **A start is the action's type and nothing else,** as in
 Marten: an append that expects version 0 (`appendExpectingVersion(id, 3, three events)`) of a stream that is stored
 is `EventStreamUnexpectedMaxEventIdException`, not a collision (Marten's `ScenarioAggregateAndRepository.CanGuardVersion`).
 Until #43 the JVM took any action whose first event is version 1 for a start there, which no call of #8 could
@@ -177,6 +184,37 @@ pgJDBC does not say which statement of a composite failed, so an error is given 
 server's message singles out: the function names the stream, and, when two operations of one save are on one stream
 (an append to it and a start of it), the version it was given, which only one of them sent. Marten is told the
 statement by Npgsql and gives the error to the same operation.
+
+**An archived stream.** The append function checks the version it was given before it looks at the archive, so a
+plain append and an append that names the stream's version get `ArchivedStreamException`, an append that names
+another version `EventStreamUnexpectedMaxEventIdException`, and a start of the archived id
+`ExistingStreamIdCollisionException`, as for any stored stream. The function is Marten's, so Marten gives the same
+three. Archiving and
+reopening a stream are a later node's; until then a stream is archived by a .NET store on the same schema
+(`EventLockedAppendInteropTests` has Marten archive one and the JVM's appends refused). The same translation will
+be needed where the JVM writes the `Archived` event itself: that event, like the tombstone, is a JasperFx type
+with a .NET name of its own, so its row's `mt_dotnet_type` is Marten's literal and not a Java class name.
+
+### A store that asks every stream for its type
+
+`events.useMandatoryStreamTypeDeclaration(true)` is Marten's `Events.UseMandatoryStreamTypeDeclaration`, with its
+two refusals:
+
+- **A start with no aggregate type is refused at the call** (`StreamTypeMissingException`): `startStream(id, …)`
+  and `startStream(key, …)`. The typed starts and `startNewStream(type, …)` are taken.
+- **A plain append that would start its stream is refused by the save** (`MandatoryStreamTypeAppendException`,
+  marten#6325). An append does not know whether its stream is stored; the function answers with the versions it
+  gave, and an append whose first event is version 1 started the stream. The exception is a
+  `NonExistentStreamException`, so one catch sees it and the refusals of `appendOptimistic` and `appendExclusive`;
+  its message says what happened and names neither of those calls. **An append that declares its stream type
+  starts the stream:** `append(id, events).aggregateType(type)` before the save, as Marten's
+  `StreamAction.AggregateType`.
+
+The second refusal comes after the function ran, so the stream's row and the events are rolled back and the
+sequence numbers the function drew are not. **Until this node's tombstone push that save leaves a gap in
+`seq_id`,** where Marten 10.7.0 writes a tombstone event for each number
+(`MandatoryStreamTypeBehaviorTests.the_refused_append_leaves_a_gap_in_the_sequence_until_the_tombstones_are_built`
+holds the gap until then).
 
 **A refused save writes nothing and keeps the session's streams,** as it keeps the session's documents: the next
 `saveChanges()` sends them again, each once, and `ejectAllPendingChanges()` drops them.
@@ -197,8 +235,11 @@ stream to be at.
 - **`expectedVersion` is the version the stream is to be at after the append,** as in Marten: an append of one
   event to a stream at version 2 names 3. The version sent to `mt_quick_append_events` is that less the events of
   the stream's action (JasperFx's `expecting`), so a second `appendExpectingVersion` to one stream in one session
-  counts both calls' events. A version lower than the number of events is refused at the call; as in JasperFx, the
-  events have joined the session's action by then, and `ejectAllPendingChanges()` drops them.
+  counts both calls' events. A version lower than the number of events (the session's for the stream and
+  the call's) is refused at the call with `IllegalArgumentException`, **before the events join the session's
+  action: a refused call leaves the session exactly as it was,** and a later save writes nothing of it. This is a
+  difference from Marten 10.7.0 ([below](#where-the-jvm-differs)); for a call both runtimes accept the version
+  sent is the same.
 - **A mismatch fails the save** with `EventStreamUnexpectedMaxEventIdException` (the function's own
   version check, `MT003`), and the save writes nothing. With the default append mode a version of 1 for a stream that is
   not stored starts the stream, as in Marten: the function reads a missing stream as version 0.
@@ -245,6 +286,64 @@ a `T[]`, a `Dictionary<string, object>` or a `HashSet<object>` among the events 
 whose `type` is `List<object>`, `object_[]`, `ev_[]`, … and whose `data` is the JSON array or object, and
 `FetchStreamAsync` reads it back as that collection. The JVM refuses where Marten stores, by the lead's call.
 
+### A stream id of the application's own type
+
+```java
+record OrderId(UUID value) {}
+
+StoreOptions.builder(dataSource)
+    .events(events -> events.streamIdType(OrderId.class))
+    .buildStore();
+
+session.getEvents().startStream(Order.class, new OrderId(id), new OrderPlaced(…));
+session.getEvents().append(new OrderId(id), new OrderShipped(…));
+```
+
+`startStream`, `append`, `appendExpectingVersion`, `appendOptimistic` and `appendExclusive` each take the stream id
+as a value of **a declared stream id type**: a type wrapping exactly one `UUID` (in a store whose streams are named
+by a Guid) or one `String`, by the document id rule (a record with one component, or a class with one field; a
+Kotlin `@JvmInline value class` is one). The stream is the one the wrapped value names: the rows are those of the
+same call with the value itself (`WrappedStreamIdTests`, a row comparison), and a wrapper gets its value's refusals
+(the empty `UUID`, the empty key). A `UUID` or a `String` held in a variable of a wider type is taken as what it
+is. This is the JVM's form of Marten's strong-typed stream ids, and of the "one generic id parameter" the owner
+accepted for the port.
+
+**Only a declared type is taken, and nothing is scanned.** The reason is measured (kotlinc 2.5.0, javac 25, a stub
+of these overloads): once a call takes a stream id of any type, **a call that leaves the stream id out compiles**,
+in Kotlin and in Java, and its first event stands where the id is expected:
+
+| The call | What it binds to |
+|---|---|
+| `append(event, event2)` | `append(streamId = event, event2)` |
+| `append(event)` | `append(streamId = event)` with no events |
+| `append(listOf(event))` | `append(streamId = the list)` with no events |
+| `startStream(Order.class, event)` | the typed start, `streamId = event`, no events |
+| `startStream(Order.class, event, event2)` | the typed start, `streamId = event`, `event2` |
+| `startStream(event, event2)` | the untyped start, `streamId = event`, `event2` |
+
+By the document id rule alone, an event that is a record or a value class over one `UUID` or one `String`
+(`OrderShipped(orderId)`) is a valid wrapper: `append(OrderShipped(orderId), other)` would write `other` to the
+stream the event's member names and lose the event, with no error. So the store takes a type as a stream id only
+when it was told so:
+
+- **A value of any other type where the stream id is expected is refused at the call** (`IllegalArgumentException`),
+  with nothing queued: "A com.example.OrderShipped was given where the stream id is expected. The stream id is
+  probably missing from this call: it comes first, and the events follow it. If … is the type of a stream id,
+  declare it where the store is configured, with events.streamIdType(...)". The message names the argument's type,
+  never its value.
+- **Checked when the store is built** (`IllegalArgumentException`): a declared type that wraps no single value,
+  one that wraps anything but the store's kind of stream identity (a `String` wrapper in a store with Guid ids and
+  the reverse; the message names `events.streamIdentity`, as the calls' own refusal does), and one that is also
+  registered as an event type.
+- **A value of a declared type among the events is refused at the call:** it is the id in the place of an event.
+- **An aggregate's id member does not declare its type.** An aggregate's id member is a `UUID` or a `String`
+  today; once it may be a wrapper, the member's type will count as declared. Until then a stream id type is
+  declared by hand.
+
+Not here: the reads (`fetchStream`, `aggregateStream`) and the fetches for writing take the `UUID` or the `String`,
+so a caller unwraps there (`orderId.value()`); they belong to the reads and fetch-for-writing nodes, and
+`EventStorage.streamIdOf` is the one place that unwraps.
+
 ## Reading a stream
 
 ```sql
@@ -258,7 +357,28 @@ order by d.seq_id
 Marten's `EventStatement` for a stream: archived and skipped events are left out, and the order is by sequence. One
 round trip. An event's class is found by its alias among the registered types, then by the row's `mt_dotnet_type`
 when that names a class this JVM can load (an event this store appended, of a type a new process has not registered
-yet); a row that gives neither fails the read with `UnknownEventTypeException`, naming the alias.
+yet).
+
+### A row that cannot be made an event
+
+| The row | The read fails with |
+|---|---|
+| its alias is not registered and its `mt_dotnet_type` names no class this JVM can load | `UnknownEventTypeException` (`net.jasperfx.events`) |
+| its body cannot be read as the class of its type | `EventDeserializationFailureException` (`net.jasperfx.events`), with the serializer's error as its cause |
+
+Both are JasperFx's, and both are an `EventFailureContext` (`net.jasperfx.events.daemon`), as in JasperFx: they
+say their own `category()` (`UNKNOWN_EVENT_TYPE`, `EVENT_SERIALIZATION`), the row's `sequence()` and its
+`eventTypeName()`, so that code which decides what to do with a failed event reads the failure and does not match
+exception classes. The deserialization failure also carries the stream (`streamId()` or `streamKey()`) and the
+tenant. Its message is JasperFx's (`Event deserialization error on sequence = 12 for event type trip_started`) and
+never holds the body. The same failures come out of `aggregateStream` and of a fetch for writing, which read the
+stream the same way.
+
+**What the unknown-type failure is named by.** Marten names it by the row's `mt_dotnet_type` when the row has one
+and by the alias when it has none (`EventGraph.eventMappingForDotNetTypeName`). The JVM's `eventTypeName()` is
+always the alias, the cross-runtime key and what `events.mapEventType` takes, and the message also names the
+stored class when the row has one, so Marten's `Bug_1019` assertion (the message holds the stored type name) holds
+here too.
 
 ## Live aggregation
 
@@ -499,8 +619,14 @@ alias and a body and no class, so its `mt_dotnet_type` is NULL (the column is nu
 Marten 10.7.0 reads such a stream, aggregates it and appends behind it, because it finds an event's class by the
 alias and looks at `mt_dotnet_type` only for an alias it has not registered (measured,
 `EventSliceInteropTests.an_event_the_command_pipeline_appends_has_no_type_name_and_is_read_and_aggregated_by_dotnet`).
-Not measured: Marten reading such an event under an alias it has not registered; that is measured with event type
-mapping across runtimes (`event-append-complete`).
+**With the alias not registered on the .NET side, Marten 10.7.0 fails the read with
+`System.InvalidCastException`, "Column 'mt_dotnet_type' is null."** (measured in #43 with a throwaway console:
+`FetchStreamAsync`, `AggregateStreamAsync` and `FetchForWriting` alike). `EventDocumentStorage.ResolveAsync` reads
+the column as a non-null string once the alias has no mapping, before the branch that would raise
+`UnknownEventTypeException`; with the column holding a Java class name, a .NET name that does not load or an empty
+string it raises `UnknownEventTypeException` (naming the column's value, or the alias for the empty string). The
+read fails either way, and only the exception differs; the JVM raises `UnknownEventTypeException` for the same row
+(`EventReadFailureTests`). The finding went to the lead, who files what belongs upstream.
 
 The spike's own event operations (`QuickAppendEvents`, `AssertStreamVersion` in `Operations.kt`) stay for spike 1's
 execution and retry tests and its benchmark until `event-append-complete`.
@@ -672,7 +798,8 @@ What both runtimes need, for one stream to be shared:
 - **An event the command pipeline appends has no class,** only an alias and a body, so its `mt_dotnet_type` is
   NULL where `session.events` writes the Java class name for the same event: a stored value other than the one
   the session API writes. Marten reads the event by its alias (measured); with the alias not registered on the
-  .NET side it is not measured.
+  .NET side its read fails with `System.InvalidCastException` on the NULL column, where a row with a class name
+  fails with `UnknownEventTypeException` (measured, [the command pipeline](#the-command-pipeline)).
 
 - **The append that names a version is `appendExpectingVersion`,** not an overload of `append` (#43): on the JVM
   the overload binds some calls to the plain append with the number as an event
@@ -693,6 +820,48 @@ What both runtimes need, for one stream to be shared:
   (`startStream`, `append`, `fetchForWriting`, `appendOptimistic`, `appendExclusive`), where Marten's name the .NET
   ones; they keep what Marten's tests pin: the id, and the alternatives. The collision's message was Marten's wording
   with .NET names until #43.
+- **An unknown event type is named by its alias** (#43): `UnknownEventTypeException.eventTypeName()` is the row's
+  `type`, and the message adds the stored class when the row has one. Marten names the failure by the row's
+  `mt_dotnet_type` when it has one ([a row that cannot be made an event](#a-row-that-cannot-be-made-an-event)).
+- **A deserialization failure carries the stream and the tenant** (#43), which the JVM reads from the row before
+  the body. Marten's is raised before there is an event and carries the sequence and the type only.
+- **A null stream key is the language's refusal** (#43): Kotlin does not compile the call, and a Java caller gets
+  a `NullPointerException` at it. Marten refuses null and the empty key alike (`ArgumentOutOfRangeException`); the
+  JVM's `IllegalArgumentException` is for the empty key and the empty `UUID`.
+- **A refused append to a stream with no type leaves a gap until the tombstones are built** (#43,
+  [above](#a-store-that-asks-every-stream-for-its-type)): the one place in this push where a save's outcome
+  differs from Marten's in the tables, and only in `seq_id` numbers no row has.
+- **`ArchivedStreamException`'s message names no call** (#43): JasperFx's says "Call UnArchiveStream to reopen
+  it"; the JVM has no such call yet and says "Reopen it where it was archived, or start a new stream."
+- **An append refused for an expected version below its events leaves nothing in the session** (#43, by the
+  lead's call on a measurement). JasperFx's `expectedStartingVersion` runs "once the events are on the action", so
+  on Marten 10.7.0 the refused call's events stay in the session with no expected version, and an application
+  that catches the exception and saves the session for its other work stores them unchecked. Measured with a
+  throwaway console (Marten 10.7.0, JasperFx.Events 3.38.1; `QuickWithServerTimestamps`, `Quick` and `Rich`, Guid
+  ids and string keys, the same lines in all six):
+
+  ```
+  -- stored stream at version 2; Append(stream, 1, three, four) in a new session
+     the call threw System.ArgumentOutOfRangeException: The expected version cannot be less than the number of events being appended (Parameter 'expectedVersion')
+     the session holds: Append with 2 event(s) [three,four], ExpectedVersionOnServer=null
+     SaveChangesAsync: ok
+     after: stream version 4, events [one@1,two@2,three@3,four@4]
+  -- stream not stored; Append(stream, 1, one, two)
+     the session holds: Append with 2 event(s) [one,two], ExpectedVersionOnServer=null
+     SaveChangesAsync: ok
+     after: stream version 2, events [one@1,two@2]
+  ```
+
+  The same after an earlier plain append in the session and for a negative version. The JVM computes the same
+  starting version (the expected version less the action's pending events and the call's) and checks it before
+  the events are added, so only a refused call differs: its events are not pending and are never stored
+  (`RefusedExpectedVersionTests`, both identities; `PlainJavaEventTests`). `EventLockedAppendInteropTests` pins
+  Marten's result beside the JVM's, so a change upstream shows as a failing test. No stored row differs for a call
+  both runtimes accept.
+- **A stream id of the application's own type is declared** (#43, `events.streamIdType`,
+  [above](#a-stream-id-of-the-applications-own-type)), where Marten finds a strong-typed id by the aggregate's
+  identity member. Only the calls that write take one; a value of an undeclared type where the stream id is
+  expected is refused, because such a call is most often one that left the id out.
 - **Marten's batch-attribution theory has no twin** (`Bug_5914`'s `batch_exception_attribution` over the two session
   lifetimes): Npgsql names the failed statement of a batch and pgJDBC does not, so the JVM gives an error to the
   operation the server's message singles out ([what a save refuses](#what-a-save-refuses)). The four outcomes that
@@ -737,6 +906,24 @@ once per append mode; here each runs on the store's one mode, and the `Quick` ro
 | `ScenarioAggregateAndRepository.cs` | 3 of 4 | `CanStoreAndHydrateAggregatePreviousVersion` aggregates at a version: the reads node |
 | `end_to_end_event_capture_and_fetching_the_stream.cs`, `…_with_string_identifiers.cs` | 10 names of 14, for each identity (the four `…_in_another_database_schema` among them, with the events in a schema apart from the store's) | `…_async`: the same call on the JVM; `…_async_with_linq`, `query_before_saving`: `event-linq-queries`; `live_aggregate_equals_inlined_aggregate_without_hidden_contracts`, `open_persisted_stream_in_new_store_with_same_settings`: they aggregate at a version and a time, `aggregation-live-inline` |
 
+The guards, the mandatory stream type and the read failures (#43's second push), in
+`StreamGuardsAndReadFailureTests.kt` and `MandatoryStreamTypeBehaviorTests.kt` (schemas `events_stream_guards`,
+`events_read_failures`, `events_archived_append`, `events_mandatory_stream_type`):
+
+| Marten (`src/EventSourcingTests` unless said) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `CoreTests/Exceptions/stream_identity_mismatch_message.cs` | 2 of 2 | - |
+| `marking_stream_as_isnew_on_capture.cs` | 3 of 3 | - |
+| `DocumentDbTests/SessionMechanics/ejecting_all_pending_changes.cs` | `will_clear_all_event_operations` | `will_clear_all_document_changes` is the session node's, ported there |
+| `mandatory_stream_type_behavior.cs` | 8 of 8 names, on the store's one append mode, for both identities | the `Quick` rows: this node's `Quick` push |
+| `Bugs/EventTypes/Bug_1019_event_type_not_found_bad_exception_message.cs` | 1 of 1 | - |
+| `CoreTests/Exceptions/UnknownEventTypeExceptionTests.cs` | 3 of 3, in `jasperfx` | - |
+| `CoreTests/Exceptions/EventFailureContextTests.cs` | 3 of 6, in `jasperfx` | the two on `ShardFailure` and the dead-letter event: the asynchronous daemon's |
+| `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream`; the empty key at a fetch for writing was refused since #8 | the three batched fetches: `fetch-for-writing`; compacting: the archiving node |
+| (the JVM's own) | `WrappedStreamIdTests`, schema `events_wrapped_stream_ids`: declared stream id types | Marten's own (`Aggregation/using_guid_based_strong_typed_id_for_aggregate_identity.cs`, its string twin, `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs`) are on aggregates whose id member is the wrapper and on the fetches: `aggregation-live-inline` and `fetch-for-writing` |
+| `determining_the_event_store_identity.cs` | 0 | it tells an ancillary store from the main one in a container; the JVM has no ancillary stores |
+| `Bugs/Bug_4611_mandatory_stream_type_under_partitioning.cs` | 0 | tenant partitioning: the event tenancy node |
+
 The inline snapshots, in `InlineSnapshotTests.kt` (schema `events_inline_snapshots`; the wire counts are
 `InlineSnapshotRoundTripTests`, in `events_snapshot_round_trips`):
 
@@ -767,8 +954,12 @@ and the four with an asynchronous `Create` or `Apply` taking a session are `aggr
 
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 3 of 7,
 `EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 11 (6 and 5; four that read a
-stream's state or a bounded stream are the reads node's), `EventFailureCategoryCompliance` 3 of 6 (two on reading
-come with this node's second push, the exclusive fetch is `fetch-for-writing`'s), `SnapshotLifecycleCompliance` 10,
+stream's state or a bounded stream are the reads node's), `EventFailureCategoryCompliance` 5 of 6 (the exclusive
+fetch is `fetch-for-writing`'s), `StreamIdentityGuardCompliance` 4 of 12 (two on live aggregation are
+`aggregation-live-inline`'s, three on the fetch-for-writing family `fetch-for-writing`'s and three on compacting
+`stream-lifecycle`'s; of the two rows of each theory over a key the JVM has the empty key, a null key being the
+language's refusal), `PendingStreamActionsCompliance` 8 of 9 (the ninth is the document node's),
+`SnapshotLifecycleCompliance` 10,
 `StringIdentitySingleStreamCompliance` 6, and `FetchForWritingCompliance` 10 of 28 on four leaves (inline and live,
 Guid ids and string keys; the row of each theory that fetches directly, the batched row being `fetch-for-writing`'s). The event half of the compliance fixture is
 `EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
@@ -807,6 +998,24 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
 - `:interop:test --tests '*EventLockedAppendInteropTests*'`: each runtime's append that names a version, optimistic
   append and exclusive append against the other's writer, for both stream identities
   (`build/spike-results/event-locked-append-interop.md`).
+- `:marten:test --tests '*StreamIdentityGuardTests*' --tests '*EventReadFailureTests*' --tests
+  '*AppendToArchivedStreamTests*' --tests '*MandatoryStreamTypeBehaviorTests*'` (#43's second push): the refusal of
+  each call that names a stream of the other identity, with nothing queued; a read of the empty id reading that
+  stream only; the two read failures with the row's sequence, type, stream and tenant, through a read, a live
+  aggregation and a fetch for writing; an archived stream's refusals in the function's order, with nothing
+  written; both refusals of a store that asks every stream for its type, the append that declares its type, and
+  the gap a refused append leaves in `seq_id` until the tombstones are built.
+- `:marten:test --tests '*WrappedStreamIdTests*'`: the rows of a stream named by a declared type against the rows
+  of the same calls with the value it wraps; every call that writes; each call shape that leaves the stream id out
+  refused with nothing written; what is refused when the store is built.
+- `:interop:test --tests '*EventLockedAppendInteropTests*'` also: a stream Marten archived refusing the JVM's
+  appends and Marten's own; and an append refused for an expected version below its events, whose events
+  Marten's next save stores and the JVM's does not (four scenarios, both identities).
+- `:marten:test --tests '*RefusedExpectedVersion*'`: the session after such a refusal (nothing of the call
+  pending, an earlier plain append kept, no event type registered), what a later save writes, and the starting
+  version of an accepted call.
+- A throwaway .NET console outside the tree (Marten 10.7.0, JasperFx.Events 3.38.1): Marten's read of an event
+  whose alias it has not registered, by what `mt_dotnet_type` holds (NULL: `System.InvalidCastException`).
 - `:marten:test --tests '*InlineSnapshot*'`: the snapshot's row beside its stream's (`mt_version`, the JSON's
   `version`), the mapping a snapshot type is given and the one an ordinary document keeps, a refused save writing
   no snapshot, and counted on the wire: a start with a snapshot is the composite and the `COMMIT`; an append is one

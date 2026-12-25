@@ -97,6 +97,11 @@ public class EventRegistry {
 
     /** The mapping for an event type, built on first use. When two threads race, the first mapping in wins. */
     @SuppressWarnings("unchecked")
+    /** True when {@code eventType} is registered already; unlike {@link #eventMappingFor(Class)} it registers nothing. */
+    public boolean isEventTypeRegistered(Class<?> eventType) {
+        return eventTypes.get(eventType) != null;
+    }
+
     public <T> EventMapping<T> eventMappingFor(Class<T> eventType) {
         var known = eventTypes.get(eventType);
         if (known != null) return (EventMapping<T>) known;

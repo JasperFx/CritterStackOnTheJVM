@@ -2,6 +2,7 @@ package net.jasperfx.interop
 
 import com.zaxxer.hikari.HikariDataSource
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
+import net.jasperfx.events.ArchivedStreamException
 import net.jasperfx.events.NonExistentStreamException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamLockedException
@@ -101,6 +102,22 @@ class EventLockedAppendInteropTests {
             c.prepareStatement("select version from mt_streams where id = ?").use { s ->
                 s.setObject(1, bound(stream))
                 s.executeQuery().use { rs -> if (rs.next()) rs.getLong(1) else null }
+            }
+        }
+
+        /** `is_archived` of the stream's row, then of each of its events in the order of their sequence. */
+        fun archivedFlags(stream: String): List<Boolean> = ds.connection.use { c ->
+            c.prepareStatement(
+                "select is_archived from (select is_archived, 0 as seq from mt_streams where id = ? " +
+                    "union all select is_archived, seq_id from mt_events where stream_id = ?) x order by seq",
+            ).use { s ->
+                s.setObject(1, bound(stream))
+                s.setObject(2, bound(stream))
+                s.executeQuery().use { rs ->
+                    val out = ArrayList<Boolean>()
+                    while (rs.next()) out.add(rs.getBoolean(1))
+                    out
+                }
             }
         }
 
@@ -379,5 +396,121 @@ class EventLockedAppendInteropTests {
         }
         assertNull(side.streamVersion(stream))
         Results.line(file, "- ${label(keyed)}: an optimistic or exclusive append to a stream that is not stored is refused by both as a non-existent stream")
+    }
+
+    // ------------------------------------------------------------ an archived stream
+
+    /**
+     * The append function refuses an archived stream (`MT001`), and each runtime raises its
+     * `ArchivedStreamException` for it. The JVM archives nothing yet, so Marten does.
+     */
+    @ParameterizedTest(name = "string keys: {0}")
+    @ValueSource(booleans = [false, true])
+    fun an_append_to_a_stream_dotnet_archived_is_refused_by_the_jvm_and_writes_nothing(keyed: Boolean) {
+        val side = side(keyed)
+        val stream = side.newStream()
+        side.jvmStart(stream, TripStarted("ann", 3), TripLeg(5))
+        assertOk(side.dotnet("""{"op":"archive","stream":${quoted(stream)}}""").single(), "Marten's ArchiveStream")
+        assertEquals(listOf(true, true, true), side.archivedFlags(stream), "the stream's row and its two events are archived")
+
+        side.store.lightweightSession().use { session ->
+            if (keyed) session.events.append(stream, TripLeg(7)) else session.events.append(UUID.fromString(stream), TripLeg(7))
+            val refused = assertThrows(ArchivedStreamException::class.java) { session.saveChanges() }
+            assertEquals(side.bound(stream), refused.id())
+        }
+        side.store.lightweightSession().use { session ->
+            side.expecting(session, stream, 3, TripLeg(7))
+            assertThrows(ArchivedStreamException::class.java) { session.saveChanges() }
+        }
+        assertEquals(2L, side.streamVersion(stream))
+        assertEquals(listOf(1L, 2L), side.versions(stream))
+
+        // and Marten's own append is refused the same way
+        val theirs = side.dotnet("""{"op":"append","stream":${quoted(stream)},"events":[{"kind":"leg","km":9}]}""").single()
+        assertRefused(theirs, "ArchivedStreamException", "Marten's append to the stream it archived")
+        assertEquals(listOf(1L, 2L), side.versions(stream))
+        Results.line(file, "- ${label(keyed)}: a stream Marten archived refuses the JVM's append and its append that names a version " +
+            "(ArchivedStreamException, nothing written), and Marten's own append: ${theirs["error"].asString()}")
+    }
+
+    /**
+     * **A recording of Marten 10.7.0, which the JVM does not follow** (the lead's call on #43). JasperFx's
+     * `expectedStartingVersion` refuses an expected version below the event count once the events are on the
+     * session's action, so the refused call's events stay there with no expected version and the next
+     * `SaveChangesAsync` stores them unchecked. The JVM checks first and stores nothing of the refused call.
+     * When this test fails on Marten's side, the upstream behaviour has changed: drop the difference from the docs.
+     */
+    @ParameterizedTest(name = "string keys: {0}")
+    @ValueSource(booleans = [false, true])
+    fun an_expected_version_below_the_event_count_is_refused_by_both_and_only_marten_then_saves_the_events(keyed: Boolean) {
+        val side = side(keyed)
+        fun refusedThenSave(stream: String, rest: String): JsonNode {
+            val step = side.dotnet("""{"op":"append-refused-then-save","stream":${quoted(stream)},$rest}""").single()
+            assertOk(step, "Marten's refused append and the save after it")
+            assertEquals("System.ArgumentOutOfRangeException", step["callError"].asString(), "$step")
+            assertTrue(step["callMessage"].asString().startsWith("The expected version cannot be less than the number of events being appended"), "$step")
+            return step
+        }
+        fun jvmRefusedThenSave(stream: String, expected: Long, first: Any?, vararg events: Any): Int =
+            side.store.lightweightSession().use { session ->
+                if (first != null) {
+                    if (keyed) session.events.append(stream, first) else session.events.append(UUID.fromString(stream), first)
+                }
+                val refused = assertThrows(IllegalArgumentException::class.java) { side.expecting(session, stream, expected, *events) }
+                assertEquals("The expected version cannot be less than the number of events being appended", refused.message)
+                val held = session.pendingChanges.streams().sumOf { it.events().size }
+                session.saveChanges()
+                held
+            }
+        val twoLegs = """"events":[{"kind":"leg","km":3},{"kind":"leg","km":4}]"""
+
+        // a stored stream at version 2, and an append of two events that names version 1
+        val theirs = side.newStream()
+        side.jvmStart(theirs, TripStarted("ann", 3), TripLeg(5))
+        var step = refusedThenSave(theirs, """"expected":1,$twoLegs""")
+        assertEquals(2, step["pending"].single()["events"].asInt(), "Marten's session holds the refused call's events: $step")
+        assertTrue(step["pending"].single()["expectedVersionOnServer"].isNull, "with no expected version: $step")
+        assertEquals(listOf(1L, 2L, 3L, 4L), side.versions(theirs), "and Marten's next save stored them")
+
+        val ours = side.newStream()
+        side.jvmStart(ours, TripStarted("ann", 3), TripLeg(5))
+        assertEquals(0, jvmRefusedThenSave(ours, 1, null, TripLeg(3), TripLeg(4)), "the JVM's session holds nothing of the refused call")
+        assertEquals(listOf(1L, 2L), side.versions(ours))
+
+        // an earlier plain append in the same session, then an append of one event that names version 1
+        val theirsAfterAnAppend = side.newStream()
+        side.jvmStart(theirsAfterAnAppend, TripStarted("ann", 3), TripLeg(5))
+        step = refusedThenSave(theirsAfterAnAppend, """"first":3,"expected":1,"events":[{"kind":"leg","km":4}]""")
+        assertEquals(2, step["pending"].single()["events"].asInt(), "$step")
+        assertEquals(listOf(1L, 2L, 3L, 4L), side.versions(theirsAfterAnAppend))
+
+        val oursAfterAnAppend = side.newStream()
+        side.jvmStart(oursAfterAnAppend, TripStarted("ann", 3), TripLeg(5))
+        assertEquals(1, jvmRefusedThenSave(oursAfterAnAppend, 1, TripLeg(3), TripLeg(4)), "the earlier plain append stays pending")
+        assertEquals(listOf(1L, 2L, 3L), side.versions(oursAfterAnAppend), "and is saved without the refused event")
+
+        // a stream that is not stored
+        val theirsMissing = side.newStream()
+        step = refusedThenSave(theirsMissing, """"expected":1,"events":[{"kind":"started"},{"kind":"leg","km":4}]""")
+        assertEquals(listOf(1L, 2L), side.versions(theirsMissing), "Marten's save started the stream with the refused events")
+
+        val oursMissing = side.newStream()
+        assertEquals(0, jvmRefusedThenSave(oursMissing, 1, null, TripStarted("ann", 3), TripLeg(4)))
+        assertNull(side.streamVersion(oursMissing))
+
+        // a negative version
+        val theirsNegative = side.newStream()
+        side.jvmStart(theirsNegative, TripStarted("ann", 3), TripLeg(5))
+        refusedThenSave(theirsNegative, """"expected":-1,"events":[{"kind":"leg","km":3}]""")
+        assertEquals(listOf(1L, 2L, 3L), side.versions(theirsNegative))
+
+        val oursNegative = side.newStream()
+        side.jvmStart(oursNegative, TripStarted("ann", 3), TripLeg(5))
+        assertEquals(0, jvmRefusedThenSave(oursNegative, -1, null, TripLeg(3)))
+        assertEquals(listOf(1L, 2L), side.versions(oursNegative))
+
+        Results.line(file, "- ${label(keyed)}: an append refused for an expected version below its events " +
+            "(a stored stream, after a plain append in the session, a stream not stored, a negative version): Marten's next save " +
+            "stores the refused call's events with no version check; the JVM's session holds nothing of the call and stores nothing of it")
     }
 }

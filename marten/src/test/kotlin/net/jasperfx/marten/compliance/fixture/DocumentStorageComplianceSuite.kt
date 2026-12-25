@@ -1,5 +1,6 @@
 package net.jasperfx.marten.compliance.fixture
 
+import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.QuerySession
@@ -13,6 +14,8 @@ import net.jasperfx.marten.compliance.ComplianceFkIssue
 import net.jasperfx.marten.compliance.ComplianceFkNoteCard
 import net.jasperfx.marten.compliance.ComplianceFkProfile
 import net.jasperfx.marten.compliance.ComplianceFkTaskCard
+import net.jasperfx.marten.compliance.KilnCooled
+import net.jasperfx.marten.compliance.KilnFired
 import net.jasperfx.weasel.schema.CascadeAction
 import net.jasperfx.marten.compliance.model.ComplianceArchivable
 import net.jasperfx.marten.compliance.model.ComplianceAuditedNote
@@ -66,6 +69,18 @@ abstract class DocumentStorageComplianceSuite<F : StoreFixture> protected constr
             session.store(*documents)
             session.saveChanges()
         }
+    }
+}
+
+/**
+ * `PendingStreamActionsCompliance`'s configuration. C#'s is the schema `compliance_documents` with string stream
+ * keys; the JVM's other document suites share one store in that schema with Guid stream ids, so this one has a
+ * schema of its own, `compliance_pending_streams`.
+ */
+class CompliancePendingStreamsFixture : StoreFixture("compliance_pending_streams") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.registerDocumentType(ComplianceWidget::class.java)
+        options.events { it.streamIdentity(StreamIdentity.AS_STRING).addEventTypes(listOf(KilnFired::class.java, KilnCooled::class.java)) }
     }
 }
 

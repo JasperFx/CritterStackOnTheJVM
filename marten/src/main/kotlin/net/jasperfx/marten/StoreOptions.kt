@@ -533,6 +533,14 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
     val useIdentityMapForAggregates: Boolean = b.useIdentityMapForAggregates
 
     /**
+     * Ask every new stream for its stream type: Marten's `Events.UseMandatoryStreamTypeDeclaration`. Off by default,
+     * as in Marten. With it on, a `startStream` that names no aggregate type is refused at the call
+     * (`StreamTypeMissingException`), and a plain `append` that would start its stream without one is refused by the
+     * save (`MandatoryStreamTypeAppendException`), with nothing written.
+     */
+    val useMandatoryStreamTypeDeclaration: Boolean = b.useMandatoryStreamTypeDeclaration
+
+    /**
      * Always quick append with the application's timestamps (Marten's `QuickWithServerTimestamps`). Not a setting:
      * there is no rich append on the JVM, and a .NET store sharing the database must use this mode too.
      */
@@ -544,6 +552,16 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
      * only a registered type has one. A sealed type registers what it permits.
      */
     val eventTypes: List<Class<*>> = java.util.List.copyOf(b.eventTypes)
+
+    /**
+     * The types of the application's own that name a stream: each wraps exactly one `UUID` (in a store whose streams
+     * are named by a Guid) or one `String` (by a string), by the document id rule: a record with one component, or
+     * a class with one field, a Kotlin value class among them. `startStream`, `append` and the appends that name a
+     * version or a lock take a value of a declared type as the stream id and write the value it wraps. Nothing is
+     * scanned and no other type is taken: a call that leaves the stream id out would otherwise compile, with its
+     * first event read as the id.
+     */
+    val streamIdTypes: List<Class<*>> = java.util.List.copyOf(b.streamIdTypes)
 
     /** The aliases given to event types apart from their class names: Marten's `Events.MapEventType`. */
     val eventTypeAliases: Map<Class<*>, String> = java.util.Collections.unmodifiableMap(LinkedHashMap(b.eventTypeAliases))
@@ -560,11 +578,13 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         val builder = Builder().streamIdentity(streamIdentity).tenancyStyle(tenancyStyle).clock(clock)
         builder.eventTypes.addAll(eventTypes)
         builder.eventTypeAliases.putAll(eventTypeAliases)
+        builder.streamIdTypes.addAll(streamIdTypes)
         builder
             .correlationIdEnabled(metadata.correlationIdEnabled).causationIdEnabled(metadata.causationIdEnabled)
             .headersEnabled(metadata.headersEnabled).userNameEnabled(metadata.userNameEnabled)
             .enableUniqueIndexOnEventId(enableUniqueIndexOnEventId).enableEventTypeIndex(enableEventTypeIndex)
             .useIdentityMapForAggregates(useIdentityMapForAggregates)
+            .useMandatoryStreamTypeDeclaration(useMandatoryStreamTypeDeclaration)
         builder.databaseSchemaName = explicitSchema
         return builder
     }
@@ -583,8 +603,10 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         internal var enableUniqueIndexOnEventId: Boolean = false
         internal var enableEventTypeIndex: Boolean = false
         internal var useIdentityMapForAggregates: Boolean = true
+        internal var useMandatoryStreamTypeDeclaration: Boolean = false
         internal val eventTypes: LinkedHashSet<Class<*>> = LinkedHashSet()
         internal val eventTypeAliases: LinkedHashMap<Class<*>, String> = LinkedHashMap()
+        internal val streamIdTypes: LinkedHashSet<Class<*>> = LinkedHashSet()
         internal var clock: Clock = Clock.systemUTC()
 
         /** A schema for the event store apart from the documents'. Lower-cased, as Marten does. */
@@ -604,6 +626,8 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         fun enableUniqueIndexOnEventId(value: Boolean): Builder { enableUniqueIndexOnEventId = value; return this }
         fun enableEventTypeIndex(value: Boolean): Builder { enableEventTypeIndex = value; return this }
         fun useIdentityMapForAggregates(value: Boolean): Builder { useIdentityMapForAggregates = value; return this }
+        /** Marten's `Events.UseMandatoryStreamTypeDeclaration`: every new stream names its stream type. Off by default. */
+        fun useMandatoryStreamTypeDeclaration(value: Boolean): Builder { useMandatoryStreamTypeDeclaration = value; return this }
 
         /** Register an event type: Marten's `Events.AddEventType`. A sealed type registers what it permits. */
         fun addEventType(eventType: Class<*>): Builder { eventTypes.add(eventType); return this }
@@ -621,6 +645,13 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
             eventTypeAliases[eventType] = alias
             return this
         }
+
+        /**
+         * Declare [type] as a stream id type of the application's own: a type wrapping exactly one `UUID` or one
+         * `String`, whichever names this store's streams. Checked when the store is built: a type that wraps
+         * anything else, or the other kind, or that is also an event type, is refused.
+         */
+        fun streamIdType(type: Class<*>): Builder { streamIdTypes.add(type); return this }
 
         /** The clock that stamps events: Marten's `Events.TimeProvider`. The system's UTC clock unless set. */
         fun clock(value: Clock): Builder { clock = value; return this }

@@ -237,6 +237,13 @@ internal class DocumentIdentity<T : Any> private constructor(
             else -> null
         }
 
+        /**
+         * The document id rule for a type that wraps one value, for a caller outside document mapping (the event
+         * store's declared stream id types): the kind of value [type] wraps and the read that unwraps it, or null
+         * when it is no such wrapper.
+         */
+        fun wrapperOf(type: Class<*>): Pair<IdColumnType, (Any) -> Any?>? = wrappedValue(type)?.let { it.column to it.unwrap }
+
         /** True when [type] has a member the default mapping would take as its id. */
         fun hasIdMember(type: Class<*>): Boolean = findMember(type, null) != null
 

@@ -43,6 +43,18 @@ internal class TestRows(private val dataSource: () -> DataSource, private val sc
         }
     }
 
+    /** `insert into <table> (<columns>) select <values> from <table> <rest>`: rows copied within one table; the number written. */
+    fun insertSelect(table: String, columns: String, selected: String, rest: String, vararg values: Any?): Int {
+        val sql = SqlText().append("insert into ").appendIdentifier(table(table)).append(" (").appendFragment(columns).append(") select ")
+            .appendFragment(selected).append(" from ").appendIdentifier(table(table)).append(' ').appendFragment(rest)
+        return dataSource().connection.use { connection ->
+            connection.prepareStatement(sql.toString()).use { statement ->
+                values.forEachIndexed { i, value -> statement.setObject(i + 1, value) }
+                statement.executeUpdate()
+            }
+        }
+    }
+
     /** The database's own text of a function of the test's schema (`pg_get_functiondef`). */
     fun functionDefinition(name: String): String = dataSource().connection.use { connection ->
         connection.prepareStatement(

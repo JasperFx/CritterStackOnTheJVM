@@ -14,7 +14,9 @@ import net.jasperfx.marten.DocumentStore;
 import net.jasperfx.marten.QuerySession;
 import net.jasperfx.marten.StoreOptions;
 import net.jasperfx.marten.events.EventStoreOperations;
+import net.jasperfx.marten.events.MandatoryStreamTypeAppendException;
 import net.jasperfx.marten.events.QueryEventStore;
+import net.jasperfx.marten.events.StreamTypeMissingException;
 import net.jasperfx.projections.ProjectionLifecycle;
 import net.jasperfx.projections.SingleStreamProjection;
 import org.junit.jupiter.api.BeforeAll;
@@ -150,6 +152,7 @@ class PlainJavaEventTests {
                 .addEventType(RideRequested.class)
                 .addEventTypes(List.of(RideExtended.class, RideCancelled.class))
                 .mapEventType(RideCancelled.class, "ride_called_off")
+                .streamIdType(RideId.class)
                 .clock(Clock.fixed(NOW, ZoneOffset.UTC)))
             .projections(projections -> projections.add(new RideProjection(), ProjectionLifecycle.LIVE))
             .buildStore();
@@ -162,6 +165,131 @@ class PlainJavaEventTests {
             .databaseSchemaName("plain_java_events_inline")
             .projections(projections -> projections.add(new RideSummaryProjection(), ProjectionLifecycle.INLINE))
             .buildStore();
+    }
+
+    // ------------------------------------------------------------ #43: the guards on a stream's identity and type
+
+    @Test
+    void a_store_that_asks_every_new_stream_for_its_type_refuses_a_start_and_an_append_without_one() throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists plain_java_events_typed cascade");
+        }
+        DocumentStore typed = StoreOptions.builder(dataSource())
+            .databaseSchemaName("plain_java_events_typed")
+            .events(events -> events.useMandatoryStreamTypeDeclaration(true))
+            .buildStore();
+        try {
+            assertTrue(typed.getOptions().getEvents().getUseMandatoryStreamTypeDeclaration());
+            UUID id = UUID.randomUUID();
+            try (DocumentSession session = typed.lightweightSession()) {
+                assertThrows(StreamTypeMissingException.class, () -> session.getEvents().startStream(id, new RideRequested("ann")));
+                session.getEvents().append(id, new RideExtended(1));
+                NonExistentStreamException refused = assertThrows(NonExistentStreamException.class, session::saveChanges);
+                assertEquals(id, refused.id());
+                assertTrue(refused instanceof MandatoryStreamTypeAppendException);
+            }
+            try (DocumentSession session = typed.lightweightSession()) {
+                // an append that declares its stream type starts the stream
+                session.getEvents().append(id, new RideRequested("ann")).aggregateType(Ride.class);
+                session.saveChanges();
+                session.getEvents().append(id, new RideExtended(2));
+                session.saveChanges();
+                assertEquals(Arrays.asList(1L, 2L), versions(session.getEvents().fetchStream(id)));
+            }
+        } finally {
+            typed.close();
+        }
+    }
+
+    @Test
+    void the_guards_on_a_streams_identity_are_ordinary_java_exceptions() {
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            assertThrows(IllegalArgumentException.class, () -> events.startStream(new UUID(0L, 0L), new RideRequested("ann")));
+            assertThrows(IllegalArgumentException.class, () -> events.append(new UUID(0L, 0L), new RideExtended(1)));
+            assertThrows(IllegalStateException.class, () -> events.append("a-key", new RideExtended(1)));
+            assertTrue(events.fetchStream(new UUID(0L, 0L)).isEmpty());
+        }
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            assertThrows(IllegalArgumentException.class, () -> events.startStream("", new RideRequested("ann")));
+            assertThrows(IllegalArgumentException.class, () -> events.append("", new RideExtended(1)));
+            assertThrows(IllegalStateException.class, () -> events.append(UUID.randomUUID(), new RideExtended(1)));
+            assertTrue(events.fetchStream("").isEmpty());
+            // a null key is the language's refusal, at the call
+            assertThrows(NullPointerException.class, () -> events.append((String) null, new RideExtended(1)));
+        }
+    }
+
+    // ------------------------------------------------------------ #43: a stream id of the application's own type
+
+    /** A stream id of the application's own: a record over the Guid, declared with events.streamIdType. */
+    public record RideId(UUID value) {}
+
+    /** An event shaped like one: a record with one UUID component. */
+    public record RideReassigned(UUID driver) {}
+
+    @Test
+    void a_declared_record_names_the_stream_in_every_call_that_writes() {
+        UUID value = UUID.randomUUID();
+        RideId id = new RideId(value);
+        assertEquals(List.of(RideId.class), store.getOptions().getEvents().getStreamIdTypes());
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            assertEquals(value, events.startStream(Ride.class, id, new RideRequested("kit")).id());
+            session.saveChanges();
+            events.append(id, new RideExtended(1));
+            events.append(id, List.of(new RideExtended(2)));
+            session.saveChanges();
+            // an int, an Integer, a long and a Long name the version here too
+            int asInt = 4;
+            Long boxedLong = 5L;
+            assertEquals(3L, events.appendExpectingVersion(id, asInt, new RideExtended(3)).expectedVersionOnServer());
+            session.saveChanges();
+            assertEquals(4L, events.appendExpectingVersion(id, boxedLong, List.of(new RideExtended(4))).expectedVersionOnServer());
+            session.saveChanges();
+            events.appendOptimistic(id, new RideExtended(5));
+            session.saveChanges();
+            events.appendExclusive(id, List.of(new RideExtended(6)));
+            session.saveChanges();
+            // the stream is the one the plain UUID names
+            assertEquals(Arrays.asList(1L, 2L, 3L, 4L, 5L, 6L, 7L), versions(events.fetchStream(value)));
+            // and an untyped start
+            UUID other = UUID.randomUUID();
+            assertEquals(other, events.startStream(new RideId(other), new RideRequested("lee")).id());
+            Object held = UUID.randomUUID();
+            events.startStream(held, List.of(new RideRequested("mo")));
+            session.saveChanges();
+            assertEquals(1, events.fetchStream((UUID) held).size());
+        }
+    }
+
+    @Test
+    void a_call_that_leaves_the_stream_id_out_compiles_and_is_refused() {
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            // each of these compiles: the first event stands where the stream id is expected
+            IllegalArgumentException refused =
+                assertThrows(IllegalArgumentException.class, () -> events.append(new RideExtended(1), new RideExtended(2)));
+            assertTrue(refused.getMessage().startsWith("A plainjava.PlainJavaEventTests$RideExtended was given where the stream id is expected."),
+                refused.getMessage());
+            assertTrue(refused.getMessage().contains("events.streamIdType("), refused.getMessage());
+            assertThrows(IllegalArgumentException.class, () -> events.append(new RideExtended(1)));
+            assertThrows(IllegalArgumentException.class, () -> events.append(new RideReassigned(UUID.randomUUID()), new RideExtended(2)));
+            assertThrows(IllegalArgumentException.class, () -> events.append(List.of(new RideExtended(1))));
+            assertThrows(IllegalArgumentException.class, () -> events.startStream(Ride.class, new RideRequested("kit")));
+            assertThrows(IllegalArgumentException.class, () -> events.startStream(Ride.class, new RideRequested("kit"), new RideExtended(1)));
+            assertThrows(IllegalArgumentException.class, () -> events.startStream(new RideRequested("kit"), new RideExtended(1)));
+            assertThrows(IllegalArgumentException.class, () -> events.appendOptimistic(new RideExtended(1), new RideExtended(2)));
+            // the id among the events is refused too
+            assertThrows(IllegalArgumentException.class, () -> events.append(UUID.randomUUID(), new RideId(UUID.randomUUID())));
+            assertTrue(session.getPendingChanges().streams().isEmpty());
+        }
+        // a type that cannot name this store's streams is refused when the store is built
+        assertThrows(IllegalArgumentException.class, () -> StoreOptions.builder(dataSource())
+            .databaseSchemaName("plain_java_events_keyed")
+            .events(events -> events.streamIdentity(StreamIdentity.AS_STRING).streamIdType(RideId.class))
+            .buildStore());
     }
 
     // ------------------------------------------------------------ #43: appends that name a version or a lock
@@ -204,6 +332,78 @@ class PlainJavaEventTests {
         try (DocumentSession session = store.lightweightSession()) {
             assertThrows(IllegalArgumentException.class,
                 () -> session.getEvents().appendExpectingVersion(id, 1, new RideExtended(1), new RideExtended(2)));
+        }
+    }
+
+    /**
+     * A call refused for an expected version below its events leaves the session as it was (#43): nothing of it is
+     * pending, and a later save writes nothing of it. Marten 10.7.0 stores the refused call's events at the next
+     * save (measured); the JVM checks before the events join the session.
+     */
+    @Test
+    void an_append_refused_for_an_impossible_version_leaves_nothing_in_the_session() {
+        // a stored stream
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("kit"), new RideExtended(1));
+            session.saveChanges();
+        }
+        try (DocumentSession session = store.lightweightSession()) {
+            assertThrows(IllegalArgumentException.class,
+                () -> session.getEvents().appendExpectingVersion(id, 1, new RideExtended(2), new RideExtended(3)));
+            assertThrows(IllegalArgumentException.class,
+                () -> session.getEvents().appendExpectingVersion(id, 1, List.of(new RideExtended(2), new RideExtended(3))));
+            // a negative version
+            assertThrows(IllegalArgumentException.class, () -> session.getEvents().appendExpectingVersion(id, -1, new RideExtended(2)));
+            assertTrue(session.getPendingChanges().streams().isEmpty());
+            session.saveChanges();
+        }
+        // an earlier plain append in the same session stays pending and is saved, without the refused event
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().append(id, new RideExtended(4));
+            assertThrows(IllegalArgumentException.class, () -> session.getEvents().appendExpectingVersion(id, 1, new RideExtended(8)));
+            StreamAction pending = session.getPendingChanges().streams().get(0);
+            assertEquals(1, pending.events().size());
+            assertNull(pending.expectedVersionOnServer());
+            session.saveChanges();
+        }
+        // a stream that is not stored
+        UUID missing = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            assertThrows(IllegalArgumentException.class,
+                () -> session.getEvents().appendExpectingVersion(missing, 1, new RideRequested("mia"), new RideExtended(1)));
+            assertTrue(session.getPendingChanges().streams().isEmpty());
+            session.saveChanges();
+        }
+        try (QuerySession session = store.querySession()) {
+            assertEquals(Arrays.asList(1L, 2L, 3L), versions(session.getEvents().fetchStream(id)));
+            assertEquals(5, session.getEvents().aggregateStream(Ride.class, id).kilometres);
+            assertTrue(session.getEvents().fetchStream(missing).isEmpty());
+        }
+
+        // and the same for a stream named by a string
+        String key = "ride/" + UUID.randomUUID();
+        String missingKey = key + "/missing";
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            session.getEvents().startStream(KeyedRide.class, key, new RideRequested("mia"), new RideExtended(1));
+            session.saveChanges();
+        }
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            assertThrows(IllegalArgumentException.class,
+                () -> session.getEvents().appendExpectingVersion(key, 1, new RideExtended(2), new RideExtended(3)));
+            assertThrows(IllegalArgumentException.class, () -> session.getEvents().appendExpectingVersion(key, -1, new RideExtended(2)));
+            assertThrows(IllegalArgumentException.class,
+                () -> session.getEvents().appendExpectingVersion(missingKey, 1, new RideRequested("mia"), new RideExtended(1)));
+            assertTrue(session.getPendingChanges().streams().isEmpty());
+            session.getEvents().append(key, new RideExtended(4));
+            assertThrows(IllegalArgumentException.class, () -> session.getEvents().appendExpectingVersion(key, 1, new RideExtended(8)));
+            assertEquals(1, session.getPendingChanges().streams().get(0).events().size());
+            session.saveChanges();
+        }
+        try (QuerySession session = keyedStore.querySession()) {
+            assertEquals(Arrays.asList(1L, 2L, 3L), versions(session.getEvents().fetchStream(key)));
+            assertEquals(5, session.getEvents().aggregateStream(KeyedRide.class, key).kilometres);
+            assertTrue(session.getEvents().fetchStream(missingKey).isEmpty());
         }
     }
 

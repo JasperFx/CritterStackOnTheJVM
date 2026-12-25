@@ -11,6 +11,8 @@ import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
+import net.jasperfx.events.ArchivedStreamException
+import net.jasperfx.events.EventDeserializationFailureException
 import net.jasperfx.events.UnknownEventTypeException
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.marten.EventMetadataOptions
@@ -20,8 +22,10 @@ import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.marten.Version
 import net.jasperfx.marten.events.schema.EventFunctions
 import net.jasperfx.marten.events.schema.EventTables
+import net.jasperfx.marten.storage.DocumentIdentity
 import net.jasperfx.marten.storage.DocumentMember
 import net.jasperfx.marten.storage.DocumentMembers
+import net.jasperfx.marten.storage.IdColumnType
 import net.jasperfx.marten.storage.MartenDatabase
 import net.jasperfx.marten.storage.NpgsqlMoments
 import net.jasperfx.projections.Evolver
@@ -53,7 +57,11 @@ internal interface EventOperation
  * The store's event registry: Marten's `EventGraph` as JasperFx's `EventRegistry` sees it. The append mode is
  * Marten's default, `QuickWithServerTimestamps`: the timestamps come from the store's clock.
  */
-internal class StoreEventRegistry(options: EventStoreOptions, private val aggregateTypes: () -> Collection<Class<*>>) : EventRegistry() {
+internal class StoreEventRegistry(
+    options: EventStoreOptions,
+    private val streamIdTypes: Set<Class<*>>,
+    private val aggregateTypes: () -> Collection<Class<*>>,
+) : EventRegistry() {
     init {
         streamIdentity(options.streamIdentity)
         appendMode(EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
@@ -64,12 +72,22 @@ internal class StoreEventRegistry(options: EventStoreOptions, private val aggreg
 
     /** Marten's `EventGraph.BuildEvent`: an event the application wrapped itself keeps its own id, time and metadata. */
     override fun buildEvent(eventData: Any): Event<*> {
+        assertNotAStreamId(if (eventData is Event<*>) eventData.data() else eventData)
         if (eventData !is Event<*>) return super.buildEvent(eventData)
         eventData.data()?.let { assertEventData(it) }
         val mapping = eventMappingFor(eventData.eventType())
         eventData.eventTypeName(mapping.eventTypeName())
         eventData.javaTypeName(mapping.javaTypeName())
         return eventData
+    }
+
+    /** A value of a declared stream id type is never an event: it is the id, in the place of an event. */
+    private fun assertNotAStreamId(data: Any?) {
+        if (data == null || data.javaClass !in streamIdTypes) return
+        throw IllegalArgumentException(
+            "A ${data.javaClass.typeName} cannot be appended as an event: it is a stream id type of this store " +
+                "(events.streamIdType). The stream id comes first in the call, and the events follow it.",
+        )
     }
 
     /** Marten's `EventGraph.AliasFor`: the class's short name as a table alias (`InteropTrip` is `interop_trip`). */
@@ -93,9 +111,20 @@ internal class EventStorage(
     private val database: MartenDatabase,
 ) {
     val settings: EventStoreOptions = options.events
-    val registry: StoreEventRegistry = StoreEventRegistry(settings) { options.projections.aggregateTypes }
-
     val isGuid: Boolean = settings.streamIdentity == StreamIdentity.AS_GUID
+
+    // The declared stream id types (events.streamIdType), each with the read that unwraps it by the document id
+    // rule. Checked and fixed when the store is built.
+    private val streamIdTypes: Map<Class<*>, (Any) -> Any?> = declaredStreamIdTypes()
+
+    val registry: StoreEventRegistry = StoreEventRegistry(settings, streamIdTypes.keys) { options.projections.aggregateTypes }
+
+    init {
+        for (type in streamIdTypes.keys) require(!registry.isEventTypeRegistered(type)) {
+            "${type.name} is declared as a stream id type (events.streamIdType) and registered as an event type: it is one or the other"
+        }
+    }
+
     val conjoined: Boolean = settings.tenancyStyle == TenancyStyle.CONJOINED
     val metadata: EventMetadataOptions = settings.metadata
 
@@ -133,6 +162,49 @@ internal class EventStorage(
         require(id.mostSignificantBits != 0L || id.leastSignificantBits != 0L) { "Cannot use an empty UUID as the stream id" }
 
     fun assertStreamKey(key: String) = require(key.isNotEmpty()) { "The stream key cannot be empty" }
+
+    /**
+     * The `UUID` or the `String` that [streamId] stands for: itself, or the value a declared stream id type wraps
+     * (`events.streamIdType`). Any other argument is refused, by its type and never by its value: where a stream id
+     * is expected, a value of a type nobody declared is most often the first event of a call that left the id out.
+     */
+    fun streamIdOf(streamId: Any): Any {
+        if (streamId is UUID || streamId is String) return streamId
+        val type = streamId.javaClass
+        val unwrap = streamIdTypes[type] ?: throw IllegalArgumentException(
+            "A ${type.typeName} was given where the stream id is expected. The stream id is probably missing from this call: " +
+                "it comes first, and the events follow it. If ${type.typeName} is the type of a stream id, declare it " +
+                "where the store is configured, with events.streamIdType(...)",
+        )
+        return unwrap(streamId) ?: throw IllegalArgumentException("The ${type.typeName} given as the stream id wraps null")
+    }
+
+    /** Each declared stream id type with its unwrapping read; a type that cannot name this store's streams is refused. */
+    private fun declaredStreamIdTypes(): Map<Class<*>, (Any) -> Any?> {
+        val declared = LinkedHashMap<Class<*>, (Any) -> Any?>()
+        for (type in settings.streamIdTypes) {
+            val (kind, unwrap) = DocumentIdentity.wrapperOf(type) ?: throw IllegalArgumentException(
+                "${type.name} cannot be a stream id type (events.streamIdType): a stream id type wraps exactly one UUID or one " +
+                    "String (a record with one component, or a class with one field)",
+            )
+            if (isGuid) require(kind == IdColumnType.UUID) {
+                "${type.name} cannot be a stream id type of this event store, which names its streams by a UUID " +
+                    "(events.streamIdentity = AS_GUID): what it wraps is a ${kind.sqlType} column's value. Declare a type that wraps a UUID, or set " +
+                    "events.streamIdentity to AS_STRING"
+            } else require(kind == IdColumnType.STRING) {
+                "${type.name} cannot be a stream id type of this event store, which names its streams by a string " +
+                    "(events.streamIdentity = AS_STRING): what it wraps is a ${kind.sqlType} column's value. Declare a type that wraps a String, or set " +
+                    "events.streamIdentity to AS_GUID"
+            }
+            declared[type] = unwrap
+        }
+        return java.util.Collections.unmodifiableMap(declared)
+    }
+
+    /** Marten's `assertStreamTypeDeclared`: under `useMandatoryStreamTypeDeclaration` a start names its stream type. */
+    fun assertStreamTypeDeclared(aggregateType: Class<*>?) {
+        if (aggregateType == null && settings.useMandatoryStreamTypeDeclaration) throw StreamTypeMissingException()
+    }
 
     // ---- writing ----
 
@@ -204,16 +276,27 @@ internal class EventStorage(
     fun readEvent(rs: ResultSet): Event<*> {
         val alias = rs.getString(2)
         val storedType = rs.getString(9)
+        val sequence = rs.getLong(5)
+        // an unknown type is its own failure, apart from a body that cannot be read: the remedy is a registration
         val mapping = registry.eventMappingForAlias(alias)
             ?: registry.resolveEventType(storedType)?.let { registry.eventMappingFor(it) }
-            ?: throw UnknownEventTypeException(alias)
-        val event = mapping.wrap(serializer.fromJson(rs.getString(4), mapping.eventType()))
+            ?: throw UnknownEventTypeException(alias, sequence, storedType)
+        val streamId = if (isGuid) rs.getObject(6, UUID::class.java) else null
+        val streamKey = if (isGuid) null else rs.getString(6)
+        val tenantId = rs.getString(8)
+        val data = try {
+            serializer.fromJson(rs.getString(4), mapping.eventType())
+        } catch (e: Exception) {
+            // marten#6003: the row's stream and tenant are read before its body, so the failure can name them
+            throw EventDeserializationFailureException(sequence, alias, e).stream(streamId, streamKey, tenantId)
+        }
+        val event = mapping.wrap(data)
         event.id(rs.getObject(1, UUID::class.java))
         event.version(rs.getLong(3))
-        event.sequence(rs.getLong(5))
-        if (isGuid) event.streamId(rs.getObject(6, UUID::class.java)) else event.streamKey(rs.getString(6))
+        event.sequence(sequence)
+        if (isGuid) event.streamId(streamId) else event.streamKey(streamKey)
         event.timestamp(rs.getObject(7, OffsetDateTime::class.java).toInstant())
-        event.tenantId(rs.getString(8))
+        event.tenantId(tenantId)
         if (storedType != null) event.javaTypeName(storedType)
         event.correlationId(rs.getString(10))
         event.causationId(rs.getString(11))
@@ -374,6 +457,13 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
         var version = decoded[0]
         for (i in count - 1 downTo 0) events[i].version(version--)
         for (i in 0 until count) events[i].sequence(decoded[i + 1])
+        // Marten's check (marten#6325): the function inserted the stream row, so this append started its stream,
+        // and under the setting a stream cannot start without its type. Failing the save rolls the row back.
+        if (storage.settings.useMandatoryStreamTypeDeclaration && count > 0 && events[0].version() == 1L &&
+            stream.actionType() != StreamActionType.START && stream.aggregateType() == null && stream.aggregateTypeName().isNullOrEmpty()
+        ) {
+            failures.add(MandatoryStreamTypeAppendException(storage.identityOf(stream)))
+        }
     }
 
     /**
@@ -386,13 +476,15 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
      * the stream and the version refusing a row is two appends that could not see each other: Marten's
      * `EventStreamUnexpectedMaxEventIdExceptionTransform`, which reads the version out of the detail.
      *
-     * An archived stream (MT001) is its own node's: until then it is weasel's `CommandException`.
+     * An archived stream (MT001) is `ArchivedStreamException`. The function raises it after its version check, so
+     * it reaches a plain append and an append at the stream's version, never a start.
      */
     override fun transform(e: PSQLException): Throwable? {
         val sem = e.serverErrorMessage
         val state = e.sqlState
         val identity = storage.identityOf(stream)
         val unique = state == SqlStates.UNIQUE_VIOLATION
+        if (state == STREAM_ARCHIVED) return ArchivedStreamException(identity, e)
         val start = stream.actionType() == StreamActionType.START
         val lostStartRace = start && unique && sem?.table.let { it == EventTables.STREAMS || it?.startsWith(EventTables.STREAMS + "_") == true }
         if (state == VERSION_MISMATCH || lostStartRace) {
@@ -430,6 +522,9 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
 
     private companion object {
         const val VERSION_MISMATCH = "MT003"
+
+        /** The SQLSTATE `mt_quick_append_events` raises for a stream that is archived. */
+        const val STREAM_ARCHIVED = "MT001"
 
         /** The number that follows the last [marker] in [text], or -1: Marten's `ReadActualVersion`. */
         fun numberAfter(text: String?, marker: String): Long {

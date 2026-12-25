@@ -79,6 +79,18 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     override fun startStream(streamKey: String, vararg events: Any): StreamAction = start(null, streamKey, events)
     override fun startStream(streamKey: String, events: Iterable<*>): StreamAction = start(null, streamKey, arrayOf(events))
 
+    override fun startStream(aggregateType: Class<*>, streamId: Any, vararg events: Any): StreamAction = startNamed(aggregateType, streamId, events)
+    override fun startStream(aggregateType: Class<*>, streamId: Any, events: Iterable<*>): StreamAction = startNamed(aggregateType, streamId, arrayOf(events))
+    override fun startStream(streamId: Any, vararg events: Any): StreamAction = startNamed(null, streamId, events)
+    override fun startStream(streamId: Any, events: Iterable<*>): StreamAction = startNamed(null, streamId, arrayOf(events))
+
+    /** A start that names its stream by a declared stream id type: the value it wraps, then as for that value. */
+    private fun startNamed(aggregateType: Class<*>?, streamId: Any, events: Array<out Any>): StreamAction =
+        when (val id = storage.streamIdOf(streamId)) {
+            is UUID -> start(aggregateType, id, events)
+            else -> start(aggregateType, id as String, events)
+        }
+
     override fun startNewStream(aggregateType: Class<*>, vararg events: Any): StreamAction = startNew(aggregateType, events)
     override fun startNewStream(aggregateType: Class<*>, events: Iterable<*>): StreamAction = startNew(aggregateType, arrayOf(events))
 
@@ -104,6 +116,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         assertAppendable()
         storage.assertGuidIdentity()
         storage.assertStreamId(id)
+        storage.assertStreamTypeDeclared(aggregateType)
         return track(StreamAction.start(storage.registry, id, *events).aggregateType(aggregateType))
     }
 
@@ -112,6 +125,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         assertAppendable()
         storage.assertStringIdentity()
         storage.assertStreamKey(key)
+        storage.assertStreamTypeDeclared(aggregateType)
         return track(StreamAction.start(storage.registry, key, *events).aggregateType(aggregateType))
     }
 
@@ -122,45 +136,70 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     override fun append(streamKey: String, vararg events: Any): StreamAction = appendTo(streamKey, events)
     override fun append(streamKey: String, events: Iterable<*>): StreamAction = appendTo(streamKey, arrayOf(events))
 
-    /** Marten's `EventGraph.Append`: the events join the action this session already has for the stream, if it has one. */
-    private fun appendTo(id: UUID, events: Array<out Any>): StreamAction {
+    override fun append(streamId: Any, vararg events: Any): StreamAction = appendToNamed(streamId, events)
+    override fun append(streamId: Any, events: Iterable<*>): StreamAction = appendToNamed(streamId, arrayOf(events))
+
+    private fun appendToNamed(streamId: Any, events: Array<out Any>, expectedVersion: Long? = null): StreamAction =
+        when (val id = storage.streamIdOf(streamId)) {
+            is UUID -> appendTo(id, events, expectedVersion)
+            else -> appendTo(id as String, events, expectedVersion)
+        }
+
+    /**
+     * Marten's `EventGraph.Append`: the events join the action this session already has for the stream, if it has
+     * one. An [expectedVersion] is checked before they do, so a refused call leaves the session as it was.
+     */
+    private fun appendTo(id: UUID, events: Array<out Any>, expectedVersion: Long? = null): StreamAction {
         session.assertWritable()
         assertAppendable()
         storage.assertGuidIdentity()
         storage.assertStreamId(id)
         val existing = find { it.id() == id }
-        return existing?.addEvents(wrap(events)) ?: track(StreamAction.append(storage.registry, id, *events))
+        val starting = expectedVersion?.let { startingVersion(it, existing, events) }
+        val action = existing?.addEvents(wrap(events)) ?: track(StreamAction.append(storage.registry, id, *events))
+        return if (starting == null) action else action.expectedVersionOnServer(starting)
     }
 
-    private fun appendTo(key: String, events: Array<out Any>): StreamAction {
+    private fun appendTo(key: String, events: Array<out Any>, expectedVersion: Long? = null): StreamAction {
         session.assertWritable()
         assertAppendable()
         storage.assertStringIdentity()
         storage.assertStreamKey(key)
         val existing = find { it.key() == key }
-        return existing?.addEvents(wrap(events)) ?: track(StreamAction.append(storage.registry, key, *events))
+        val starting = expectedVersion?.let { startingVersion(it, existing, events) }
+        val action = existing?.addEvents(wrap(events)) ?: track(StreamAction.append(storage.registry, key, *events))
+        return if (starting == null) action else action.expectedVersionOnServer(starting)
     }
 
     // ---- appending at an expected version ----
 
     override fun appendExpectingVersion(streamId: UUID, expectedVersion: Long, vararg events: Any): StreamAction =
-        expecting(appendTo(streamId, events), expectedVersion)
+        appendTo(streamId, events, expectedVersion)
     override fun appendExpectingVersion(streamId: UUID, expectedVersion: Long, events: Iterable<*>): StreamAction =
-        expecting(appendTo(streamId, arrayOf(events)), expectedVersion)
+        appendTo(streamId, arrayOf(events), expectedVersion)
     override fun appendExpectingVersion(streamKey: String, expectedVersion: Long, vararg events: Any): StreamAction =
-        expecting(appendTo(streamKey, events), expectedVersion)
+        appendTo(streamKey, events, expectedVersion)
     override fun appendExpectingVersion(streamKey: String, expectedVersion: Long, events: Iterable<*>): StreamAction =
-        expecting(appendTo(streamKey, arrayOf(events)), expectedVersion)
+        appendTo(streamKey, arrayOf(events), expectedVersion)
+
+    override fun appendExpectingVersion(streamId: Any, expectedVersion: Long, vararg events: Any): StreamAction =
+        appendToNamed(streamId, events, expectedVersion)
+    override fun appendExpectingVersion(streamId: Any, expectedVersion: Long, events: Iterable<*>): StreamAction =
+        appendToNamed(streamId, arrayOf(events), expectedVersion)
 
     /**
-     * JasperFx's `expecting` (jasperfx#1047): [expectedVersion] is the stream's version after the append, so the
-     * version the server must be at is that less the events the session has for the stream. As in JasperFx the
-     * events have joined the action before an impossible version is refused.
+     * JasperFx's `expectedStartingVersion`: the caller names the version the stream is to be at after the append,
+     * so the version the server must be at is that less the events the session has for the stream, this call's
+     * included. The answer is JasperFx's for every call it accepts.
+     *
+     * **The check comes before the events join the action, where JasperFx's comes after** (the lead's call on #43,
+     * on a measurement): on Marten 10.7.0 a call refused here has left its events on the session's action with no
+     * expected version, and the next save appends them unchecked. Here a refused call leaves the session as it was.
      */
-    private fun expecting(action: StreamAction, expectedVersion: Long): StreamAction {
-        val starting = expectedVersion - action.events().size
+    private fun startingVersion(expectedVersion: Long, existing: StreamAction?, events: Array<out Any>): Long {
+        val starting = expectedVersion - (existing?.events()?.size ?: 0) - events.size
         require(starting >= 0) { "The expected version cannot be less than the number of events being appended" }
-        return action.expectedVersionOnServer(starting)
+        return starting
     }
 
     // ---- appending at the version read now ----
@@ -174,6 +213,17 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     override fun appendExclusive(streamId: UUID, events: Iterable<*>): StreamAction = appendAtVersionRead(streamId, arrayOf(events), true)
     override fun appendExclusive(streamKey: String, vararg events: Any): StreamAction = appendAtVersionRead(streamKey, events, true)
     override fun appendExclusive(streamKey: String, events: Iterable<*>): StreamAction = appendAtVersionRead(streamKey, arrayOf(events), true)
+
+    override fun appendOptimistic(streamId: Any, vararg events: Any): StreamAction = appendAtVersionReadNamed(streamId, events, false)
+    override fun appendOptimistic(streamId: Any, events: Iterable<*>): StreamAction = appendAtVersionReadNamed(streamId, arrayOf(events), false)
+    override fun appendExclusive(streamId: Any, vararg events: Any): StreamAction = appendAtVersionReadNamed(streamId, events, true)
+    override fun appendExclusive(streamId: Any, events: Iterable<*>): StreamAction = appendAtVersionReadNamed(streamId, arrayOf(events), true)
+
+    private fun appendAtVersionReadNamed(streamId: Any, events: Array<out Any>, exclusive: Boolean): StreamAction =
+        when (val id = storage.streamIdOf(streamId)) {
+            is UUID -> appendAtVersionRead(id, events, exclusive)
+            else -> appendAtVersionRead(id as String, events, exclusive)
+        }
 
     /** JasperFx's `AppendOptimistic` / `AppendExclusive`: the guards, the stream's version read now, then the append. */
     private fun appendAtVersionRead(id: UUID, events: Array<out Any>, exclusive: Boolean): StreamAction {

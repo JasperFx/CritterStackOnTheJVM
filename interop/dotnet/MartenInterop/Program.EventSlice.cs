@@ -70,6 +70,8 @@ public static partial class Program
                     "append-then-fail" => await AppendThenFailStep(store, stream, step),
                     "fetch" => await FetchStep(store, keyed, stream, step),
                     "read" => await ReadStep(store, keyed, stream, step),
+                    "archive" => await ArchiveStep(store, keyed, stream),
+                    "append-refused-then-save" => await AppendRefusedThenSaveStep(store, keyed, stream, step),
                     _ => throw new ArgumentException($"Unknown event step '{op}'")
                 });
             }
@@ -150,6 +152,53 @@ public static partial class Program
         else action = aggregate == null ? session.Events.StartStream(Guid.Parse(stream), events) : session.Events.StartStream(aggregate, Guid.Parse(stream), events);
         await session.SaveChangesAsync();
         return new { op = "start", stream, ok = true, events = Stamped(action.Events) };
+    }
+
+    /// <summary>Marten's <c>ArchiveStream</c>: the stream and its events are marked archived, in one save.</summary>
+    private static async Task<object> ArchiveStep(DocumentStore store, bool keyed, string stream)
+    {
+        await using var session = store.LightweightSession();
+        if (keyed) session.Events.ArchiveStream(stream);
+        else session.Events.ArchiveStream(Guid.Parse(stream));
+        await session.SaveChangesAsync();
+        return new { op = "archive", stream, ok = true };
+    }
+
+    /// <summary>
+    /// What a refused <c>Append(stream, expected, events)</c> leaves behind (#43): in one session, an optional plain
+    /// append first (<c>first</c>, a trip leg of that many km), then the append that names <c>expected</c>, whose
+    /// exception is caught and answered, then what the session holds, then <c>SaveChangesAsync</c>.
+    /// </summary>
+    private static async Task<object> AppendRefusedThenSaveStep(DocumentStore store, bool keyed, string stream, JsonNode step)
+    {
+        await using var session = store.LightweightSession();
+        var first = step["first"]?.GetValue<int>();
+        if (first.HasValue)
+        {
+            if (keyed) session.Events.Append(stream, new TripLeg(first.Value));
+            else session.Events.Append(Guid.Parse(stream), new TripLeg(first.Value));
+        }
+
+        var expected = step["expected"]!.GetValue<long>();
+        var events = TripEvents(step);
+        string? callError = null;
+        string? callMessage = null;
+        try
+        {
+            if (keyed) session.Events.Append(stream, expected, events);
+            else session.Events.Append(Guid.Parse(stream), expected, events);
+        }
+        catch (Exception e)
+        {
+            callError = e.GetType().FullName;
+            callMessage = e.Message.Length > 400 ? e.Message[..400] : e.Message;
+        }
+
+        var pending = session.PendingChanges.Streams()
+            .Select(a => new { events = a.Events.Count, expectedVersionOnServer = a.ExpectedVersionOnServer })
+            .ToArray();
+        await session.SaveChangesAsync();
+        return new { op = "append-refused-then-save", stream, ok = true, callError, callMessage, pending };
     }
 
     /// <summary>

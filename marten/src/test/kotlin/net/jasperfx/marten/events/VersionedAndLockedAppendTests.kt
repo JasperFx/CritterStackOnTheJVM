@@ -317,6 +317,162 @@ class AppendEventsOptimisticOrExclusiveWithStringIdentityTests :
     AppendEventsOptimisticOrExclusiveTests("events_append_locks_string", StreamIdentity.AS_STRING)
 
 /**
+ * An append refused for an expected version below its events leaves the session as it was (#43), in the schemas
+ * `events_append_refused_version` and `events_append_refused_version_string`.
+ *
+ * **A difference from Marten 10.7.0, by the lead's call on a measurement.** JasperFx's `expectedStartingVersion`
+ * runs once the events are on the action, so on Marten the refused call's events stay in the session with no
+ * expected version and the next `SaveChangesAsync` stores them unchecked (measured in the three append modes, for
+ * both identities; `EventLockedAppendInteropTests` pins Marten's result). The JVM checks first. The four
+ * scenarios are the measurement's; the last two tests hold that an accepted call gets JasperFx's answer.
+ */
+abstract class RefusedExpectedVersionTests(schema: String, private val identity: StreamIdentity) : OneOffConfigurationsContext(schema) {
+    private val rows = TestRows({ dataSource() }, { schemaName })
+
+    private fun theStore(): DocumentStore = storeOptions { options -> options.events { it.streamIdentity(identity) } }
+
+    private fun newStream(): Any = if (identity == StreamIdentity.AS_GUID) UUID.randomUUID() else "trip-" + UUID.randomUUID()
+
+    private fun DocumentSession.append(id: Any, vararg events: Any): StreamAction =
+        if (id is UUID) this.events.append(id, *events) else this.events.append(id as String, *events)
+
+    private fun DocumentSession.expecting(id: Any, version: Long, vararg events: Any): StreamAction =
+        if (id is UUID) this.events.appendExpectingVersion(id, version, *events)
+        else this.events.appendExpectingVersion(id as String, version, *events)
+
+    private fun DocumentSession.expectingAll(id: Any, version: Long, events: List<Any>): StreamAction =
+        if (id is UUID) this.events.appendExpectingVersion(id, version, events)
+        else this.events.appendExpectingVersion(id as String, version, events)
+
+    /** A stream at version 2. */
+    private fun storedStream(store: DocumentStore): Any {
+        val stream = newStream()
+        store.lightweightSession().use {
+            it.append(stream, Written(1), Written(2))
+            it.saveChanges()
+        }
+        return stream
+    }
+
+    /** The stream's version and the versions of its events, as stored. */
+    private fun stored(stream: Any): Pair<Long?, List<Any?>> =
+        rows.streamVersion(stream) to rows.select("version", "mt_events", "where stream_id = ? order by version", stream).map { it[0] }
+
+    private fun refused(call: () -> Unit) {
+        val refused = assertThrows(IllegalArgumentException::class.java) { call() }
+        assertEquals("The expected version cannot be less than the number of events being appended", refused.message)
+    }
+
+    @Test
+    fun a_version_below_the_events_of_the_call_leaves_nothing_in_the_session_and_a_later_save_writes_nothing() {
+        val store = theStore()
+        val stream = storedStream(store)
+        store.lightweightSession().use { session ->
+            refused { session.expecting(stream, 1, Written(3), Written(4)) }
+            assertTrue(session.pendingChanges.streams().isEmpty())
+            session.saveChanges()
+        }
+        assertEquals(2L to listOf<Any?>(1L, 2L), stored(stream))
+    }
+
+    @Test
+    fun the_events_as_a_collection_are_refused_the_same_way() {
+        val store = theStore()
+        val stream = storedStream(store)
+        store.lightweightSession().use { session ->
+            refused { session.expectingAll(stream, 1, listOf(Written(3), Written(4))) }
+            assertTrue(session.pendingChanges.streams().isEmpty())
+            session.saveChanges()
+        }
+        assertEquals(2L to listOf<Any?>(1L, 2L), stored(stream))
+    }
+
+    @Test
+    fun an_earlier_plain_append_in_the_session_stays_pending_and_is_saved_without_the_refused_event() {
+        val store = theStore()
+        val stream = storedStream(store)
+        store.lightweightSession().use { session ->
+            session.append(stream, Written(3))
+            refused { session.expecting(stream, 1, Written(4)) }
+
+            val action = session.pendingChanges.streams().single()
+            assertEquals(listOf(3), action.events().map { (it.data() as Written).writer })
+            assertNull(action.expectedVersionOnServer())
+            session.saveChanges()
+        }
+        assertEquals(3L to listOf<Any?>(1L, 2L, 3L), stored(stream))
+    }
+
+    @Test
+    fun a_stream_that_is_not_stored_is_not_started_by_the_refused_call() {
+        val store = theStore()
+        storedStream(store) // another stream, so the event tables are there to read whichever test runs first
+        val stream = newStream()
+        store.lightweightSession().use { session ->
+            refused { session.expecting(stream, 1, Written(1), Written(2)) }
+            assertTrue(session.pendingChanges.streams().isEmpty())
+            session.saveChanges()
+        }
+        assertEquals(null to emptyList<Any?>(), stored(stream))
+    }
+
+    @Test
+    fun a_negative_version_leaves_nothing_in_the_session() {
+        val store = theStore()
+        val stream = storedStream(store)
+        store.lightweightSession().use { session ->
+            refused { session.expecting(stream, -1, Written(3)) }
+            assertTrue(session.pendingChanges.streams().isEmpty())
+            session.saveChanges()
+        }
+        assertEquals(2L to listOf<Any?>(1L, 2L), stored(stream))
+    }
+
+    @Test
+    fun a_refused_call_registers_no_event_type() {
+        val store = theStore()
+        val stream = storedStream(store)
+        store.lightweightSession().use { session ->
+            refused { session.expecting(stream, 0, RaceStarted("never")) }
+            assertTrue(session.pendingChanges.streams().isEmpty())
+        }
+        assertFalse(store.events.registry.isEventTypeRegistered(RaceStarted::class.java))
+    }
+
+    @Test
+    fun an_accepted_call_names_the_version_less_the_pending_events_and_its_own() {
+        val store = theStore()
+        val stream = storedStream(store)
+        store.lightweightSession().use { session ->
+            session.append(stream, Written(3))
+            val action = session.expecting(stream, 5, Written(4), Written(5))
+            assertEquals(2L, action.expectedVersionOnServer(), "5, less the pending event and the two of this call")
+            assertEquals(3, action.events().size)
+            session.saveChanges()
+        }
+        assertEquals(5L to listOf<Any?>(1L, 2L, 3L, 4L, 5L), stored(stream))
+    }
+
+    @Test
+    fun a_version_equal_to_the_events_of_the_call_is_accepted_and_starts_the_stream() {
+        val store = theStore()
+        val stream = newStream()
+        store.lightweightSession().use { session ->
+            val action = session.expecting(stream, 2, Written(1), Written(2))
+            assertEquals(0L, action.expectedVersionOnServer())
+            session.saveChanges()
+        }
+        assertEquals(2L to listOf<Any?>(1L, 2L), stored(stream))
+    }
+}
+
+class RefusedExpectedVersionWithGuidIdentityTests :
+    RefusedExpectedVersionTests("events_append_refused_version", StreamIdentity.AS_GUID)
+
+class RefusedExpectedVersionWithStringIdentityTests :
+    RefusedExpectedVersionTests("events_append_refused_version_string", StreamIdentity.AS_STRING)
+
+/**
  * An append that names the version the stream is to be at afterwards (#43), in the schema
  * `events_append_expected_version`. Ported from Marten 10.7.0 by name, each under the file it is from.
  *

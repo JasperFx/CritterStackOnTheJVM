@@ -56,6 +56,11 @@ There is no page-size setting: paging at 255 statements and 65,535 parameters is
 | `correlationIdEnabled`, `causationIdEnabled`, `headersEnabled`, `userNameEnabled`, `enableAllMetadata()` | off | `Events.MetadataConfig`. Opt-in, as in Marten 10. The columns are always on `mt_events`, as Marten creates the table; the flags add parameters to `mt_quick_append_events` |
 | `enableUniqueIndexOnEventId` | off | `Events.EnableUniqueIndexOnEventId` |
 | `enableEventTypeIndex` | off | `Events.EnableEventTypeIndex` |
+| `useIdentityMapForAggregates` | on | `Events.UseIdentityMapForAggregates` ([sessions](SESSIONS.md)) |
+| `useMandatoryStreamTypeDeclaration` | off | `Events.UseMandatoryStreamTypeDeclaration`: every new stream names its stream type ([events](EVENTS.md#a-store-that-asks-every-stream-for-its-type)) |
+| `streamIdType(type)` | none | The JVM's own: a type of the application's that names a stream, wrapping one `UUID` or one `String` ([events](EVENTS.md#a-stream-id-of-the-applications-own-type)). Marten finds a strong-typed id by the aggregate's identity member |
+| `addEventType`, `addEventTypes`, `mapEventType` | none | `Events.AddEventType`, `AddEventTypes`, `MapEventType` |
+| `clock` | the system's UTC clock | `Events.TimeProvider` |
 | append mode | `QUICK_WITH_SERVER_TIMESTAMPS` | Not a setting: the JVM store appends in this mode only |
 
 **No compatibility switches.** There is no `restoreV8Defaults` or `restoreV9Defaults`. The store always behaves as

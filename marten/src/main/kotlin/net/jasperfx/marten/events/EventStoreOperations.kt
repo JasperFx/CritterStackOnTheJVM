@@ -74,6 +74,19 @@ interface EventStoreOperations : QueryEventStore {
     fun startStream(streamKey: String, events: Iterable<*>): StreamAction
 
     /**
+     * [startStream] with the stream named by a value of a declared stream id type (`events.streamIdType`): a type
+     * of the application's own that wraps one `UUID` or one `String`, whichever names this store's streams. The
+     * stream's id is the value it wraps, and everything else is as for that value. A `UUID` or a `String` held in
+     * a variable of a wider type is taken too. **Any other argument is refused** (`IllegalArgumentException`,
+     * naming its type): with this form a call that leaves the stream id out compiles, and its first event stands
+     * where the id is expected.
+     */
+    fun startStream(aggregateType: Class<*>, streamId: Any, vararg events: Any): StreamAction
+    fun startStream(aggregateType: Class<*>, streamId: Any, events: Iterable<*>): StreamAction
+    fun startStream(streamId: Any, vararg events: Any): StreamAction
+    fun startStream(streamId: Any, events: Iterable<*>): StreamAction
+
+    /**
      * Start a stream of [aggregateType] under a new id, which the returned action carries (`id()`, or `key()` in a
      * store whose streams are named by a string, where it is a random `UUID` as text): Marten's
      * `StartStream<T>(…)`.
@@ -93,12 +106,17 @@ interface EventStoreOperations : QueryEventStore {
     fun append(streamKey: String, vararg events: Any): StreamAction
     fun append(streamKey: String, events: Iterable<*>): StreamAction
 
+    /** [append] with the stream named by a value of a declared stream id type; see [startStream]. */
+    fun append(streamId: Any, vararg events: Any): StreamAction
+    fun append(streamId: Any, events: Iterable<*>): StreamAction
+
     /**
      * Append [events] to the stream [streamId], expecting it to be at [expectedVersion] **after** the append:
      * Marten's `Append(Guid, long, …)`. The save fails with `EventStreamUnexpectedMaxEventIdException` when the
      * stream is at another version than [expectedVersion] less the events this session has for the stream, and
-     * writes nothing. An expected version below that number of events is refused here (`IllegalArgumentException`);
-     * as in Marten, the events are with the session's stream by then.
+     * writes nothing. An expected version below that number of events is refused here (`IllegalArgumentException`),
+     * before the events join the session: a refused call leaves the session as it was. Marten 10.7.0 refuses once
+     * the events are with the session's stream, and its next save stores them (measured).
      *
      * It has a name of its own, where Marten overloads `Append`: beside `append(stream, vararg events)` a call
      * with an `Int` version would compile in Kotlin and append the number as an event.
@@ -109,6 +127,10 @@ interface EventStoreOperations : QueryEventStore {
     /** [appendExpectingVersion] for a store whose streams are named by a string. */
     fun appendExpectingVersion(streamKey: String, expectedVersion: Long, vararg events: Any): StreamAction
     fun appendExpectingVersion(streamKey: String, expectedVersion: Long, events: Iterable<*>): StreamAction
+
+    /** [appendExpectingVersion] with the stream named by a value of a declared stream id type; see [startStream]. */
+    fun appendExpectingVersion(streamId: Any, expectedVersion: Long, vararg events: Any): StreamAction
+    fun appendExpectingVersion(streamId: Any, expectedVersion: Long, events: Iterable<*>): StreamAction
 
     /**
      * Append [events] to the stream [streamId] only if nothing else writes to it before this session saves:
@@ -122,6 +144,10 @@ interface EventStoreOperations : QueryEventStore {
     /** [appendOptimistic] for a store whose streams are named by a string. */
     fun appendOptimistic(streamKey: String, vararg events: Any): StreamAction
     fun appendOptimistic(streamKey: String, events: Iterable<*>): StreamAction
+
+    /** [appendOptimistic] with the stream named by a value of a declared stream id type; see [startStream]. */
+    fun appendOptimistic(streamId: Any, vararg events: Any): StreamAction
+    fun appendOptimistic(streamId: Any, events: Iterable<*>): StreamAction
 
     /**
      * Append [events] to the stream [streamId] holding its row locked until this session saves: Marten's
@@ -137,6 +163,10 @@ interface EventStoreOperations : QueryEventStore {
     /** [appendExclusive] for a store whose streams are named by a string. */
     fun appendExclusive(streamKey: String, vararg events: Any): StreamAction
     fun appendExclusive(streamKey: String, events: Iterable<*>): StreamAction
+
+    /** [appendExclusive] with the stream named by a value of a declared stream id type; see [startStream]. */
+    fun appendExclusive(streamId: Any, vararg events: Any): StreamAction
+    fun appendExclusive(streamId: Any, events: Iterable<*>): StreamAction
 
     /**
      * The stream [id] and its aggregate of [aggregateType], to decide on and append to: Marten's

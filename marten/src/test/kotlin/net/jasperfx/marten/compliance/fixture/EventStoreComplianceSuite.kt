@@ -9,6 +9,9 @@ import net.jasperfx.marten.compliance.AppendLedgerCredited
 import net.jasperfx.marten.compliance.AppendLedgerNoted
 import net.jasperfx.marten.compliance.AppendLedgerOpened
 import net.jasperfx.marten.compliance.ComplianceAccount
+import net.jasperfx.marten.compliance.GuardLetterA
+import net.jasperfx.marten.compliance.GuardLetterB
+import net.jasperfx.marten.compliance.GuardLetterC
 import net.jasperfx.marten.compliance.MilesWalked
 import net.jasperfx.marten.compliance.MoneyDeposited
 import net.jasperfx.marten.compliance.MoneyWithdrawn
@@ -30,6 +33,7 @@ import net.jasperfx.marten.compliance.TrailAbandoned
 import net.jasperfx.marten.compliance.TrailStarted
 import net.jasperfx.marten.compliance.VersionedParcel
 import net.jasperfx.marten.compliance.WithdrawableParcel
+import net.jasperfx.marten.events.TestRows
 import net.jasperfx.marten.test.StoreContext
 import net.jasperfx.marten.test.StoreFixture
 import net.jasperfx.projections.ProjectionLifecycle
@@ -191,10 +195,46 @@ class ComplianceFetchWritingLiveFixture : StoreFixture("compliance_fetch_writing
     }
 }
 
-/** `EventFailureCategoryCompliance`'s configuration, in `compliance_failures`. */
+/**
+ * `EventFailureCategoryCompliance`'s configuration, in `compliance_failures`, with the C# fixture's two data seams:
+ * no call of the store can make a stored event unreadable or its type unknown, so each changes the row underneath
+ * the store, with Marten's fixture's statements.
+ */
 class ComplianceFailuresFixture : StoreFixture("compliance_failures") {
     override fun configure(options: StoreOptions.Builder) {
         options.events { it.addEventTypes(listOf(AccountOpened::class.java, MoneyDeposited::class.java, MoneyWithdrawn::class.java)) }
+    }
+
+    private val rows = TestRows({ dataSource() }, { schemaName })
+
+    /** C#'s `MakeEventUnreadableAsync`: the body of the event at [sequence] becomes a JSON string. */
+    fun makeEventUnreadable(sequence: Long) {
+        check(rows.update("mt_events", "data = '\"unreadable\"'::jsonb", "where seq_id = ?", sequence) == 1) { "no event at that sequence" }
+    }
+
+    /** C#'s `MakeEventTypeUnknownAsync`: the event at [sequence] names a type, and a class, nothing here has. */
+    fun makeEventTypeUnknown(sequence: Long) {
+        val changed = rows.update(
+            "mt_events", "type = 'compliance_unknown', mt_dotnet_type = 'ComplianceTests.NotThere, ComplianceTests'", "where seq_id = ?", sequence,
+        )
+        check(changed == 1) { "no event at that sequence" }
+    }
+}
+
+/** `StreamIdentityGuardCompliance`'s configuration, in the schema `compliance_stream_identity_guard`. */
+class ComplianceStreamIdentityGuardFixture : StoreFixture("compliance_stream_identity_guard") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addEventTypes(listOf(GuardLetterA::class.java, GuardLetterB::class.java, GuardLetterC::class.java)) }
+    }
+}
+
+/** The same with string stream keys, in `compliance_stream_identity_guard_string`. */
+class ComplianceStreamIdentityGuardStringFixture : StoreFixture("compliance_stream_identity_guard_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.streamIdentity(StreamIdentity.AS_STRING)
+                .addEventTypes(listOf(GuardLetterA::class.java, GuardLetterB::class.java, GuardLetterC::class.java))
+        }
     }
 }
 

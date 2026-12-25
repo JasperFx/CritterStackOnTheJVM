@@ -1,0 +1,111 @@
+package net.jasperfx.marten.compliance
+
+import net.jasperfx.marten.compliance.fixture.ComplianceStreamIdentityGuardFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceStreamIdentityGuardStringFixture
+import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.UUID
+
+class GuardLetterA
+class GuardLetterB
+class GuardLetterC
+
+/**
+ * The stream type of the Guid-keyed facts. C#'s `GuardLetters` also counts its events; the facts ported here only
+ * start and read streams, and the aggregation node gives it its `apply` methods with the facts that fold it.
+ */
+class GuardLetters {
+    var id: UUID? = null
+    var count: Int = 0
+}
+
+/** The string-keyed twin of [GuardLetters]. */
+class GuardKeyedLetters {
+    var id: String = ""
+    var count: Int = 0
+}
+
+/**
+ * An empty stream identity (the empty `UUID`, or an empty stream key) names no stream and is never a wildcard:
+ * JasperFx.Events.ComplianceTests' `Suites/StreamIdentityGuardCompliance.cs` at JasperFx 3.35.0 (jasperfx#1472),
+ * ported from Marten's `empty_stream_identity_is_not_a_wildcard` (marten#6283).
+ *
+ * C#'s refusal is `ArgumentOutOfRangeException`; the JVM's is `IllegalArgumentException`. The C# theories over a
+ * key have two rows, the empty key and null. A Kotlin caller cannot pass null and a Java caller gets the
+ * language's `NullPointerException` at the call, so the JVM's one row is the empty key.
+ *
+ * The facts on aggregating, on `fetchLatest`, on the fetch for writing and on compacting belong to the nodes that
+ * build those calls for an empty identity (the ledger names each).
+ */
+class StreamIdentityGuardCompliance :
+    EventStoreComplianceSuite<ComplianceStreamIdentityGuardFixture>(ComplianceStreamIdentityGuardFixture::class.java) {
+    private val first = UUID.randomUUID()
+    private val second = UUID.randomUUID()
+    private val firstKey = "first-" + UUID.randomUUID().toString().replace("-", "")
+    private val secondKey = "second-" + UUID.randomUUID().toString().replace("-", "")
+    private val emptyGuid = UUID(0L, 0L)
+
+    private fun seedTwoStreams() {
+        openSession().use { session ->
+            session.events.startStream(GuardLetters::class.java, first, GuardLetterA(), GuardLetterB(), GuardLetterA())
+            session.events.startStream(GuardLetters::class.java, second, GuardLetterA(), GuardLetterC())
+            session.saveChanges()
+        }
+    }
+
+    private fun useStringIdentityAndSeed(stringConfiguration: ComplianceStreamIdentityGuardStringFixture) {
+        use(stringConfiguration)
+        openSession().use { session ->
+            session.events.startStream(GuardKeyedLetters::class.java, firstKey, GuardLetterA(), GuardLetterB(), GuardLetterA())
+            session.events.startStream(GuardKeyedLetters::class.java, secondKey, GuardLetterA(), GuardLetterC())
+            session.saveChanges()
+        }
+    }
+
+    // Marten: empty_stream_identity_is_not_a_wildcard.fetching_the_empty_guid_reads_nothing_when_there_is_no_such_stream
+    @Test
+    fun fetching_the_empty_guid_reads_nothing() {
+        seedTwoStreams()
+
+        val query = openSession()
+        assertTrue(query.events.fetchStream(emptyGuid).isEmpty())
+    }
+
+    // Marten: the remark on empty_stream_identity_is_not_a_wildcard, "Marten refuses both values on Append and
+    // StartStream"
+    @Test
+    fun the_empty_guid_cannot_be_started_or_appended_to() {
+        val session = openSession()
+
+        assertThrows(IllegalArgumentException::class.java) { session.events.startStream(emptyGuid, GuardLetterA()) }
+        assertThrows(IllegalArgumentException::class.java) { session.events.startStream(GuardLetters::class.java, emptyGuid, GuardLetterA()) }
+        assertThrows(IllegalArgumentException::class.java) { session.events.append(emptyGuid, GuardLetterA()) }
+        assertTrue(session.pendingChanges.streams().isEmpty())
+    }
+
+    // Marten: empty_stream_identity_is_not_a_wildcard.fetching_an_empty_or_null_key_reads_nothing
+    @Test
+    fun fetching_an_empty_or_null_key_reads_nothing(stringConfiguration: ComplianceStreamIdentityGuardStringFixture) {
+        val streamKey = ""
+        useStringIdentityAndSeed(stringConfiguration)
+
+        val query = openSession()
+        assertTrue(query.events.fetchStream(streamKey).isEmpty())
+        assertEquals(3, query.events.fetchStream(firstKey).size)
+    }
+
+    // The string twin of the_empty_guid_cannot_be_started_or_appended_to
+    @Test
+    fun an_empty_or_null_key_cannot_be_started_or_appended_to(stringConfiguration: ComplianceStreamIdentityGuardStringFixture) {
+        val streamKey = ""
+        use(stringConfiguration)
+        val session = openSession()
+
+        assertThrows(IllegalArgumentException::class.java) { session.events.startStream(streamKey, GuardLetterA()) }
+        assertThrows(IllegalArgumentException::class.java) { session.events.append(streamKey, GuardLetterA()) }
+        assertTrue(session.pendingChanges.streams().isEmpty())
+    }
+}

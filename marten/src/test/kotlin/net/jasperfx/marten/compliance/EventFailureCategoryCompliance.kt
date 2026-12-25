@@ -1,6 +1,8 @@
 package net.jasperfx.marten.compliance
 
+import net.jasperfx.events.EventDeserializationFailureException
 import net.jasperfx.events.NonExistentStreamException
+import net.jasperfx.events.UnknownEventTypeException
 import net.jasperfx.events.StreamLockedException
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.SessionOptions
@@ -20,7 +22,8 @@ import java.util.UUID
  *
  * The non-existent stream facts run on every store; the locked-stream facts need a lock a second session can run
  * into, which this store takes (`SupportsStreamLocking`). The two facts on reading an event that cannot be read
- * are the next push's, and the exclusive fetch against a held stream is the fetch-for-writing node's.
+ * change the row underneath the store, as the C# fixture does (`SupportsUnknownEventTypes`,
+ * `SupportsUnreadableEvents`). The exclusive fetch against a held stream is the fetch-for-writing node's.
  */
 class EventFailureCategoryCompliance : EventStoreComplianceSuite<ComplianceFailuresFixture>(ComplianceFailuresFixture::class.java) {
     private fun anAccount(): UUID {
@@ -30,6 +33,26 @@ class EventFailureCategoryCompliance : EventStoreComplianceSuite<ComplianceFailu
             session.saveChanges()
         }
         return id
+    }
+
+    private fun lastSequenceOf(id: UUID): Long = openSession().use { session -> session.events.fetchStream(id).last().sequence() }
+
+    @Test
+    fun reading_a_stream_with_an_event_of_an_unknown_type_fails_as_an_unknown_event_type() {
+        val id = anAccount()
+        fixture.makeEventTypeUnknown(lastSequenceOf(id))
+
+        val session = openSession()
+        assertThrows(UnknownEventTypeException::class.java) { session.events.fetchStream(id) }
+    }
+
+    @Test
+    fun reading_a_stream_with_an_unreadable_event_fails_as_a_deserialization_failure() {
+        val id = anAccount()
+        fixture.makeEventUnreadable(lastSequenceOf(id))
+
+        val session = openSession()
+        assertThrows(EventDeserializationFailureException::class.java) { session.events.fetchStream(id) }
     }
 
     /** The fixture's `OpenSessionThatGivesUpOnLocksQuickly`: Marten's is a session with a one-second timeout. */
