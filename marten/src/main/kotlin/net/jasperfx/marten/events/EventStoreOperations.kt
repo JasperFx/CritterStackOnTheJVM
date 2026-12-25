@@ -1,6 +1,7 @@
 package net.jasperfx.marten.events
 
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamAction
 import java.util.UUID
 
@@ -91,6 +92,44 @@ interface EventStoreOperations : QueryEventStore {
     /** [append] for a store whose streams are named by a string. */
     fun append(streamKey: String, vararg events: Any): StreamAction
     fun append(streamKey: String, events: Iterable<*>): StreamAction
+
+    /**
+     * The stream [id] and its aggregate of [aggregateType], to decide on and append to: Marten's
+     * `FetchForWriting<T>(Guid)`. One round trip. The handle carries the aggregate (null for a stream that is not
+     * stored) and the stream's version; events appended to it are written by `saveChanges()`, which fails with a
+     * `ConcurrencyException` (`EventStreamUnexpectedMaxEventIdException`) when the stream has moved since the fetch.
+     * A handle of a stream that is not stored starts it.
+     *
+     * How the aggregate is built follows the type's registration: a type an inline projection keeps
+     * (`projections { it.snapshot(type, INLINE) }` or `add(projection, INLINE)`) is loaded as the document it is;
+     * any other is built from the stream's events, as `aggregateStream` builds it.
+     *
+     * A read that times out, as it does while another transaction holds the stream locked, fails with
+     * `StreamLockedException`.
+     */
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID): EventStream<T>
+
+    /** [fetchForWriting] for a store whose streams are named by a string. */
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String): EventStream<T>
+
+    /**
+     * [fetchForWriting] for a caller that knows which version it decided on: Marten's
+     * `FetchForWriting<T>(Guid, long)`. A stream at another version fails here, with a `ConcurrencyException`.
+     */
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID, expectedVersion: Long): EventStream<T>
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String, expectedVersion: Long): EventStream<T>
+
+    /**
+     * [fetchForWriting] with the stream's row locked (`for update`) until the session is saved or closed: Marten's
+     * `FetchForExclusiveWriting<T>(Guid)`. Another exclusive fetch of the stream, and any append to it, waits for
+     * this session; a fetch that waits longer than the command timeout fails with `StreamLockedException`.
+     *
+     * **From this call until `saveChanges()` or `close()` the session holds a connection and a transaction**, also
+     * at read committed, where it otherwise holds nothing between calls; and that save is attempted once. Save or
+     * close the session soon. A stream that is not stored has no row to lock.
+     */
+    fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, id: UUID): EventStream<T>
+    fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamKey: String): EventStream<T>
 }
 
 /** `session.events.aggregateStream<Trip>(id)`. */
@@ -106,3 +145,25 @@ inline fun <reified T : Any> EventStoreOperations.startStream(id: UUID, vararg e
 /** `session.events.startStream<Trip>(key, started)`. */
 inline fun <reified T : Any> EventStoreOperations.startStream(streamKey: String, vararg events: Any): StreamAction =
     startStream(T::class.java, streamKey, *events)
+
+/** `session.events.fetchForWriting<Trip>(id)`. */
+inline fun <reified T : Any> EventStoreOperations.fetchForWriting(id: UUID): EventStream<T> = fetchForWriting(T::class.java, id)
+
+/** `session.events.fetchForWriting<Trip>(key)`. */
+inline fun <reified T : Any> EventStoreOperations.fetchForWriting(streamKey: String): EventStream<T> = fetchForWriting(T::class.java, streamKey)
+
+/** `session.events.fetchForWriting<Trip>(id, 3)`. */
+inline fun <reified T : Any> EventStoreOperations.fetchForWriting(id: UUID, expectedVersion: Long): EventStream<T> =
+    fetchForWriting(T::class.java, id, expectedVersion)
+
+/** `session.events.fetchForWriting<Trip>(key, 3)`. */
+inline fun <reified T : Any> EventStoreOperations.fetchForWriting(streamKey: String, expectedVersion: Long): EventStream<T> =
+    fetchForWriting(T::class.java, streamKey, expectedVersion)
+
+/** `session.events.fetchForExclusiveWriting<Trip>(id)`. */
+inline fun <reified T : Any> EventStoreOperations.fetchForExclusiveWriting(id: UUID): EventStream<T> =
+    fetchForExclusiveWriting(T::class.java, id)
+
+/** `session.events.fetchForExclusiveWriting<Trip>(key)`. */
+inline fun <reified T : Any> EventStoreOperations.fetchForExclusiveWriting(streamKey: String): EventStream<T> =
+    fetchForExclusiveWriting(T::class.java, streamKey)

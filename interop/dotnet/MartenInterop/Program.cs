@@ -68,6 +68,7 @@ public static partial class Program
                 "search-calls" => await SearchCalls(options),
                 "event-calls" => await EventCalls(options),
                 "snapshot-before-events" => await SnapshotBeforeEvents(options),
+                "listener-metadata" => await ListenerMetadata(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),

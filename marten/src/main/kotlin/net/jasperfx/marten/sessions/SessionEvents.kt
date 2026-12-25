@@ -1,14 +1,25 @@
 package net.jasperfx.marten.sessions
 
+import net.jasperfx.ConcurrencyException
+import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamAction
+import net.jasperfx.events.StreamActionType
+import net.jasperfx.events.StreamLockedException
+import net.jasperfx.marten.NewEvent
 import net.jasperfx.marten.events.EventOperation
 import net.jasperfx.marten.events.EventStorage
 import net.jasperfx.marten.events.EventStoreOperations
+import net.jasperfx.marten.events.SerializedEventBody
 import net.jasperfx.weasel.QueryHandler
+import net.jasperfx.weasel.SessionTransactionUnusableException
+import net.jasperfx.weasel.SqlStates
 import net.jasperfx.weasel.StorageOperation
 import net.jasperfx.weasel.UnitOfWork
+import java.net.SocketTimeoutException
+import java.sql.SQLException
 import java.util.UUID
 
 /** A stream a session will write at its next save, with the session of its tenant: an entry of Marten's `WorkTracker.Streams`. */
@@ -75,8 +86,21 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         if (storage.isGuid) start(aggregateType, storage.registry.streamIdGenerator().get(), events)
         else start(aggregateType, UUID.randomUUID().toString(), events)
 
+    /**
+     * Refuses an append made from a before-save listener: the save that called the listener prepared its events
+     * (their tenant, timestamps and the session's metadata) and built their statements before it, so the event could
+     * only be lost or written unprepared. Marten 10.7.0 does one or the other (measured, `docs/marten/EVENTS.md`).
+     */
+    fun assertAppendable() {
+        check(!core.eventsPrepared) {
+            "Events cannot be appended from a before-save listener: this save's events were prepared before its listeners ran. " +
+                "Append before saveChanges(), or from a SessionHandler of the command pipeline"
+        }
+    }
+
     private fun start(aggregateType: Class<*>?, id: UUID, events: Array<out Any>): StreamAction {
         session.assertWritable()
+        assertAppendable()
         storage.assertGuidIdentity()
         storage.assertStreamId(id)
         return track(StreamAction.start(storage.registry, id, *events).aggregateType(aggregateType))
@@ -84,6 +108,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
 
     private fun start(aggregateType: Class<*>?, key: String, events: Array<out Any>): StreamAction {
         session.assertWritable()
+        assertAppendable()
         storage.assertStringIdentity()
         storage.assertStreamKey(key)
         return track(StreamAction.start(storage.registry, key, *events).aggregateType(aggregateType))
@@ -99,6 +124,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     /** Marten's `EventGraph.Append`: the events join the action this session already has for the stream, if it has one. */
     private fun appendTo(id: UUID, events: Array<out Any>): StreamAction {
         session.assertWritable()
+        assertAppendable()
         storage.assertGuidIdentity()
         storage.assertStreamId(id)
         val existing = find { it.id() == id }
@@ -107,6 +133,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
 
     private fun appendTo(key: String, events: Array<out Any>): StreamAction {
         session.assertWritable()
+        assertAppendable()
         storage.assertStringIdentity()
         storage.assertStreamKey(key)
         val existing = find { it.key() == key }
@@ -117,6 +144,158 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
 
     private fun arrayOf(events: Iterable<*>): Array<Any> =
         events.map { it ?: throw NullPointerException("An event is null") }.toTypedArray()
+
+    // ---- fetching for writing ----
+
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID): EventStream<T> = fetch(aggregateType, id, null, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String): EventStream<T> = fetch(aggregateType, null, streamKey, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID, expectedVersion: Long): EventStream<T> =
+        fetch(aggregateType, id, null, expectedVersion, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String, expectedVersion: Long): EventStream<T> =
+        fetch(aggregateType, null, streamKey, expectedVersion, false)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, id: UUID): EventStream<T> = fetch(aggregateType, id, null, null, true)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamKey: String): EventStream<T> =
+        fetch(aggregateType, null, streamKey, null, true)
+
+    /**
+     * Marten's fetch plans for writing, in one round trip of two statements: the stream's version (`for update` when
+     * [exclusive]) and what the aggregate is built from.
+     *
+     * - **Live** (`FetchLivePlan`), for a type with no inline projection: the stream's events, applied in order.
+     *   The handle starts at the stream's version, or at the version of the last event read when that is higher
+     *   (the two statements are two snapshots at read committed).
+     * - **Inline** (`FetchInlinedPlan`), for a type an inline projection keeps as a document: the document, loaded
+     *   by id. With `events.useIdentityMapForAggregates` (the default) the session keeps an identity map for the
+     *   type from here on, lightweight or not, and holds the document: the save's inline projection applies the
+     *   new events to that instance and reads nothing.
+     *
+     * An [expected] version other than the stream's fails here, with Marten's message. A stream that is not stored
+     * gives a handle at version 0 with no aggregate, which starts the stream when it is saved.
+     */
+    private fun <T : Any> fetch(type: Class<T>, id: UUID?, key: String?, expected: Long?, exclusive: Boolean): EventStream<T> {
+        session.assertWritable()
+        if (id != null) {
+            storage.assertGuidIdentity()
+            storage.assertStreamId(id)
+        } else {
+            storage.assertStringIdentity()
+            storage.assertStreamKey(key!!)
+        }
+        val identity: Any = id ?: key!!
+        storage.ensureStorage()
+        val inline = core.store.options.projections.registrationFor(type)?.lifecycle == ProjectionLifecycle.INLINE
+        val aggregate: T?
+        val starting: Long
+        try {
+            // Marten's BeginTransactionAsync: the lock the first statement takes has to last until the save
+            if (exclusive) core.lifetime.holdTransaction()
+            val version = Capture(storage.streamVersion(id, key, session.tenantId, exclusive))
+            if (inline) {
+                val documents = core.store.documents.storageFor(type)
+                val documentId = documents.identityKey(identity)
+                if (core.store.options.events.useIdentityMapForAggregates) session.useIdentityMapFor(type)
+                val load = Capture(documents.loadHandler(documentId, session))
+                core.batch.enlist(version)
+                core.batch.enlist(load)
+                core.read()
+                starting = version.value ?: 0L
+                assertExpectedVersion(type, identity, expected, starting)
+                // as a load by id in a session that tracks the type: the instance the session holds is the document
+                val tracked = session.trackedDocumentsFor(type)
+                val held = tracked?.get(documentId)?.takeIf(type::isInstance)?.let(type::cast)
+                val loaded = load.value
+                if (held == null && loaded != null) {
+                    tracked?.put(documentId, loaded)
+                    if (core.listeners.isNotEmpty()) core.documentLoaded(documentId, loaded)
+                }
+                aggregate = held ?: loaded
+            } else {
+                val events = Capture(storage.streamEvents(id, key, session.tenantId))
+                core.batch.enlist(version)
+                core.batch.enlist(events)
+                core.read()
+                val stored = version.value ?: 0L
+                assertExpectedVersion(type, identity, expected, stored)
+                val read = events.value ?: emptyList()
+                aggregate = storage.aggregate(type, identity, read)
+                // Marten's completeStream: an append that committed between the two statements is in the events
+                val reached = if (read.isEmpty()) stored else maxOf(stored, read[read.size - 1].version())
+                starting = if (expected == null) reached else stored
+            }
+        } catch (e: ConcurrencyException) {
+            throw e
+        } catch (e: Throwable) {
+            // Marten's two tests: the read timed out, most likely waiting for a locked row, or the session's
+            // transaction had already failed
+            if (maybeLocked(e)) throw StreamLockedException(identity, e)
+            throw e
+        }
+        val action = if (starting == 0L) startingAction(id, key) else appendingAction(id, key)
+        action.aggregateType(type)
+        action.expectedVersionOnServer(starting)
+        return SessionEventStream(this, action, aggregate)
+    }
+
+    private fun assertExpectedVersion(type: Class<*>, identity: Any, expected: Long?, actual: Long) {
+        if (expected != null && expected != actual) {
+            throw ConcurrencyException("Expected the existing version to be $expected, but was $actual", type, identity)
+        }
+    }
+
+    /**
+     * Marten's `StartStream` of a fetch plan (marten#6094): a stream this session is already starting (an earlier
+     * fetch of the same new stream, or a refused save being tried again) gets the same action, or the session
+     * would start it twice.
+     */
+    private fun startingAction(id: UUID?, key: String?): StreamAction {
+        val existing = find { if (id != null) it.id() == id else it.key() == key }
+        if (existing != null && existing.actionType() == StreamActionType.START) return existing
+        return track(if (id != null) StreamAction(id, StreamActionType.START) else StreamAction(key, StreamActionType.START))
+    }
+
+    /** Marten's `AppendToStream` of a fetch plan: `Append(id)` with no event, which joins the action the session has. */
+    private fun appendingAction(id: UUID?, key: String?): StreamAction =
+        find { if (id != null) it.id() == id else it.key() == key }
+            ?: track(if (id != null) StreamAction(id, StreamActionType.APPEND) else StreamAction(key, StreamActionType.APPEND))
+
+    private fun maybeLocked(e: Throwable): Boolean {
+        var cause: Throwable? = e
+        var depth = 0
+        while (cause != null && depth++ < 16) {
+            if (cause is SessionTransactionUnusableException || cause is SocketTimeoutException) return true
+            if (cause is SQLException && (cause.sqlState == SqlStates.QUERY_CANCELED || cause.sqlState == SqlStates.IN_FAILED_TRANSACTION)) return true
+            cause = cause.cause
+        }
+        return false
+    }
+
+    /** For [SessionEventStream]: an event as the registry wraps it. */
+    fun wrap(event: Any): Event<*> = storage.registry.buildEvent(event)
+
+    /**
+     * The command pipeline's append (#8): [events] that are JSON already, under the type names their decider gave
+     * them, to the Guid stream [streamId], with [expectedVersion] as the version the stream must be at, or null
+     * for no check. It is written by the same statement as any other append of the save.
+     */
+    fun appendSerialized(streamId: UUID, events: List<NewEvent>, expectedVersion: Long?): StreamAction {
+        session.assertWritable()
+        assertAppendable()
+        storage.assertGuidIdentity()
+        storage.assertStreamId(streamId)
+        val action = track(StreamAction(streamId, StreamActionType.APPEND))
+        if (expectedVersion != null) action.expectedVersionOnServer(expectedVersion)
+        for (i in events.indices) {
+            val event = events[i]
+            action.addEvent(Event.of(SerializedEventBody(event.json)).eventTypeName(event.type))
+        }
+        return action
+    }
+
+    /** Whether [action] is one this session will write at its next save. */
+    fun isPending(action: StreamAction): Boolean = core.streams?.any { it.action === action } == true
+
+    /** For [SessionEventStream.tryFastForwardVersion]: write [action] at the next save. */
+    fun resume(action: StreamAction) { track(action) }
 
     /** Marten's `TryFindStream`: the stream of that identity, of this session's tenant where events are per tenant. */
     private inline fun find(matches: (StreamAction) -> Boolean): StreamAction? {
@@ -142,19 +321,30 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
 
         /**
          * Marten's `QuickEventAppender.registerOperationsForStreams`: for the streams of [core] that have events, the
-         * lock statement when there are several, then each stream prepared (its tenant, its timestamps, the
-         * session's metadata, the versions where they are known) and its append. Returns whether anything was
+         * lock statement when there are several, then the version checks of the handles that appended nothing and
+         * asked for one, then each stream prepared (its tenant, its timestamps, the session's metadata, the versions
+         * where they are known) and its append. Returns whether anything was
          * queued. A stream that fails to prepare leaves nothing of this save's event operations behind.
          */
         fun queue(core: SessionCore, unitOfWork: UnitOfWork): Boolean {
             val pending = core.streams ?: return false
             var writing: ArrayList<PendingStream>? = null
-            for (stream in pending) if (stream.action.events().isNotEmpty()) (writing ?: ArrayList<PendingStream>().also { writing = it }).add(stream)
-            val streams = writing ?: return false
+            var asserting: ArrayList<PendingStream>? = null
+            for (stream in pending) {
+                val action = stream.action
+                if (action.events().isNotEmpty()) (writing ?: ArrayList<PendingStream>().also { writing = it }).add(stream)
+                else if (action.alwaysEnforceConsistency() && action.expectedVersionOnServer() != null) {
+                    (asserting ?: ArrayList<PendingStream>().also { asserting = it }).add(stream)
+                }
+            }
+            if (writing == null && asserting == null) return false
+            val streams: List<PendingStream> = writing ?: emptyList()
             val storage = core.store.events
             storage.ensureStorage()
             try {
                 storage.lockOperation(streams.map { it.action }, unitOfWork)?.let(unitOfWork::add)
+                // a handle that appended nothing and asked for its version to be checked: Marten's AssertStreamVersion
+                asserting?.forEach { unitOfWork.add(storage.assertVersionOperation(it.action)) }
                 for (stream in streams) {
                     val action = stream.action
                     action.prepareEvents(action.expectedVersionOnServer() ?: 0L, storage.registry, null, stream.session.metadataContext)
@@ -183,4 +373,49 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
             }
         }
     }
+}
+
+/**
+ * The handle a fetch for writing returns: Marten's `EventStream<T>`, over the session's `StreamAction` for the
+ * stream. The starting version is the action's expected version, which the save hands to `mt_quick_append_events`.
+ */
+internal class SessionEventStream<T : Any>(
+    private val owner: SessionEvents,
+    private var action: StreamAction,
+    private val aggregate: T?,
+) : EventStream<T> {
+    override fun aggregate(): T? = aggregate
+    override fun startingVersion(): Long = action.expectedVersionOnServer() ?: 0L
+    override fun currentVersion(): Long = startingVersion() + action.events().size
+    override fun id(): UUID? = action.id()
+    override fun key(): String? = action.key()
+    override fun events(): List<EventEnvelope<*>> = action.events()
+
+    override fun appendOne(event: Any) {
+        owner.assertAppendable()
+        action.addEvent(owner.wrap(event))
+    }
+
+    override fun appendMany(vararg events: Any) {
+        for (event in events) appendOne(event)
+    }
+
+    override fun appendMany(events: Iterable<*>) {
+        for (event in events) appendOne(event ?: throw NullPointerException("An event is null"))
+    }
+
+    override fun alwaysEnforceConsistency(): Boolean = action.alwaysEnforceConsistency()
+
+    override fun alwaysEnforceConsistency(value: Boolean) {
+        action.alwaysEnforceConsistency(value)
+    }
+
+    /** Marten's `TryFastForwardVersion`: nothing while the action is still to be saved; after it, a new one at its version. */
+    override fun tryFastForwardVersion() {
+        if (owner.isPending(action)) return
+        action = action.fastForward()
+        owner.resume(action)
+    }
+
+    override fun toString(): String = "EventStream(${action.key() ?: action.id()}, from ${startingVersion()}, ${action.events().size} pending)"
 }

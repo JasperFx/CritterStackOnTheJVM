@@ -35,9 +35,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
-/** Marten's `CreateEvent`, `DEvent` and `Finished`. */
+/** Marten's `CreateEvent` and `Finished`. */
 class CreateEvent(var a: Int = 0, var b: Int = 0, var c: Int = 0, var d: Int = 0)
-class DEvent
 class Finished
 
 /** Marten's `MyAggregate`: its `version` is the aggregate's version. */

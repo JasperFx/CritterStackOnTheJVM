@@ -60,13 +60,25 @@ Ten methods on `DocumentStore`. Each of the three kinds opens with no argument, 
 
 | Level | Reads | `saveChanges()` | Held between calls |
 |---|---|---|---|
-| `READ_COMMITTED` | a pooled connection in autocommit, one round trip, returned | its own transaction on its own connection; re-run by the store's write retry rules, each attempt on a new connection | **nothing** |
+| `READ_COMMITTED` | a pooled connection in autocommit, one round trip, returned | its own transaction on its own connection; re-run by the store's write retry rules, each attempt on a new connection | **nothing**, except after an exclusive fetch for writing (below) |
 | `REPEATABLE_READ`, `SERIALIZABLE` | on the held transaction | on the held transaction, **one attempt**, then commit | a connection and its transaction, from the first read until `saveChanges()` or `close()` |
 
 A repeatable-read or serializable session has one snapshot: what it reads does not change while it is open. Its
 save is never re-run, because a re-run would write decisions made on a snapshot that is gone (marten#5528); a
 `40001` reaches the caller as `ConcurrentUpdateException`. After a save, committed or failed, the connection goes back
 to the pool and the next call starts a new transaction and a new snapshot.
+
+**The one case where a read-committed session holds a connection: an exclusive fetch for writing.**
+`session.events.fetchForExclusiveWriting(…)` locks the stream's row, and a lock lives as long as its transaction, so
+from that call the session keeps the connection and the transaction of the fetch until `saveChanges()` or `close()`
+([Events](EVENTS.md)). The save then runs on that transaction and is attempted once, as at the held levels, and after
+it, committed or failed, the session holds nothing again. `close()` without a save rolls the transaction back, which
+releases the lock, and returns the connection (`FetchForWritingRoundTripTests`: the connection is out while the
+handle is held and back after the close; `FetchForWritingTests`: a second session then takes the lock). A writer
+that waits for the row longer than its command timeout gets `StreamLockedException`; its transaction is failed until
+its session is closed, as Marten's is, and the session rolls it back before it returns the connection: the
+driver's transaction state at the moment of the return is idle (`FetchForWritingTests`, with a data source that
+asks the driver), so nothing is left to the pool, and the same store reads on and later takes the lock.
 
 The held levels set the isolation on the connection with JDBC's `setTransactionIsolation`, as `OwnedTransactions`
 does, and rely on the pool to reset it when the connection is returned. *(inferred)*: HikariCP resets the isolation
@@ -116,8 +128,12 @@ Raw SQL that reads (a query by SQL, the advanced SQL calls, a stream, the next v
    Marten's `UnitOfWork.Sort`).
 4. Every listener's `beforeSaveChanges(session)`, which sees all of the above pending. A listener may queue more
    document work, which is written after what was sorted. An exception stops the save: nothing is sent and the
-   pending work is kept. Events a listener appends here are not part of this save's statements, as in Marten
-   *(inferred from Marten's source, not measured)*.
+   pending work is kept. **A listener that appends events here is refused** (`IllegalStateException`, which
+   stops the save like any other): the save's events were prepared in step 2. Marten 10.7.0 writes such an event
+   unprepared when its stream is one of the save, and loses a stream a listener starts (measured,
+   [EVENTS.md](EVENTS.md)). A correlation id, causation id, user name or header a
+   listener sets on the session here is not on this save's events, which took the session's values in step 2, as
+   in Marten (measured, [EVENTS.md](EVENTS.md)).
 5. The operations are built into one composite statement and sent.
 6. The commit.
 7. Every listener's `afterCommit(session, changeSet)`.
@@ -279,10 +295,17 @@ observer, the composite cache, and the store's own schema. Every attempt of a co
 2. opens a session bound to the attempt's connection and transaction, with the pipeline's `sessionOptions(...)`
    (tenant, timeout, listeners; the isolation level is `PipelineOptions.isolation`, since the pipeline owns the
    transaction);
-3. loads the stream's version and state through the session's batch: one composite, one round trip;
-4. decides, queues the append and the inline snapshot on the session, hands the session to the `EventSink`
+3. loads the stream's version and state through the session's batch: one composite, one round trip. The version
+   is the event store's own version statement, and the state the decider's snapshot or a fold of the stream's
+   stored event bodies ([Events](EVENTS.md), #8);
+4. decides, queues the append (one `mt_quick_append_events` call through the session's event store, with the
+   loaded version as its expected version) and the inline snapshot on the session, hands the session to the `EventSink`
    (`publish(stream, events, firstVersion, session)`), which may queue more with `queueOperation`;
-5. calls `saveChanges()`: the before-save listeners, one composite, one round trip. The transaction strategy commits,
+5. calls `saveChanges()`: the events prepared with the session's metadata, the before-save listeners, one
+   composite, one round trip. So what a before-save listener sets on the session (a user name, a header) is not on
+   the command's events, as in Marten (measured, [Events](EVENTS.md)); a `SessionHandler` sets them before it
+   appends. A hook that runs on the pipeline's session before a decider's append is a candidate for the pipeline,
+   not built. The transaction strategy commits,
    and the after-commit listeners run only for the attempt whose transaction committed. With a caller-owned
    transaction they wait for the caller's commit.
 
@@ -318,8 +341,9 @@ store's options (or the `mt_streams` name) and `QuickAppendEvents` the store's o
 appends and, for the metadata columns the store keeps, the session's correlation id, causation id, user name and
 headers, read when the command is written and therefore after the before-save listeners. It is still the spike's
 append (Guid stream ids, no stream type, no .NET type name, no tags, one metadata value for every event of the call).
-The store's own append is `session.events` ([Events](EVENTS.md), #8); the spike operations stay only until the
-command pipeline moves onto it, later in #8. A version check that fails in the function (`MT003`) and the unique violations
+The store's own append is `session.events` ([Events](EVENTS.md), #8), and the command pipeline runs on it now.
+`QuickAppendEvents`, `AssertStreamVersion` and `StreamVersion` stay for spike 1's execution and retry tests and
+its benchmark until `event-append-complete`. A version check that fails in the function (`MT003`) and the unique violations
 two concurrent appends to one stream end in (`mt_events`' stream-and-version key, or the streams' primary key when
 both started the stream) are `EventStreamUnexpectedMaxEventIdException`, so the pipeline re-runs the command.
 

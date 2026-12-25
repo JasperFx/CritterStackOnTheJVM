@@ -1,7 +1,10 @@
 package plainjava;
 
+import net.jasperfx.ConcurrencyException;
 import net.jasperfx.events.EmptyEventStreamException;
 import net.jasperfx.events.EventEnvelope;
+import net.jasperfx.events.EventStream;
+import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException;
 import net.jasperfx.events.ExistingStreamIdCollisionException;
 import net.jasperfx.events.StreamAction;
 import net.jasperfx.events.StreamIdentity;
@@ -29,6 +32,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,7 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * #8, the Java path: plain Java (javac, no Kotlin compiler and no annotation processor) starts streams, appends to
  * them, reads them and aggregates them live through {@code session.getEvents()}. Every call that takes events is an
  * overload Java can call, with the events one by one or as a collection, and the aggregate is built by an explicit
- * {@code evolve}: the path every language has.
+ * {@code evolve}: the path every language has. The fetches for writing return a handle Java reads and appends
+ * through, for an aggregate built live and for one kept inline.
  */
 class PlainJavaEventTests {
     private static final Instant NOW = Instant.parse("2026-05-06T07:08:09.123456Z");
@@ -307,6 +312,117 @@ class PlainJavaEventTests {
         try (QuerySession session = inlineStore.querySession()) {
             assertNull(session.load(RideSummary.class, id));
             assertEquals(4, session.getEvents().fetchStream(id).size());
+        }
+    }
+
+    @Test
+    void a_stream_is_fetched_for_writing_and_appended_to_through_the_handle() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStream<Ride> stream = session.getEvents().fetchForWriting(Ride.class, id);
+            assertNull(stream.aggregate());
+            assertEquals(0L, stream.startingVersion());
+            assertEquals(id, stream.id());
+            assertNull(stream.key());
+            stream.appendOne(new RideRequested("eve"));
+            stream.appendMany(new RideExtended(2), new RideExtended(3));
+            stream.appendMany(List.of(new RideExtended(4)));
+            assertEquals(4L, stream.currentVersion());
+            assertEquals(4, stream.events().size());
+            session.saveChanges();
+        }
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStream<Ride> stream = session.getEvents().fetchForWriting(Ride.class, id, 4L);
+            assertEquals("eve", stream.aggregate().rider);
+            assertEquals(9, stream.aggregate().kilometres);
+            assertEquals(4L, stream.startingVersion());
+            stream.appendOne(new RideExtended(1));
+            session.saveChanges();
+
+            // the version the caller expects is checked at the fetch
+            ConcurrencyException stale = assertThrows(ConcurrencyException.class, () -> session.getEvents().fetchForWriting(Ride.class, id, 4L));
+            assertEquals("Expected the existing version to be 4, but was 5", stale.getMessage());
+        }
+        try (DocumentSession session = store.lightweightSession()) {
+            // the stream's row is locked until this session saves or closes
+            EventStream<Ride> stream = session.getEvents().fetchForExclusiveWriting(Ride.class, id);
+            assertEquals(5L, stream.startingVersion());
+            stream.appendOne(new RideExtended(10));
+            session.saveChanges();
+        }
+        try (QuerySession session = store.querySession()) {
+            assertEquals(20, session.getEvents().aggregateStream(Ride.class, id).kilometres);
+        }
+    }
+
+    @Test
+    void a_write_behind_a_handle_fails_its_save_and_a_handle_can_ask_for_the_check_without_appending() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("fay"));
+            session.saveChanges();
+        }
+        try (DocumentSession session = store.lightweightSession(); DocumentSession other = store.lightweightSession()) {
+            EventStream<Ride> stream = session.getEvents().fetchForWriting(Ride.class, id);
+            stream.appendOne(new RideExtended(1));
+            other.getEvents().append(id, new RideExtended(100));
+            other.saveChanges();
+            assertThrows(EventStreamUnexpectedMaxEventIdException.class, session::saveChanges);
+        }
+        try (DocumentSession session = store.lightweightSession(); DocumentSession other = store.lightweightSession()) {
+            EventStream<Ride> stream = session.getEvents().fetchForWriting(Ride.class, id);
+            assertFalse(stream.alwaysEnforceConsistency());
+            stream.alwaysEnforceConsistency(true);
+            other.getEvents().append(id, new RideExtended(100));
+            other.saveChanges();
+            // nothing was appended through the handle, and the save still checks the version it was fetched at
+            assertThrows(EventStreamUnexpectedMaxEventIdException.class, session::saveChanges);
+        }
+    }
+
+    @Test
+    void a_stream_named_by_a_string_is_fetched_for_writing() {
+        String key = "ride/" + UUID.randomUUID();
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            EventStream<KeyedRide> stream = session.getEvents().fetchForWriting(KeyedRide.class, key);
+            assertNull(stream.aggregate());
+            assertEquals(key, stream.key());
+            assertNull(stream.id());
+            stream.appendOne(new RideExtended(4));
+            session.saveChanges();
+        }
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            assertEquals(4, session.getEvents().fetchForWriting(KeyedRide.class, key, 1L).aggregate().kilometres);
+            EventStream<KeyedRide> stream = session.getEvents().fetchForExclusiveWriting(KeyedRide.class, key);
+            stream.appendOne(new RideExtended(6));
+            session.saveChanges();
+        }
+        try (QuerySession session = keyedStore.querySession()) {
+            assertEquals(10, session.getEvents().aggregateStream(KeyedRide.class, key).kilometres);
+        }
+    }
+
+    @Test
+    void an_aggregate_kept_inline_is_fetched_as_its_document_and_the_save_writes_the_snapshot() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            EventStream<RideSummary> stream = session.getEvents().fetchForWriting(RideSummary.class, id);
+            assertNull(stream.aggregate());
+            stream.appendMany(new RideRequested("gus"), new RideExtended(5));
+            session.saveChanges();
+        }
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            EventStream<RideSummary> stream = session.getEvents().fetchForWriting(RideSummary.class, id, 2L);
+            assertEquals("gus", stream.aggregate().rider);
+            assertEquals(2L, stream.aggregate().version);
+            assertEquals(2L, stream.startingVersion());
+            stream.appendOne(new RideExtended(7));
+            session.saveChanges();
+        }
+        try (QuerySession session = inlineStore.querySession()) {
+            RideSummary summary = session.load(RideSummary.class, id);
+            assertEquals(12, summary.kilometres);
+            assertEquals(3L, summary.version);
         }
     }
 }

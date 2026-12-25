@@ -155,6 +155,12 @@ internal class EventStorage(
     fun identityOf(stream: StreamAction): Any = if (isGuid) stream.id() else stream.key()
 
     /**
+     * Marten's `AssertStreamVersion`, for a stream handle that asked for its version to be checked and appended
+     * nothing (`alwaysEnforceConsistency`): the save reads the stream's version and fails when it has moved.
+     */
+    fun assertVersionOperation(stream: StreamAction): StorageOperation = AssertStreamVersion(this, stream)
+
+    /**
      * An event's timestamp as `mt_quick_append_events` takes it: cut to microseconds as Npgsql cuts a
      * `DateTimeOffset`, in UTC. Only what a .NET `DateTimeOffset` holds is taken, since .NET reads the row too.
      */
@@ -173,6 +179,20 @@ internal class EventStorage(
 
     /** The events of one stream in the order they were appended, archived and skipped ones left out. */
     fun streamEvents(id: UUID?, key: String?, tenantId: String): QueryHandler<List<Event<*>>> = StreamEvents(this, id, key, tenantId)
+
+    /**
+     * The stream's version, 0 when it is not stored: Marten's `BuildCommandForReadingVersionForStream`, the first
+     * statement of a fetch for writing. With [forUpdate] the stream's row is locked until the transaction ends.
+     */
+    fun streamVersion(id: UUID?, key: String?, tenantId: String, forUpdate: Boolean): QueryHandler<Long> =
+        StreamVersion(this, id, key, tenantId, forUpdate)
+
+    /**
+     * The same select as [streamEvents], folded over each event's type alias and JSON text with no event built:
+     * the load of the command pipeline, whose deciders read events as they are stored.
+     */
+    fun <S> foldStream(id: UUID, tenantId: String, initial: S, evolve: SerializedEventFolder<S>): QueryHandler<S> =
+        FoldSerializedEvents(this, id, tenantId, initial, evolve)
 
     /** One row of the stream select as an event: Marten's `EventDocumentStorage.Resolve`. */
     fun readEvent(rs: ResultSet): Event<*> {
@@ -305,7 +325,9 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
             ids[i] = event.id()
             types[i] = event.eventTypeName()
             javaTypes[i] = event.javaTypeName()
-            bodies[i] = storage.serializer.toJson(event.data())
+            val data = event.data()
+            // the command pipeline's events come as JSON already; everything else is written by the store's serializer
+            bodies[i] = if (data is SerializedEventBody) data.json else storage.serializer.toJson(data)
             timestamps[i] = storage.timestampText(event.timestamp())
             causationIds?.set(i, event.causationId())
             correlationIds?.set(i, event.correlationId())
@@ -493,4 +515,81 @@ internal class StreamEvents(
         while (rs.next()) events.add(storage.readEvent(rs))
         return events
     }
+}
+
+/**
+ * The body of an event that is JSON already: what the command pipeline appends for a decider's `NewEvent`. The
+ * append writes [json] as it is, under the type alias the event carries, with no class name.
+ */
+internal class SerializedEventBody(@JvmField val json: String)
+
+/** One step of a fold over stored events: the state, the event's type alias and its JSON. */
+internal fun interface SerializedEventFolder<S> {
+    fun evolve(state: S, type: String, json: String): S
+}
+
+/** [StreamEvents]' rows (the same events, in the same order) folded as stored text. */
+internal class FoldSerializedEvents<S>(
+    private val storage: EventStorage,
+    private val id: UUID,
+    private val tenantId: String,
+    private val initial: S,
+    private val folder: SerializedEventFolder<S>,
+) : QueryHandler<S> {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select d.type, d.data from ").appendIdentifier(storage.eventsTable)
+            .append(" as d where d.is_archived = FALSE and d.is_skipped = FALSE")
+        if (storage.conjoined) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
+        builder.append(" and d.stream_id = ").appendParameter(id).append(" order by d.seq_id")
+    }
+
+    override fun handle(rs: ResultSet, index: Int): S {
+        var state = initial
+        while (rs.next()) state = folder.evolve(state, rs.getString(1), rs.getString(2))
+        return state
+    }
+}
+
+/** `select version from mt_streams where id = ? [and tenant_id = ?] [for update]`, as Marten writes it for a fetch for writing. */
+internal class StreamVersion(
+    private val storage: EventStorage,
+    private val id: UUID?,
+    private val key: String?,
+    private val tenantId: String,
+    private val forUpdate: Boolean,
+) : QueryHandler<Long> {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select version from ").appendIdentifier(storage.streamsTable).append(" where id = ")
+        if (id != null) builder.appendParameter(id) else builder.appendParameter(key)
+        if (storage.conjoined) builder.append(" and tenant_id = ").appendParameter(tenantId)
+        if (forUpdate) builder.append(" for update")
+    }
+
+    override fun handle(rs: ResultSet, index: Int): Long = if (rs.next()) rs.getLong(1) else 0L
+}
+
+/**
+ * Weasel's `AssertStreamVersionOperation` as Marten 10.7.0 queues it: for a stream with no events to append whose
+ * handle asked for consistency, read the version and compare. A stream that is not stored is at version 0, which
+ * is a conflict only when another version was expected (marten#5345).
+ */
+internal class AssertStreamVersion(private val storage: EventStorage, private val stream: StreamAction) : StorageOperation, EventOperation {
+    override val returnsRows get() = true
+
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select version from ").appendIdentifier(storage.streamsTable).append(" where id = ")
+        if (storage.isGuid) builder.appendParameter(stream.id()) else builder.appendParameter(stream.key())
+        if (storage.conjoined) builder.append(" and tenant_id = ").appendParameter(stream.tenantId())
+    }
+
+    override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
+        val rs = result.resultSet
+        val expected = stream.expectedVersionOnServer() ?: return
+        val actual = if (rs != null && rs.next()) rs.getLong(1) else 0L
+        if (actual != expected) {
+            failures.add(EventStreamUnexpectedMaxEventIdException(storage.identityOf(stream), stream.aggregateType(), expected, actual))
+        }
+    }
+
+    override fun toString(): String = "Assert that event stream ${storage.identityOf(stream)} is at version ${stream.expectedVersionOnServer()}"
 }

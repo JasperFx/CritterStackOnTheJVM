@@ -1,6 +1,9 @@
 package net.jasperfx.marten
 
-import net.jasperfx.events.TenancyStyle
+import net.jasperfx.events.StreamAction
+import net.jasperfx.marten.events.EventStorage
+import net.jasperfx.marten.sessions.Capture
+import net.jasperfx.marten.sessions.SessionEvents
 import net.jasperfx.marten.sessions.SessionImpl
 import net.jasperfx.weasel.*
 
@@ -140,6 +143,12 @@ fun interface SessionHandler<C, R> {
  * One attempt = acquire a connection, begin, open a session bound to that connection, LOAD in one round trip (stream
  * version [for update] + the stream's events, one composite through the session's batch), fold, decide, queue the
  * append and the inline snapshot on the session, and `saveChanges()`: one composite, one round trip. Then commit.
+ *
+ * The load and the append are the event store's own (#8): the statements `fetchForWriting` reads a stream with, and
+ * the one append statement of `session.events`, on the store's `mt_quick_append_events`. A decider's events are
+ * JSON already, and are written as they are under the type names the decider gives them; a refused append is the
+ * event store's `EventStreamUnexpectedMaxEventIdException`, or `ExistingStreamIdCollisionException` when the
+ * stream was new to this command and another one started it first.
  * The session's listeners, correlation and timeout apply as in any session; its after-commit listeners run once the
  * transaction has really committed, whoever owns it.
  *
@@ -192,9 +201,6 @@ class CommandPipeline private constructor(b: Builder) {
 
     private val schema: Identifier = Identifier.of(store.options.databaseSchemaName)
     private val defaultSnapshotTable = DbObjectName(schema, DEFAULT_SNAPSHOT_TABLE)
-    private val streams: DbObjectName = streamsTable(store.options)
-    private val events: DbObjectName = eventsTable(store.options)
-    private val conjoined = store.options.events.tenancyStyle == TenancyStyle.CONJOINED
     private val timeoutMillis: Long = (sessionOptions.timeout ?: store.options.commandTimeout).toMillis()
 
     /**
@@ -243,6 +249,7 @@ class CommandPipeline private constructor(b: Builder) {
     fun <C, S> handle(decider: Decider<C, S>, command: C, strategy: TransactionStrategy): CommandResult {
         val stream = decider.streamId(command)
         var built: UnitOfWork? = null // BatchReplay only: the batch built on attempt 1
+        var replayed: StreamAction? = null // and its stream, whose events take their versions from each answer
         var appended = 0
         return attempts(strategy, { built?.reset() }) { ctx, attempt, conn ->
             val replay = built
@@ -250,7 +257,7 @@ class CommandPipeline private constructor(b: Builder) {
                 // Marten's model, the #5528 negative control: the batch built on attempt 1, sent again as it is
                 beforeAppend?.run(attempt, conn)
                 send(ctx, conn, replay)
-                return@attempts CommandResult(finalVersion(replay, appended), attempt, appended)
+                return@attempts CommandResult(replayed?.let(::lastVersion) ?: -1L, attempt, appended)
             }
             val session = store.openBoundSession(sessionOptions, conn, strategy, ctx, CommandKind.Command)
             val loaded = load(session, decider, stream)
@@ -261,15 +268,18 @@ class CommandPipeline private constructor(b: Builder) {
             eventSink?.publish(stream, events, loaded.version + 1, session)
             if (options.rerun == RerunMode.BatchReplay) {
                 val uow = session.core.unitOfWork
+                // what a save does before it sends: the stream becomes its statement, ahead of the snapshot's
+                if (SessionEvents.queue(session.core, uow)) uow.sortWith(SessionEvents.EVENTS_FIRST)
                 uow.build()
                 built = uow
+                replayed = append
                 beforeAppend?.run(attempt, conn)
                 send(ctx, conn, uow)
             } else {
                 beforeAppend?.run(attempt, conn)
                 session.saveChanges() // one composite, one round trip; resets the unit of work, and the rentals with it
             }
-            CommandResult(append.versions[events.size - 1], attempt, events.size)
+            CommandResult(lastVersion(append), attempt, events.size)
         }
     }
 
@@ -349,9 +359,6 @@ class CommandPipeline private constructor(b: Builder) {
         ctx.observer.flushed(CommandKind.Command, uow.pageCount, uow.operations.size)
     }
 
-    private fun finalVersion(uow: UnitOfWork, events: Int): Long =
-        uow.operations.firstNotNullOfOrNull { it as? QuickAppendEvents }?.let { it.versions[events - 1] } ?: -1L
-
     /** The outcome of the last failed attempt on the calling thread is not kept; tests use the exception. */
     fun classify(e: Throwable, ctx: AttemptContext): Outcome {
         val acc = WriteRetryClassifier.Acc()
@@ -386,40 +393,15 @@ class CommandPipeline private constructor(b: Builder) {
 
     class Loaded<S>(@JvmField val version: Long, @JvmField val state: S)
 
-    /**
-     * The stream's version [for update] and its events (or its snapshot document): two statements written by one
-     * handler, read in order.
-     */
-    private inner class LoadStream<C, S>(private val decider: Decider<C, S>, private val stream: UUID, private val tenantId: String) : QueryHandler<Loaded<S>> {
-        private var version = 0L
-        override val statementCount: Int get() = 2
-
+    /** The decider's state out of its snapshot document, for the #5528 controls. */
+    private inner class SnapshotState<C, S>(private val decider: Decider<C, S>, private val stream: UUID) : QueryHandler<S> {
         override fun configureCommand(builder: CommandBuilder) {
-            builder.append("select version from ").appendIdentifier(streams).append(" where id = ").appendParameter(stream)
-            if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenantId)
-            if (options.exclusive) builder.append(" for update")
-            builder.startNewCommand()
-            if (options.stateFromSnapshot) {
-                builder.append("select data::text from ").appendIdentifier(snapshotTable(decider)).append(" where id = ").appendParameter(stream)
-            } else {
-                builder.append("select type, data::text from ").appendIdentifier(events).append(" where stream_id = ").appendParameter(stream)
-                if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenantId)
-                builder.append(" order by version")
-            }
+            builder.append("select data::text from ").appendIdentifier(snapshotTable(decider)).append(" where id = ").appendParameter(stream)
         }
 
-        override fun handle(rs: ResultSet, index: Int): Loaded<S>? {
-            if (index == 0) {
-                version = if (rs.next()) rs.getLong(1) else 0L
-                return null
-            }
-            var state = decider.initial()
-            if (options.stateFromSnapshot) {
-                if (rs.next()) state = decider.fromSnapshot(rs.getString(1)) ?: state
-            } else {
-                while (rs.next()) state = decider.evolve(state, rs.getString(1), rs.getString(2))
-            }
-            return Loaded(version, state)
+        override fun handle(rs: ResultSet, index: Int): S {
+            val state = decider.initial()
+            return if (rs.next()) decider.fromSnapshot(rs.getString(1)) ?: state else state
         }
     }
 
@@ -428,9 +410,27 @@ class CommandPipeline private constructor(b: Builder) {
         return if (table === DEFAULT_SNAPSHOT_TABLE) defaultSnapshotTable else DbObjectName(schema, table)
     }
 
-    /** Stream version [for update] and its events: ONE composite, ONE round trip, through the session's batch. */
-    private fun <C, S> load(session: SessionImpl, decider: Decider<C, S>, stream: UUID): Loaded<S> =
-        session.read(LoadStream(decider, stream, session.tenantId))!!
+    /**
+     * Stream version [for update] and its events (or its snapshot document): ONE composite, ONE round trip, through
+     * the session's batch. The two statements are the ones a fetch for writing sends (#8): the version as Marten
+     * reads it, and the stream's events in Marten's order, the archived and skipped ones left out.
+     */
+    private fun <C, S> load(session: SessionImpl, decider: Decider<C, S>, stream: UUID): Loaded<S> {
+        val storage: EventStorage = store.events
+        storage.assertGuidIdentity()
+        val core = session.core
+        core.assertOpen()
+        val version = Capture(storage.streamVersion(stream, null, session.tenantId, options.exclusive))
+        val state: Capture<S> = Capture(
+            if (options.stateFromSnapshot) SnapshotState(decider, stream)
+            else storage.foldStream(stream, session.tenantId, decider.initial()) { state, type, json -> decider.evolve(state, type, json) },
+        )
+        core.batch.enlist(version)
+        core.batch.enlist(state)
+        core.read()
+        @Suppress("UNCHECKED_CAST")
+        return Loaded(version.value ?: 0L, state.value as S)
+    }
 
     /**
      * Load a stream's version and state through [session]: the load step of [handle], for a [SessionHandler] that
@@ -438,14 +438,11 @@ class CommandPipeline private constructor(b: Builder) {
      */
     fun <C, S> load(session: DocumentSession, decider: Decider<C, S>, stream: UUID): Loaded<S> = load(session as SessionImpl, decider, stream)
 
-    private fun <C, S> queueAppend(session: SessionImpl, decider: Decider<C, S>, stream: UUID, loaded: Loaded<S>, events: List<NewEvent>): QuickAppendEvents {
-        val r = session.core.unitOfWork.rentals
-        val n = events.size
-        val ids = r.rentUuids(n); val types = r.rentStrings(n); val bodies = r.rentStrings(n); val ts = r.rentLongs(n)
-        val now = System.currentTimeMillis()
-        for (i in 0 until n) { ids[i] = UUID.randomUUID(); types[i] = events[i].type; bodies[i] = events[i].json; ts[i] = now }
-        val append = QuickAppendEvents(store.options, stream, ids, types, bodies, ts, if (options.optimistic) loaded.version else null, session)
-        session.queueOperation(append)
+    /** The version the append's answer gave its last event. */
+    private fun lastVersion(append: StreamAction): Long = append.events().let { it[it.size - 1].version() }
+
+    private fun <C, S> queueAppend(session: SessionImpl, decider: Decider<C, S>, stream: UUID, loaded: Loaded<S>, events: List<NewEvent>): StreamAction {
+        val append = (session.events as SessionEvents).appendSerialized(stream, events, if (options.optimistic) loaded.version else null)
         var state = loaded.state
         for (ev in events) state = decider.evolve(state, ev.type, ev.json)
         decider.snapshot(state)?.let { session.queueOperation(UpsertDocument(snapshotTable(decider), stream, it, UUID.randomUUID())) }

@@ -254,6 +254,189 @@ public static partial class Program
     }
 
     /// <summary>
+    /// Which of a session's metadata values reach the events of a save: the ones the session had when the events were
+    /// appended, and the ones a listener sets in <c>BeforeSaveChangesAsync</c>. One stream is started in a session
+    /// whose values are set before the append; a second in a session whose listener sets them when the save begins.
+    /// Answers with the metadata columns of each stream's event. For a shape that keeps every metadata column.
+    /// </summary>
+    private static async Task<object> ListenerMetadata(Dictionary<string, string> o)
+    {
+        var schema = o["schema"];
+        await using var store = OpenStore(o);
+
+        async Task<object> Row(Guid stream)
+        {
+            await using var conn = new NpgsqlConnection(ConnectionString(o));
+            await conn.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                $"select correlation_id, causation_id, user_name, headers::text from {Quote(schema)}.mt_events where stream_id = @id", conn);
+            command.Parameters.AddWithValue("id", stream);
+            await using var reader = await command.ExecuteReaderAsync();
+            if (!await reader.ReadAsync()) return new { found = false };
+            return new
+            {
+                found = true,
+                correlationId = reader.IsDBNull(0) ? null : reader.GetString(0),
+                causationId = reader.IsDBNull(1) ? null : reader.GetString(1),
+                userName = reader.IsDBNull(2) ? null : reader.GetString(2),
+                headers = reader.IsDBNull(3) ? null : reader.GetString(3)
+            };
+        }
+
+        var before = Guid.NewGuid();
+        await using (var session = store.LightweightSession())
+        {
+            session.CorrelationId = "trace-1";
+            session.CausationId = "span-9";
+            session.LastModifiedBy = "pat";
+            session.SetHeader("region", "eu");
+            session.Events.StartStream(before, new TripStarted("ann", 3));
+            await session.SaveChangesAsync();
+        }
+
+        var listened = Guid.NewGuid();
+        var listener = new MetadataAtTheSave();
+        await using (var session = store.LightweightSession(new Marten.Services.SessionOptions { Listeners = { listener } }))
+        {
+            session.CorrelationId = "trace-1";
+            session.Events.StartStream(listened, new TripStarted("bob", 2));
+            await session.SaveChangesAsync();
+        }
+
+        // What a before-save listener adds to the save: an event appended to a stream of the save, a stream it
+        // starts, and a document it stores. Read after the save, and again after a second save of the same session.
+        async Task<object> Added(Guid same, Guid other, Guid document)
+        {
+            await using var conn = new NpgsqlConnection(ConnectionString(o));
+            await conn.OpenAsync();
+            async Task<long?> Scalar(string sql, Guid id)
+            {
+                await using var command = new NpgsqlCommand(sql, conn);
+                command.Parameters.AddWithValue("id", id);
+                return await command.ExecuteScalarAsync() is { } value and not DBNull ? Convert.ToInt64(value) : null;
+            }
+
+            var rows = new List<object>();
+            await using (var command = new NpgsqlCommand(
+                $"select version, seq_id, type, mt_dotnet_type, tenant_id, timestamp::text, correlation_id, causation_id, user_name, headers::text, " +
+                $"(timestamp = transaction_timestamp()) from {Quote(schema)}.mt_events where stream_id = @id order by version", conn))
+            {
+                command.Parameters.AddWithValue("id", same);
+                await using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    rows.Add(new
+                    {
+                        version = reader.GetInt64(0),
+                        sequence = reader.GetInt64(1),
+                        type = reader.GetString(2),
+                        dotnetType = reader.IsDBNull(3) ? null : reader.GetString(3),
+                        tenantId = reader.IsDBNull(4) ? null : reader.GetString(4),
+                        timestamp = reader.IsDBNull(5) ? null : reader.GetString(5),
+                        correlationId = reader.IsDBNull(6) ? null : reader.GetString(6),
+                        causationId = reader.IsDBNull(7) ? null : reader.GetString(7),
+                        userName = reader.IsDBNull(8) ? null : reader.GetString(8),
+                        headers = reader.IsDBNull(9) ? null : reader.GetString(9)
+                    });
+                }
+            }
+
+            await using var query = store.QuerySession();
+            return new
+            {
+                sameStreamRows = rows,
+                sameStreamVersion = await Scalar($"select version from {Quote(schema)}.mt_streams where id = @id", same),
+                sameStreamEvents = await Scalar($"select count(*) from {Quote(schema)}.mt_events where stream_id = @id", same),
+                otherStreamVersion = await Scalar($"select version from {Quote(schema)}.mt_streams where id = @id", other),
+                otherStreamEvents = await Scalar($"select count(*) from {Quote(schema)}.mt_events where stream_id = @id", other),
+                documentStored = await query.LoadAsync<InteropUser>(document) != null
+            };
+        }
+
+        var same = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var document = Guid.NewGuid();
+        var adding = new AddsAtTheSave(same, other, document);
+        object afterTheSave;
+        object afterASecondSave;
+        object secondSave;
+        await using (var session = store.LightweightSession(new Marten.Services.SessionOptions { Listeners = { adding } }))
+        {
+            session.CorrelationId = "trace-2";
+            session.LastModifiedBy = "cy";
+            session.Events.StartStream(same, new TripStarted("cy", 4));
+            await session.SaveChangesAsync();
+            afterTheSave = await Added(same, other, document);
+            try
+            {
+                await session.SaveChangesAsync();
+                secondSave = new { ok = true };
+            }
+            catch (Exception e)
+            {
+                secondSave = new
+                {
+                    ok = false,
+                    error = e.GetType().FullName,
+                    sqlState = SqlStateOf(e),
+                    message = e.Message.Length > 300 ? e.Message[..300] : e.Message
+                };
+            }
+
+            afterASecondSave = await Added(same, other, document);
+        }
+
+        return new
+        {
+            martenVersion = MartenVersion,
+            shape = o["shape"],
+            schema,
+            setBeforeTheAppend = await Row(before),
+            setByABeforeSaveListener = await Row(listened),
+            listenerCalls = listener.Calls,
+            addedByABeforeSaveListener = new
+            {
+                afterTheSave,
+                secondSave,
+                afterASecondSave,
+                listenerCalls = adding.Calls
+            }
+        };
+    }
+
+    /// <summary>
+    /// On the first save only: appends an event to a stream of the save, starts another stream and stores a document.
+    /// </summary>
+    private sealed class AddsAtTheSave(Guid same, Guid other, Guid document): DocumentSessionListenerBase
+    {
+        public int Calls;
+
+        public override Task BeforeSaveChangesAsync(IDocumentSession session, CancellationToken token)
+        {
+            if (Calls++ > 0) return Task.CompletedTask;
+            session.Events.Append(same, new TripLeg(7));
+            session.Events.StartStream(other, new TripStarted("di", 1));
+            session.Store(FixtureData.User(document));
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Sets the session's user name, a header and its causation id when the save begins.</summary>
+    private sealed class MetadataAtTheSave: DocumentSessionListenerBase
+    {
+        public int Calls;
+
+        public override Task BeforeSaveChangesAsync(IDocumentSession session, CancellationToken token)
+        {
+            Calls++;
+            session.LastModifiedBy = "pat";
+            session.SetHeader("region", "eu");
+            session.CausationId = "span-9";
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
     /// Waits for the first attempt of every tombstone write the store has queued: Marten's own
     /// <c>EventGraph.WaitForPendingTombstonesAsync</c>, which is internal ("for tests, and for store disposal").
     /// False when this Marten has no such method.

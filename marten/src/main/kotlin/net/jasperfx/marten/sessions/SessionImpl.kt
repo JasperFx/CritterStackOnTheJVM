@@ -111,7 +111,9 @@ internal class ChangeSetSnapshot(operations: List<StorageOperation>, streams: Li
     override fun updated(): List<Any> = documents(ChangeKind.UPDATED)
     override fun deleted(): List<DocumentDeletion> =
         all.filter { it is DocumentOperation && it.kind == ChangeKind.DELETED }.map { Deletion((it as DocumentOperation).documentType, it.id!!) }
-    override fun hasOutstandingWork(): Boolean = all.isNotEmpty() || actions.any { it.events().isNotEmpty() }
+    /** Marten's `HasOutstandingWork`: an operation, events to append, or a version a stream handle asked the save to check. */
+    override fun hasOutstandingWork(): Boolean = all.isNotEmpty() ||
+        actions.any { it.events().isNotEmpty() || (it.alwaysEnforceConsistency() && it.expectedVersionOnServer() != null) }
 
     override fun operationsFor(documentType: Class<*>): List<StorageOperation> =
         all.filter { it is DocumentOperation && it.documentType == documentType }.map { (it as DocumentOperation).inner }
@@ -137,6 +139,12 @@ internal class SessionCore(
     val lifetime: SessionLifetime,
 ) {
     var requestCount = 0
+
+    /**
+     * True while the before-save listeners of a save run. The save's events were prepared before them, so an event
+     * appended now would be lost or written unprepared: [SessionEvents] refuses it.
+     */
+    var eventsPrepared = false
     var closed = false
     var correlationId: String? = store.options.correlationSource.correlationId()
     var causationId: String? = store.options.correlationSource.causationId()
@@ -168,7 +176,11 @@ internal class SessionCore(
 
     private fun hasPendingEvents(): Boolean {
         val pending = streams ?: return false
-        for (i in pending.indices) if (pending[i].action.events().isNotEmpty()) return true
+        for (i in pending.indices) {
+            val action = pending[i].action
+            // Marten's HasOutstandingWork: events to append, or a version a stream handle asked the save to check
+            if (action.events().isNotEmpty() || (action.alwaysEnforceConsistency() && action.expectedVersionOnServer() != null)) return true
+        }
         return false
     }
 
@@ -719,7 +731,10 @@ internal open class SessionImpl(
      * Marten's `SaveChangesAsync`: nothing pending, nothing done; the streams' statements and the inline
      * projections; the sort; the before-save listeners; the composite; the commit; the after-commit listeners with
      * what was written; a clean unit of work. A failure keeps the pending work, so the caller may eject from it and
-     * save again. Events a before-save listener appends are not part of this save's statements, as in Marten.
+     * save again. A before-save listener that appends events is refused, and the refusal fails the save: the save's
+     * events are prepared by then. Marten 10.7.0 writes such an event unprepared when its stream is one of the save
+     * (a timestamp of `-infinity`, no session metadata) and loses a stream the listener starts (measured,
+     * `docs/marten/EVENTS.md`).
      */
     final override fun saveChanges() {
         assertWritable()
@@ -734,12 +749,15 @@ internal open class SessionImpl(
         OperationOrder.sort(unitOfWork, core.store.documents)
         // Marten writes a save's event operations before its document operations
         if (events) unitOfWork.sortWith(SessionEvents.EVENTS_FIRST)
+        core.eventsPrepared = true
         try {
             for (i in listeners.indices) listeners[i].beforeSaveChanges(session)
         } catch (e: Throwable) {
             // the streams stay pending, and their statements are built again at the next save
             if (events) SessionEvents.unqueue(unitOfWork)
             throw e
+        } finally {
+            core.eventsPrepared = false
         }
         // a patch nobody added an action to has no statement to write: it is left out, and the rest is saved (marten#6361)
         unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }

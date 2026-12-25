@@ -41,10 +41,12 @@ class QuestStarted(var name: String = "")
 class MembersJoined(var day: Int = 0, var location: String = "", var members: List<String> = emptyList())
 class MembersDeparted(var members: List<String> = emptyList())
 
-/** Marten's `AEvent`, `BEvent` and `CEvent`. */
+/** Marten's `AEvent`, `BEvent`, `CEvent`, `DEvent` and `EEvent`. */
 class AEvent
 class BEvent
 class CEvent
+class DEvent
+class EEvent
 
 /** Marten's `cannot_start_a_stream_with_zero_events.IssueCreated`. */
 class IssueCreated(var issueId: UUID = UUID.randomUUID(), var description: String = "")
@@ -64,17 +66,22 @@ class Quest {
     fun apply(e: MembersDeparted) { members.removeAll(e.members) }
 }
 
-/** Marten's `SimpleAggregate`: it counts the events of each kind. */
+/** Marten's `SimpleAggregate`: it counts the events of each kind, and its `version` is the aggregate's version. */
 @Aggregate
 class SimpleAggregate {
+    var version: Int = 0
     var id: UUID = UUID(0L, 0L)
     var aCount: Int = 0
     var bCount: Int = 0
     var cCount: Int = 0
+    var dCount: Int = 0
+    var eCount: Int = 0
 
-    fun apply(e: AEvent) { aCount++ }
-    fun apply(e: BEvent) { bCount++ }
-    fun apply(e: CEvent) { cCount++ }
+    @Suppress("UNUSED_PARAMETER") fun apply(e: AEvent) { aCount++ }
+    @Suppress("UNUSED_PARAMETER") fun apply(e: BEvent) { bCount++ }
+    @Suppress("UNUSED_PARAMETER") fun apply(e: CEvent) { cCount++ }
+    @Suppress("UNUSED_PARAMETER") fun apply(e: DEvent) { dCount++ }
+    @Suppress("UNUSED_PARAMETER") fun apply(e: EEvent) { eCount++ }
 }
 
 /** An aggregate with a read-only id: the stream's id is not written to it. */
@@ -147,6 +154,22 @@ class EventAppendTests : OneOffConfigurationsContext("events_append") {
         val events = store.querySession().use { it.events.fetchStream(streamId) }
         assertEquals(3, events.size)
         assertEquals(3L, events[2].version())
+    }
+
+    @Test
+    fun fetch_for_writing_against_a_missing_stream_still_versions_from_one() {
+        val streamId = UUID.randomUUID()
+        store.lightweightSession().use {
+            val stream = it.events.fetchForWriting(SimpleAggregate::class.java, streamId)
+            stream.appendMany(AEvent(), BEvent())
+            it.saveChanges()
+        }
+
+        val events = store.querySession().use { it.events.fetchStream(streamId) }
+        assertEquals(2, events.size)
+        assertEquals(1L, events[0].version())
+        assertEquals(2L, events[1].version())
+        assertEquals(2L, streamVersion(streamId))
     }
 
     @Test
@@ -435,6 +458,121 @@ class EventAppendTests : OneOffConfigurationsContext("events_append") {
         sql.clear()
         store.start(UUID.randomUUID(), AEvent())
         assertFalse(sql.executedSql().contains("for no key update"), sql.executedSql())
+    }
+
+    // ---- a before-save listener and the save's events: the events are prepared before the listeners run
+
+    /** Runs [work] in the first save it is told of, and nothing after that. */
+    private class OnceBeforeSave(private val work: (DocumentSession) -> Unit) : DocumentSessionListener {
+        var calls = 0
+
+        override fun beforeSaveChanges(session: DocumentSession) {
+            if (calls++ == 0) work(session)
+        }
+    }
+
+    private fun assertRefusedAppend(e: IllegalStateException) {
+        assertTrue(e.message!!.contains("before-save listener"), e.message)
+        assertTrue(e.message!!.contains("Append before saveChanges(), or from a SessionHandler"), e.message)
+    }
+
+    /**
+     * Marten 10.7.0 writes an event a before-save listener appends to a stream of the save unprepared (a timestamp
+     * of `-infinity`, none of the session's metadata), measured by the interop harness. Here the append is refused,
+     * the save fails with nothing written, and its work stays pending: the next save writes it once.
+     */
+    @Test
+    fun a_before_save_listener_that_appends_to_a_stream_of_the_save_is_refused() {
+        val streamId = UUID.randomUUID()
+        val note = QuestNote(text = "kept")
+        val listener = OnceBeforeSave { it.events.append(streamId, BEvent()) }
+        store.lightweightSession().use { session ->
+            session.listeners.add(listener)
+            val started = session.events.startStream(SimpleAggregate::class.java, streamId, AEvent())
+            session.store(note)
+
+            assertRefusedAppend(assertThrows(IllegalStateException::class.java) { session.saveChanges() })
+            assertNull(streamRow(streamId), "nothing of the refused save is written")
+            assertEquals(0L, rows.count("mt_events"))
+            assertNull(store.querySession().use { it.load(QuestNote::class.java, note.id) })
+            assertEquals(1, started.events().size, "the listener's event did not join the stream")
+            assertSame(started, session.pendingChanges.streams().single())
+            assertTrue(session.pendingChanges.hasOutstandingWork())
+
+            session.saveChanges()
+        }
+        assertEquals(1L, streamVersion(streamId))
+        assertEquals(1L, rows.count("mt_events"))
+        assertEquals("kept", store.querySession().use { it.load(QuestNote::class.java, note.id) }!!.text)
+        assertEquals(2, listener.calls)
+    }
+
+    /** Marten 10.7.0 loses a stream a before-save listener starts, silently (measured). Here it is refused. */
+    @Test
+    fun a_before_save_listener_that_starts_a_stream_is_refused() {
+        val streamId = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        store.lightweightSession().use { session ->
+            session.listeners.add(OnceBeforeSave { it.events.startStream(SimpleAggregate::class.java, other, BEvent()) })
+            session.events.startStream(SimpleAggregate::class.java, streamId, AEvent())
+
+            assertRefusedAppend(assertThrows(IllegalStateException::class.java) { session.saveChanges() })
+            assertEquals(0L, streamCount())
+            assertEquals(1, session.pendingChanges.streams().size, "the listener's stream is not tracked")
+
+            session.saveChanges()
+        }
+        assertEquals(1L, streamVersion(streamId))
+        assertNull(streamRow(other))
+    }
+
+    @Test
+    fun a_before_save_listener_that_appends_through_a_handle_is_refused() {
+        val streamId = UUID.randomUUID()
+        store.start(streamId, AEvent())
+        store.lightweightSession().use { session ->
+            val stream = session.events.fetchForWriting(SimpleAggregate::class.java, streamId)
+            stream.appendOne(BEvent())
+            session.listeners.add(OnceBeforeSave { stream.appendMany(CEvent(), DEvent()) })
+
+            assertRefusedAppend(assertThrows(IllegalStateException::class.java) { session.saveChanges() })
+            assertEquals(1L, streamVersion(streamId))
+            assertEquals(1, stream.events().size)
+
+            session.saveChanges()
+        }
+        assertEquals(2L, streamVersion(streamId))
+    }
+
+    /** A document a before-save listener stores is part of the save, as in Marten (measured). */
+    @Test
+    fun a_document_a_before_save_listener_stores_is_saved_with_the_events() {
+        val streamId = UUID.randomUUID()
+        val note = QuestNote(text = "from the listener")
+        store.lightweightSession().use { session ->
+            session.listeners.add(OnceBeforeSave { it.store(note) })
+            session.events.startStream(SimpleAggregate::class.java, streamId, AEvent())
+            session.saveChanges()
+        }
+        assertEquals(1L, streamVersion(streamId))
+        assertEquals("from the listener", store.querySession().use { it.load(QuestNote::class.java, note.id) }!!.text)
+    }
+
+    /** The refusal is for the listeners of a save only: once the save has finished, the session appends as before. */
+    @Test
+    fun an_append_after_a_save_with_a_listener_works_as_before() {
+        val streamId = UUID.randomUUID()
+        store.lightweightSession().use { session ->
+            session.listeners.add(OnceBeforeSave { })
+            session.events.startStream(SimpleAggregate::class.java, streamId, AEvent())
+            session.saveChanges()
+
+            session.events.append(streamId, BEvent())
+            session.events.startStream(SimpleAggregate::class.java, UUID.randomUUID(), CEvent())
+            session.saveChanges()
+        }
+        assertEquals(2L, streamVersion(streamId))
+        assertEquals(2L, streamCount())
     }
 
     @Test

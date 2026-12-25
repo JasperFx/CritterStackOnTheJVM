@@ -40,6 +40,13 @@ internal interface SessionLifetime {
      */
     fun openCursor(builder: CommandBuilder): SessionCursor
 
+    /**
+     * Keep one connection and one transaction from the next read until [commit] or [close]: Marten's
+     * `BeginTransactionAsync`, which an exclusive fetch for writing calls so that the row lock it takes lasts until
+     * the save (#8). Nothing changes where the lifetime already holds a transaction, its own or a caller's.
+     */
+    fun holdTransaction()
+
     /** Roll back and release whatever is held. */
     fun close()
 }
@@ -75,9 +82,22 @@ internal class SessionCursor(private val cursor: RowCursor, private val release:
  * The default, at read committed: Marten's `AutoClosingLifetime`. Nothing is held between calls. A read takes a
  * pooled connection in autocommit for one round trip; a save runs in a transaction of its own on a connection of its
  * own, and may be re-run by the store's write retry rules, on a new connection each time.
+ *
+ * An exclusive fetch for writing changes that until the next save or the close (#8): from that fetch on the session
+ * holds one connection and one transaction, in which the stream's row stays locked, and its save is attempted once.
  */
 internal class AutoClosingLifetime(private val store: DocumentStore, private val timeoutMillis: Long) : SessionLifetime {
     private var executor: BatchExecutor? = null
+
+    /**
+     * Set by [holdTransaction] and cleared by the save or the close that ends it: while it is, the session reads and
+     * saves on that one connection, as a session at a higher isolation level does, and its save is attempted once.
+     */
+    private var held: HeldTransactionLifetime? = null
+
+    override fun holdTransaction() {
+        if (held == null) held = HeldTransactionLifetime(store, null, timeoutMillis)
+    }
 
     override fun newBatch(): BatchedQuery {
         val batch = BatchedQuery(store.ownedTransactions, store.readPolicy, store.compositeCache)
@@ -87,9 +107,19 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
         return batch
     }
 
-    override fun executeRead(batch: BatchedQuery) = batch.execute()
+    override fun executeRead(batch: BatchedQuery) {
+        val holding = held
+        if (holding != null) holding.executeRead(batch) else batch.execute()
+    }
 
     override fun commit(unitOfWork: UnitOfWork) {
+        val holding = held
+        if (holding != null) {
+            // committed or failed, the held transaction is over, and the lock it kept with it
+            held = null
+            holding.commit(unitOfWork)
+            return
+        }
         val ex = executor ?: BatchExecutor(store.ownedTransactions, store.writePolicy).also {
             it.observer = store.options.observer
             it.commandTimeoutMillis = timeoutMillis
@@ -106,6 +136,8 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
      * in pages only inside a transaction. The connection goes back when the cursor closes.
      */
     override fun openCursor(builder: CommandBuilder): SessionCursor {
+        // in the held transaction when there is one: the cursor then ends with it
+        held?.let { return it.openCursor(builder) }
         val dataSource = store.options.dataSource
         if (AmbientTransactionDetector.defaultDetector().transactionBoundTo(dataSource)) throw AmbientTransactionException()
         val connection = dataSource.connection
@@ -135,7 +167,11 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
         }
     }
 
-    override fun close() {}
+    override fun close() {
+        val holding = held ?: return
+        held = null
+        holding.close()
+    }
 }
 
 /**
@@ -146,7 +182,8 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
  */
 internal class HeldTransactionLifetime(
     private val store: DocumentStore,
-    private val isolation: IsolationLevel,
+    /** Null leaves the connection at the level it came with: what a read-committed session's other work runs at. */
+    private val isolation: IsolationLevel?,
     private val timeoutMillis: Long,
 ) : SessionLifetime {
     private var connection: Connection? = null
@@ -163,7 +200,8 @@ internal class HeldTransactionLifetime(
         val opened = dataSource.connection
         try {
             opened.autoCommit = false
-            opened.transactionIsolation = isolation.jdbcLevel
+            // the driver sends a statement of its own to set a level, so it is asked only when one was chosen
+            if (isolation != null) opened.transactionIsolation = isolation.jdbcLevel
         } catch (e: Throwable) {
             try { opened.close() } catch (c: Throwable) { e.addSuppressed(c) }
             throw e
@@ -179,6 +217,9 @@ internal class HeldTransactionLifetime(
         batch.observer = store.options.observer
         return batch
     }
+
+    /** It holds one already, from its first read. */
+    override fun holdTransaction() {}
 
     override fun executeRead(batch: BatchedQuery) = batch.executeOn(connection())
 
@@ -253,6 +294,9 @@ internal class BoundLifetime(
         batch.observer = store.options.observer
         return batch
     }
+
+    /** The caller's transaction is the one held. */
+    override fun holdTransaction() {}
 
     override fun executeRead(batch: BatchedQuery) = batch.executeOn(connection)
 

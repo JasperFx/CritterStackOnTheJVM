@@ -20,7 +20,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-append-complete` | 99 | 4 | 0 | 58 | 0 | 62 |
 | `event-reads` | 76 | 0 | 0 | 56 | 0 | 56 |
 | `aggregation-live-inline` | 48 | 21 | 0 | 31 | 0 | 52 |
-| `fetch-for-writing` | 70 | 0 | 0 | 82 | 0 | 82 |
+| `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 66 | 0 | 1 | 0 | 67 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 179 | 0 | 1458 | 1 | 1638 |
+| **Total** | 1638 | 193 | 0 | 1444 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -1294,22 +1294,22 @@ Node: `fetch-for-writing`. Its shared configuration also registers the async dae
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `fetch_for_writing_a_stream_that_does_not_exist_yet` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | theory, 2 rows; `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
-| `fetch_for_writing_an_existing_stream_returns_current_state_and_version` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | theory, 2 rows; `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
-| `appending_to_the_handle_advances_current_version_but_not_starting_version` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | theory, 2 rows; `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
-| `fetch_for_writing_with_a_matching_expected_version_commits` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | theory, 2 rows; `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
-| `fetch_for_writing_with_a_stale_expected_version_fails` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | theory, 2 rows; `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
+| `fetch_for_writing_a_stream_that_does_not_exist_yet` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | theory, 2 rows; not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
+| `fetch_for_writing_an_existing_stream_returns_current_state_and_version` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | theory, 2 rows; not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
+| `appending_to_the_handle_advances_current_version_but_not_starting_version` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | theory, 2 rows; not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
+| `fetch_for_writing_with_a_matching_expected_version_commits` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | theory, 2 rows; not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
+| `fetch_for_writing_with_a_stale_expected_version_fails` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | theory, 2 rows; not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
 | `appending_with_a_stale_expected_version_fails` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
-| `starting_a_stream_a_write_handle_already_created_collides` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | theory, 2 rows; `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
-| `fetching_a_new_stream_for_writing_twice_in_one_session_writes_one_stream` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
+| `starting_a_stream_a_write_handle_already_created_collides` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | theory, 2 rows; not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
+| `fetching_a_new_stream_for_writing_twice_in_one_session_writes_one_stream` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
 | `fetch_many_for_writing_returns_one_handle_per_id_in_order` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
 | `fetch_many_for_writing_commits_appends_to_every_handle` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
 | `fetch_many_for_writing_guards_each_stream_on_its_own_version` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
 | `fetch_many_for_writing_rejects_a_repeated_id` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
 | `fetch_many_for_writing_with_no_ids_returns_no_handles` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
-| `two_writers_racing_on_the_same_starting_version_lose_the_second_write` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | theory, 2 rows; `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
-| `a_write_committed_behind_a_handle_fails_its_save` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | theory, 2 rows; `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
-| `fetch_for_exclusive_writing_returns_the_same_state_and_commits` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | theory, 2 rows; `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
+| `two_writers_racing_on_the_same_starting_version_lose_the_second_write` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | theory, 2 rows; not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
+| `a_write_committed_behind_a_handle_fails_its_save` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | theory, 2 rows; not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
+| `fetch_for_exclusive_writing_returns_the_same_state_and_commits` (in `FetchForWritingComplianceBase`) | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FetchForWritingCompliance.kt | theory, 2 rows; not yet under `AsyncFetchForWritingCompliance`; not yet under `StringKeyedAsyncFetchForWritingCompliance` |
 | `write_to_aggregate_with_the_action_overload` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
 | `write_to_aggregate_with_the_async_overload` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
 | `write_to_aggregate_with_a_stale_expected_version_fails` (in `FetchForWritingComplianceBase`) | deferred | `fetch-for-writing` | `AsyncFetchForWritingCompliance` waits for `daemon-core`; `StringKeyedAsyncFetchForWritingCompliance` waits for `daemon-core` |
@@ -2457,10 +2457,10 @@ Node: `event-append-complete`. Its shared configuration also registers an inline
 | `aggregate_a_string_keyed_stream_live` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `aggregate_a_string_keyed_stream_at_an_earlier_version` | deferred | `aggregation-live-inline` | uses live aggregation |
 | `aggregate_an_unknown_string_key_is_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
-| `fetch_for_writing_a_string_keyed_stream_that_does_not_exist_yet` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
-| `fetch_for_writing_an_existing_string_keyed_stream` | deferred | `fetch-for-writing` | uses live aggregation, the fetch-for-writing family |
-| `fetch_for_writing_a_string_key_with_a_stale_expected_version_fails` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
-| `fetch_for_exclusive_writing_a_string_keyed_stream` | deferred | `fetch-for-writing` | uses live aggregation, the fetch-for-writing family |
+| `fetch_for_writing_a_string_keyed_stream_that_does_not_exist_yet` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `fetch_for_writing_an_existing_string_keyed_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `fetch_for_writing_a_string_key_with_a_stale_expected_version_fails` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
+| `fetch_for_exclusive_writing_a_string_keyed_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `write_to_aggregate_by_string_key` | deferred | `fetch-for-writing` | uses live aggregation, the fetch-for-writing family |
 | `append_optimistic_against_an_existing_string_keyed_stream` | deferred | `event-append-complete` |  |
 | `append_exclusive_against_an_existing_string_keyed_stream` | deferred | `event-append-complete` |  |

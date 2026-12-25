@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariDataSource
 import net.jasperfx.weasel.testing.Results
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -240,5 +241,65 @@ class EventSliceMartenRowsTests {
         assertEquals("Marten.Exceptions.MartenCommandException", answer["save"]["error"].asString())
         assertEquals("42P01", answer["save"]["sqlState"].asString())
         assertEquals(listOf("mt_doc_interoptrip"), answer["tablesAfterStore"].items().map { it.asString() })
+    }
+
+    /**
+     * A save prepares its events (their timestamps, the session's metadata) before its before-save listeners run
+     * (`DocumentSessionBase.SaveChanges`: `ProcessEventsAsync`, then `BeforeSaveChangesAsync`). Three things follow,
+     * each pinned here so that a fix upstream shows as a failing test:
+     *
+     * 1. what a listener sets on the session is not on that save's events;
+     * 2. an event a listener appends to a stream of the save is written unprepared, with a timestamp of
+     *    `-infinity` and none of the session's metadata, and a stream a listener starts is lost without a word,
+     *    also at the session's next save;
+     * 3. a document a listener stores is stored.
+     *
+     * The JVM does the first and the third, and refuses the appends of the second
+     * (`EventAppendTests.a_before_save_listener_that_appends_to_a_stream_of_the_save_is_refused`).
+     */
+    @Test
+    fun what_marten_does_with_what_a_before_save_listener_sets_and_appends() {
+        val listened = InteropShapes.schemaFor(InteropShapes.METADATA, "_marten_listener")
+        DotnetHarness.run("create-schema", InteropShapes.METADATA, listened)
+        val answer = DotnetHarness.run("listener-metadata", InteropShapes.METADATA, listened)
+        val added = answer["addedByABeforeSaveListener"]
+        Results.line(file, "")
+        Results.line(file, "## A before-save listener and the events of its save (every metadata column kept)")
+        Results.line(file, "")
+        Results.line(file, "- values set on the session before the append: ${DotnetHarness.json.writeValueAsString(answer["setBeforeTheAppend"])}")
+        Results.line(file, "- values a listener set on the session at the save: ${DotnetHarness.json.writeValueAsString(answer["setByABeforeSaveListener"])}")
+        Results.line(file, "- a listener that appends to a stream of the save, starts another and stores a document, after the save: ${DotnetHarness.json.writeValueAsString(added["afterTheSave"])}")
+        Results.line(file, "- the session's second save: ${DotnetHarness.json.writeValueAsString(added["secondSave"])}; after it: ${DotnetHarness.json.writeValueAsString(added["afterASecondSave"])}")
+
+        fun JsonNode.text(name: String): String? = get(name)?.takeUnless { it.isNull }?.asString()
+
+        val before = answer["setBeforeTheAppend"]
+        assertEquals(listOf("trace-1", "span-9", "pat"), listOf(before.text("correlationId"), before.text("causationId"), before.text("userName")))
+        assertEquals("eu", DotnetHarness.json.readTree(before.text("headers"))["region"].asString())
+
+        val late = answer["setByABeforeSaveListener"]
+        assertEquals(1, answer["listenerCalls"].asInt())
+        assertEquals("trace-1", late.text("correlationId"), "set before the append")
+        assertEquals(listOf<String?>(null, null, null), listOf(late.text("causationId"), late.text("userName"), late.text("headers")), "set by the listener")
+
+        assertEquals(1, added["listenerCalls"].asInt())
+        for (state in listOf(added["afterTheSave"], added["afterASecondSave"])) {
+            val rows = state["sameStreamRows"].items()
+            assertEquals(listOf(1L, 2L), rows.map { it["version"].asLong() }, "the listener's event is written")
+            assertEquals(listOf("trip_started", "trip_leg"), rows.map { it.text("type") })
+            // the session's own event was prepared
+            assertEquals(listOf("trace-2", "cy"), listOf(rows[0].text("correlationId"), rows[0].text("userName")))
+            assertTrue(rows[0].text("timestamp")!!.startsWith("20"), rows[0].text("timestamp"))
+            // the listener's was not
+            assertEquals("-infinity", rows[1].text("timestamp"))
+            assertEquals(listOf<String?>(null, null, null, null),
+                listOf(rows[1].text("correlationId"), rows[1].text("causationId"), rows[1].text("userName"), rows[1].text("headers")))
+            assertEquals(2L, state["sameStreamVersion"].asLong())
+            // the stream the listener started is not there, and the document it stored is
+            assertTrue(state["otherStreamVersion"].isNull, "the stream a listener starts is lost")
+            assertEquals(0L, state["otherStreamEvents"].asLong())
+            assertEquals(true, state["documentStored"].asBoolean())
+        }
+        assertEquals(true, added["secondSave"]["ok"].asBoolean())
     }
 }

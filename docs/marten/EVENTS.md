@@ -1,9 +1,10 @@
-# Events: start a stream, append, read it, aggregate it and snapshot it (#8)
+# Events: start a stream, append, read it, aggregate it, snapshot it and fetch it for writing (#8)
 
 The first event slice on the real store. A session starts a stream or appends to one through `session.events`; the
 save writes each stream's events with one call of the store's own `mt_quick_append_events`, in the same composite and
 the same round trip as the session's documents. A stream is read back whole, and aggregated live; an inline
-single-stream projection keeps its aggregate as a document, written by the same commit.
+single-stream projection keeps its aggregate as a document, written by the same commit; and a command handler
+fetches a stream for writing, with its aggregate and the version it decides on.
 
 The reference is Marten 10.7.0 (`src/Marten/Events`: `EventStore.Operations.cs`, `EventGraph.Actions.cs`,
 `QuickEventAppender.cs`, `Operations/QuickAppendEventsOperationBase.cs`, `LockStreamsForAppend.cs`,
@@ -27,9 +28,10 @@ Kotlin has the same calls, `session.events`, and the reified `startStream<Trip>(
 `aggregateStream<Trip>(tripId)`.
 
 **Scope.** This page grows with the slice. Built so far: starting a stream, appending, reading a whole stream,
-live aggregation and inline single-stream snapshots, for Guid stream ids and for string keys. `fetchForWriting` and
-the command pipeline on this path are the slice's last push. The nodes after the slice own the rest: the appends that
-expect a version or take the stream exclusively, the identity guards, strong-typed stream ids, event reads with
+live aggregation, inline single-stream snapshots, `fetchForWriting` and `fetchForExclusiveWriting` for live and
+inline aggregates, and the command pipeline on these statements, for Guid stream ids and for string keys. That is
+the slice. The nodes after it own the rest: the appends that expect a version or take the stream exclusively,
+`fetchLatest`, `fetchManyForWriting`, the fetches in a batch, the write cache, the identity guards, strong-typed stream ids, event reads with
 bounds and queries, `fetchLatest`, conjoined tenancy for events, archiving, multi-stream and async projections, DCB.
 
 ## Configuration
@@ -76,6 +78,8 @@ StoreOptions.builder(dataSource)
 | `append(id, events…)`, `append(key, events…)` | `Append(Guid, …)`, `Append(string, …)` |
 | `fetchStream(id)`, `fetchStream(key)` | `FetchStreamAsync(Guid)`, `FetchStreamAsync(string)`, with no bound |
 | `aggregateStream(aggregateType, id)`, `aggregateStream(aggregateType, key)` | `AggregateStreamAsync<T>(Guid)`, `AggregateStreamAsync<T>(string)`, with no bound |
+| `fetchForWriting(aggregateType, id \| key)`, the same with an expected version | `FetchForWriting<T>(Guid \| string)`, `FetchForWriting<T>(…, long)` ([fetch for writing](#fetch-for-writing)) |
+| `fetchForExclusiveWriting(aggregateType, id \| key)` | `FetchForExclusiveWriting<T>(Guid \| string)` |
 
 - **Every call that takes events comes twice:** with the events one by one, and with a collection
   (`Iterable`). Java and Kotlin pick the collection form for a `List`; a collection handed to the first form would
@@ -100,6 +104,7 @@ StoreOptions.builder(dataSource)
 | a start or an append with the empty `UUID`, or an empty key | `IllegalArgumentException` (Marten: `ArgumentOutOfRangeException`) |
 | a start with no event | `EmptyEventStreamException` |
 | a write on a query session, or on a closed one | as every session write |
+| a start or an append from a before-save listener, also through a handle | `IllegalStateException`: the save's events are prepared before its listeners run ([where the JVM differs](#where-the-jvm-differs-from-marten-1070)) |
 
 An append with no event is taken, as in Marten, and writes nothing.
 
@@ -336,6 +341,107 @@ Marten 10.7.0:
   from Marten. Neither runtime resolves it for these documents: a document outside a hierarchy is read as the type
   that was asked for, whatever the column holds (measured both ways).
 
+## Fetch for writing
+
+`fetchForWriting` reads what a command handler needs to decide (the aggregate and the version it was built at) and
+gives back a handle to append through. It is Marten's `FetchForWriting<T>` / `FetchForExclusiveWriting<T>`
+(`EventStore.FetchForWriting.cs`, `FetchLivePlan`, `FetchInlinedPlan`, `EventStream<T>`).
+
+```java
+try (DocumentSession session = store.lightweightSession()) {
+    EventStream<Trip> stream = session.getEvents().fetchForWriting(Trip.class, tripId);
+    Trip trip = stream.aggregate();            // null when the stream is not stored
+    if (trip != null && !trip.ended) stream.appendOne(new TripLeg(12));
+    session.saveChanges();                     // refused if the stream moved since the fetch
+}
+```
+
+| Call | |
+|---|---|
+| `fetchForWriting(type, id \| key)` | the aggregate and the stream's version; the save is refused if the stream moved since |
+| `fetchForWriting(type, id \| key, expectedVersion)` | the same, and refused at the fetch when the stream is not at that version: `ConcurrencyException`, "Expected the existing version to be 5, but was 6", Marten's message |
+| `fetchForExclusiveWriting(type, id \| key)` | the same as the first, with the stream's row locked until the session saves or closes |
+
+Kotlin has the reified forms (`fetchForWriting<Trip>(id)`). The handle is `net.jasperfx.events.EventStream<T>`, pure
+Java: `aggregate()`, `startingVersion()`, `currentVersion()`, `id()` (null in a store that names its streams by a
+string), `key()` (null in one that names them by a `UUID`), `events()` (what was appended through the handle, as the
+session holds it), `appendOne`, `appendMany` (several or a collection), `alwaysEnforceConsistency()` and
+`tryFastForwardVersion()`.
+
+### One round trip
+
+A fetch is one round trip, and so is the save, plus the transaction's commit (counted on the wire,
+`FetchForWritingRoundTripTests`):
+
+| Aggregate | The fetch reads, in one composite |
+|---|---|
+| Live (no projection kept, or one registered `LIVE`) | Marten's version statement (`select version from <schema>.mt_streams where id = ?`, with `and tenant_id = ?` under conjoined tenancy) and the stream's events, folded as `aggregateStream` folds them |
+| Inline (a snapshot kept as a document) | the version statement and the snapshot's load by id: no event is read |
+
+The starting version is the row's version, or the last event's when that is higher, as in Marten. A stream that is
+not stored has version 0 and a null aggregate, and the handle starts it at the save; nothing is written for a handle
+nobody appended to.
+
+For an inline aggregate the session's identity map is turned on for that type when `events.useIdentityMapForAggregates`
+is set (the default, as in Marten), in a lightweight session too: the save's inline projection then folds the new
+events onto the instance the handle gave out, and reads no snapshot.
+
+### What the save checks
+
+A handle that has events is written by `mt_quick_append_events` with the version the fetch read as its expected
+version. If the stream moved since, the function raises and the save fails with
+`EventStreamUnexpectedMaxEventIdException`; a handle that started a stream somebody else started meanwhile fails with
+`ExistingStreamIdCollisionException`. Nothing of the save is stored.
+
+A handle with no events writes nothing and checks nothing, unless `alwaysEnforceConsistency(true)` was set on it:
+then the save carries Marten's `AssertStreamVersion` statement, which reads the stream's version in the same
+composite and fails the save with `EventStreamUnexpectedMaxEventIdException` if it moved. A stream that does not
+exist is at version 0 for that check (marten#5345).
+
+After a save the handle can be used again: it is at the version the save wrote.
+
+### The exclusive fetch
+
+`fetchForExclusiveWriting` adds ` for update` to the version statement. A lock lives as long as its transaction, so
+the session keeps the connection and the transaction of that fetch until `saveChanges()` or `close()`, also at read
+committed, where a session otherwise holds nothing between calls ([Sessions](SESSIONS.md)). The save is then
+attempted once, and the session holds nothing again after it.
+
+Another writer's append to that stream waits for the row. A second exclusive fetch waits too, for at most its
+session's command timeout, and then fails with `StreamLockedException` (a `ConcurrencyException`, Marten's
+`StreamLockedException`). After a failed fetch the held transaction is unusable until the session is closed, as
+Marten's session stays in a failed transaction.
+
+### The command pipeline
+
+`CommandPipeline` (spike 2) runs on these statements now. Its public shape and its tests are unchanged: a `Decider`
+still takes and returns JSON. Its load is the version statement and either the decider's snapshot or a fold of the
+stream's stored event bodies, in one round trip; its append is one `mt_quick_append_events` call through the
+session's event store, ahead of the decider's snapshot in the same composite. An event the pipeline appends has an
+alias and a body and no class, so `mt_dotnet_type` is empty for it.
+
+The spike's own event operations (`QuickAppendEvents`, `AssertStreamVersion` in `Operations.kt`) stay for spike 1's
+execution and retry tests and its benchmark until `event-append-complete`.
+
+### With a .NET store
+
+`EventFetchInteropTests`, on the two inline parity shapes, for Guid ids and string keys:
+
+- **A stream one runtime wrote is fetched for writing by the other,** with the aggregate the other kept inline, at
+  the stream's version, and appended to through the handle; a live aggregate is folded from the events of both.
+- **A stream that is not stored is fetched by both as a new one,** at version 0 with no aggregate, and the save of
+  either starts it.
+- **The optimistic conflict is raised on whichever loses.** The JVM loses at its save when .NET appends behind its
+  handle (`EventStreamUnexpectedMaxEventIdException`), and .NET at its save when the JVM does
+  (`JasperFx.Events.EventStreamUnexpectedMaxEventIdException`). A version the other runtime has moved past is refused
+  at the fetch by both, with one message ("Expected the existing version to be 2, but was 3"): Marten's
+  `JasperFx.ConcurrencyException`, the JVM's `net.jasperfx.ConcurrencyException`.
+- **An exclusive fetch by either makes the other's append wait for its save,** and the two leave one gapless
+  version sequence.
+
+Where the order of two writers matters the test makes it: the runtime that must be second waits for a sign of the
+first in the database (a stream the first starts once it holds its handle, or a backend waiting on the lock).
+
 ## With a .NET store on the same schema
 
 `EventSliceInteropTests` runs against released Marten 10.7.0, on one schema that Marten created, for Guid ids and
@@ -356,8 +462,8 @@ for string keys:
   raises against its own writes: at the fetch, when it is told the version (`FetchForWriting(id, 2)` of a stream the
   JVM moved to 3), `JasperFx.ConcurrencyException` with "Expected the existing version to be 2, but was 3"; at the
   save, when the JVM's append came behind its handle, `JasperFx.Events.EventStreamUnexpectedMaxEventIdException`.
-  Nothing of a refused write is stored. The JVM's side of this, a JVM write that names the version it expects, comes
-  with `fetchForWriting`, later in this slice; the two exceptions have the same names on the JVM
+  Nothing of a refused write is stored. The JVM's side of this, a JVM write that names the version it expects, is
+  [fetch for writing](#with-a-net-store-1): the two exceptions have the same names on the JVM
   (`net.jasperfx.ConcurrencyException`, `net.jasperfx.events.EventStreamUnexpectedMaxEventIdException`).
 - **An event whose alias the reader has not registered is read by neither runtime.** The JVM writes an event of a
   class .NET has nothing for (`type` `trip_rerouted`, `mt_dotnet_type` the Java class name): Marten's read of the
@@ -443,9 +549,26 @@ What both runtimes need, for one stream to be shared:
 - **Names.** `startNewStream` (above). The guards throw the JDK's `IllegalStateException` and
   `IllegalArgumentException`.
 - **One way to save.** There is no synchronous and asynchronous pair, and no rich append.
-- **Events a before-save listener appends are not part of that save,** as in Marten *(inferred from Marten's
-  source, not measured; it is measured on .NET on the node that brings listeners and metadata to events)*:
-  [the save's order](SESSIONS.md).
+- **A before-save listener that appends events is refused.** A save prepares its events (their timestamps, the
+  session's metadata) and builds their statements when it begins, and tells its before-save listeners after that
+  ([the save's order](SESSIONS.md)), as Marten does. Inside those listeners `startStream`, `startNewStream`,
+  `append` and a handle's `appendOne` / `appendMany` throw `IllegalStateException`, with what to do instead
+  (append before `saveChanges()`, or from a `SessionHandler`); the save fails with nothing written and keeps its
+  streams and documents pending. Once the save has finished the session appends as before. A document a listener
+  stores is part of the save, as in Marten. **This is a refusal where Marten 10.7.0 misbehaves** (the lead's call
+  on the node), measured with the interop console's `listener-metadata` on PostgreSQL latest and 15:
+  - an event a listener appends to a stream of the save is written unprepared: version 2 beside the session's
+    own event, with `timestamp` = `-infinity` and `correlation_id`, `causation_id`, `user_name` and `headers`
+    null, where the session's own event has the session's values and the time of the save;
+  - a stream a listener starts is not written: no `mt_streams` row and no event, and the session's next
+    `SaveChangesAsync` succeeds and still writes nothing;
+  - a document a listener stores is stored.
+- **What a before-save listener sets on the session does not reach that save's events,** as in Marten: the
+  session's correlation id, causation id, user name and headers are copied onto the events when the save begins,
+  ahead of the listeners. Measured on Marten 10.7.0 (the interop console's `listener-metadata`): values set before
+  the append are on the event's row, values a listener set in `BeforeSaveChangesAsync` are not (`causation_id`,
+  `user_name` and `headers` null). The command pipeline appends through the session's event store, so the same
+  holds for it (`PipelineOnSessionsTests`); a handler that is given the session sets them before it appends.
 - **A refused save writes no snapshot,** and a document it put into the session's identity map is forgotten, so the
   next save applies the events once *(not measured on Marten)*.
 - **The projection checks run for inline registrations only:** a projection registered `LIVE` is not validated when
@@ -455,6 +578,17 @@ What both runtimes need, for one stream to be shared:
 - **A snapshot type's storage creates the event tables first,** where Marten 10.7.0 fails the first store of a
   snapshot type in a schema it creates as it goes (measured; [inline snapshots](#inline-snapshots)). No table,
   column or row differs.
+- **The handle of a fetch for writing** (`EventStream<T>`): `id()` is null for a string-keyed stream, where
+  Marten's is `Guid.Empty`; there is no cancellation token; a live handle is not kept by the session, so a second
+  fetch of the same stream in the same session reads again and moves the session's one pending action on, as
+  Marten's does (`work_correctly_with_multiple_calls`).
+- **The held transaction of an exclusive fetch** is at the isolation level the connection came with. A fetch that
+  failed on it (a lock not had in time) leaves it failed until the session is closed, as Marten's session stays in
+  a failed transaction; the session rolls it back before the connection goes back.
+- **A wait for a locked stream ends at the command timeout** as the driver's query timer ends it (SQLSTATE 57014,
+  or the socket's own timeout), and is `StreamLockedException`; Marten's ends at Npgsql's command timeout.
+- **An event the command pipeline appends has no class,** only an alias and a body, so `mt_dotnet_type` is empty
+  for it.
 
 ## Marten's tests
 
@@ -463,7 +597,7 @@ the wire counts are `EventRoundTripTests`, in `events_round_trips`):
 
 | Marten (`src/EventSourcingTests`) | Ported | Not ported, and where it goes |
 |---|---|---|
-| `QuickAppend/quick_append_function_writes_one_stream_tuple_on_start.cs` | 3 | `fetch_for_writing_against_a_missing_stream_still_versions_from_one`: with `fetchForWriting`, in this slice |
+| `QuickAppend/quick_append_function_writes_one_stream_tuple_on_start.cs` | 4 | - |
 | `QuickAppend/quick_append_with_server_timestamps_end_to_end.cs` | 2 | - |
 | `cannot_start_a_stream_with_zero_events.cs` | 3 | - |
 | `start_stream_should_enforce_that_it_is_a_new_stream.cs` | 1 | the conjoined rows are the event tenancy node's |
@@ -483,13 +617,26 @@ The inline snapshots, in `InlineSnapshotTests.kt` (schema `events_inline_snapsho
 | `Bugs/Aggregation/Bug_6230_quick_append_inline_snapshot_version.cs` | 1 | its `Quick` and `Rich` rows: the store has one append mode |
 | `Bugs/Bug_3310_inline_projections_with_quick_append.cs` | 5 | - |
 
+The fetches for writing, in `FetchForWritingTests.kt`: Marten's two classes share a base there
+(`FetchingAggregatesForWritingTests`), run once on the live plan (`FetchingLiveAggregatesForWritingTests`, schema
+`events_fetch_live`) and once on the inline plan (`FetchingInlineAggregatesForWritingTests`, `events_fetch_inline`);
+the wire counts are `FetchForWritingRoundTripTests`, in `events_fetch_round_trips`:
+
+| Marten (`src/EventSourcingTests/FetchForWriting`) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `fetching_live_aggregates_for_writing.cs` | 20 of 33 | the ten `_in_batch`, the two on `FetchLatest` and the multi-stream warning: `fetch-for-writing` |
+| `fetching_inline_aggregates_for_writing.cs` | 22 of 33 | the eight `_in_batch` and the write cache: `fetch-for-writing`; the two `_multi_tenanted`: the event tenancy node |
+| `always_enforce_consistency.cs` | 11 of 11, on both plans | - |
+| `always_enforce_consistency_conjoined_tenancy.cs` | 0 of 2 | the event tenancy node |
+
 `Aggregation/when_doing_live_aggregations.cs` (9) is not ported here: its tests fold events held in memory through
 the generated aggregator, with no store, so their twins are the generator's own tests; the two that bound a version
 and the four with an asynchronous `Create` or `Apply` taking a session are `aggregation-live-inline`'s.
 
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 3 of 7,
-`EventAppendCompliance` 4, `StringStreamIdentityCompliance` 2, `SnapshotLifecycleCompliance` 10,
-`StringIdentitySingleStreamCompliance` 6. The event half of the compliance fixture is
+`EventAppendCompliance` 4, `StringStreamIdentityCompliance` 6, `SnapshotLifecycleCompliance` 10,
+`StringIdentitySingleStreamCompliance` 6, and `FetchForWritingCompliance` 10 of 28 on four leaves (inline and live,
+Guid ids and string keys; the row of each theory that fetches directly, the batched row being `fetch-for-writing`'s). The event half of the compliance fixture is
 `EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
 
 ## What is measured
@@ -498,13 +645,17 @@ The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `Liv
   request; one lock statement for a save of several streams; the row a start writes; a refused save leaving both
   tables exactly as they were, for both stream identities, and keeping the session's streams; a save that failed
   behind its append leaving no row and a gap in the sequence, with what the session knows of the numbers.
+- `:marten:test --tests '*EventAppendTests*'` also: a before-save listener that appends to a stream of the save,
+  starts a stream or appends through a handle is refused, with nothing written and the save's work kept for the
+  next save; a document it stores is saved; after the save the session appends as before.
 - `:marten:test --tests '*EventRoundTripTests*'`: counted on the wire, over one connection: a save of events and a
   document is the composite and the `COMMIT`, however many streams it writes; a read of a stream and a live
   aggregation are one round trip each.
 - `:interop:test --tests '*EventSlice*'`: the rows of either runtime column by column, both appending at once and
   in turn, Marten's two refusals of a version a JVM append has passed, and an alias the reader has not registered
-  (`build/spike-results/event-slice-interop.md`); what Marten itself writes for the slice, and what it leaves
-  after a save that failed behind its append (`build/spike-results/event-slice-marten-rows.md`).
+  (`build/spike-results/event-slice-interop.md`); what Marten itself writes for the slice, what it leaves
+  after a save that failed behind its append, what it does with a snapshot type stored before any event, and with
+  what a before-save listener sets and appends (`build/spike-results/event-slice-marten-rows.md`).
 - `:marten-javac-it:test --tests '*PlainJavaEventTests*'`: every call from plain Java, with an explicit `evolve`,
   and an inline snapshot registered and loaded from plain Java.
 - `:marten:test --tests '*InlineSnapshot*'`: the snapshot's row beside its stream's (`mt_version`, the JSON's
@@ -512,6 +663,16 @@ The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `Liv
   no snapshot, and counted on the wire: a start with a snapshot is the composite and the `COMMIT`; an append is one
   read of the save's snapshots, the composite and the `COMMIT`; an identity session that holds the snapshot reads
   nothing.
+- `:marten:test --tests '*FetchForWriting*'`: the handle on both plans, the version checks at the fetch and at
+  the save, `alwaysEnforceConsistency`, the lock of an exclusive fetch (held until the save, given up by a close,
+  a second session then taking it; a writer that waits out its command timeout refused, with the driver's
+  transaction state idle when its connection goes back), and counted on the wire: a fetch is one round trip on
+  either plan, with an expected version and exclusively too; its save is the composite and the `COMMIT`; an inline
+  fetch's save reads no snapshot; an exclusive fetch keeps the connection out until the save or the close.
+- `:interop:test --tests '*EventFetchInteropTests*'`: the fetches both ways, the conflict on whichever loses, the
+  expected version refused at the fetch by both, and an exclusive fetch by either making the other wait.
+- `:marten:test --tests '*PipelineOnSessionsTests*' --tests '*HandlerRetryTests*' --tests
+  '*ConflictRerunSettingTests*'`: the command pipeline, unchanged, on the event store's statements.
 - `:interop:test --tests '*EventSnapshotInteropTests*'`: the snapshot rows of either runtime, each loading and
   going on from the other's (`build/spike-results/event-snapshot-interop.md`); schema parity on the two snapshot
   shapes is `SchemaParityTests`.

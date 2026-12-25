@@ -1,10 +1,14 @@
 package net.jasperfx.marten.compliance
 
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.marten.compliance.fixture.ComplianceStringStreamsFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
 import net.jasperfx.marten.events.aggregateStream
+import net.jasperfx.marten.events.fetchForExclusiveWriting
+import net.jasperfx.marten.events.fetchForWriting
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.util.UUID
@@ -48,7 +52,8 @@ class StringLedger {
  * analogy. No capability gates: a store that declares string identity owes the same contract on the same methods as
  * it does for Guids; the only thing that changes is which column carries the identity.
  *
- * The facts on the reads, on fetching for writing and on archiving wait for their nodes.
+ * The facts on the reads, on `writeToAggregate`, `fetchLatest` and `fetchManyForWriting`, on the optimistic and
+ * exclusive appends and on archiving wait for their nodes.
  */
 class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStringStreamsFixture>(ComplianceStringStreamsFixture::class.java) {
     /**
@@ -90,5 +95,71 @@ class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStrin
         val ledger = query.events.aggregateStream<StringLedger>(streamKey())
 
         assertNull(ledger)
+    }
+
+    @Test
+    fun fetch_for_writing_a_string_keyed_stream_that_does_not_exist_yet() {
+        val key = streamKey()
+
+        val session = openSession()
+        val stream = session.events.fetchForWriting<StringLedger>(key)
+
+        assertNull(stream.aggregate())
+        assertEquals(key, stream.key())
+        assertEquals(0L, stream.startingVersion())
+    }
+
+    @Test
+    fun fetch_for_writing_an_existing_string_keyed_stream() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(15)))
+
+        val session = openSession()
+        val stream = session.events.fetchForWriting<StringLedger>(key)
+
+        val aggregate = shouldNotBeNull(stream.aggregate())
+        assertEquals(0, BigDecimal(15).compareTo(aggregate.balance))
+        assertEquals(key, stream.key())
+        assertEquals(2L, stream.startingVersion())
+
+        stream.appendOne(StringLedgerEntryPosted(BigDecimal(5)))
+        session.saveChanges()
+
+        val query = openSession()
+        val ledger = query.events.aggregateStream<StringLedger>(key)
+        assertEquals(0, BigDecimal(20).compareTo(ledger!!.balance))
+    }
+
+    @Test
+    fun fetch_for_writing_a_string_key_with_a_stale_expected_version_fails() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(15)))
+
+        // As in the Guid suite: wrap the whole fetch-append-save sequence and assert the shared
+        // ConcurrencyException base, so a store is free to detect the conflict eagerly or at commit.
+        assertThrows(ConcurrencyException::class.java) {
+            openSession().use { session ->
+                val stream = session.events.fetchForWriting<StringLedger>(key, 1)
+                stream.appendOne(StringLedgerEntryPosted(BigDecimal(1)))
+                session.saveChanges()
+            }
+        }
+    }
+
+    @Test
+    fun fetch_for_exclusive_writing_a_string_keyed_stream() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(15)))
+
+        val session = openSession()
+        val stream = session.events.fetchForExclusiveWriting<StringLedger>(key)
+
+        val aggregate = shouldNotBeNull(stream.aggregate())
+        assertEquals(0, BigDecimal(15).compareTo(aggregate.balance))
+        assertEquals(key, stream.key())
+
+        stream.appendOne(StringLedgerEntryPosted(BigDecimal(7)))
+        session.saveChanges()
+
+        val query = openSession()
+        val ledger = query.events.aggregateStream<StringLedger>(key)
+        assertEquals(0, BigDecimal(22).compareTo(ledger!!.balance))
     }
 }

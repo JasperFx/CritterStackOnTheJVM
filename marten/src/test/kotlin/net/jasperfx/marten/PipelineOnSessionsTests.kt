@@ -129,9 +129,8 @@ class PipelineOnSessionsTests {
         }
     }
 
-    @Test
-    fun the_sessions_tenant_and_correlation_reach_the_events_it_appends() {
-        val dataSource = TestDataSource()
+    /** A store in [METADATA_SCHEMA] that keeps every metadata column of an event, with the decider's snapshot table. */
+    private fun metadataStore(dataSource: TestDataSource): DocumentStore {
         TestSchemas.drop(dataSource, METADATA_SCHEMA)
         val snapshots = net.jasperfx.weasel.tables.Table(DbObjectName(METADATA_SCHEMA, "mt_doc_target")).also {
             it.addColumn("id", "uuid").asPrimaryKey()
@@ -147,6 +146,32 @@ class PipelineOnSessionsTests {
             })
             .buildStore()
         store.storage.applyAllConfiguredChangesToDatabase() // the snapshot table is an application object: not part of the event storage check
+        return store
+    }
+
+    /**
+     * How many events of [stream] carry the tenant `acme` and the correlation source's ids, and either the user name
+     * `pat` with the header `region` = `eu` ([named]) or neither a user name nor a header.
+     */
+    private fun eventsWith(dataSource: TestDataSource, stream: UUID, named: Boolean): Long {
+        val events = DbObjectName(METADATA_SCHEMA, "mt_events")
+        val sql = net.jasperfx.weasel.SqlText().append("select count(*) from ").appendIdentifier(events)
+            .append(" where stream_id = ? and tenant_id = 'acme' and correlation_id = 'trace-1' and causation_id = 'span-9'")
+        if (named) sql.append(" and user_name = 'pat' and headers->>'region' = 'eu'")
+        else sql.append(" and user_name is null and headers is null")
+        return StoreTesting.scalarLong(dataSource, sql.toString(), stream)
+    }
+
+    /**
+     * The pipeline appends through the session's event store (#8), which copies the session's values onto the events
+     * when the save begins, before the before-save listeners, as Marten does: the tenant and the ids the session
+     * started with reach the event, and what a listener sets on the session at the save does not. Measured on
+     * Marten 10.7.0 (the interop console's `listener-metadata`): the row has no user name and no header.
+     */
+    @Test
+    fun the_sessions_tenant_and_correlation_reach_the_events_it_appends() {
+        val dataSource = TestDataSource()
+        val store = metadataStore(dataSource)
         val who = object : DocumentSessionListener {
             override fun beforeSaveChanges(session: DocumentSession) {
                 session.lastModifiedBy = "pat"
@@ -158,11 +183,24 @@ class PipelineOnSessionsTests {
 
         pipeline.handle(Accounts, Accounts.Open(stream))
 
-        val events = DbObjectName(METADATA_SCHEMA, "mt_events")
-        val sql = net.jasperfx.weasel.SqlText().append("select count(*) from ").appendIdentifier(events)
-            .append(" where stream_id = ? and tenant_id = 'acme' and correlation_id = 'trace-1' and causation_id = 'span-9'")
-            .append(" and user_name = 'pat' and headers->>'region' = 'eu'").toString()
-        assertEquals(1L, StoreTesting.scalarLong(dataSource, sql, stream))
+        assertEquals(1L, eventsWith(dataSource, stream, named = false))
+    }
+
+    /** What a handler sets on the session before it appends is on the events, as in Marten. */
+    @Test
+    fun a_handler_that_sets_the_user_name_and_a_header_before_it_appends_has_them_on_its_events() {
+        val dataSource = TestDataSource()
+        val store = metadataStore(dataSource)
+        val pipeline = CommandPipeline.builder(store).sessionOptions(SessionOptions.builder().tenantId("acme").build()).build()
+        val stream = UUID.randomUUID()
+
+        pipeline.execute(stream, SessionHandler<UUID, Unit> { id, session ->
+            session.lastModifiedBy = "pat"
+            session.setHeader("region", "eu")
+            session.events.startStream(id, net.jasperfx.marten.events.AEvent())
+        })
+
+        assertEquals(1L, eventsWith(dataSource, stream, named = true))
     }
 
     @Test

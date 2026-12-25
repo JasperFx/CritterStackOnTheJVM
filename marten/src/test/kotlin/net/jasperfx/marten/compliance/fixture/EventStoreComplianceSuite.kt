@@ -4,10 +4,14 @@ import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
+import net.jasperfx.marten.compliance.AccountOpened
 import net.jasperfx.marten.compliance.AppendLedgerCredited
 import net.jasperfx.marten.compliance.AppendLedgerNoted
 import net.jasperfx.marten.compliance.AppendLedgerOpened
+import net.jasperfx.marten.compliance.ComplianceAccount
 import net.jasperfx.marten.compliance.MilesWalked
+import net.jasperfx.marten.compliance.MoneyDeposited
+import net.jasperfx.marten.compliance.MoneyWithdrawn
 import net.jasperfx.marten.compliance.ParcelDelivered
 import net.jasperfx.marten.compliance.ParcelLabelPrinted
 import net.jasperfx.marten.compliance.ParcelRoute
@@ -16,6 +20,7 @@ import net.jasperfx.marten.compliance.ParcelShipped
 import net.jasperfx.marten.compliance.ParcelSnapshot
 import net.jasperfx.marten.compliance.ParcelWithdrawn
 import net.jasperfx.marten.compliance.SelfAggregatingStringQuest
+import net.jasperfx.marten.compliance.StringComplianceAccount
 import net.jasperfx.marten.compliance.StringLedger
 import net.jasperfx.marten.compliance.StringLedgerAudited
 import net.jasperfx.marten.compliance.StringLedgerEntryPosted
@@ -160,6 +165,38 @@ class ComplianceStringIdFixture : StoreFixture("compliance_string_id") {
         options.projections {
             it.add(StringQuestPartyProjection(), ProjectionLifecycle.INLINE)
             it.snapshot(SelfAggregatingStringQuest::class.java, SnapshotLifecycle.INLINE)
+        }
+    }
+}
+
+/** `FetchForWritingCompliance`'s inline, Guid-keyed configuration, in the schema `compliance_fetch_writing`. */
+class ComplianceFetchWritingFixture : StoreFixture("compliance_fetch_writing") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.projections { it.snapshot(ComplianceAccount::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/** `StringKeyedFetchForWritingCompliance`'s configuration, in `compliance_fetch_writing_string`. */
+class ComplianceFetchWritingStringFixture : StoreFixture("compliance_fetch_writing_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.streamIdentity(StreamIdentity.AS_STRING) }
+        options.projections { it.snapshot(StringComplianceAccount::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/** `LiveFetchForWritingCompliance`'s configuration, in `compliance_fetch_writing_live`: the account is aggregated live. */
+class ComplianceFetchWritingLiveFixture : StoreFixture("compliance_fetch_writing_live") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addEventTypes(listOf(AccountOpened::class.java, MoneyDeposited::class.java, MoneyWithdrawn::class.java)) }
+    }
+}
+
+/** `StringKeyedLiveFetchForWritingCompliance`'s configuration, in `compliance_fetch_writing_live_string`. */
+class ComplianceFetchWritingLiveStringFixture : StoreFixture("compliance_fetch_writing_live_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.streamIdentity(StreamIdentity.AS_STRING)
+                .addEventTypes(listOf(AccountOpened::class.java, MoneyDeposited::class.java, MoneyWithdrawn::class.java))
         }
     }
 }
