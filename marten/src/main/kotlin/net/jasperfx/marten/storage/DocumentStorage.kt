@@ -325,7 +325,7 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
 
     /** How SQL reads a member of a stored document (#42): the store's serializer's names, the store's schema. */
     private val members = StoredMembers(serializer, database.options.databaseSchemaName, database.options.duplicatedFieldEnumStorage,
-        database.options.duplicatedFieldUseTimestampWithoutTimeZoneForDateTime)
+        database.options.duplicatedFieldUseTimestampWithoutTimeZoneForDateTime, database.options.useNGramSearchWithUnaccent)
 
     // The types whose mappings are being added, outermost first, for a ring of foreign keys: Marten's building list.
     // Read and written under [creation] or by the constructor.

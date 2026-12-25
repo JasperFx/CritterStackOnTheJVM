@@ -133,6 +133,24 @@ public class InteropFkTag
     public Guid? DogId { get; set; }
 }
 
+/// <summary>The probe shapes' documents: declarations the JVM refuses, measured here (not parity shapes).</summary>
+public class InteropFkProbeTwice
+{
+    public Guid Id { get; set; }
+    public Guid? AuthorId { get; set; }
+}
+
+public class InteropFkProbeOutside
+{
+    public Guid Id { get; set; }
+}
+
+public class InteropFkProbeLone
+{
+    public Guid Id { get; set; }
+    public Guid? ParentId { get; set; }
+}
+
 public static class ForeignKeyShapes
 {
     /// <summary>The schema and the table of the key to a table no store owns. The JVM tests create it.</summary>
@@ -167,6 +185,49 @@ public static class ForeignKeyShapes
 
         o.Schema.For<InteropFkAnimal>().AddSubClass<InteropFkDog>().ForeignKey<InteropFkAuthor>(x => x.OwnerId);
         o.Schema.For<InteropFkLeash>().ForeignKey<InteropFkAnimal>(x => x.AnimalId);
+    }
+
+    /// <summary>One member made a key twice through the registry: two keys of one name?</summary>
+    public static void ConfigureKeyDeclaredTwice(StoreOptions o)
+    {
+        o.RegisterDocumentType<InteropFkAuthor>();
+        o.Schema.For<InteropFkProbeTwice>().ForeignKey<InteropFkAuthor>(x => x.AuthorId).ForeignKey<InteropFkAuthor>(x => x.AuthorId);
+    }
+
+    /// <summary>One member made a key twice, with other settings the second time.</summary>
+    public static void ConfigureKeyDeclaredTwiceDifferently(StoreOptions o)
+    {
+        o.RegisterDocumentType<InteropFkAuthor>();
+        o.Schema.For<InteropFkProbeTwice>()
+            .ForeignKey<InteropFkAuthor>(x => x.AuthorId)
+            .ForeignKey<InteropFkAuthor>(x => x.AuthorId, fk => fk.OnDelete = CascadeAction.Cascade);
+    }
+
+    /// <summary>The same two documents with no key: the tables a later version adds the key to.</summary>
+    public static void ConfigureKeyNotYetDeclared(StoreOptions o)
+    {
+        o.RegisterDocumentType<InteropFkAuthor>();
+        o.RegisterDocumentType<InteropFkProbeTwice>();
+    }
+
+    /// <summary>One member made a key by the attribute and again through the registry.</summary>
+    public static void ConfigureKeyByAttributeAndRegistry(StoreOptions o)
+    {
+        o.RegisterDocumentType<InteropFkAuthor>();
+        o.Schema.For<InteropFkAnnotated>().ForeignKey<InteropFkAuthor>(x => x.AuthorId);
+    }
+
+    /// <summary>A key to a table no store owns, on the id member (interop_external.accounts, which the JVM tests create).</summary>
+    public static void ConfigureOutsideKeyOnTheId(StoreOptions o)
+    {
+        o.Schema.For<InteropFkProbeOutside>().ForeignKey(x => x.Id, ExternalSchema, "accounts", "id");
+    }
+
+    /// <summary>A single-tenanted type with a key to a conjoined one.</summary>
+    public static void ConfigureSingleTenantedToConjoined(StoreOptions o)
+    {
+        o.Schema.For<InteropFkTenantParent>().MultiTenanted();
+        o.Schema.For<InteropFkProbeLone>().ForeignKey<InteropFkTenantParent>(x => x.ParentId);
     }
 
     /// <summary>A key to a sub-class of a hierarchy: what Marten builds for it, and what a write then does.</summary>

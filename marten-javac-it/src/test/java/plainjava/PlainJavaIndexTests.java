@@ -6,6 +6,7 @@ import net.jasperfx.marten.DocumentStore;
 import net.jasperfx.marten.DuplicateField;
 import net.jasperfx.marten.EnumStorage;
 import net.jasperfx.marten.ForeignKey;
+import net.jasperfx.marten.FullTextIndex;
 import net.jasperfx.marten.GinIndexed;
 import net.jasperfx.marten.IndexedCreatedAt;
 import net.jasperfx.marten.IndexedLastModified;
@@ -13,6 +14,7 @@ import net.jasperfx.marten.IndexedTenantId;
 import net.jasperfx.marten.MultiTenanted;
 import net.jasperfx.marten.StoreOptions;
 import net.jasperfx.marten.TenancyScope;
+import net.jasperfx.marten.TextSearchWeight;
 import net.jasperfx.marten.UniqueIndex;
 import net.jasperfx.marten.UniqueIndexType;
 import net.jasperfx.weasel.CommandException;
@@ -43,7 +45,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * method of the mapping builder taking member names as strings, or an annotation; an index is configured through its
  * setters and {@code named}; a bean and a record are indexed alike. A duplicated field is declared the same two ways,
  * and the two store settings for them are builder methods. A foreign key is a builder method naming the member and the
- * referenced class, or a schema, a table and a column, or an annotation; its callbacks get the key and the index.
+ * referenced class, or a schema, a table and a column, or an annotation; its callbacks get the key and the index. A
+ * full-text, a weighted full-text and an ngram index are builder methods too, a full-text index also an annotation, and
+ * the unaccent setting a builder method of the store.
  */
 class PlainJavaIndexTests {
     private static final String SCHEMA = "plain_java_indexes";
@@ -146,6 +150,42 @@ class PlainJavaIndexTests {
         Integer regionCode) {
     }
 
+    /** Search indexes by annotation: on the record the whole document, on components the members of one configuration or name together. */
+    @FullTextIndex(regConfig = "simple")
+    public record Leaflet(
+        UUID id,
+        @FullTextIndex String heading,
+        @FullTextIndex String body,
+        @FullTextIndex(regConfig = "italian", indexName = "leaflets_in_italian") String testo) {
+    }
+
+    /** Search indexes from the mapping: over the whole document, over members, weighted, and by trigrams. */
+    public static class Notice {
+        public UUID id;
+        public String title;
+        public Notice() { }
+        public Notice(UUID id, String title) { this.id = id; this.title = title; }
+    }
+
+    public static class Memo {
+        public UUID id;
+        public String title;
+        public String summary;
+        public String body;
+        public String author;
+        public Depot depot;
+        public Memo() { }
+        public Memo(UUID id, String title, String summary, String body, String author) {
+            this.id = id; this.title = title; this.summary = summary; this.body = body; this.author = author;
+        }
+    }
+
+    public static class Digest {
+        public UUID id;
+        public String title;
+        public String author;
+    }
+
     @BeforeAll
     static void buildTheStore() throws SQLException {
         try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
@@ -197,6 +237,27 @@ class PlainJavaIndexTests {
                 .foreignKey("returnsToId", Sender.class, key -> key.setOnDelete(CascadeAction.SET_NULL), index -> index.setMethod(IndexMethod.HASH))
                 .foreignKey("zoneCode", null, "zones", "code")
                 .foreignKey("regionCode", SCHEMA, "regions", "code", key -> key.named("consignment_region")))
+            .useNGramSearchWithUnaccent(false)
+            .registerDocumentType(Leaflet.class)
+            .document(Notice.class, mapping -> mapping
+                .fullTextIndex()
+                .fullTextIndex("simple")
+                .fullTextIndex(index -> {
+                    index.setRegConfig("french");
+                    index.named("notices_in_french");
+                })
+                .fullTextIndex("italian", index -> index.setDocumentConfig("(data ->> 'title')")))
+            .document(Memo.class, mapping -> mapping
+                .fullTextIndex("german", List.of("title", "depot.city"))
+                .fullTextIndex(List.of("body"), index -> index.named("memos_body"))
+                .fullTextIndex(List.of("summary"))
+                .weightedFullTextIndex(weights -> weights.weighted("title", TextSearchWeight.A).weighted("summary", TextSearchWeight.B).weighted("body"), "spanish")
+                .weightedFullTextIndex(weights -> weights.weighted("title", TextSearchWeight.A).weighted("author", TextSearchWeight.C), "english", "memos_weighted")
+                .ngramIndex("title")
+                .ngramIndex("author", index -> index.named("memos_author_ngram"))
+                .ngramIndex(index -> index.setDataConfig("data ->> 'summary'")))
+            .document(Digest.class, mapping -> mapping
+                .weightedFullTextIndex(weights -> weights.weighted("title", TextSearchWeight.A).weighted("author")))
             .buildStore();
         store.getStorage().applyAllConfiguredChangesToDatabase();
     }
@@ -342,6 +403,51 @@ class PlainJavaIndexTests {
         try (DocumentSession session = store.lightweightSession()) {
             assertEquals(null, session.load(Consignment.class, consignment.id()));
             assertTrue(session.load(Carrier.class, carrier.id()) != null);
+        }
+    }
+
+    private static String definitionOf(String index) throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement();
+             ResultSet rs = statement.executeQuery("select indexdef from pg_indexes where schemaname = '" + SCHEMA + "' and indexname = '" + index + "'")) { // sql-gate: constants of this test
+            return rs.next() ? rs.getString(1) : null;
+        }
+    }
+
+    @Test
+    void search_indexes_declared_in_java_are_the_tables_indexes() throws SQLException {
+        assertEquals(new TreeSet<>(List.of(
+                "leaflets_in_italian", "mt_doc_plainjavaindextests_leaflet_idx_fts", "mt_doc_plainjavaindextests_leaflet_simple_idx_fts",
+                "pkey_mt_doc_plainjavaindextests_leaflet_id")),
+            indexesOf("mt_doc_plainjavaindextests_leaflet"));
+        assertEquals(new TreeSet<>(List.of(
+                "mt_doc_plainjavaindextests_notice_idx_fts", "mt_doc_plainjavaindextests_notice_italian_idx_fts",
+                "mt_doc_plainjavaindextests_notice_simple_idx_fts", "notices_in_french", "pkey_mt_doc_plainjavaindextests_notice_id")),
+            indexesOf("mt_doc_plainjavaindextests_notice"));
+        assertEquals(new TreeSet<>(List.of(
+                "memos_author_ngram", "memos_body", "mt_doc_plainjavaindextests_memo_german_idx_fts", "mt_doc_plainjavaindextests_memo_idx_fts",
+                "mt_doc_plainjavaindextests_memo_idx_ngram_summary", "mt_doc_plainjavaindextests_memo_idx_ngram_title",
+                "mt_doc_plainjavaindextests_memo_spanish_idx_fts", "mt_memos_weighted", "pkey_mt_doc_plainjavaindextests_memo_id")),
+            indexesOf("mt_doc_plainjavaindextests_memo"));
+        assertEquals(new TreeSet<>(List.of("mt_doc_plainjavaindextests_digest_idx_fts", "pkey_mt_doc_plainjavaindextests_digest_id")),
+            indexesOf("mt_doc_plainjavaindextests_digest"));
+
+        // the two components of one configuration are one index, in the order the record declares them
+        assertTrue(definitionOf("mt_doc_plainjavaindextests_leaflet_idx_fts").contains("(data ->> 'heading'::text) || ' '::text) || (data ->> 'body'::text)"),
+            definitionOf("mt_doc_plainjavaindextests_leaflet_idx_fts"));
+        assertTrue(definitionOf("mt_memos_weighted").contains("setweight("), definitionOf("mt_memos_weighted"));
+        assertTrue(definitionOf("memos_author_ngram").contains("plain_java_indexes.mt_grams_vector(") && definitionOf("memos_author_ngram").contains("'author'"),
+            definitionOf("memos_author_ngram"));
+
+        // the indexes are written to and read: a memo is stored and found by its trigrams
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.store(new Memo(id, "Quarterly figures", "Up on last year", "The long text", "Ada"));
+            session.store(new Notice(UUID.randomUUID(), "Closed on Friday"));
+            session.store(new Leaflet(UUID.randomUUID(), "Heading", "Body", "Testo"));
+            session.saveChanges();
+            List<Memo> found = session.query(Memo.class,
+                "where plain_java_indexes.mt_grams_vector(d.data ->> 'title', false) @@ plain_java_indexes.mt_grams_query(?, false)", "figur");
+            assertEquals(List.of(id), found.stream().map(memo -> memo.id).toList());
         }
     }
 }

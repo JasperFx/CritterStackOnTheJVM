@@ -1,6 +1,7 @@
 package net.jasperfx.weasel.tables.indexes
 
 import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.SqlText
 import net.jasperfx.weasel.tables.IndexDefinition
 import net.jasperfx.weasel.tables.IndexMethod
@@ -55,6 +56,12 @@ open class FullTextIndexDefinition @JvmOverloads constructor(
                 parenthesize(expression)
             }
         }
+
+    /** Give the index this name in place of the derived one, as it is written: Weasel's `Name = …`. Returns this index. */
+    fun named(name: String): FullTextIndexDefinition {
+        this.name = Identifier.of(unquote(name))
+        return this
+    }
 
     /** Always the one [indexedTsVector]; setting it does nothing. */
     override var columns: List<String>

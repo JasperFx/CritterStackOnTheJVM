@@ -49,6 +49,7 @@ public static class Program
                 "create-schema" => await CreateSchema(options),
                 "apply-schema" => await ApplySchema(options),
                 "assert-schema" => await AssertSchema(options),
+                "probe-schema" => await ProbeSchema(options),
                 "write-fixtures" => await WriteFixtures(options),
                 "read" => await Read(options),
                 "append" => await Append(options),
@@ -64,6 +65,7 @@ public static class Program
                 "index-calls" => await IndexCalls(options),
                 "duplicated-calls" => await DuplicatedCalls(options),
                 "foreign-key-calls" => await ForeignKeyCalls(options),
+                "search-calls" => await SearchCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),
@@ -161,6 +163,58 @@ public static class Program
         await using var store = OpenStore(o);
         var migration = await store.Storage.CreateMigrationAsync();
         return Describe(migration);
+    }
+
+    /// <summary>
+    /// What Marten does with a shape that may not be buildable (#42): drop the schema (unless --in says keep), then
+    /// build the store, write its script and apply it, and answer with how far that got and the exception that stopped
+    /// it, as data. The script's statements that name the tables asked for (--in: { tables: [...], keep: bool }) are
+    /// in the answer, and so is Marten's own check of the schema once it is applied.
+    /// </summary>
+    private static async Task<object> ProbeSchema(Dictionary<string, string> o)
+    {
+        var schema = o["schema"];
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        var tables = request["tables"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+        if (request["keep"]?.GetValue<bool>() != true)
+        {
+            await using var conn = new NpgsqlConnection(ConnectionString(o));
+            await conn.OpenAsync();
+            await using var drop = new NpgsqlCommand($"drop schema if exists {Quote(schema)} cascade", conn);
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        var stage = "configure";
+        string[] statements = [];
+        try
+        {
+            await using var store = OpenStore(o, AutoCreate.All);
+            stage = "script";
+            var script = store.Storage.ToDatabaseScript();
+            statements = script.Split(';')
+                .Select(x => string.Join(" ", x.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))
+                .Where(x => tables.Any(t => x.Contains(t, StringComparison.OrdinalIgnoreCase)))
+                .Where(x => x.Contains("CREATE TABLE", StringComparison.OrdinalIgnoreCase) || x.Contains("ADD CONSTRAINT", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            stage = "apply";
+            await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
+            // Marten's own check of the schema it has just applied: a failure here is reported as the stage "check"
+            stage = "check";
+            var after = await store.Storage.CreateMigrationAsync();
+            stage = "applied";
+            return new { martenVersion = MartenVersion, shape = o["shape"], schema, stage, statements, afterApply = Describe(after) };
+        }
+        catch (Exception e)
+        {
+            Exception? at = e;
+            PostgresException? postgres = null;
+            while (at != null && postgres == null) { postgres = at as PostgresException; at = at.InnerException; }
+            return new
+            {
+                martenVersion = MartenVersion, shape = o["shape"], schema, stage, statements,
+                error = e.GetType().FullName, message = e.Message, sqlState = postgres?.SqlState, postgresMessage = postgres?.MessageText
+            };
+        }
     }
 
     private static object Describe(Weasel.Core.SchemaMigration migration) => new
@@ -823,6 +877,9 @@ public static class Program
                         case "dog": ForeignKeyStep<InteropFkAnimal>(session, op, id, new InteropFkDog { Id = id, OwnerId = Reference("ownerId"), Name = "Rex" }); break;
                         case "leash": ForeignKeyStep(session, op, id, new InteropFkLeash { Id = id, AnimalId = Reference("animalId") }); break;
                         case "tag": ForeignKeyStep(session, op, id, new InteropFkTag { Id = id, DogId = Reference("dogId") }); break;
+                        case "probe-twice": ForeignKeyStep(session, op, id, new InteropFkProbeTwice { Id = id, AuthorId = Reference("authorId") }); break;
+                        case "probe-outside": ForeignKeyStep(session, op, id, new InteropFkProbeOutside { Id = id }); break;
+                        case "probe-lone": ForeignKeyStep(session, op, id, new InteropFkProbeLone { Id = id, ParentId = Reference("parentId") }); break;
                         default: throw new ArgumentException($"Unknown kind '{kind}'");
                     }
                 }
@@ -838,6 +895,88 @@ public static class Program
         }
 
         return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], calls };
+    }
+
+    // #42: Marten's own search operators against the search index shapes. The documents given are stored first, in one
+    // session for each tenant, and then each search answers with the ids it found, in order: the full-text operators
+    // read the index Marten resolves for the type, and NgramSearch the ngram index of the member.
+    private static async Task<object> SearchCalls(Dictionary<string, string> o)
+    {
+        var request = JsonNode.Parse(await File.ReadAllTextAsync(o["in"]))!;
+        await using var store = OpenStore(o);
+
+        foreach (var group in (request["documents"]?.AsArray() ?? []).GroupBy(d => d!["tenant"]?.GetValue<string>()))
+        {
+            await using var session = group.Key == null ? store.LightweightSession() : store.LightweightSession(group.Key);
+            foreach (var d in group)
+            {
+                var id = Guid.Parse(d!["id"]!.GetValue<string>());
+                string Text(string name) => d[name]?.GetValue<string>() ?? "";
+                switch (d["kind"]!.GetValue<string>())
+                {
+                    case "whole": session.Store(new InteropSearchWhole { Id = id, Title = Text("title") }); break;
+                    case "article":
+                        session.Store(new InteropSearchArticle
+                        {
+                            Id = id, Title = Text("title"), Body = Text("body"), Number = d["number"]?.GetValue<int>() ?? 0,
+                            Origin = new InteropSearchOrigin { City = Text("city") }
+                        });
+                        break;
+                    case "weighted":
+                        session.Store(new InteropSearchWeighted
+                        {
+                            Id = id, Title = d["title"]?.GetValue<string>(), Tagline = d["tagline"]?.GetValue<string>(),
+                            Description = d["description"]?.GetValue<string>(), Origin = new InteropSearchOrigin { City = Text("city") }
+                        });
+                        break;
+                    case "duplicated": session.Store(new InteropSearchDuplicated { Id = id, Name = Text("name"), Label = Text("label"), Title = Text("title"), Later = Text("later") }); break;
+                    case "tenant": session.Store(new InteropSearchTenant { Id = id, Title = Text("title") }); break;
+                    case "post":
+                        session.Store(new InteropSearchPost
+                        {
+                            Id = id, EnglishText = Text("englishText"), MoreEnglish = Text("moreEnglish"), ItalianText = Text("italianText"),
+                            FrenchText = Text("frenchText"), Subject = Text("subject")
+                        });
+                        break;
+                    default: throw new ArgumentException($"Unknown kind '{d["kind"]}'");
+                }
+            }
+
+            await session.SaveChangesAsync();
+        }
+
+        var searches = new List<object>();
+        foreach (var node in request["searches"]?.AsArray() ?? [])
+        {
+            var name = node!["name"]!.GetValue<string>();
+            var term = node["term"]!.GetValue<string>();
+            var tenant = node["tenant"]?.GetValue<string>();
+            try
+            {
+                await using var session = tenant == null ? store.QuerySession() : store.QuerySession(tenant);
+                IReadOnlyList<Guid> ids = name switch
+                {
+                    "whole-search" => await session.Query<InteropSearchWhole>().Where(x => x.Search(term)).Select(x => x.Id).ToListAsync(),
+                    "article-search" => await session.Query<InteropSearchArticle>().Where(x => x.Search(term)).Select(x => x.Id).ToListAsync(),
+                    "article-plain-italian" => await session.Query<InteropSearchArticle>().Where(x => x.PlainTextSearch(term, "italian")).Select(x => x.Id).ToListAsync(),
+                    "article-ngram-title" => await session.Query<InteropSearchArticle>().Where(x => x.Title.NgramSearch(term)).Select(x => x.Id).ToListAsync(),
+                    "article-ngram-city" => await session.Query<InteropSearchArticle>().Where(x => x.Origin.City.NgramSearch(term)).Select(x => x.Id).ToListAsync(),
+                    "weighted-plain" => await session.Query<InteropSearchWeighted>().Where(x => x.PlainTextSearch(term)).Select(x => x.Id).ToListAsync(),
+                    "duplicated-ngram-name" => await session.Query<InteropSearchDuplicated>().Where(x => x.Name.NgramSearch(term)).Select(x => x.Id).ToListAsync(),
+                    "duplicated-search" => await session.Query<InteropSearchDuplicated>().Where(x => x.Search(term)).Select(x => x.Id).ToListAsync(),
+                    "tenant-search" => await session.Query<InteropSearchTenant>().Where(x => x.Search(term)).Select(x => x.Id).ToListAsync(),
+                    "post-search" => await session.Query<InteropSearchPost>().Where(x => x.Search(term)).Select(x => x.Id).ToListAsync(),
+                    _ => throw new ArgumentException($"Unknown search '{name}'")
+                };
+                searches.Add(new { name, term, ids = ids.Select(x => x.ToString()).OrderBy(x => x).ToArray() });
+            }
+            catch (Exception e)
+            {
+                searches.Add(new { name, term, error = e.GetType().FullName, message = e.Message });
+            }
+        }
+
+        return new { martenVersion = MartenVersion, shape = o["shape"], schema = o["schema"], searches };
     }
 
     private static void ForeignKeyStep<T>(IDocumentSession session, string op, Guid id, T document) where T : notnull

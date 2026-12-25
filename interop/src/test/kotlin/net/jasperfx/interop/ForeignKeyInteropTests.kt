@@ -7,10 +7,12 @@ import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.schema.SchemaObjects
+import net.jasperfx.weasel.tables.InvalidForeignKeyException
 import net.jasperfx.weasel.tables.Table
 import net.jasperfx.weasel.testing.Db
 import net.jasperfx.weasel.testing.Results
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -296,6 +298,216 @@ class ForeignKeyInteropTests {
         jvm(creator) { it.store(InteropFkBook(id = UUID.randomUUID(), customerCode = 2)) }
         assertRefusedByDotnet(dotnet(creator, step("store", "book", UUID.randomUUID(), "customerCode" to 404)), key)
         assertRefusedByTheJvm(creator, key) { it.store(InteropFkBook(id = UUID.randomUUID(), customerCode = 404)) }
+    }
+
+    /** What `probe-schema` answered: how far Marten got with a shape, and what stopped it. */
+    private fun probe(shape: String, schema: String, table: String, keep: Boolean = false): JsonNode =
+        DotnetHarness.run("probe-schema", shape, schema, json.writeValueAsString(mapOf("tables" to listOf(table), "keep" to keep)))
+
+    private fun JsonNode.stage(): String = this["stage"].asString()
+
+    /** One line of what a probe answered, for the results file. */
+    private fun told(answer: JsonNode): String {
+        val text = StringBuilder()
+        fun stopped() {
+            text.append(answer.textOrNull("error"))
+            answer.textOrNull("sqlState")?.let { text.append(" over ").append(it).append(", ").append(answer.textOrNull("postgresMessage")) }
+            text.append(": ").append(answer.textOrNull("message")?.lineSequence()?.first())
+        }
+        when (answer.stage()) {
+            "applied" -> {
+                text.append("the schema is applied, and Marten's own check of it then says ").append(answer["afterApply"]["difference"].asString())
+                answer["afterApply"]["updateSql"].asString().takeIf { it.isNotBlank() }?.let { text.append(" (").append(it.trim().lineSequence().joinToString(" ")).append(")") }
+            }
+            "check" -> { text.append("the schema is applied to an empty database, and Marten's own check of it then throws "); stopped() }
+            else -> { text.append("stopped at **").append(answer.stage()).append("** with "); stopped() }
+        }
+        val adds = answer["statements"].items().map { it.asString() }.filter { it.contains("ADD CONSTRAINT") }
+        return text.append("; the script adds ").append(adds.size).append(" constraint(s) to the table").toString()
+    }
+
+    /** The table's columns and its foreign keys (name and definition), as PostgreSQL holds them. */
+    private fun held(schema: String, table: String): Pair<List<String>, List<String>> = Db.connect().use { conn ->
+        val columns = conn.prepareStatement("select column_name from information_schema.columns where table_schema = ? and table_name = ? order by ordinal_position").use { ps ->
+            ps.setString(1, schema)
+            ps.setString(2, table)
+            ps.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+        }
+        val keys = conn.prepareStatement(
+            "select c.conname, pg_get_constraintdef(c.oid) from pg_constraint c join pg_class t on t.oid = c.conrelid join pg_namespace n on n.oid = t.relnamespace " +
+                "where n.nspname = ? and t.relname = ? and c.contype = 'f' order by c.conname").use { ps ->
+            ps.setString(1, schema)
+            ps.setString(2, table)
+            ps.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1) + ": " + rs.getString(2)) } }
+        }
+        columns to keys
+    }
+
+    private fun outcome(answer: JsonNode): String {
+        val error = answer.textOrNull("error") ?: return "accepted"
+        val state = answer.textOrNull("sqlState") ?: return error + ": " + answer.textOrNull("message")?.lineSequence()?.first()
+        return error + ", " + state + " on " + answer.textOrNull("constraint")
+    }
+
+    /**
+     * One member made a foreign key twice, the same way: through the mapping twice, and by the annotation and again
+     * through the mapping. Measured on Marten 10.7.0: it keeps both declarations; on an empty database it writes the
+     * constraint twice behind weasel#681's guard and the table ends with the one constraint, which then holds; and
+     * every later look at the table (its own check here, a migration in the next test) throws, because Weasel's
+     * comparison keys the expected constraints by name. The JVM keeps the one declaration: it builds the same
+     * constraint, reads the schema Marten created as its own, and migrates it. Marten's check throws on the JVM's
+     * schema as on its own, so these two are not parity shapes.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = [InteropShapes.FOREIGN_KEY_DECLARED_TWICE, InteropShapes.FOREIGN_KEY_ATTRIBUTE_AND_REGISTRY])
+    fun `one member declared a key twice is one constraint in both runtimes, and only the JVM can check it`(shape: String) {
+        val twice = shape == InteropShapes.FOREIGN_KEY_DECLARED_TWICE
+        val table = if (twice) "mt_doc_interopfkprobetwice" else "mt_doc_interopfkannotated"
+        val kind = if (twice) "probe-twice" else "annotated"
+        val key = table + "_author_id_fkey"
+        val sameKey = "An item with the same key has already been added. Key: $key"
+        val line = StringBuilder("- `$shape`: ")
+
+        // Marten's own schema: applied to an empty database, one constraint, and its own check of it throws
+        val schema = InteropShapes.schemaFor(shape)
+        val answer = probe(shape, schema, table)
+        assertEquals("check", answer.stage()) { answer.toString() }
+        assertEquals("System.ArgumentException", answer.textOrNull("error")) { answer.toString() }
+        assertTrue(answer.textOrNull("message")!!.contains(sameKey)) { answer.toString() }
+        assertEquals(2, answer["statements"].items().count { it.asString().contains("ADD CONSTRAINT") }) { answer.toString() }
+        val (_, martens) = held(schema, table)
+        assertEquals(1, martens.size) { martens.toString() }
+        assertTrue(martens.single().startsWith("$key: FOREIGN KEY (author_id) REFERENCES ")) { martens.toString() }
+        line.append("Marten ${DotnetHarness.martenVersion}: ").append(told(answer)).append("; PostgreSQL holds the key ").append(martens.single())
+
+        val author = UUID.randomUUID()
+        val stored = dotnetIn(shape, schema, listOf(step("store", "author", author, "name" to "A")))
+        val referencing = dotnetIn(shape, schema, listOf(step("store", kind, UUID.randomUUID(), "authorId" to author)))
+        val dangling = dotnetIn(shape, schema, listOf(step("store", kind, UUID.randomUUID(), "authorId" to UUID.randomUUID())))
+        assertEquals("accepted", outcome(stored))
+        assertEquals("accepted", outcome(referencing))
+        assertEquals("23503", dangling.textOrNull("sqlState")) { dangling.toString() }
+        assertEquals(key, dangling.textOrNull("constraint")) { dangling.toString() }
+        line.append("; .NET (which the harness runs with AutoCreate.None) storing a document that references an author: accepted, one that references none: ")
+            .append(outcome(dangling))
+
+        // the JVM reads the schema Marten created as its own
+        JvmStoreSchema.storeFor(shape, schema).storage.assertDatabaseMatchesConfiguration()
+
+        // the JVM's: one key declared, the same constraint, and Marten's check throws on it as on its own
+        val jvmSchema = InteropShapes.schemaFor(shape, "_jvm")
+        Db.connect().use { conn -> SchemaObjects.dropSchema(conn, jvmSchema) }
+        val store = JvmStoreSchema.storeFor(shape, jvmSchema)
+        store.storage.applyAllConfiguredChangesToDatabase()
+        store.storage.assertDatabaseMatchesConfiguration()
+        val (_, theJvms) = held(jvmSchema, table)
+        assertEquals(martens.map { it.replace(schema + ".", "") }, theJvms.map { it.replace(jvmSchema + ".", "") })
+        val martensCheck = assertThrows(Exception::class.java) { DotnetHarness.run("assert-schema", shape, jvmSchema) }
+        assertTrue(generateSequence<Throwable>(martensCheck) { it.cause }.any { it.message?.contains(sameKey) == true }) { martensCheck.toString() }
+        line.append(". The JVM declares the one key and builds the same constraint; its check of the schema Marten created finds no difference, ")
+            .append("and Marten's check of the schema the JVM created throws the same System.ArgumentException.")
+        Results.line("interop-foreign-keys", line.toString())
+    }
+
+    /**
+     * The same key added later, to tables that are already there (the key declared twice on a mapping whose table
+     * was created without it): what Marten 10.7.0's migration does is recorded, and the JVM adds the one key.
+     */
+    @Test
+    fun `a key declared twice added to tables that exist is one key on the JVM and what dotnet Marten does is recorded`() {
+        val table = "mt_doc_interopfkprobetwice"
+        val schema = InteropShapes.schemaFor(InteropShapes.FOREIGN_KEY_DECLARED_TWICE, "_later")
+        val before = probe(InteropShapes.FOREIGN_KEY_NOT_YET_DECLARED, schema, table)
+        assertEquals("applied", before.stage()) { before.toString() }
+        val after = probe(InteropShapes.FOREIGN_KEY_DECLARED_TWICE, schema, table, keep = true)
+        assertEquals("apply", after.stage()) { after.toString() }
+        assertEquals("System.ArgumentException", after.textOrNull("error")) { after.toString() }
+        val (_, martens) = held(schema, table)
+        assertEquals(emptyList<String>(), martens)
+
+        val jvmSchema = InteropShapes.schemaFor(InteropShapes.FOREIGN_KEY_DECLARED_TWICE, "_later_jvm")
+        Db.connect().use { conn -> SchemaObjects.dropSchema(conn, jvmSchema) }
+        JvmStoreSchema.storeFor(InteropShapes.FOREIGN_KEY_NOT_YET_DECLARED, jvmSchema).storage.applyAllConfiguredChangesToDatabase()
+        assertEquals(0, held(jvmSchema, table).second.size)
+        val later = JvmStoreSchema.storeFor(InteropShapes.FOREIGN_KEY_DECLARED_TWICE, jvmSchema)
+        later.storage.applyAllConfiguredChangesToDatabase()
+        later.storage.assertDatabaseMatchesConfiguration()
+        val (_, theJvms) = held(jvmSchema, table)
+        assertEquals(1, theJvms.size) { theJvms.toString() }
+
+        Results.line("interop-foreign-keys", "- `foreign-key-declared-twice` applied to tables created without the key, Marten ${DotnetHarness.martenVersion}: " +
+            told(after) + "; PostgreSQL then holds the keys " + martens.ifEmpty { listOf("(none)") }.joinToString(" ; ") +
+            ". The migration of the JVM adds the one key: " + theJvms.single())
+    }
+
+    /**
+     * Three declarations the JVM does not build, each measured on Marten 10.7.0 first: one member made a key twice
+     * with other settings the second time (two different keys of one name), a key to a table no store owns on the id
+     * member, and a single-tenanted type with a key to a conjoined one. How far Marten gets (configure, script,
+     * apply), what it writes, what PostgreSQL then holds and what a write does are recorded beside what the JVM does.
+     */
+    @Test
+    fun `the key declarations the JVM refuses are ones dotnet Marten cannot build either`() {
+        // two different keys of one name
+        run {
+            val shape = InteropShapes.FOREIGN_KEY_DECLARED_TWICE_DIFFERENTLY
+            val table = "mt_doc_interopfkprobetwice"
+            val schema = InteropShapes.schemaFor(shape)
+            val answer = probe(shape, schema, table)
+            val (_, keys) = held(schema, table)
+            val line = StringBuilder("- `$shape`, Marten ${DotnetHarness.martenVersion}: ").append(told(answer))
+                .append("; PostgreSQL holds the keys ").append(keys.ifEmpty { listOf("(none)") }.joinToString(" ; "))
+            // measured: created on an empty database with the first declaration's key (no cascade), and Marten's own
+            // check of it then throws, as for the same key twice
+            assertEquals("check", answer.stage()) { answer.toString() }
+            assertEquals("System.ArgumentException", answer.textOrNull("error")) { answer.toString() }
+            assertEquals(1, keys.size) { keys.toString() }
+            assertFalse(keys.single().contains("CASCADE")) { keys.toString() }
+            val author = UUID.randomUUID()
+            val child = UUID.randomUUID()
+            dotnetIn(shape, schema, listOf(step("store", "author", author, "name" to "A"), step("store", "probe-twice", child, "authorId" to author)))
+            val deleted = dotnetIn(shape, schema, listOf(step("delete", "author", author)))
+            assertEquals("23503", deleted.textOrNull("sqlState")) { deleted.toString() }
+            line.append("; deleting an author a document references: ").append(outcome(deleted))
+            val refused = assertThrows(InvalidDocumentException::class.java) { JvmStoreSchema.storeFor(shape, schema + "_jvm").storage.allObjects() }
+            assertTrue(refused.message!!.contains("two different foreign keys named 'mt_doc_interopfkprobetwice_author_id_fkey'")) { refused.message }
+            Results.line("interop-foreign-keys", line.append(". The JVM refuses the configuration when the store is built.").toString())
+        }
+
+        // a key to a table no store owns, on the id member
+        run {
+            val shape = InteropShapes.FOREIGN_KEY_OUTSIDE_ON_ID
+            val table = "mt_doc_interopfkprobeoutside"
+            val schema = InteropShapes.schemaFor(shape)
+            val answer = probe(shape, schema, table)
+            assertEquals("apply", answer.stage()) { answer.toString() }
+            assertEquals("Marten.Exceptions.MartenSchemaException", answer.textOrNull("error")) { answer.toString() }
+            assertEquals("42701", answer.textOrNull("sqlState")) { answer.toString() }
+            assertTrue(answer["statements"].items().any { it.asString().contains("mt_dotnet_type varchar NULL, id uuid NULL") }) { answer.toString() }
+            assertEquals(emptyList<String>(), held(schema, table).first)
+            val refused = assertThrows(InvalidDocumentException::class.java) { JvmStoreSchema.storeFor(shape, schema + "_jvm").storage.allObjects() }
+            Results.line("interop-foreign-keys", "- `$shape`, Marten ${DotnetHarness.martenVersion}: " + told(answer) +
+                "; its table has the column id twice (`... mt_dotnet_type varchar NULL, id uuid NULL, ...`), and no table is created. " +
+                "The JVM refuses the configuration when the store is built: " + refused.message)
+        }
+
+        // a single-tenanted type with a key to a conjoined one
+        run {
+            val shape = InteropShapes.FOREIGN_KEY_SINGLE_TO_CONJOINED
+            val table = "mt_doc_interopfkprobelone"
+            val schema = InteropShapes.schemaFor(shape)
+            val answer = probe(shape, schema, table)
+            assertEquals("script", answer.stage()) { answer.toString() }
+            assertEquals("Weasel.Postgresql.Tables.InvalidForeignKeyException", answer.textOrNull("error")) { answer.toString() }
+            assertEquals(emptyList<String>(), held(schema, table).first)
+            val jvmSchema = schema + "_jvm"
+            Db.connect().use { conn -> SchemaObjects.dropSchema(conn, jvmSchema) }
+            val store = JvmStoreSchema.storeFor(shape, jvmSchema)
+            val refused = assertThrows(InvalidForeignKeyException::class.java) { store.storage.applyAllConfiguredChangesToDatabase() }
+            assertEquals(answer.textOrNull("message")!!.trim().replace(schema + ".", jvmSchema + "."), refused.message!!.trim())
+            Results.line("interop-foreign-keys", "- `$shape`, Marten ${DotnetHarness.martenVersion}: " + told(answer) +
+                ", and no table is created. The JVM's migration stops the same way, with weasel's InvalidForeignKeyException and the same message.")
+        }
     }
 
     /**

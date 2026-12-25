@@ -6,10 +6,10 @@ and have Marten's names and Marten's definitions, so a .NET store and a JVM stor
 
 The reference is Marten 10.7.0 (`src/Marten/Schema/DocumentIndex.cs`, `ComputedIndex.cs`, `DocumentMapping.cs`,
 `MartenRegistry.cs`, `StoreOptions.MemberFactory.cs`, the `Linq/Members` classes) and its tests, listed under
-"Marten's tests". Issue #42 is built in four pushes; this document covers the first three: indexes, duplicated
+"Marten's tests". Issue #42 was built in four pushes, and this document covers the four: indexes, duplicated
 fields ("Duplicated fields" below; `src/Marten/Schema/DuplicatedField.cs`, `DuplicatedFieldColumn.cs`,
-`DuplicateFieldAttribute.cs` and the binder in `src/Marten/Internal/Storage`) and foreign keys ("Foreign keys"
-below). It grows with the last: the schema side of the search indexes.
+`DuplicateFieldAttribute.cs` and the binder in `src/Marten/Internal/Storage`), foreign keys ("Foreign keys"
+below) and the schema side of the search indexes ("Search indexes" below).
 
 ```java
 StoreOptions.builder(dataSource)
@@ -437,6 +437,12 @@ StoreOptions.builder(dataSource)
   table is created.
 - The key callback gets the key itself: `onDelete` and `onUpdate` (`CascadeAction`), and `named(…)` for a name of
   the application's.
+- **A key is declared once.** The same key declared again (`foreignKey` twice with the same settings, or
+  `@ForeignKey` on the member and `foreignKey(…)` of it) is one key and one index. A second declaration that
+  differs in anything of the definition is refused when the store is built, with both declarations in the message;
+  a second key on the member takes a name of its own (`key -> key.named(…)`). A .NET store must declare it once
+  too: Marten 10.7.0 creates a twice-declared key and can then neither check nor migrate the schema ("Where the
+  JVM differs").
 
 ### The constraint: Marten's name and definition
 
@@ -468,8 +474,10 @@ StoreOptions.builder(dataSource)
   schema is empty.
 - **A conjoined type cannot be referenced from a type that is not**: the referenced table's primary key is
   `(tenant_id, id)`, the referencing table has no `tenant_id`, and the key cannot be made
-  (`InvalidForeignKeyException`, Weasel's, when the store's tables are put together). *(Measured on the JVM;
-  inferred for .NET from Weasel's source.)*
+  (`InvalidForeignKeyException`, Weasel's, when the store's tables are put together). Measured on both sides:
+  Marten 10.7.0 stops with `Weasel.Postgresql.Tables.InvalidForeignKeyException` when it writes its script, the
+  JVM's migration with weasel's exception of the same name and the same message, and neither creates a table
+  (the interop shape `foreign-key-single-to-conjoined`).
 - A key to the **root of a hierarchy** is a key to the hierarchy's table, and sub-classes of the root may be
   referenced through it. A key to a **sub-class** is refused: see "Where the JVM differs".
 
@@ -519,6 +527,154 @@ committed. The cause chain holds PostgreSQL's error, which names the constraint.
 A key is part of the table: created with it (after the table and its indexes), added to a table that exists,
 dropped and added again when its definition changes, and dropped when its declaration goes. A key the store
 declares on a table whose rows break it fails the migration, as in PostgreSQL.
+
+## Search indexes
+
+Three kinds of index serve a text search: a full-text index over the whole document or over members, a weighted
+full-text index whose members count differently in a ranking, and an ngram index for finding a text by a part of a
+word. This is their schema side: the declarations, and indexes with Marten's names and definitions. **The search
+operators that read them (`Search`, `PlainTextSearch`, `PhraseSearch`, `WebStyleSearch`, `PrefixSearch`,
+`NgramSearch` and the rank orderings) come with the query nodes**; until then a search is SQL written by the
+application over the indexed expression (`session.query(type, "where …")`, [RAW_SQL.md](RAW_SQL.md)), as the tests
+here read. The reference is Marten 10.7.0's `MartenRegistry` and `DocumentMapping` (`FullTextIndex`,
+`WeightedFullTextIndex`, `NgramIndex`, `AddFullTextIndexIfDoesNotExist`), `FullTextIndexDefinitionFactory`,
+`FullTextIndexAttribute`, `Schema/NgramIndex.cs`, `WeightedFullTextIndexExpression`, `RegConfigValidation`, and
+Weasel's `FullTextIndexDefinition`.
+
+```java
+StoreOptions.builder(dataSource)
+    .useNGramSearchWithUnaccent(true)                                  // every ngram index takes the accents off
+    .document(Article.class, m -> m
+        .fullTextIndex()                                               // mt_doc_article_idx_fts, the whole document
+        .fullTextIndex("italian", List.of("title", "body"))            // mt_doc_article_italian_idx_fts
+        .fullTextIndex(List.of("summary"), i -> i.named("mt_article_summary"))
+        .weightedFullTextIndex(w -> w
+            .weighted("title", TextSearchWeight.A)
+            .weighted("body"), "french")                               // mt_doc_article_french_idx_fts
+        .ngramIndex("author.name"))                                    // mt_doc_article_idx_ngram_authorname
+    .build();
+```
+
+### The declarations
+
+| Declaration | Marten 10.7.0 | Index |
+|---|---|---|
+| `fullTextIndex()` | `FullTextIndex()` | the whole document, under `english` |
+| `fullTextIndex(regConfig)` | `FullTextIndex(regConfig)` | the whole document under that text search configuration. **The text is the configuration, not a member**, as in Marten |
+| `fullTextIndex(configure)`, `fullTextIndex(regConfig, configure)` | `FullTextIndex(index => …)`, `FullTextIndex(regConfig, index => …)` | the whole document, the index handed to the callback |
+| `fullTextIndex(List.of(paths))`, `fullTextIndex(regConfig, List.of(paths))` | `FullTextIndex(x => x.Title, …)`, `FullTextIndex(regConfig, x => x.Title, …)` | the members' texts, a space between two |
+| `fullTextIndex(List.of(paths), configure)` | `FullTextIndex(index => …, x => x.Title, …)` | the same, the index handed to the callback |
+| `weightedFullTextIndex(w -> w.weighted(path, weight)…)`, with `regConfig`, with `regConfig` and `indexName` | `WeightedFullTextIndex(w => w.Weighted(x => x.Title, TextSearchWeight.A)…, regConfig, indexName)` | the members, each labelled with its weight (`A` highest; `weighted(path)` is `D`) |
+| `ngramIndex(path)`, `ngramIndex(path, configure)` | `NgramIndex(x => x.Name)`, `NgramIndex(index => …, x => x.Name)` | the member's trigrams |
+| `ngramIndex(configure)` | `NgramIndex(index => …)` | over what the callback sets as `dataConfig` |
+| `@FullTextIndex`, `@FullTextIndex(regConfig = …, indexName = …)` on the class | `[FullTextIndex]` on the class | the whole document |
+| the same on members | `[FullTextIndex]` on members | the annotated members of one group (below) |
+| `StoreOptions.Builder.useNGramSearchWithUnaccent(true)` | `Advanced.UseNGramSearchWithUnaccent = true` | the second argument of `mt_grams_vector` in every ngram index, and the `unaccent` extension |
+
+A callback is handed the index itself: weasel's `FullTextIndexDefinition` (`regConfig`, `documentConfig`,
+`named(…)`, and what every index has) or marten's `NgramIndex` (`dataConfig`, `named(…)`). There is no annotation
+for a weighted or an ngram index, as Marten has none. The names (`fullTextIndex`, `weightedFullTextIndex`,
+`ngramIndex`, `TextSearchWeight`, `WeightedFullTextIndexExpression`, `NgramIndex`, `@FullTextIndex`,
+`useNGramSearchWithUnaccent`) are provisional until #28, with the rest.
+
+### The names and the definitions: Marten's
+
+Each row is what Marten 10.7.0 printed for the declaration on the .NET twin (type `Probe`, schema `probe`, .NET's
+stored names), and what the JVM writes for it; the interop shapes compare 23 search indexes in both directions,
+twice.
+
+| Declaration | Name | Definition |
+|---|---|---|
+| `fullTextIndex()` | `mt_doc_probe_idx_fts` | `USING gin (to_tsvector('english',data))` |
+| `fullTextIndex("italian")` | `mt_doc_probe_italian_idx_fts` | `USING gin (to_tsvector('italian',data))` |
+| `fullTextIndex(i -> i.named("mt_custom_italian_fts_idx"))` with `regConfig = "italian"` | `mt_custom_italian_fts_idx` | the same |
+| `fullTextIndex(List.of("name"))` | `mt_doc_probe_idx_fts` | `USING gin (to_tsvector('english',((data ->> 'Name'))))` |
+| `fullTextIndex(List.of("name", "title"))` | `mt_doc_probe_idx_fts` | `…('english',((data ->> 'Name') \|\| ' ' \|\| (data ->> 'Title')))` |
+| a nested member, `"part.name"` | | `(data -> 'Part' ->> 'Name')` |
+| a number, `"number"` | | `(data ->> 'Number')`: the raw locator, the text as stored, with no cast |
+| a member duplicated **before** the index is declared | | `((name))`, the column |
+| `weightedFullTextIndex(w -> w.weighted("name", A).weighted("title", B).weighted("part.name"))` | `mt_doc_probe_idx_fts` | `USING gin ((setweight(to_tsvector('english', coalesce(data ->> 'Name', '')), 'A') \|\| setweight(to_tsvector('english', coalesce(data ->> 'Title', '')), 'B') \|\| setweight(to_tsvector('english', coalesce(data -> 'Part' ->> 'Name', '')), 'D')))` |
+| the same with `"french"` | `mt_doc_probe_french_idx_fts` | the same under `'french'` |
+| the same with `"french", "Probe_Weighted"` | `mt_probe_weighted` | the name is lower-cased and takes `mt_` in front unless it starts with it |
+| `ngramIndex("name")` | `mt_doc_probe_idx_ngram_name` | `USING gin (probe.mt_grams_vector(data ->> 'Name',FALSE))` |
+| `ngramIndex("part.name")` | `mt_doc_probe_idx_ngram_partname` | `…(data -> 'Part' ->> 'Name',FALSE)` |
+| `ngramIndex("name", i -> i.named("my_ngram"))` | `my_ngram` | the same as the first |
+| any ngram index under `useNGramSearchWithUnaccent(true)` | | `…,TRUE)` |
+
+- **A full-text index is named after the table and the configuration, never after its members.** So a type has
+  one full-text index of a configuration unless another has a name of its own. The same index declared twice is one
+  index. Two of one name over different members are refused with `AmbiguousFullTextIndexException` (Marten's, and
+  its message; marten#5315): give one a name, another configuration, or put the members into one index.
+- **A name given in a callback or on the annotation is taken as written** (`named("…")`, Marten's `Name = …`); only
+  the `indexName` of `weightedFullTextIndex` is lower-cased and prefixed. **Give an index a name** when the type has
+  two full-text indexes of one configuration, or when the JVM member and the .NET member do not come to the same
+  ngram name.
+- **An ngram index's name** is the indexed expression in lower case with `data`, the arrows, the quotes and the
+  spaces taken out, as Marten derives it, letter for letter: the stored names joined with nothing
+  (`mt_doc_user_idx_ngram_addresscity`), and a member whose name holds the letters `data` loses them (`metadata`
+  gives `…_ngram_meta`). It is never shortened; over 63 bytes it needs a name.
+- **A search index does not start with the tenant id** on a conjoined table, whatever `startIndexesByTenantId()`
+  says, as in Marten: its definition is the same on every table.
+- **The declaration order decides how a duplicated member is indexed**, as in Marten, which writes a search index's
+  expression where it is declared: a member duplicated before (`duplicate`, a unique index over duplicated fields,
+  a foreign key) is indexed through its column, and one duplicated after through the document. Both are correct
+  indexes; a .NET store and a JVM store sharing a schema declare in the same order.
+- **A member that is not a text** in an ngram index is built as Marten builds it (`CAST(data ->> 'Number' as
+  integer)`), and PostgreSQL refuses the index: `mt_grams_vector` takes a text.
+
+### The annotation
+
+`@FullTextIndex` on the class is `fullTextIndex(regConfig, i -> i.named(indexName))`. On members, the annotated
+members are grouped: those of one `indexName`, or with no name those of one `regConfig`, make one index over the
+group's members in their declared order. As in Marten, the annotation is read before any `@DuplicateField`, so the
+index is over the document's text and not a column, and a member that carries both annotations is part of its
+group's index.
+
+### The unaccent setting
+
+`useNGramSearchWithUnaccent(true)` is Marten's `Advanced.UseNGramSearchWithUnaccent`. It is the second argument of
+`mt_grams_vector` in **every** ngram index of the store, so it is part of each definition: a .NET store sharing
+the schema sets it the same way, or each migrates the other's ngram indexes. When it is on, the PostgreSQL
+extension `unaccent` is one of the store's schema objects (`create extension if not exists unaccent`), as in
+Marten, so the role that migrates must be allowed to create it. `mt_grams_vector`, `mt_grams_query`,
+`mt_grams_array` and `mt_safe_unaccent` have been in every store's schema since #32.
+
+### The schema of `mt_grams_vector`
+
+An ngram index names the function under **the document's schema**, as Marten's `NgramIndex` does
+(`mapping.DatabaseSchemaName`), while the store creates its functions in **the store's schema**. For a document
+type moved to another schema (`@DatabaseSchemaName`, `databaseSchemaName(…)`) the index therefore names a function
+that the store does not create there, and the migration fails unless the application creates one. It is built as
+Marten has it, since anything else would be another definition *(measured on the JVM; inferred for .NET from
+`NgramIndex.cs` and `StorageFeatures`, and not run)*.
+
+### What is SQL here
+
+`documentConfig` of a full-text index and `dataConfig` of an ngram index are **SQL written by the application in
+configuration**, as `predicate`, `mask` and `collation` are; they are set only in a callback. `regConfig` is the
+name of a text search configuration: it is written into the definition as an escaped literal (#1), and a weighted
+index refuses one that is not a plain, optionally schema-qualified identifier, when it is declared (Marten's
+`RegConfigValidation`, with its message). Member names are stored names as escaped literals, a weight is one of
+four constants, and no document's value is part of a definition.
+
+### Migration
+
+A search index is created, compared and dropped with the table, as every index. PostgreSQL prints
+`to_tsvector('english'::regconfig, …)` and adds its own casts and parentheses; the comparison (weasel's, #6) reads
+past them, so a second migration is empty for each kind of index (the tests of Marten's `Bug_2914`, `Bug_3173`,
+`wholedoc_fts_index_comparison_works` and its neighbours). A changed definition under the same name drops the
+index and creates it again.
+
+**One search index is read as changed at every migration, by both runtimes: a weighted index over a duplicated
+member whose column is `varchar`.** Marten writes the member as `coalesce(<column>, '')`, and for a `varchar`
+column PostgreSQL prints `(COALESCE(name, ''::character varying))::text`, which neither Weasel's comparison nor
+the JVM's reads as the definition it wrote. Measured both ways (`SearchIndexInteropTests`, the interop shape
+`search-weighted-on-varchar-column`): in a schema either runtime created, Marten's own check says `Update` for the
+index and the JVM's says the same, so each migration drops the index and creates it again. The index works; it is
+rebuilt every time. Over a `text` column (`duplicate("title", f -> f.pgType("text"))`) the definition is read
+back as written, and that is how the parity shapes declare it. A plain full-text index over a duplicated `varchar`
+member (`to_tsvector('english', (name))`) is not affected, nor is a weighted index over a member that is not
+duplicated. The JVM builds Marten's definition, since anything else would be another one.
 
 ## SQL written in configuration
 
@@ -634,6 +790,29 @@ For the constraint and column names to agree the stored names must, as for a dup
 the duplicated field's column, and the constraint is named after it. The referenced type's alias must be the same
 on both sides, since it is the referenced table.
 
+**Search indexes** are checked on two more shapes, `search-indexes` and `search-indexes-unaccent`
+(`SearchFixtures.cs` and its twin `SearchFixtures.kt`): eight document types and 23 search indexes. Full-text
+indexes over the whole document (the default, another configuration, a name and configuration set in a callback),
+over members (one, two with a nested one, a number, a callback that renames), three weighted indexes (the default,
+another configuration, a given name that Marten lower-cases and prefixes), ngram indexes (a member, a nested member,
+a name of its own), a type whose members are duplicated before and after its search indexes are declared, a
+conjoined type that starts its indexes by tenant, and the annotation on a class and on members, a duplicated member
+among them. The second shape is the first under the unaccent setting.
+
+- Both are parity shapes: every search index's name and definition are compared in both directions, as the
+  indexes above are, and under the setting both stores have the `unaccent` extension. The weighted index over a
+  duplicated member is over a `text` column; over a `varchar` one both runtimes read it as changed ("Search
+  indexes", "Migration"), which a third shape, `search-weighted-on-varchar-column`, pins from both sides.
+- Marten's own `Search`, `PlainTextSearch` and `NgramSearch` find the documents the JVM wrote and the ones .NET
+  wrote, through the indexes either runtime built (`SearchIndexInteropTests`), in a schema either created: the
+  whole document, a member index (a word in another member is not found), the index of another configuration, the
+  weighted index with null members, the trigrams of a member, of a nested member and of a duplicated column, the
+  annotation's group, one tenant's documents; and `creme` finds `Crème` only under the setting.
+
+For the definitions to agree the stored names must, and for an ngram index the name too: it is derived from the
+stored names. The two stores declare a type's duplicated fields and search indexes in the same order, and set the
+unaccent setting alike.
+
 **`Id_Then_TenantId` is not ported** (Marten's `TenancyOrdering` of a conjoined table's primary key). A .NET store
 configured with it cannot share a schema with a JVM store: each would migrate the other's primary key.
 
@@ -661,6 +840,11 @@ None of these changes a name, a column type or an index definition of a configur
 | One of Java's own extremes (`LocalDate.MIN`, `LocalDateTime.MAX`) in a duplicated member | does not arise | `IllegalArgumentException` at the write; pgJDBC alone would send some as infinity |
 | A ring of foreign keys between document types | `InvalidOperationException`, "Cyclic dependency between documents detected. The types are: …", at the first use of one of the types | `InvalidDocumentException` with the same message, when the store is built |
 | The operations of one save, when they are sorted for their keys | ordered by document class: a root and a sub-class of it are two types with no key between them, so their operations can change places | ordered by table: the operations on one table keep the order the session was given them in, whatever classes they are. Two writes of one table are never moved against each other in Marten either when they are of one class, and a row of a hierarchy's table does not care which class wrote it |
+| A weighted full-text index with no member, with one weight for every member, or under a `regConfig` that is not an identifier | `ArgumentOutOfRangeException` / `ArgumentException` when it is declared | `IllegalArgumentException` when it is declared, with Marten's message (the method names are the JVM's) |
+| Two full-text indexes of one name over different members | `AmbiguousFullTextIndexException` when the second is declared | `AmbiguousFullTextIndexException`, with Marten's message, when the store is built (the type's first use, for a type nobody registered) |
+| A callback that gives a search index the name of another index of the table | two indexes of one name in the script, and the migration stops with `MartenSchemaException` over 42P07 (the relation already exists); nothing is created (measured, the interop shape `search-two-indexes-of-one-name`) | `InvalidDocumentException` when the store is built |
+| One member made a foreign key twice with the same settings (`foreignKey` twice, or `@ForeignKey` and `foreignKey`) | both declarations are kept. On an empty database the constraint is written twice, the second behind Weasel's `duplicate_object` guard (weasel#681), and the table ends with the one constraint, which holds. Every later look at the table throws `System.ArgumentException`, "An item with the same key has already been added. Key: `<table>_<column>_fkey`" (Weasel's comparison keys the expected constraints by name): `CreateMigrationAsync`, `AssertDatabaseMatchesConfiguration`, and `ApplyAllConfiguredChanges` over tables that exist, which then never adds the key (measured, the interop shapes `foreign-key-declared-twice`, `foreign-key-attribute-and-registry` and `foreign-key-not-yet-declared`) | one key: the constraint Marten's first creation leaves, checked and migrated like any other (the lead's call on the node, 2026-12-25). "The same" is the whole definition: the columns, the referenced table and columns, the actions and the name |
+| A member that is not there, in a search index | does not compile | `IllegalArgumentException` when the store is built, naming the member |
 | An operation that names no document type, in a save that is sorted | Marten's own SQL command sorts before every write and after the deletes; another `IStorageOperation` by its `DocumentType` | `queueSqlCommand` and `queueOperation` alike sort where Marten's SQL command does |
 
 **Declarations Marten 10.7.0 builds broken, refused here when the store is built.** The table-structure rule is
@@ -677,10 +861,17 @@ JasperFx/marten#6443.
 | `GinIndexJsonDataMember(x => x.Part.Name)` on a duplicated nested member | an index over `data -> 'Part' -> 'PartName'`, a path no stored document has, named `…_idx_part_partname_gin`: it indexes nothing | `InvalidDocumentException`, whose message says what Marten builds and why the JVM does not |
 | a foreign key to a sub-class of a hierarchy (`Schema.For<Probe>().AddSubClass<SubProbe>()` and `Schema.For<Other>().ForeignKey<SubProbe>(x => x.Id)`) | `ALTER TABLE probe.mt_doc_other ADD CONSTRAINT mt_doc_other_id_fkey FOREIGN KEY(id) REFERENCES probe.mt_doc_subprobe(id)`, and a table `mt_doc_subprobe` of the sub-class's own, in which no document is ever stored: the sub-class's documents are in the root's table. Measured by interop on a second pair of types: with a dog stored (a sub-class, in the root's table), `Store` of a document that references that dog fails with `MartenCommandException` over 23503 on the key; a document with no reference is stored | `InvalidDocumentException` naming the member, the sub-class and the root to reference in its place, whichever of the two types is registered first. A key to the root is Marten's, and a sub-class's document is referenced through it |
 
-Three more declarations of a foreign key are refused when the store is built, each a table Marten 10.7.0 would
-build with two objects of one name *(inferred from Marten's source; not printed)*: the same member made a key
-twice, `@ForeignKey` on a member and `foreignKey(…)` of the same member (two constraints of one name), and a key
-to another table on the id member (a second `id` column, as with `Duplicate(x => x.Id)`).
+Two more declarations of a foreign key are refused when the store is built, each measured on Marten 10.7.0 by the
+interop harness (`ForeignKeyInteropTests`, `interop/README.md`, finding 9):
+
+| Declaration | Marten 10.7.0 | The JVM |
+|---|---|---|
+| a key to a table no store owns, on the id member (`ForeignKey(x => x.Id, schema, table, column)`) | a second column named `id` in the table's definition (`… mt_dotnet_type varchar NULL, id uuid NULL, …`); the migration stops with `MartenSchemaException` over 42701, `column "id" specified more than once`, and no table is created | `InvalidDocumentException`: the id has its column |
+| one member made a key twice with **different** settings (the second with a cascading delete, say) | both declarations are kept. On an empty database the first one's constraint is created (a delete of a referenced document is refused over 23503, so the second's cascade is not there), and every later check or migration throws `System.ArgumentException`, as for the same key twice | `InvalidDocumentException` naming the constraint and both declarations: declare the key once, or give the second a name of its own |
+
+The same key declared twice with the **same** settings is not refused: it is one key ("Where the JVM differs",
+above). A single-tenanted type with a key to a conjoined one is refused by Weasel in both runtimes ("The
+constraint", above).
 
 **Fills that give another value than a write, corrected here.** In each, Marten's expression for the column
 (`UpdateSqlFragment`, used when a column is added to a table with rows and after a patch) disagrees with what
@@ -740,6 +931,26 @@ An enum array or list held in another storage than the serializer's gets the sam
   `foreignKey(…)` inside one `document(type, …)` matters. The JVM could instead always decide from the finished
   mapping, which would differ from Marten for a key declared first.
 - **The declaration names** `foreignKey`, `@ForeignKey` and `DocumentForeignKey` are provisional with the rest.
+- **`fullTextIndex(String)` is the text search configuration**, as Marten's `FullTextIndex(string regConfig)` is,
+  and members are a list (`fullTextIndex(List.of("title"))`). The other reading, a string as a member path, is what
+  `index("title")` would suggest; it could be turned round, with the configuration given another way.
+- **An ngram index names `mt_grams_vector` under the document's schema**, as Marten does, so for a document type in
+  another schema than the store's the migration fails unless the function is there (above). The JVM could name the
+  store's schema instead, which would be another definition than a .NET store's for such a type; or refuse the
+  declaration when the store is built.
+- **An ngram index over a member that is not a text** is left for PostgreSQL to refuse, as in Marten. It could be
+  refused when the store is built.
+- **The unaccent extension** is created by the store's migration when the setting is on, as in Marten. A database
+  whose migrating role may not create extensions needs it created beforehand; `create extension if not exists`
+  then finds it.
+- **A weighted full-text index over a duplicated `varchar` member** is rebuilt at every migration in both
+  runtimes ("Search indexes", "Migration"). It is built as Marten builds it. The JVM could warn when the store is
+  built, or the comparison could be taught to read PostgreSQL's cast, which belongs upstream in Weasel first so that
+  both runtimes agree.
+- **The search operators** are not here: they are the query nodes'. Until then a full-text or ngram search is SQL
+  the application writes over the indexed expression.
+- **The declaration names** `fullTextIndex`, `weightedFullTextIndex`, `ngramIndex`, `@FullTextIndex`,
+  `TextSearchWeight`, `NgramIndex` and `useNGramSearchWithUnaccent` are provisional with the rest.
 
 ## Marten's tests
 
@@ -809,7 +1020,7 @@ query nodes'.
 | `Bug_3266_allow_for_decimal_indexes.do_not_rebuild_index` | ported | |
 | `Bug_3430_warn_when_indexes_are_too_big` (2 tests) | ported, as one | `get_useful_warning_from_apply_all_changes`: the JVM refuses the name when the store is built, so the second test (`…_from_ensure_storage_exists`) is the same one |
 | `Bug_4224_unique_index_on_mixed_case_table.should_not_fail_on_second_migration_with_unique_index` | not ported | the table is a projection's; with the projection nodes |
-| `Bug_2893`, `Bug_2914`, `Bug_2916` (3 tests) | not yet | full-text and ngram indexes, the fourth push of #42 |
+| `Bug_2893`, `Bug_2914`, `Bug_2916` (3 tests) | ported | in `DocumentSearchIndexTests`: "Search indexes" below |
 | **`DocumentDbTests/Bugs/Indexes`** | | |
 | `Bug_1822….should_be_able_to_migrate_schema_with_multiple_schema_changes` | ported | |
 | `Bug_2983….do_not_recreate_index_if_not_changed` | ported | as Marten's, whose assertion is commented out: the definition is compared, not the migration (see "Migration"). `a_descending_index_is_not_recreated`, the JVM's own, asserts it without the `pg_default` tablespace |
@@ -821,7 +1032,7 @@ query nodes'.
 | `document_table_primary_key_name_length` (4 tests) | ported | and two such types are in the interop index shapes |
 | `Bug_1018…`, `Bug_1982…`, `Bug_772…` (5 tests) | ported | in `DocumentDuplicatedFieldTests` |
 | `Bug_237_duplicate_indexing_Tests.save` | ported | in `DocumentDuplicatedFieldTests`: a member duplicated and made a foreign key has one column and one index |
-| `Bug_2914…`, `Bug_3173…`, `Bug_3708…` (4 tests) | not yet | full-text and ngram indexes |
+| `Bug_2914…`, `Bug_3173…`, `Bug_3708…` (4 tests) | ported | in `DocumentSearchIndexTests`: "Search indexes" below |
 | **Elsewhere** | | |
 | `Bug_1061….string_enum_serialization_does_not_work_with_ginindexjsondata` | ported, read by SQL | the containment by SQL; the LINQ form is `query-where-order`'s |
 | `Bug_1821….schema_validation_should_succeed_when_document_has_index` and its `_to_upper`, `_to_lower` | ported | |
@@ -914,9 +1125,44 @@ at that tag. It is ported whole, 15 facts under their names, in
 `marten/src/test/kotlin/net/jasperfx/marten/compliance/DocumentForeignKeyCompliance.kt`, with its four
 configurations as four fixtures in the schemas the C# configurations name.
 
+### Search indexes
+
+The search index tests of Marten 10.7.0 that the fourth push takes: 11 files and 61 tests, of which 39 are ported
+in `DocumentSearchIndexTests` (`:marten:test`) under Marten's names, and 22 are the search operators' and wait for
+the query nodes. "Ported, the schema half": Marten's test declares indexes and then searches; the declaration and
+the index are asserted here, and the search is the query nodes'.
+
+| Marten's test | State | Reason, and who owns it |
+|---|---|---|
+| **`DocumentDbTests/Indexes/full_text_index`** (35 tests) | | |
+| `creating_a_full_text_index_should_create_the_index_on_the_table`, `…_with_custom_data_configuration_should_create_the_index_without_regConfig_in_indexname_custom_data_configuration`, `…_with_custom_data_configuration_and_custom_regConfig_should_create_the_index_with_custom_regConfig_in_indexname_custom_data_configuration`, `…_and_custom_regConfig_custom_indexName_should_create_the_index_with_custom_indexname_custom_data_configuration`, `…_with_single_member_should_create_the_index_without_regConfig_in_indexname_and_member_selectors`, `…_with_multiple_members_should_create_the_index_without_regConfig_in_indexname_and_members_selectors`, `…_with_multiple_members_and_custom_configuration_should_create_the_index_with_custom_configuration_and_members_selectors`, `creating_multiple_full_text_index_with_different_regConfigs_and_custom_data_config_should_create_the_indexes_with_different_recConfigs` | ported | |
+| `using_a_full_text_index_through_attribute_on_class_with_default`, `using_a_single_property_full_text_index_through_attribute_with_default`, `…_with_custom_settings`, `using_multiple_properties_full_text_index_through_attribute_with_default`, `…_with_custom_settings` | ported | |
+| `wholedoc_fts_index_comparison_works`, `fts_index_comparison_must_take_into_account_automatic_cast`, `multifield_fts_index_comparison_must_take_into_account_automatic_cast`, `migration_from_v3_to_v4_should_not_result_in_schema_difference` | ported | |
+| `modified_fts_index_comparison_must_generate_drop` | ported | Marten reads the drop in the migration's SQL; here the migration is applied and the catalog read |
+| the 17 others: the samples and tests of `Search`, `PlainTextSearch`, `PhraseSearch`, `WebStyleSearch`, `PrefixSearch` and their combinations | with the query nodes | the search operators: `query-where-order` |
+| **`DocumentDbTests/Indexes/weighted_full_text_index`** (6 tests) | | |
+| `the_index_is_built_over_a_pre_weighted_vector`, `the_index_is_actually_created_in_postgresql`, `a_weighted_index_round_trips_with_no_drift`, `a_uniform_weighting_is_refused`, `a_weighted_index_with_no_members_is_refused` | ported | the two refusals are `IllegalArgumentException` |
+| `a_document_with_a_null_member_still_indexes_its_other_members` | ported, read by SQL | Marten searches with `PlainTextSearch`; the same row is read by SQL over the indexed vector |
+| **`CoreTests/Bugs/Indexes`** | | |
+| `Bug_2893_full_text_index_recreated_every_time.can_create_index_and_not_have_to_recreate_every_time` | ported | |
+| `Bug_2914_NGram_index_being_changed_incorrectly.recognize_when_it_is_correct` | ported | |
+| `Bug_2916_ngram_index_on_property_with_non_default_name.can_create_index` | ported, read by SQL | the trigram search by SQL |
+| **`DocumentDbTests/Bugs`** | | |
+| `Indexes/Bug_2914_NGram_index_getting_recreated.do_not_recreate_the_index` | ported | |
+| `Indexes/Bug_3173_fulltext_index_with_explicit_property_mapping.create_full_text_index_with_property_mapping` | ported | |
+| `Indexes/Bug_3708_ngram_index_with_separate_schema.default_bug_context_schema`, `….not_public_schema` | ported, read by SQL | the trigram search by SQL |
+| `Bug_4367_ngram_index_alias_mutation.ngram_index_name_picks_up_alias_mutation_after_construction` | ported | adapted: Marten mutates the mapping's alias after the index is made; here the alias is declared after the index, and the name follows it |
+| **`LinqTests/Bugs/FullText/Bug_5315_ambiguous_full_text_index`** (6 tests) | | |
+| `a_second_index_over_different_members_is_not_silently_discarded`, `configuring_the_same_index_twice_is_still_idempotent` | ported | |
+| `two_explicitly_named_indexes_sharing_a_regconfig_are_refused_at_query_time`, `distinct_reg_configs_disambiguate` | ported, the schema half | both indexes are built; which one a search picks, and the refusal at the query, are the query nodes' |
+| the 2 others | with the query nodes | which index a search reads: `query-where-order` |
+| **`LinqTests/Bugs/full_text_regconfig_sql_injection`** | | |
+| the theories over the search operators | with the query nodes | the operators' `regConfig` argument: `query-where-order`, with #1's rule |
+| the schema side | ported, as `rejects_injection_payloads_in_regConfig` and `accepts_known_safe_regConfig_values` | Marten's payloads against `weightedFullTextIndex`, which validates the configuration, and against `fullTextIndex`, which writes it as an escaped literal: the index is refused by PostgreSQL as an unknown configuration and nothing else runs |
+
 Not in #42 at all, with their owners: the tests of a query through an index or a duplicated field and
-`DocumentIndexUsageCompliance` (the query nodes), `NgramSearchTests`, `NgramRankTests` and `full_text_rank_ordering`
-(the search operators), `partitioning_and_foreign_keys` and `partitioning_documents_on_duplicate_fields` (no
+`DocumentIndexUsageCompliance` (the query nodes), `NgramSearchTests` (8), `NgramRankTests` (2),
+`full_text_rank_ordering` (5), `Bug_5425` (4) and `Bug_1245` (the search operators), `partitioning_and_foreign_keys` and `partitioning_documents_on_duplicate_fields` (no
 partitioning node; `partOfPrimaryKey` goes with it), and the event store's own indexes.
 
 ## What is measured
@@ -934,8 +1180,13 @@ partitioning node; `partOfPrimaryKey` goes with it), and the event store's own i
 | The binary copy's writers | `:weasel:test`, `BinaryCopyTests` | each column type a duplicated field can have, copied and read back, nulls included; an infinite date and timestamp, alone and in an array |
 | Marten's foreign keys | the first console on Marten 10.7.0 | the column, the index, the constraint and the order of the tables for a key to a document (a Guid, an `int` and a string id), with cascade actions and a name, on the id, on a nested member, to the type itself, between conjoined and single-tenanted types in each combination, to a sub-class, to another table, and by attribute: the table under "The constraint" |
 | Marten's foreign key tests | `:marten:test`, `DocumentForeignKeyTests`, schema `documents_foreign_keys`; `SessionOperationOrderingTests`, schema `sessions_operation_ordering` | the tests ported by name (the table above) |
-| The JVM's own foreign key tests | the same two classes | each kind of key against Marten's printed definition; the callbacks; the tenancy at the declaration; a key to another table, with and without a schema; a referenced type nobody registered; the order of the tables whatever the order of registration; a key on a duplicated member; the refused write and what it leaves; the refusals when the store is built; a key added by a migration to a table with rows; where each kind of operation lands in a sorted save, read from the statements sent, and that nothing moves without a key |
+| The JVM's own foreign key tests | the same two classes | each kind of key against Marten's printed definition; the callbacks; the tenancy at the declaration; a key to another table, with and without a schema; a referenced type nobody registered; the order of the tables whatever the order of registration; a key on a duplicated member; the refused write and what it leaves; the refusals when the store is built; the same key declared twice as one key and one index, and a different second declaration refused with both in the message; a key added by a migration to a table with rows; where each kind of operation lands in a sorted save, read from the statements sent, and that nothing moves without a key |
 | The shared suite | `:marten:test`, `DocumentForeignKeyCompliance`, schemas `compliance_foreign_keys*` | the 15 facts |
 | Interop, duplicated fields | `:interop:test`, `SchemaParityTests` on the four `duplicated*` shapes; `DuplicatedFieldInteropTests` | "With a .NET store on the same schema", above; what Npgsql sends for .NET's extremes and for a seventh digit of a second, against the JVM's store, insert, update, bulk insert and fill; the writes Marten 10.7.0 refuses, with their errors (`interop/README.md`, finding 8) |
-| Interop, foreign keys | `:interop:test`, `SchemaParityTests` on `foreign-keys`; `ForeignKeyInteropTests` | "With a .NET store on the same schema", above: the fourteen constraints both ways, the key declared before `MultiTenanted()` among them; the same writes refused over 23503 on the same constraint; a cascading delete; a save in an order the keys would refuse; and what Marten 10.7.0 builds for a key to a sub-class, with what a write then does (`interop/README.md`, finding 9) |
+| Interop, foreign keys | `:interop:test`, `SchemaParityTests` on `foreign-keys`; `ForeignKeyInteropTests` | "With a .NET store on the same schema", above: the fourteen constraints both ways, the key declared before `MultiTenanted()` among them; the same writes refused over 23503 on the same constraint; a cascading delete; a save in an order the keys would refuse; and what Marten 10.7.0 builds for a key to a sub-class, with what a write then does; the same key declared twice (one constraint from either runtime, Marten's own check of it throwing, the JVM's migration adding it to tables that exist); and what Marten does with the three declarations the JVM refuses or cannot build (`interop/README.md`, finding 9) |
 | The Java path, foreign keys | `:marten-javac-it:test`, `PlainJavaIndexTests` | javac only: every `foreignKey` overload and `@ForeignKey` on a record, the constraints as PostgreSQL prints them, a save ordered by the keys, a refused write, a cascade |
+| Marten's search indexes | the second console on Marten 10.7.0 | the name and the definition of each kind of full-text, weighted and ngram index: the table under "Search indexes" |
+| Marten's search index tests | `:marten:test`, `DocumentSearchIndexTests`, schemas `documents_search_indexes` and `documents_search_indexes_other` | the tests ported by name (the table above) |
+| The JVM's own search index tests | the same class | an explicit name over the derived one; a weighted index under another configuration; nested, renamed and number members; a member duplicated before and after; the callback handed the index already there; the same ngram index twice; an ngram index over an expression; the unaccent setting and its extension; a document in another schema; the annotation's groups; two indexes of one name and a member that is not there, refused |
+| Interop, search indexes | `:interop:test`, `SchemaParityTests` on `search-indexes` and `search-indexes-unaccent`; `SearchIndexInteropTests` | "With a .NET store on the same schema", above: the 23 indexes both ways under both settings; Marten's search operators over documents from both runtimes; a weighted index over a `varchar` column read as changed by both; two search indexes of one name, which Marten cannot apply (`interop/README.md`, finding 10) |
+| The Java path, search indexes | `:marten-javac-it:test`, `PlainJavaIndexTests` | javac only: every `fullTextIndex`, `weightedFullTextIndex` and `ngramIndex` overload, `@FullTextIndex` on a record and its components, the store setting, the indexes as PostgreSQL prints them, a trigram search by SQL |

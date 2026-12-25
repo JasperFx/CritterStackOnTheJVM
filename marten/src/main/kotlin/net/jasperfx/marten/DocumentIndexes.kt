@@ -274,6 +274,27 @@ internal sealed class IndexDeclaration {
     }
 
     /**
+     * [DocumentMapping.Builder.fullTextIndex], and `@FullTextIndex`: Marten's `AddFullTextIndex`. With no
+     * [memberPaths] the index is over the whole document, [indexName] and [configure] applied before Marten's check
+     * for an index of that name; with members, [configure] is handed the index that check kept.
+     */
+    class FullText(
+        val regConfig: String,
+        val memberPaths: List<String>?,
+        val indexName: String?,
+        val configure: java.util.function.Consumer<net.jasperfx.weasel.tables.indexes.FullTextIndexDefinition>?,
+    ) : IndexDeclaration()
+
+    /** [DocumentMapping.Builder.weightedFullTextIndex]: Marten's `AddWeightedFullTextIndex`. */
+    class WeightedFullText(val members: List<Pair<String, TextSearchWeight>>, val regConfig: String, val indexName: String?) : IndexDeclaration()
+
+    /**
+     * [DocumentMapping.Builder.ngramIndex]: Marten's `AddNgramIndex`. With no [memberPath] the index is Marten's
+     * `NgramIndex(configure)`, over what [configure] says.
+     */
+    class Ngram(val memberPath: String?, val configure: java.util.function.Consumer<NgramIndex>?) : IndexDeclaration()
+
+    /**
      * [DocumentMapping.Builder.foreignKey] to a table that is not a document's: Marten's `ForeignKey(expression,
      * schemaName, tableName, columnName)`. The member becomes a duplicated field, with a key and no index.
      */

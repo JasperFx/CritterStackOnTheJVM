@@ -128,6 +128,8 @@ internal class StoredMembers(
     internal val duplicatedFieldEnumStorage: EnumStorage = serializer.enumStorage,
     /** Marten's `Advanced.DuplicatedFieldUseTimestampWithoutTimeZoneForDateTime`. */
     internal val duplicatedFieldUseTimestampWithoutTimeZoneForDateTime: Boolean = true,
+    /** Marten's `Advanced.UseNGramSearchWithUnaccent`: the second argument of `mt_grams_vector` in an ngram index. */
+    internal val useNGramSearchWithUnaccent: Boolean = false,
 ) {
     private val schema: Identifier = Identifier.of(storeSchema)
 

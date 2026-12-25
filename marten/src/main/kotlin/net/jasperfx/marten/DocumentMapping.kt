@@ -7,6 +7,7 @@ import net.jasperfx.marten.storage.DocumentMembers
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.tables.IndexMethod
+import net.jasperfx.weasel.tables.indexes.FullTextIndexDefinition
 import java.lang.reflect.Modifier
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -610,6 +611,123 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             return this
         }
 
+        /**
+         * A full-text index over the whole document, `to_tsvector('english', data)`: Marten's `FullTextIndex()`
+         * (#42). Named `<table>_idx_fts`. The search operators that use it come with the query nodes.
+         */
+        fun fullTextIndex(): Builder<T> = fullTextIndex(FullTextIndexDefinition.DEFAULT_REG_CONFIG)
+
+        /**
+         * [fullTextIndex] under the PostgreSQL text search configuration [regConfig] (`italian`, `french`, …):
+         * Marten's `FullTextIndex(regConfig)`. Named `<table>_<regConfig>_idx_fts` unless the configuration is
+         * `english`. **The text is the configuration, not a member**: a member is indexed with a list,
+         * `fullTextIndex(List.of("title"))`.
+         */
+        fun fullTextIndex(regConfig: String): Builder<T> {
+            indexes.add(IndexDeclaration.FullText(regConfig, null, null, null))
+            return this
+        }
+
+        /**
+         * [fullTextIndex], with the index handed to [configure]: Marten's `FullTextIndex(index => …)`. The index is
+         * weasel's [FullTextIndexDefinition]: `regConfig`, `named(…)` and `documentConfig`, which is **SQL**, the
+         * text expression indexed, written by the application in its configuration.
+         */
+        fun fullTextIndex(configure: Consumer<FullTextIndexDefinition>): Builder<T> = fullTextIndex(FullTextIndexDefinition.DEFAULT_REG_CONFIG, configure)
+
+        /** [fullTextIndex] under [regConfig], with the index handed to [configure]. */
+        fun fullTextIndex(regConfig: String, configure: Consumer<FullTextIndexDefinition>): Builder<T> {
+            indexes.add(IndexDeclaration.FullText(regConfig, null, null, configure))
+            return this
+        }
+
+        /**
+         * A full-text index over members of the document, their texts joined by a space: Marten's
+         * `FullTextIndex(x => x.Title, x => x.Body)`. One member gives `to_tsvector('english', ((data ->> 'title')))`.
+         * A full-text index is named after the table and the configuration, never after its members, so two such
+         * indexes on one type need different configurations or a name ([AmbiguousFullTextIndexException]); the
+         * same index declared twice is one index.
+         */
+        fun fullTextIndex(memberPaths: List<String>): Builder<T> = fullTextIndex(FullTextIndexDefinition.DEFAULT_REG_CONFIG, memberPaths)
+
+        /** [fullTextIndex] over members, under the text search configuration [regConfig]: Marten's `FullTextIndex(regConfig, x => x.Title)`. */
+        fun fullTextIndex(regConfig: String, memberPaths: List<String>): Builder<T> {
+            require(memberPaths.isNotEmpty()) { "A full-text index over members needs at least one member" }
+            indexes.add(IndexDeclaration.FullText(regConfig, java.util.List.copyOf(memberPaths), null, null))
+            return this
+        }
+
+        /**
+         * [fullTextIndex] over members, with the index handed to [configure]: Marten's
+         * `FullTextIndex(index => …, x => x.Title)`. As in Marten the index is made under `english` first, so when
+         * the type already has an index of that derived name over the same members, it is that index [configure]
+         * is handed, and over other members the declaration is refused.
+         */
+        fun fullTextIndex(memberPaths: List<String>, configure: Consumer<FullTextIndexDefinition>): Builder<T> {
+            require(memberPaths.isNotEmpty()) { "A full-text index over members needs at least one member" }
+            indexes.add(IndexDeclaration.FullText(FullTextIndexDefinition.DEFAULT_REG_CONFIG, java.util.List.copyOf(memberPaths), null, configure))
+            return this
+        }
+
+        /**
+         * A full-text index over members that count differently in a ranking: Marten's `WeightedFullTextIndex`.
+         * Each member's text is labelled with its weight, `setweight(to_tsvector('english', coalesce(data ->>
+         * 'title', '')), 'A') || …`, so a match in a member at `A` ranks above one at `D`. It needs at least two
+         * different weights, since a weight says something only next to another. Named as [fullTextIndex] names its
+         * index.
+         */
+        fun weightedFullTextIndex(configure: Consumer<WeightedFullTextIndexExpression>): Builder<T> =
+            weightedFullTextIndex(configure, FullTextIndexDefinition.DEFAULT_REG_CONFIG, null)
+
+        /** [weightedFullTextIndex] under the text search configuration [regConfig]. */
+        fun weightedFullTextIndex(configure: Consumer<WeightedFullTextIndexExpression>, regConfig: String): Builder<T> =
+            weightedFullTextIndex(configure, regConfig, null)
+
+        /**
+         * [weightedFullTextIndex] under [regConfig], named [indexName]: lower-cased, with `mt_` put in front unless
+         * it starts with it, as Marten names it.
+         */
+        fun weightedFullTextIndex(configure: Consumer<WeightedFullTextIndexExpression>, regConfig: String, indexName: String?): Builder<T> {
+            val expression = WeightedFullTextIndexExpression()
+            configure.accept(expression)
+            // Marten's two refusals, with its messages
+            require(expression.members.isNotEmpty()) { "A weighted full text index needs at least two members. Call weighted() to add them." }
+            require(expression.members.map { it.second }.distinct().size > 1) {
+                "A weighted full text index needs at least two DIFFERENT weights -- weighting expresses a relative ranking, so one weight, " +
+                    "or the same weight on every member, ranks nothing. Use fullTextIndex() for an unweighted index."
+            }
+            RegConfigValidation.validate(regConfig)
+            indexes.add(IndexDeclaration.WeightedFullText(java.util.List.copyOf(expression.members), regConfig, indexName?.takeIf { it.isNotEmpty() }))
+            return this
+        }
+
+        /**
+         * An index for searching a text member by its trigrams: Marten's `NgramIndex(x => x.Name)`. A GIN index over
+         * `<schema>.mt_grams_vector(data ->> 'name', FALSE)`, named `<table>_idx_ngram_<member>`; the second
+         * argument is the store's [StoreOptions.useNGramSearchWithUnaccent]. The same member declared twice is one
+         * index.
+         */
+        fun ngramIndex(memberPath: String): Builder<T> {
+            indexes.add(IndexDeclaration.Ngram(memberPath, null))
+            return this
+        }
+
+        /** [ngramIndex], with the index handed to [configure]: Marten's `NgramIndex(index => …, x => x.Name)`. */
+        fun ngramIndex(memberPath: String, configure: Consumer<NgramIndex>): Builder<T> {
+            indexes.add(IndexDeclaration.Ngram(memberPath, configure))
+            return this
+        }
+
+        /**
+         * An ngram index over what [configure] says: Marten's `NgramIndex(index => …)`. Set [NgramIndex.dataConfig]
+         * to the text expression to index, which is **SQL** written in configuration; left alone it is `data`, the
+         * whole document, which `mt_grams_vector` does not take.
+         */
+        fun ngramIndex(configure: Consumer<NgramIndex>): Builder<T> {
+            indexes.add(IndexDeclaration.Ngram(null, configure))
+            return this
+        }
+
         /** An index on `mt_last_modified`: Marten's `IndexLastModified()`. */
         fun indexLastModified(): Builder<T> = declareColumnIndex(MetadataColumn.LAST_MODIFIED, null)
 
@@ -785,6 +903,23 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             for (group in unique.values) {
                 val first = group[0].second
                 declareUnique(first.indexName, first.tenancyScope, first.indexMethod, group.map { it.first }, first.indexType)
+            }
+            // Marten's [FullTextIndex]: on the class the whole document; on members, each member adds the index of its
+            // group (the members of one index name, or with no name of one configuration) with its own settings, and
+            // Marten's check for a full-text index of that name makes the group's declarations one index. Marten
+            // reads these before any [DuplicateField], so the index is over the document's text and not a column, and
+            // of a member that is also a [DuplicateField] it reads only that attribute: such a member is part of
+            // its group's index and adds none by itself.
+            documentType.getDeclaredAnnotation(FullTextIndex::class.java)?.let {
+                indexes.add(IndexDeclaration.FullText(it.regConfig, null, it.indexName.ifEmpty { null }, null))
+            }
+            val fullText = DocumentMembers.allAnnotated(documentType, FullTextIndex::class.java)
+            val alsoDuplicated = DocumentMembers.allAnnotated(documentType, DuplicateField::class.java).map { it.first }.toSet()
+            for ((member, annotation) in fullText) {
+                if (member in alsoDuplicated) continue
+                val key = annotation.indexName.ifEmpty { annotation.regConfig }
+                val group = fullText.filter { (_, other) -> other.indexName.ifEmpty { other.regConfig } == key }.map { it.first }
+                indexes.add(IndexDeclaration.FullText(annotation.regConfig, group, annotation.indexName.ifEmpty { null }, null))
             }
             // Marten's [DuplicateField]: the column, and its index with the annotation's method, name and sort order
             for ((member, annotation) in DocumentMembers.allAnnotated(documentType, DuplicateField::class.java)) {

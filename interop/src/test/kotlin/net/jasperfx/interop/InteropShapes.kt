@@ -88,6 +88,56 @@ object InteropShapes {
      */
     const val FOREIGN_KEY_TO_SUB_CLASS = "foreign-key-to-sub-class"
 
+    /**
+     * One member made a foreign key twice (#42), through the mapping twice and by the annotation and the mapping. Both
+     * runtimes build the one constraint. They are not parity shapes: Marten's own check of a table with such a key
+     * throws, whichever runtime created it (`ForeignKeyInteropTests`).
+     */
+    const val FOREIGN_KEY_DECLARED_TWICE = "foreign-key-declared-twice"
+    const val FOREIGN_KEY_ATTRIBUTE_AND_REGISTRY = "foreign-key-attribute-and-registry"
+
+    /** The two shapes of one member made a foreign key twice. */
+    val foreignKeyDeclaredTwice: List<String> = listOf(FOREIGN_KEY_DECLARED_TWICE, FOREIGN_KEY_ATTRIBUTE_AND_REGISTRY)
+
+    /**
+     * Four more shapes of the console and of the JVM store, and no parity shapes (#42): the tables of
+     * [FOREIGN_KEY_DECLARED_TWICE] before the key is declared; one member made a key twice with other settings the
+     * second time; a key to a table no store owns on the id member; a single-tenanted type with a key to a conjoined
+     * one. The harness records what Marten does with each, beside what the JVM does.
+     */
+    const val FOREIGN_KEY_NOT_YET_DECLARED = "foreign-key-not-yet-declared"
+    const val FOREIGN_KEY_DECLARED_TWICE_DIFFERENTLY = "foreign-key-declared-twice-differently"
+    const val FOREIGN_KEY_OUTSIDE_ON_ID = "foreign-key-outside-on-id"
+    const val FOREIGN_KEY_SINGLE_TO_CONJOINED = "foreign-key-single-to-conjoined"
+
+    /** The four foreign key shapes that are measured and are no parity shapes. */
+    val foreignKeyProbes: List<String> =
+        listOf(FOREIGN_KEY_NOT_YET_DECLARED, FOREIGN_KEY_DECLARED_TWICE_DIFFERENTLY, FOREIGN_KEY_OUTSIDE_ON_ID, FOREIGN_KEY_SINGLE_TO_CONJOINED)
+
+    /**
+     * Search indexes (#42): full-text indexes over the document and over members, weighted full-text indexes and ngram
+     * indexes, from the mapping and by annotation. The documents and their indexes are in `SearchFixtures.kt`, the
+     * twins of `SearchFixtures.cs`.
+     */
+    const val SEARCH_INDEXES = "search-indexes"
+    /** [SEARCH_INDEXES] under the unaccent setting: every ngram index takes the accents off, and the store has the extension. */
+    const val SEARCH_INDEXES_UNACCENT = "search-indexes-unaccent"
+
+    /**
+     * A weighted full-text index over a duplicated `varchar` column. A shape of the console and of the JVM store, and no
+     * parity shape: both runtimes build the same index and both read it as changed at every migration.
+     */
+    const val SEARCH_WEIGHTED_ON_VARCHAR_COLUMN = "search-weighted-on-varchar-column"
+
+    /**
+     * A full-text index and an ngram index given one name by their callbacks. A shape of the console and of the JVM
+     * store, and no parity shape: the JVM refuses it, and the harness records what Marten does with it.
+     */
+    const val SEARCH_TWO_INDEXES_OF_ONE_NAME = "search-two-indexes-of-one-name"
+
+    /** The two search index shapes. */
+    val search: List<String> = listOf(SEARCH_INDEXES, SEARCH_INDEXES_UNACCENT)
+
     /** The four duplicated-field shapes. */
     val duplicated: List<String> = listOf(DUPLICATED, DUPLICATED_STRING_ENUMS, DUPLICATED_OTHER_SETTINGS, DUPLICATED_INTEGERS_UNDER_STRING_ENUMS)
 
@@ -103,7 +153,7 @@ object InteropShapes {
     /** The shapes the schema parity checks run on. */
     val parity: List<String> =
         listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
-            INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS
+            INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS + search
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix
@@ -153,6 +203,17 @@ object JvmStoreSchema {
                     InteropShapes.INDEXES_STRING_ENUMS -> IndexShapes.configure(options)
                     // #42: the foreign key documents, as ForeignKeyShapes.Configure in ForeignKeyFixtures.cs
                     InteropShapes.FOREIGN_KEYS -> ForeignKeyShapes.configure(options)
+                    InteropShapes.FOREIGN_KEY_DECLARED_TWICE -> ForeignKeyShapes.configureKeyDeclaredTwice(options)
+                    InteropShapes.FOREIGN_KEY_ATTRIBUTE_AND_REGISTRY -> ForeignKeyShapes.configureKeyByAttributeAndRegistry(options)
+                    InteropShapes.FOREIGN_KEY_NOT_YET_DECLARED -> ForeignKeyShapes.configureKeyNotYetDeclared(options)
+                    InteropShapes.FOREIGN_KEY_DECLARED_TWICE_DIFFERENTLY -> ForeignKeyShapes.configureKeyDeclaredTwiceDifferently(options)
+                    InteropShapes.FOREIGN_KEY_OUTSIDE_ON_ID -> ForeignKeyShapes.configureOutsideKeyOnTheId(options)
+                    InteropShapes.FOREIGN_KEY_SINGLE_TO_CONJOINED -> ForeignKeyShapes.configureSingleTenantedToConjoined(options)
+                    // #42: the search index documents, as SearchShapes.Configure in SearchFixtures.cs
+                    InteropShapes.SEARCH_INDEXES -> SearchShapes.configure(options)
+                    InteropShapes.SEARCH_INDEXES_UNACCENT -> SearchShapes.configure(options.useNGramSearchWithUnaccent(true))
+                    InteropShapes.SEARCH_WEIGHTED_ON_VARCHAR_COLUMN -> SearchShapes.configureWeightedOnVarcharColumn(options)
+                    InteropShapes.SEARCH_TWO_INDEXES_OF_ONE_NAME -> SearchShapes.configureTwoIndexesOfOneName(options)
                 }
             }
             .registerDocumentType(InteropUser::class.java)
@@ -187,7 +248,8 @@ object JvmStoreSchema {
                 when (shape) {
                     InteropShapes.DEFAULT, InteropShapes.NUMERIC_IDS, InteropShapes.NUMERIC_IDS_OUTSIDE_THE_SCHEMA,
                     InteropShapes.INDEXES, InteropShapes.INDEXES_STRING_ENUMS, in InteropShapes.duplicated,
-                    InteropShapes.DUPLICATED_LOCAL_TIME_WITH_ZONE, InteropShapes.FOREIGN_KEYS -> {}
+                    InteropShapes.DUPLICATED_LOCAL_TIME_WITH_ZONE, InteropShapes.FOREIGN_KEYS, in InteropShapes.search,
+                    InteropShapes.SEARCH_WEIGHTED_ON_VARCHAR_COLUMN, InteropShapes.SEARCH_TWO_INDEXES_OF_ONE_NAME, in InteropShapes.foreignKeyDeclaredTwice, in InteropShapes.foreignKeyProbes -> {}
                     InteropShapes.METADATA -> events.enableAllMetadata()
                     InteropShapes.STRING_STREAMS -> events.streamIdentity(StreamIdentity.AS_STRING)
                     InteropShapes.CONJOINED -> events.tenancyStyle(TenancyStyle.CONJOINED)

@@ -77,6 +77,13 @@ class InteropFkDog(id: UUID = NO_ID, ownerId: UUID? = null, @JsonProperty("Name"
 
 class InteropFkLeash(@JsonProperty("Id") var id: UUID = NO_ID, @JsonProperty("AnimalId") var animalId: UUID? = null)
 
+/** The documents of the key declarations measured against Marten: a member declared a key twice, a key on the id, a lone type. */
+class InteropFkProbeTwice(@JsonProperty("Id") var id: UUID = NO_ID, @JsonProperty("AuthorId") var authorId: UUID? = null)
+
+class InteropFkProbeOutside(@JsonProperty("Id") var id: UUID = NO_ID)
+
+class InteropFkProbeLone(@JsonProperty("Id") var id: UUID = NO_ID, @JsonProperty("ParentId") var parentId: UUID? = null)
+
 object ForeignKeyShapes {
     /** The schema and the table of the key to a table no store owns: [ensureExternalTable] creates it. */
     const val EXTERNAL_SCHEMA = "interop_external"
@@ -114,6 +121,45 @@ object ForeignKeyShapes {
         options.document(InteropFkLeash::class.java) { it.foreignKey("animalId", InteropFkAnimal::class.java) }
     }
 
+    /** As `ForeignKeyShapes.ConfigureKeyDeclaredTwice`: one member made a key twice, the same way. */
+    fun configureKeyDeclaredTwice(options: StoreOptions.Builder) {
+        options.registerDocumentType(InteropFkAuthor::class.java)
+        options.document(InteropFkProbeTwice::class.java) {
+            it.foreignKey("authorId", InteropFkAuthor::class.java).foreignKey("authorId", InteropFkAuthor::class.java)
+        }
+    }
+
+    /** As `ForeignKeyShapes.ConfigureKeyDeclaredTwiceDifferently`: the second time with a cascading delete. */
+    fun configureKeyDeclaredTwiceDifferently(options: StoreOptions.Builder) {
+        options.registerDocumentType(InteropFkAuthor::class.java)
+        options.document(InteropFkProbeTwice::class.java) {
+            it.foreignKey("authorId", InteropFkAuthor::class.java).foreignKey("authorId", InteropFkAuthor::class.java) { fk -> fk.onDelete = CascadeAction.CASCADE }
+        }
+    }
+
+    /** As `ForeignKeyShapes.ConfigureKeyNotYetDeclared`: the same two documents with no key. */
+    fun configureKeyNotYetDeclared(options: StoreOptions.Builder) {
+        options.registerDocumentType(InteropFkAuthor::class.java)
+        options.registerDocumentType(InteropFkProbeTwice::class.java)
+    }
+
+    /** As `ForeignKeyShapes.ConfigureKeyByAttributeAndRegistry`: the annotation's key declared again on the mapping. */
+    fun configureKeyByAttributeAndRegistry(options: StoreOptions.Builder) {
+        options.registerDocumentType(InteropFkAuthor::class.java)
+        options.document(InteropFkAnnotated::class.java) { it.foreignKey("authorId", InteropFkAuthor::class.java) }
+    }
+
+    /** As `ForeignKeyShapes.ConfigureOutsideKeyOnTheId`: a key to a table no store owns, on the id member. */
+    fun configureOutsideKeyOnTheId(options: StoreOptions.Builder) {
+        options.document(InteropFkProbeOutside::class.java) { it.foreignKey("id", EXTERNAL_SCHEMA, "accounts", "id") }
+    }
+
+    /** As `ForeignKeyShapes.ConfigureSingleTenantedToConjoined`: a single-tenanted type with a key to a conjoined one. */
+    fun configureSingleTenantedToConjoined(options: StoreOptions.Builder) {
+        options.document(InteropFkTenantParent::class.java) { it.multiTenanted() }
+        options.document(InteropFkProbeLone::class.java) { it.foreignKey("parentId", InteropFkTenantParent::class.java) }
+    }
+
     /**
      * The table of the key to a table no store owns, `interop_external.customers(code)`, created once and kept: the
      * harness drops and creates the shapes' own schemas, never this one.
@@ -123,6 +169,9 @@ object ForeignKeyShapes {
             s.execute("create schema if not exists interop_external")
             s.execute("create table if not exists interop_external.customers (code integer primary key)")
             s.execute("insert into interop_external.customers (code) values (1), (2) on conflict do nothing")
+            // the table of the probe of a key to another table on the id member
+            s.execute("create table if not exists interop_external.accounts (id uuid primary key)")
+            s.execute("insert into interop_external.accounts (id) values ('00000000-0000-0000-0000-0000000000a1') on conflict do nothing")
         }
     }
 }

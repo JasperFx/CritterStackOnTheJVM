@@ -754,20 +754,45 @@ class DocumentForeignKeyTests : OneOffConfigurationsContext("documents_foreign_k
 
         assertTrue(refusedAtBuild { m -> m.foreignKey("noSuchMember", FkCustomer::class.java) }.contains("noSuchMember"))
         assertTrue(refusedAtBuild { m -> m.foreignKey("shipping", FkCarrier::class.java) }.contains("shipping"))
-        // the same member twice: Marten 10.7.0 makes two keys of one name
-        val twice = refusedAtBuild { m -> m.foreignKey("customerId", FkCustomer::class.java).foreignKey("customerId", FkCustomer::class.java) }
-        assertTrue(twice.contains("two foreign keys named 'mt_doc_fkorder_customer_id_fkey'"), twice)
+        // the same member twice with other settings: two different keys of one name
+        val twice = refusedAtBuild { m ->
+            m.foreignKey("customerId", FkCustomer::class.java).foreignKey("customerId", FkCustomer::class.java) { key -> key.onDelete = CascadeAction.CASCADE }
+        }
+        assertTrue(twice.contains("two different foreign keys named 'mt_doc_fkorder_customer_id_fkey'"), twice)
+        // the message names both declarations, and the action that tells them apart
+        assertEquals(2, Regex("ADD CONSTRAINT mt_doc_fkorder_customer_id_fkey FOREIGN KEY\\(customer_id\\)").findAll(twice).count(), twice)
+        assertEquals(1, Regex("ON DELETE CASCADE").findAll(twice).count(), twice)
+        // every setting that reaches the definition counts: the action on update, and the name
+        assertTrue(refusedAtBuild { m ->
+            m.foreignKey("customerId", FkCustomer::class.java).foreignKey("customerId", FkCustomer::class.java) { key -> key.onUpdate = CascadeAction.SET_NULL }
+        }.contains("two different foreign keys named"))
         // a key to another table on the id: the id is a column already
         assertTrue(refusedAtBuild { m -> m.foreignKey("id", "other", "external_table", "id") }.contains("'id'"))
     }
 
-    /** The mapping's declaration can be made on top of the annotation's only under another name. */
+    /**
+     * The same key declared twice, by the mapping twice or by the annotation and the mapping, is one key, as in Marten
+     * 10.7.0, whose table ends with the one constraint (measured by the interop harness). With other settings the
+     * second is another key of the same name, and is refused.
+     */
     @Test
-    fun an_annotated_key_is_declared_once() {
+    fun the_same_key_declared_twice_is_one_key() {
+        storeOptions {
+            it.document(DocWithFK::class.java) { m -> m.foreignKey("userId", FkUser::class.java) }
+            it.document(FkOrder::class.java) { m -> m.foreignKey("customerId", FkCustomer::class.java).foreignKey("customerId", FkCustomer::class.java) }
+        }
+        store.storage.applyAllConfiguredChangesToDatabase()
+        store.storage.assertDatabaseMatchesConfiguration()
+        for (type in listOf(DocWithFK::class.java, FkOrder::class.java)) {
+            assertEquals(1, configured(type).foreignKeys.size, type.simpleName)
+            assertEquals(1, TestDataSource().connection.use { configured(type).fetchExisting(it)!! }.foreignKeys.size, type.simpleName)
+            assertEquals(1, configured(type).indexes.size, "one index on the key's column: " + configured(type).indexes.map { it.name.value })
+        }
+
         val message = assertThrows(InvalidDocumentException::class.java) {
-            storeOptions { it.document(DocWithFK::class.java) { m -> m.foreignKey("userId", FkUser::class.java) } }
+            storeOptions { it.document(DocWithFK::class.java) { m -> m.foreignKey("userId", FkUser::class.java) { key -> key.onDelete = CascadeAction.CASCADE } } }
         }.message!!
-        assertTrue(message.contains("two foreign keys named"), message)
+        assertTrue(message.contains("two different foreign keys named"), message)
     }
 
     /** `Bug_1821…schema_validation_should_succeed_when_document_has_foreign_key` is in `DocumentIndexTests`, beside its three index tests. */

@@ -160,6 +160,27 @@ public static class Shapes
         // Not a parity shape: the JVM refuses this configuration when the store is built. It is here so that the
         // harness can record what Marten builds for a key to a sub-class, and what a write with the key set does.
         new("foreign-key-to-sub-class", "A hierarchy, and a document with a foreign key to a sub-class of it.", ForeignKeyShapes.ConfigureKeyToSubClass),
+        // Not parity shapes either: three more declarations the JVM refuses when the store is built, and one whose
+        // tables it cannot put together. The harness records what Marten does with each (probe-schema, then writes).
+        new("foreign-key-declared-twice", "One member made a foreign key twice through the registry.", ForeignKeyShapes.ConfigureKeyDeclaredTwice),
+        new("foreign-key-declared-twice-differently", "One member made a foreign key twice, the second time with a cascading delete.", ForeignKeyShapes.ConfigureKeyDeclaredTwiceDifferently),
+        new("foreign-key-not-yet-declared", "The documents of foreign-key-declared-twice with no key: the tables before the key is added.", ForeignKeyShapes.ConfigureKeyNotYetDeclared),
+        new("foreign-key-attribute-and-registry", "One member made a foreign key by [ForeignKey] and again through the registry.", ForeignKeyShapes.ConfigureKeyByAttributeAndRegistry),
+        new("foreign-key-outside-on-id", "A foreign key to a table no store owns, on the id member.", ForeignKeyShapes.ConfigureOutsideKeyOnTheId),
+        new("foreign-key-single-to-conjoined", "A single-tenanted document with a foreign key to a conjoined one.", ForeignKeyShapes.ConfigureSingleTenantedToConjoined),
+
+        // Search indexes (#42): full-text indexes over the document and over members, weighted full-text indexes and
+        // ngram indexes, from the mapping and by attribute. Twice, because the unaccent setting is the second argument
+        // of mt_grams_vector in every ngram index, and adds the unaccent extension to the store's schema objects.
+        new("search-indexes", "The search index documents of SearchFixtures.cs.", SearchShapes.Configure),
+        new("search-indexes-unaccent", "The search index documents under Advanced.UseNGramSearchWithUnaccent.", o =>
+        {
+            o.Advanced.UseNGramSearchWithUnaccent = true;
+            SearchShapes.Configure(o);
+        }),
+        // Not a parity shape: an index both runtimes read as changed at every migration. The harness records it.
+        new("search-two-indexes-of-one-name", "A full-text index and an ngram index given one name by their callbacks.", SearchShapes.ConfigureTwoIndexesOfOneName),
+        new("search-weighted-on-varchar-column", "A weighted full-text index over a duplicated varchar column.", SearchShapes.ConfigureWeightedOnVarcharColumn),
     ];
 
     /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>

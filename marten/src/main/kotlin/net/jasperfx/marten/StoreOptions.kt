@@ -5,6 +5,7 @@ import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.TenantIdStyle
+import net.jasperfx.weasel.Extension
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.RetryPolicy
 import net.jasperfx.weasel.StoreObserver
@@ -93,7 +94,21 @@ class StoreOptions private constructor(b: Builder) {
      * Tables, functions and sequences of the application's own, migrated with the store: Marten's
      * `Storage.ExtendedSchemaObjects`.
      */
-    val extendedSchemaObjects: List<SchemaObject> = java.util.List.copyOf(b.extended)
+    val extendedSchemaObjects: List<SchemaObject> =
+        if (b.useNGramSearchWithUnaccent && b.extended.none { it is Extension && it.extensionName == UNACCENT }) java.util.List.copyOf(b.extended + Extension(UNACCENT))
+        else java.util.List.copyOf(b.extended)
+
+    /**
+     * Whether an ngram index, and the ngram search that reads it, take the accents off the text first (#42): Marten's
+     * `Advanced.UseNGramSearchWithUnaccent`. It is the second argument of `mt_grams_vector` in every ngram index of
+     * the store, so it is part of each index's definition, and a .NET store sharing the schema must be set the same
+     * way. When it is on, the PostgreSQL extension `unaccent` is one of the store's schema objects, as in Marten:
+     * creating it needs a role that may create an extension.
+     */
+    val useNGramSearchWithUnaccent: Boolean = b.useNGramSearchWithUnaccent
+
+    // The extension this store added for the setting above, so that toBuilder() does not carry it to a store without it
+    private val addedUnaccent: Boolean = extendedSchemaObjects.size > b.extended.size
 
     /**
      * The conventions applied to every document type's mapping, in the order they were added: Marten's
@@ -192,7 +207,8 @@ class StoreOptions private constructor(b: Builder) {
         builder.events = events.toBuilder(databaseSchemaName)
         builder.resilience = resilience.toBuilder()
         builder.serialization = serialization.toBuilder()
-        builder.extended.addAll(extendedSchemaObjects)
+        builder.extended.addAll(if (addedUnaccent) extendedSchemaObjects.dropLast(1) else extendedSchemaObjects)
+        builder.useNGramSearchWithUnaccent = useNGramSearchWithUnaccent
         for (mapping in documentMappings) builder.documents[mapping.documentType] = mapping.toBuilder()
         builder.policies.addAll(documentPolicies)
         builder.hiloSequenceDefaults = hiloSequenceDefaults
@@ -235,6 +251,7 @@ class StoreOptions private constructor(b: Builder) {
         internal var hiloSequenceDefaults: HiloSettings = HiloSettings.Builder().build()
         internal var duplicatedFieldEnumStorage: EnumStorage? = null
         internal var duplicatedFieldUseTimestampWithoutTimeZoneForDateTime: Boolean = true
+        internal var useNGramSearchWithUnaccent: Boolean = false
         internal var observer: StoreObserver = StoreObserver.NONE
         internal var migrationLogger: MigrationLogger = MigrationLogger.DEFAULT
         internal val listeners: MutableList<DocumentSessionListener> = ArrayList()
@@ -385,6 +402,12 @@ class StoreOptions private constructor(b: Builder) {
             return this
         }
 
+        /**
+         * Take the accents off the text in every ngram index and ngram search of the store: Marten's
+         * `Advanced.UseNGramSearchWithUnaccent`. Off by default. On, the store's schema has the `unaccent` extension.
+         */
+        fun useNGramSearchWithUnaccent(value: Boolean): Builder { useNGramSearchWithUnaccent = value; return this }
+
         fun observer(value: StoreObserver): Builder { observer = value; return this }
 
         fun migrationLogger(value: MigrationLogger): Builder { migrationLogger = value; return this }
@@ -411,6 +434,9 @@ class StoreOptions private constructor(b: Builder) {
     }
 
     companion object {
+        /** The PostgreSQL extension Marten adds to the schema under `UseNGramSearchWithUnaccent`. */
+        private const val UNACCENT: String = "unaccent"
+
         /** Marten's `StoreOptions.DefaultDatabaseSchemaName`. */
         const val DEFAULT_SCHEMA: String = "public"
 

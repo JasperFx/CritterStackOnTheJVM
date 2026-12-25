@@ -10,6 +10,8 @@ import net.jasperfx.marten.DocumentMapping
 import net.jasperfx.marten.IndexDeclaration
 import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.marten.MetadataColumn
+import net.jasperfx.marten.AmbiguousFullTextIndexException
+import net.jasperfx.marten.NgramIndex
 import net.jasperfx.marten.UniqueIndexType
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.SqlText
@@ -19,6 +21,7 @@ import net.jasperfx.weasel.tables.ForeignKey
 import net.jasperfx.weasel.tables.IndexDefinition
 import net.jasperfx.weasel.tables.IndexMethod
 import net.jasperfx.weasel.tables.Table
+import net.jasperfx.weasel.tables.indexes.FullTextIndexDefinition
 
 /**
  * Marten's `DocumentTable`: the table of one document type, with Marten 10's names, column order and defaults, so a
@@ -53,6 +56,8 @@ internal fun interface DocumentReferences {
 }
 
 internal object DocumentTables {
+    /** Marten's `SchemaConstants.MartenPrefix`: what a named full-text index's name starts with. */
+    const val MARTEN_PREFIX = "mt_"
     const val ID = "id"
     const val DATA = "data"
     const val TENANT_ID = "tenant_id"
@@ -77,11 +82,23 @@ internal object DocumentTables {
         val duplicated = DuplicatedFields.resolve(mapping, members)
         val table = columnsOf(mapping, duplicated)
         for (key in foreignKeysFor(mapping, members, duplicated, references)) {
-            // Marten 10.7.0 adds the second key (the annotation and the mapping naming one member), and its migration fails
             val name = key.name.value
-            if (table.foreignKeys.any { it.name.value == name }) throw InvalidDocumentException(
-                "${mapping.documentType.name} has two foreign keys named '$name'. Declare the key once (by @ForeignKey or by foreignKey(), not both), " + // sql-gate: an exception's message, not SQL
-                    "or give the second a name of its own with foreignKey(member, type, key -> key.named(\"...\"))")
+            val declared = table.foreignKeys.firstOrNull { it.name.value == name }
+            if (declared != null) {
+                // The same key declared twice (the annotation and the mapping naming one member, or the mapping twice)
+                // is one key: Marten 10.7.0 keeps both declarations, writes the constraint twice behind weasel#681's
+                // guard, and the table ends with the one constraint, which Marten can then neither check nor migrate
+                // (measured by the interop harness). "The same" is the whole definition: the columns, the referenced
+                // table and columns, the actions and the name. Anything else is two keys of one name, which Marten
+                // cannot check either, and is refused.
+                val first = declared.toDDL(table).lines().joinToString(" ") { it.trim() }
+                val second = key.toDDL(table).lines().joinToString(" ") { it.trim() }
+                if (first == second) continue
+                throw InvalidDocumentException(
+                    "${mapping.documentType.name} has two different foreign keys named '$name': declared first as [$first] and then as [$second]. " + // sql-gate: an exception's message, not SQL
+                        "Declare the key once, with the settings it is to have, " +
+                        "or give the second a name of its own with foreignKey(member, type, key -> key.named(\"...\"))")
+            }
             table.foreignKeys.add(key)
         }
         for (index in indexesFor(mapping, members, duplicated)) {
@@ -221,6 +238,36 @@ internal object DocumentTables {
             return member.asColumn(field.column.sql)
         }
 
+        // The members duplicated by the declarations read so far. Marten writes the expression of a search index
+        // where it is declared, from the member as it is then: a column only when the member was duplicated before.
+        val duplicatedSoFar = HashSet<String>()
+
+        /** The member a search index is over, as Marten's `QueryMembers.MemberFor` gives it at the declaration. */
+        fun searched(path: String, purpose: String): StoredMember {
+            val member = members.find(type, path, purpose)
+            val key = DuplicatedFields.keyOf(member)
+            val field = fields[key] ?: return member
+            return if (key in duplicatedSoFar) member.asColumn(field.column.sql) else member
+        }
+
+        /**
+         * Marten's `AddFullTextIndexIfDoesNotExist`: a full-text index of that name over the same expression is the
+         * one already there, over another expression it is refused (marten#5315), and otherwise the index is added.
+         */
+        fun fullText(index: FullTextIndexDefinition): FullTextIndexDefinition {
+            val name = index.name.value
+            val existing = out.firstOrNull { it is FullTextIndexDefinition && it.name.value == name } as FullTextIndexDefinition?
+            if (existing == null) {
+                out.add(index)
+                return index
+            }
+            if (existing.indexedTsVector != index.indexedTsVector) throw AmbiguousFullTextIndexException(
+                "Document type ${type.name} already has a full text index named '$name' over a different expression, and full text index names " + // sql-gate: an exception's message, not SQL
+                    "are derived from the table rather than from the members being indexed -- so two indexes over different members collide " +
+                    "by construction. Give at least one of them an explicit index name, or combine the members into a single fullTextIndex() call.")
+            return existing
+        }
+
         /** Marten's `AddIndex(columns)`: the index over these columns that is there already, or a new one. */
         fun onColumns(columns: List<String>, declared: String): DocumentIndex {
             out.firstOrNull { it is DocumentIndex && it.columns == columns }?.let { return it as DocumentIndex }
@@ -251,13 +298,16 @@ internal object DocumentTables {
                 is IndexDeclaration.Duplicate -> {
                     val member = members.find(declaration.subClass ?: type, declaration.memberPath, "a duplicated field")
                     val field = fields.getValue(DuplicatedFields.keyOf(member))
+                    duplicatedSoFar.add(DuplicatedFields.keyOf(member))
                     val index = onColumns(listOf(field.columnName), "duplicate(\"${declaration.memberPath}\")")
                     declaration.configure?.accept(index)
                 }
                 is IndexDeclaration.Unique -> if (declaration.indexType == UniqueIndexType.DUPLICATED_FIELD) {
                     // Marten's AddUniqueIndex over duplicated fields: the index on those columns, made unique, under the name given or the derived one
                     val columns = declaration.memberPaths.map { path ->
-                        fields.getValue(DuplicatedFields.keyOf(members.find(type, path, "a unique index over duplicated fields"))).columnName
+                        val key = DuplicatedFields.keyOf(members.find(type, path, "a unique index over duplicated fields"))
+                        duplicatedSoFar.add(key)
+                        fields.getValue(key).columnName
                     }
                     val index = onColumns(columns, "the unique index over " + declaration.memberPaths.joinToString(", "))
                     if (declaration.indexName != null) index.named(declaration.indexName) else index.useDerivedName()
@@ -304,11 +354,63 @@ internal object DocumentTables {
                 }
                 // Marten's ForeignKey<TReference> and [ForeignKey]: AddIndex(ColumnNames[0]), then the index callback
                 is IndexDeclaration.DocumentKey -> {
+                    if (!DuplicatedFields.isId(mapping, declaration.memberPath)) {
+                        duplicatedSoFar.add(DuplicatedFields.keyOf(members.find(type, declaration.memberPath, "a foreign key")))
+                    }
                     val index = onColumns(listOf(keyColumn(mapping, members, fields, declaration.memberPath)), "foreignKey(\"${declaration.memberPath}\")")
                     declaration.configureIndex?.accept(index)
                 }
                 // Marten's ForeignKey(expression, schemaName, tableName, columnName): the column and the key, no index
-                is IndexDeclaration.ExternalKey -> {}
+                is IndexDeclaration.ExternalKey -> {
+                    duplicatedSoFar.add(DuplicatedFields.keyOf(members.find(type, declaration.memberPath, "a foreign key")))
+                }
+                is IndexDeclaration.FullText -> {
+                    val paths = declaration.memberPaths
+                    if (paths == null) {
+                        // Marten's AddFullTextIndex(regConfig, configure): the callback first, then the check for the name
+                        val index = FullTextIndexDefinition(mapping.tableName, FullTextIndexDefinition.DATA_DOCUMENT_CONFIG, declaration.regConfig, null, MARTEN_PREFIX)
+                        declaration.indexName?.let(index::named)
+                        declaration.configure?.accept(index)
+                        fullText(index)
+                    } else {
+                        // Marten's FullTextIndexDefinitionFactory: each member's raw locator in parentheses, a space between two
+                        val config = SqlText().append("(")
+                        paths.forEachIndexed { at, path ->
+                            if (at > 0) config.append(" || ' ' || ")
+                            config.append("(").appendFragment(searched(path, "a full-text index").rawLocator).append(")")
+                        }
+                        val index = FullTextIndexDefinition(mapping.tableName, config.append(")").toString(), declaration.regConfig, null, MARTEN_PREFIX)
+                        declaration.indexName?.let(index::named)
+                        // Marten's FullTextIndex(configure, members): the check for the name first, then the callback on what it kept
+                        val kept = fullText(index)
+                        declaration.configure?.accept(kept)
+                    }
+                }
+                is IndexDeclaration.WeightedFullText -> {
+                    // Marten's WeightedFullTextIndexExpression.BuildTsVectorExpression: the configuration was checked where it was declared
+                    val vector = SqlText()
+                    declaration.members.forEachIndexed { at, (path, weight) ->
+                        if (at > 0) vector.append(" || ")
+                        vector.append("setweight(to_tsvector(").appendEscapedLiteral(declaration.regConfig).append(", coalesce(")
+                            .appendFragment(searched(path, "a weighted full-text index").rawLocator).append(", '')), ")
+                            .appendEscapedLiteral(weight.name).append(")")
+                    }
+                    val index = FullTextIndexDefinition.forTsVector(mapping.tableName, vector.toString(), declaration.indexName, MARTEN_PREFIX)
+                    // no part of the definition, which already holds it: the derived name and the search that finds the index read it
+                    index.regConfig = declaration.regConfig
+                    fullText(index)
+                }
+                is IndexDeclaration.Ngram -> {
+                    val path = declaration.memberPath
+                    // Marten's NgramIndex writes the function under the document's schema, and the member's typed locator
+                    val index = NgramIndex(table, mapping.tableName.schema, members.useNGramSearchWithUnaccent,
+                        path?.let { searched(it, "an ngram index").typedLocator })
+                    // Marten's NgramIndex(configure): the callback first; NgramIndex(configure, member): the check for the name first
+                    if (path == null) declaration.configure?.accept(index)
+                    val name = index.name.value
+                    val kept = out.firstOrNull { it is NgramIndex && it.name.value == name } as NgramIndex? ?: index.also(out::add)
+                    if (path != null) declaration.configure?.accept(kept)
+                }
                 is IndexDeclaration.OnColumn -> {
                     val column = when (declaration.column) {
                         MetadataColumn.LAST_MODIFIED -> LAST_MODIFIED
@@ -324,6 +426,15 @@ internal object DocumentTables {
                     if (earlier >= 0) out[earlier] = index else out.add(index)
                 }
             }
+        }
+        // A callback may rename a search index after Marten's check for its name: two indexes of one name are refused
+        // here, as everywhere on a document table, where Marten's migration would fail on the second
+        for (index in out) {
+            if (index !is FullTextIndexDefinition && index !is NgramIndex) continue
+            val name = index.name.value
+            if (out.any { it !== index && it.name.value.equals(name, ignoreCase = true) }) throw InvalidDocumentException(
+                "Document type ${type.name} has two indexes named '$name'. Give one of them its own name: " + // sql-gate: an exception's message, not SQL
+                    "fullTextIndex(i -> i.named(\"...\")) or ngramIndex(member, i -> i.named(\"...\"))")
         }
         return out
     }
