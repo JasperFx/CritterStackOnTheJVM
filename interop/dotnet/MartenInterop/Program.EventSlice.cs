@@ -80,6 +80,7 @@ public static partial class Program
                     "fetch" => await FetchStep(store, keyed, stream, step),
                     "read" => await ReadStep(store, keyed, stream, step),
                     "reads" => await ReadsStep(store, keyed, stream, step),
+                    "query" => await QueryStep(store, stream, step),
                     "archive" => await ArchiveStep(store, keyed, stream),
                     "append-refused-then-save" => await AppendRefusedThenSaveStep(store, keyed, stream, step),
                     _ => throw new ArgumentException($"Unknown event step '{op}'")
@@ -206,11 +207,19 @@ public static partial class Program
         }
     }
 
+    /// <summary>A lightweight session of the step's "tenant", or of the default tenant when it names none (#44).</summary>
+    private static IDocumentSession WritingSession(DocumentStore store, JsonNode step) =>
+        step["tenant"]?.GetValue<string>() is { } tenant ? store.LightweightSession(tenant) : store.LightweightSession();
+
+    /// <summary>A query session of the step's "tenant", or of the default tenant when it names none (#44).</summary>
+    private static IQuerySession ReadingSession(DocumentStore store, JsonNode step) =>
+        step["tenant"]?.GetValue<string>() is { } tenant ? store.QuerySession(tenant) : store.QuerySession();
+
     private static async Task<object> StartStep(DocumentStore store, bool keyed, string stream, JsonNode step)
     {
         var aggregate = TripAggregate(step["aggregate"]?.GetValue<string>() ?? "none", keyed);
         var events = TripEvents(step);
-        await using var session = store.LightweightSession();
+        await using var session = WritingSession(store, step);
         SessionMetadata(session, step);
         StreamAction action;
         if (keyed) action = aggregate == null ? session.Events.StartStream(stream, events) : session.Events.StartStream(aggregate, stream, events);
@@ -282,7 +291,7 @@ public static partial class Program
         var timeout = step["timeout"]?.GetValue<int>();
         await using var session = timeout.HasValue
             ? store.LightweightSession(new Marten.Services.SessionOptions { Timeout = timeout.Value })
-            : store.LightweightSession();
+            : WritingSession(store, step);
 
         StreamAction? action = null;
         switch (mode)
@@ -889,7 +898,7 @@ public static partial class Program
     /// </summary>
     private static async Task<object> ReadsStep(DocumentStore store, bool keyed, string stream, JsonNode step)
     {
-        await using var session = store.QuerySession();
+        await using var session = ReadingSession(store, step);
         var state = keyed ? await session.Events.FetchStreamStateAsync(stream) : await session.Events.FetchStreamStateAsync(Guid.Parse(stream));
 
         var bounded = new List<object>();
@@ -996,6 +1005,70 @@ public static partial class Program
             legs,
             batched = new { state = StateOf(batchedStateValue), bounded = batchedVersions, loaded = batchedLoaded }
         };
+    }
+
+    /// <summary>
+    /// QueryEventsAsync(EventQuery) for each query of the step, in one query session (#44): the total, the page
+    /// asked for as Marten reports it, and the page's events by id and sequence; or the exception a query fails
+    /// with. The step's stream names no stream: a query is over every stream of the store.
+    /// </summary>
+    private static async Task<object> QueryStep(DocumentStore store, string stream, JsonNode step)
+    {
+        await using var session = ReadingSession(store, step);
+        var reader = (IReadOnlyEventStore)session.Events;
+
+        var answers = new List<object>();
+        foreach (var node in step["queries"]!.AsArray())
+        {
+            var query = new EventQuery
+            {
+                EventTypeName = node!["eventTypeName"]?.GetValue<string>(),
+                StreamId = node["streamId"]?.GetValue<string>(),
+                CorrelationId = node["correlationId"]?.GetValue<string>(),
+                CausationId = node["causationId"]?.GetValue<string>(),
+                UserName = node["userName"]?.GetValue<string>(),
+                TenantId = node["tenantId"]?.GetValue<string>(),
+                TimestampFrom = Moment(node["timestampFrom"]),
+                TimestampTo = Moment(node["timestampTo"]),
+                SequenceFloor = node["sequenceFloor"]?.GetValue<long>(),
+                SequenceCeiling = node["sequenceCeiling"]?.GetValue<long>()
+            };
+            if (node["eventTypeNames"] != null) query.EventTypeNames = node["eventTypeNames"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+            if (node["pageNumber"] != null) query.PageNumber = node["pageNumber"]!.GetValue<int>();
+            if (node["pageSize"] != null) query.PageSize = node["pageSize"]!.GetValue<int>();
+
+            try
+            {
+                var page = await reader.QueryEventsAsync(query, CancellationToken.None);
+                answers.Add(new
+                {
+                    ok = true,
+                    total = page.TotalCount,
+                    pageNumber = page.PageNumber,
+                    pageSize = page.PageSize,
+                    ids = page.Events.Select(e => e.Id).ToArray(),
+                    sequences = page.Events.Select(e => e.Sequence).ToArray(),
+                    types = page.Events.Select(e => e.EventTypeName).ToArray()
+                });
+            }
+            catch (Exception e)
+            {
+                answers.Add(new
+                {
+                    ok = false,
+                    error = e.GetType().FullName,
+                    sqlState = SqlStateOf(e),
+                    message = e.Message.Length > 300 ? e.Message[..300] : e.Message
+                });
+            }
+        }
+
+        return new { op = "query", stream, ok = true, answers };
+
+        static DateTimeOffset? Moment(JsonNode? node) => node == null
+            ? null
+            : DateTimeOffset.Parse(node.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind)
+                .ToUniversalTime();
     }
 
     private static object? StateOf(StreamState? state) => state == null

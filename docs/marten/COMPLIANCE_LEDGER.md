@@ -18,7 +18,7 @@ row then says what), so a node's count below is what it really has to port.
 | Node | Plan assigned | Ported | Adapted | Deferred | Out of scope | Owns |
 |---|---|---|---|---|---|---|
 | `event-append-complete` | 99 | 62 | 0 | 0 | 0 | 62 |
-| `event-reads` | 76 | 22 | 0 | 33 | 0 | 55 |
+| `event-reads` | 76 | 55 | 0 | 0 | 0 | 55 |
 | `aggregation-live-inline` | 48 | 21 | 0 | 31 | 0 | 52 |
 | `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 274 | 0 | 1363 | 1 | 1638 |
+| **Total** | 1638 | 307 | 0 | 1330 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -1094,43 +1094,43 @@ Node: `event-reads`. Every fact queries through `QueryEventsAsync(EventQuery)`, 
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `results_are_ordered_by_sequence_ascending_across_streams` | deferred | `event-reads` |  |
-| `paging_walks_the_sequence_ordering_and_reports_the_total` | deferred | `event-reads` |  |
-| `filters_by_a_single_event_type_name` | deferred | `event-reads` |  |
-| `filters_by_multiple_event_type_names` | deferred | `event-reads` |  |
-| `the_single_event_type_name_unions_into_the_list` | deferred | `event-reads` |  |
-| `filters_by_stream_id` | deferred | `event-reads` |  |
-| `filters_by_correlation_id` | deferred | `event-reads` |  |
-| `filters_by_causation_id` | deferred | `event-reads` |  |
-| `filters_by_user_name` | deferred | `event-reads` |  |
-| `timestamp_window_is_inclusive_and_filters` | deferred | `event-reads` |  |
-| `sequence_window_is_inclusive_and_filters` | deferred | `event-reads` |  |
+| `results_are_ordered_by_sequence_ascending_across_streams` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `paging_walks_the_sequence_ordering_and_reports_the_total` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_a_single_event_type_name` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_multiple_event_type_names` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `the_single_event_type_name_unions_into_the_list` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_stream_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_correlation_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_causation_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_user_name` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `timestamp_window_is_inclusive_and_filters` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `sequence_window_is_inclusive_and_filters` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_tag_conditions` | deferred | `dcb-core` | uses DCB tags |
 | `tag_conditions_combine_with_the_other_filters_as_and` | deferred | `dcb-core` | uses DCB tags |
-| `filters_by_event_type_and_stream_together` | deferred | `event-reads` |  |
-| `filters_by_event_type_and_timestamp_window_together` | deferred | `event-reads` |  |
-| `filters_by_event_type_and_sequence_window_together` | deferred | `event-reads` |  |
-| `filters_by_stream_and_sequence_window_together` | deferred | `event-reads` |  |
-| `filters_by_correlation_id_and_event_type_together` | deferred | `event-reads` |  |
-| `filters_by_correlation_id_and_timestamp_window_together` | deferred | `event-reads` |  |
+| `filters_by_event_type_and_stream_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_event_type_and_timestamp_window_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_event_type_and_sequence_window_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_stream_and_sequence_window_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_correlation_id_and_event_type_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_correlation_id_and_timestamp_window_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_tags_and_sequence_window_together` | deferred | `dcb-core` | uses DCB tags |
-| `filters_by_user_name_and_event_type_together` | deferred | `event-reads` |  |
-| `filters_by_multiple_event_types_and_stream_together` | deferred | `event-reads` |  |
-| `type_and_both_windows_intersect_as_and` | deferred | `event-reads` |  |
+| `filters_by_user_name_and_event_type_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_multiple_event_types_and_stream_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `type_and_both_windows_intersect_as_and` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `a_kitchen_sink_query_isolates_exactly_one_event` | deferred | `dcb-core` | uses DCB tags |
-| `timestamp_from_alone_is_a_half_open_window` | deferred | `event-reads` |  |
-| `timestamp_to_alone_is_a_half_open_window` | deferred | `event-reads` |  |
-| `sequence_floor_alone_is_a_half_open_window` | deferred | `event-reads` |  |
-| `sequence_ceiling_alone_is_a_half_open_window` | deferred | `event-reads` |  |
-| `a_sequence_window_of_one_sequence_returns_exactly_that_event` | deferred | `event-reads` |  |
-| `a_timestamp_window_of_one_instant_returns_exactly_the_events_at_it` | deferred | `event-reads` |  |
-| `windows_pinned_to_the_first_and_last_events_are_inclusive_at_both_extremes` | deferred | `event-reads` |  |
-| `a_window_matching_nothing_is_an_empty_answer_not_an_error` | deferred | `event-reads` |  |
-| `an_inverted_window_matches_nothing_by_contract` | deferred | `event-reads` |  |
-| `paging_composes_with_filtering` | deferred | `event-reads` |  |
-| `an_unknown_event_type_name_unions_quietly_with_known_ones` | deferred | `event-reads` |  |
-| `duplicate_event_type_names_do_not_double_count` | deferred | `event-reads` |  |
-| `a_single_name_overlapping_the_list_dedupes` | deferred | `event-reads` |  |
+| `timestamp_from_alone_is_a_half_open_window` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `timestamp_to_alone_is_a_half_open_window` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `sequence_floor_alone_is_a_half_open_window` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `sequence_ceiling_alone_is_a_half_open_window` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `a_sequence_window_of_one_sequence_returns_exactly_that_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `a_timestamp_window_of_one_instant_returns_exactly_the_events_at_it` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `windows_pinned_to_the_first_and_last_events_are_inclusive_at_both_extremes` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `a_window_matching_nothing_is_an_empty_answer_not_an_error` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `an_inverted_window_matches_nothing_by_contract` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `paging_composes_with_filtering` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `an_unknown_event_type_name_unions_quietly_with_known_ones` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `duplicate_event_type_names_do_not_double_count` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `a_single_name_overlapping_the_list_dedupes` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `overlapping_tag_conditions_do_not_duplicate_events` | deferred | `dcb-core` | uses DCB tags |
 | `a_tag_condition_scoped_to_an_event_type_narrows_the_unscoped_match` | deferred | `dcb-core` | uses DCB tags |
 | `tagged_events_across_streams_return_in_global_sequence_order` | deferred | `dcb-core` | uses DCB tags |

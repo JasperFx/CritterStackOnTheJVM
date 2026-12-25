@@ -3,6 +3,7 @@ package net.jasperfx.interop
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventNamingStyle
 import net.jasperfx.events.StreamIdentity
+import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.StatementResult
@@ -66,7 +67,12 @@ object EventOptionShapes {
     private val appendShapes: Map<String, Pair<String, Boolean>> =
         appendKinds.flatMap { kind -> listOf(false, true).map { keyed -> append(kind, keyed) to (kind to keyed) } }.toMap()
 
-    val names: Set<String> = metadataShapes.keys + appendShapes.keys + setOf(INDEXES, IGNORED_INDEX, NAMES_MAPPED, NAMES_SMARTER, NAMES_FULL)
+    /** #44, the reads under conjoined tenancy: the events conjoined by tenant, for one stream identity. */
+    fun conjoined(keyed: Boolean): String = "event-conjoined-" + (if (keyed) "string" else "guid")
+
+    private val conjoinedShapes: Map<String, Boolean> = listOf(false, true).associateBy { conjoined(it) }
+
+    val names: Set<String> = metadataShapes.keys + appendShapes.keys + conjoinedShapes.keys + setOf(INDEXES, IGNORED_INDEX, NAMES_MAPPED, NAMES_SMARTER, NAMES_FULL)
 
     private val cargo: List<Class<*>> = listOf(
         CargoEvents.Loaded::class.java, CargoEvents.Unloaded::class.java, CargoWeighed::class.java, CargoSealed::class.java,
@@ -110,6 +116,12 @@ object EventOptionShapes {
                 if (kind.startsWith(QUICK)) events.appendMode(EventAppendMode.QUICK)
                 if (kind.endsWith(EXCLUSIVE_LOCK)) events.useExclusiveLockOnConcurrentAppends(true)
             }
+            return
+        }
+        val conjoined = conjoinedShapes[shape]
+        if (conjoined != null) {
+            EventSliceShapes.configureLive(options, conjoined)
+            options.events { it.tenancyStyle(TenancyStyle.CONJOINED) }
             return
         }
         when (shape) {

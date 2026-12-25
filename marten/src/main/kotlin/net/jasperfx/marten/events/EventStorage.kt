@@ -3,10 +3,13 @@ package net.jasperfx.marten.events
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventQuery
+import net.jasperfx.events.EventQueryFilter
 import net.jasperfx.events.EventRegistry
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.events.EventTypeNames
 import net.jasperfx.events.ExistingStreamIdCollisionException
+import net.jasperfx.events.PagedEvents
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamIdentity
@@ -50,6 +53,8 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Collections
+import java.util.EnumSet
 import java.util.UUID
 
 /** An operation of the event store: `saveChanges()` writes these before any document operation, as Marten does. */
@@ -316,6 +321,22 @@ internal class EventStorage(
 
     /** The event of that id, or null: Marten's `LoadAsync(Guid)`. */
     fun singleEvent(eventId: UUID): QueryHandler<Event<*>> = SingleEvent(this, eventId)
+
+    /**
+     * The filters of an [EventQuery] this store honors: every one, less each metadata filter whose column the store
+     * does not write (Marten's `QueryEventsAsync`, which subtracts the same three). A query that supplies one of
+     * those is refused by name and never answered unfiltered.
+     */
+    val supportedQueryFilters: Set<EventQueryFilter> = run {
+        val filters = EnumSet.allOf(EventQueryFilter::class.java)
+        if (!metadata.correlationIdEnabled) filters.remove(EventQueryFilter.CORRELATION_ID)
+        if (!metadata.causationIdEnabled) filters.remove(EventQueryFilter.CAUSATION_ID)
+        if (!metadata.userNameEnabled) filters.remove(EventQueryFilter.USER_NAME)
+        Collections.unmodifiableSet(filters)
+    }
+
+    /** One page of the events [query] matches, with the number it matches: Marten's `QueryEventsAsync`. */
+    fun eventQuery(query: EventQuery, tenantId: String): EventQueryRead = EventQueryRead(this, query, tenantId)
 
     /**
      * A time to compare the `timestamp` column with, as text for `?::timestamptz`: cut to microseconds as Npgsql
@@ -871,6 +892,84 @@ internal class SingleEvent(private val storage: EventStorage, private val eventI
     }
 
     override fun handle(rs: ResultSet, index: Int): Event<*>? = if (rs.next()) storage.readEvent(rs) else null
+}
+
+/**
+ * One page of the events an [EventQuery] matches and the number of events it matches, as two statements of one
+ * composite: Marten's `QueryEventsAsync`, which sends the count and the page as two commands. The filters are
+ * Marten's, in the order its LINQ provider writes them: archived events are left out and skipped ones are not, and
+ * the order is `seq_id`.
+ *
+ * The stream filter is text, and Marten reads it by its shape, whatever the store's identity: a text .NET's
+ * `Guid.TryParse` takes names a Guid stream, any other a stream key. The one that is not the store's identity is
+ * no stream of this store ([matchesNothing]).
+ */
+internal class EventQueryRead(
+    private val storage: EventStorage,
+    private val query: EventQuery,
+    private val tenantId: String,
+) : QueryHandler<PagedEvents> {
+    private val pageNumber = if (query.pageNumber() <= 0) 1 else query.pageNumber()
+    private val typeNames = query.combinedEventTypeNames()
+    private val streamId: UUID? = query.streamId()?.let(GuidText::tryParse)
+    private val timestampFrom = query.timestampFrom()?.let(storage::timestampBound)
+    private val timestampTo = query.timestampTo()?.let(storage::timestampBound)
+    private var total = 0L
+
+    /** The stream filter names a stream of the other identity: no event of this store is in such a stream. */
+    val matchesNothing: Boolean = query.streamId() != null && (streamId != null) != storage.isGuid
+
+    /** The answer when [matchesNothing]: nothing is sent for it. */
+    fun emptyPage(): PagedEvents = PagedEvents(emptyList(), 0, pageNumber, query.pageSize())
+
+    override val statementCount: Int get() = 2
+
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select count(*) as number from ").appendIdentifier(storage.eventsTable).append(" as d")
+        appendWhere(builder)
+        builder.startNewCommand()
+        storage.appendEventSelect(builder)
+        appendWhere(builder)
+        // a long, where Marten's offset is an int that wraps
+        builder.append(" order by d.seq_id OFFSET ").appendParameter((pageNumber - 1).toLong() * query.pageSize())
+            .append(" LIMIT ").appendParameter(query.pageSize())
+    }
+
+    private fun appendWhere(builder: CommandBuilder) {
+        builder.append(" where ")
+        // a tenant named by the query replaces the session's own, as Marten's TenantIsOneOf does
+        query.tenantId()?.let { builder.append("tenant_id = ANY(").appendParameter(arrayOf<String?>(it)).append(") and ") }
+        query.sequenceCeiling()?.let { builder.append("d.seq_id <= ").appendParameter(it).append(" and ") }
+        query.sequenceFloor()?.let { builder.append("d.seq_id >= ").appendParameter(it).append(" and ") }
+        if (timestampTo != null) builder.append("d.timestamp <= ").appendParameter(timestampTo).append("::timestamptz and ")
+        if (timestampFrom != null) builder.append("d.timestamp >= ").appendParameter(timestampFrom).append("::timestamptz and ")
+        query.userName()?.let { builder.append("d.user_name = ").appendParameter(it).append(" and ") }
+        query.causationId()?.let { builder.append("d.causation_id = ").appendParameter(it).append(" and ") }
+        query.correlationId()?.let { builder.append("d.correlation_id = ").appendParameter(it).append(" and ") }
+        if (query.streamId() != null) {
+            builder.append("d.stream_id = ")
+            if (streamId != null) builder.appendParameter(streamId) else builder.appendParameter(query.streamId())
+            builder.append(" and ")
+        }
+        if (typeNames.size == 1) {
+            builder.append("d.type = ").appendParameter(typeNames[0]).append(" and ")
+        } else if (typeNames.size > 1) {
+            builder.append("d.type = ANY(").appendParameter(typeNames.toTypedArray<String?>()).append(") and ")
+        }
+        builder.append("d.is_archived = FALSE")
+        if (storage.conjoined && query.tenantId() == null) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
+    }
+
+    override fun handle(rs: ResultSet, index: Int): PagedEvents? {
+        if (index == 0) {
+            total = if (rs.next()) rs.getLong(1) else 0L
+            return null
+        }
+
+        val events = ArrayList<EventEnvelope<*>>()
+        while (rs.next()) events.add(storage.readEvent(rs))
+        return PagedEvents(events, total, pageNumber, query.pageSize())
+    }
 }
 
 /**

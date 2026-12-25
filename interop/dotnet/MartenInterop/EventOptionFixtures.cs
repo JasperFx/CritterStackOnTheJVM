@@ -1,4 +1,5 @@
 using JasperFx.Events;
+using JasperFx.MultiTenancy;
 using Marten;
 using Marten.Events;
 
@@ -76,6 +77,13 @@ public static class EventOptionShapes
                 {
                     ConfigureMetadata(o, k, 0);
                     o.Events.UseExclusiveLockOnConcurrentAppends = true;
+                });
+            // #44, the reads under conjoined tenancy
+            yield return new Shape($"event-conjoined-{identity}",
+                $"{(keyed ? "String-keyed" : "Guid")} streams with the events of EventSliceFixtures.cs and Events.TenancyStyle = Conjoined.", o =>
+                {
+                    ConfigureMetadata(o, k, 0);
+                    o.Events.TenancyStyle = TenancyStyle.Conjoined;
                 });
             yield return new Shape($"event-quick-exclusive-lock-{identity}",
                 $"{(keyed ? "String-keyed" : "Guid")} streams with Events.AppendMode = Quick and Events.UseExclusiveLockOnConcurrentAppends.", o =>

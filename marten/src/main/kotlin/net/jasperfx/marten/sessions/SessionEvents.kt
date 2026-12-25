@@ -4,6 +4,8 @@ import net.jasperfx.ConcurrencyException
 import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventQuery
+import net.jasperfx.events.PagedEvents
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.NonExistentStreamException
 import net.jasperfx.events.StreamAction
@@ -107,6 +109,18 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         storage.ensureStorage()
         val event = session.read(storage.singleEvent(eventId)) ?: return null
         return storage.typed(eventType, event)
+    }
+
+    override fun queryEvents(query: EventQuery): PagedEvents {
+        core.assertOpen()
+        // first of all, as in Marten: a filter this store cannot honor is refused by name, never ignored
+        query.assertFiltersAreSupported(storage.supportedQueryFilters)
+        // Marten sends it, and the server refuses its LIMIT (2201W) after the count has run
+        require(query.pageSize() >= 0) { "The page size of an event query cannot be negative, and it is " + query.pageSize() }
+        val read = storage.eventQuery(query, session.tenantId)
+        if (read.matchesNothing) return read.emptyPage()
+        storage.ensureStorage()
+        return session.read(read) ?: read.emptyPage()
     }
 
     // ---- starting a stream ----

@@ -1,6 +1,8 @@
 package net.jasperfx.interop
 
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventQuery
+import net.jasperfx.events.PagedEvents
 import net.jasperfx.events.StreamState
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.events.FetchStreamPlan
@@ -89,6 +91,10 @@ class EventReadInteropTests {
         lateinit var archivedIds: List<UUID>
         lateinit var reads: List<Reads>
 
+        /** The queries over every stream, and Marten's answer to each. */
+        lateinit var queries: List<Pair<String, EventQuery>>
+        lateinit var queryAnswers: List<JsonNode>
+
         fun newStream(): String = if (keyed) "read/" + UUID.randomUUID() + QUOTED_SUFFIX else UUID.randomUUID().toString()
 
         fun quoted(stream: String): String = DotnetHarness.json.writeValueAsString(stream)
@@ -153,6 +159,69 @@ class EventReadInteropTests {
             Bound(version = 4, timestamp = fourth, fromVersion = 2),
             Bound(timestamp = Instant.parse("2000-01-01T00:00:00Z")),
         )
+    }
+
+    /**
+     * The queries asked of a store that holds Marten's stream of five events, the JVM's of five and an archived one
+     * of two: each filter alone, the windows at and beside an event, the pages, and combinations.
+     */
+    private fun queriesOf(c: Config): List<Pair<String, EventQuery>> {
+        val live = c.store.querySession().use { it.events.queryEvents(EventQuery.builder().pageSize(1000).build()) }.events()
+        check(live.size == 10) { "${c.shape}: the store holds ${live.size} events that are not archived" }
+        val sequences = live.map { it.sequence() }
+        val third = live[2].timestamp()
+        val own = Instant.parse(OWN_TIMESTAMP)
+        // the names the rows carry, whatever the shape's naming
+        val started = live.first { it.data() is TripStarted }.eventTypeName()
+        val leg = live.first { it.data() is TripLeg }.eventTypeName()
+        val ended = live.first { it.data() is TripEnded }.eventTypeName()
+        fun wide(): EventQuery.Builder = EventQuery.builder().pageSize(1000)
+        val otherForm = if (c.keyed) c.dotnetStream.uppercase() else "{" + c.dotnetStream.uppercase() + "}"
+        val otherIdentity = if (c.keyed) UUID.randomUUID().toString() else "read/not-a-guid"
+
+        return listOf(
+            "no filter" to EventQuery.builder(),
+            "the second page of three" to EventQuery.builder().pageNumber(2).pageSize(3),
+            "page 0 of four" to EventQuery.builder().pageNumber(0).pageSize(4),
+            "page -7 of four" to EventQuery.builder().pageNumber(-7).pageSize(4),
+            "a page past the end" to EventQuery.builder().pageNumber(99).pageSize(3),
+            "a page of no events" to EventQuery.builder().pageSize(0),
+            "one type" to wide().eventTypeName(leg),
+            "two types" to wide().eventTypeNames(started, ended),
+            "a type and a list that repeats it and names an unknown one" to wide().eventTypeName(started).eventTypeNames(leg, "no_such_type", started),
+            "a type nobody has" to wide().eventTypeName("no_such_type"),
+            "Marten's stream" to wide().streamId(c.dotnetStream),
+            "the JVM's stream" to wide().streamId(c.jvmStream),
+            "the archived stream" to wide().streamId(c.archivedStream),
+            "a stream nobody wrote" to wide().streamId(c.missingStream),
+            "Marten's stream in upper case" + (if (c.keyed) "" else " and braces") to wide().streamId(otherForm),
+            "a text of the other identity" to wide().streamId(otherIdentity),
+            "a sequence window" to wide().sequenceFloor(sequences[2]).sequenceCeiling(sequences[6]),
+            "a sequence floor" to wide().sequenceFloor(sequences[7]),
+            "a sequence ceiling" to wide().sequenceCeiling(sequences[1]),
+            "a sequence window of one event" to wide().sequenceFloor(sequences[4]).sequenceCeiling(sequences[4]),
+            "an inverted sequence window" to wide().sequenceFloor(sequences[6]).sequenceCeiling(sequences[2]),
+            "from the third event's time" to wide().timestampFrom(third),
+            "to the third event's time" to wide().timestampTo(third),
+            "to a microsecond before the third event's time" to wide().timestampTo(third.minus(1, ChronoUnit.MICROS)),
+            "from the time some events were given" to wide().timestampFrom(own),
+            "from a microsecond after it" to wide().timestampFrom(own.plus(1, ChronoUnit.MICROS)),
+            "a window of that one time" to wide().timestampFrom(own).timestampTo(own),
+            "before every event" to wide().timestampTo(Instant.parse("2000-01-01T00:00:00Z")),
+            "the default tenant" to wide().tenantId("*DEFAULT*"),
+            "another tenant" to wide().tenantId("other"),
+            "a stream, a type, a window of sequences and one of times" to wide().streamId(c.jvmStream).eventTypeName(leg)
+                .sequenceFloor(sequences[0]).sequenceCeiling(sequences[8]).timestampFrom(Instant.parse("2000-01-01T00:00:00Z")).timestampTo(own),
+            "a stream and a type, the second page of one" to EventQuery.builder().streamId(c.dotnetStream).eventTypeName(leg).pageNumber(2).pageSize(1),
+            "a correlation id" to wide().correlationId("corr-s"),
+            "a correlation id nobody set" to wide().correlationId("corr-x"),
+            "a causation id" to wide().causationId("cause-s"),
+            "a user name" to wide().userName("user-s"),
+            "a user name in another case" to wide().userName("USER-S"),
+            "the three metadata values, a type and a stream" to wide().correlationId("corr-s").causationId("cause-s").userName("user-s")
+                .eventTypeName(started).streamId(c.dotnetStream),
+            "a negative page size" to EventQuery.builder().pageSize(-1),
+        ).map { it.first to it.second.build() }
     }
 
     @BeforeAll
@@ -223,6 +292,20 @@ class EventReadInteropTests {
                 assertTrue(answers[r]["ok"].asBoolean(), "Marten's reads of ${reads.stream} for ${c.shape}: ${answers[r]}")
                 reads.dotnet = answers[r]
             }
+        }
+
+        // 4. and answers every query over the events of every stream
+        for (c in all) c.queries = queriesOf(c)
+        val third = DotnetHarness.batch(all.map { c ->
+            DotnetHarness.Call("event-calls", c.shape, c.schema, steps(listOf(
+                """{"op":"query","stream":"","queries":[${c.queries.joinToString(",") { eventQueryJson(it.second) }}]}""",
+            )))
+        })
+        all.forEachIndexed { i, c ->
+            val step = third[i]["steps"].items().single()
+            assertTrue(step["ok"].asBoolean(), "Marten's queries for ${c.shape}: $step")
+            c.queryAnswers = step["answers"].items()
+            assertEquals(c.queries.size, c.queryAnswers.size)
         }
     }
 
@@ -417,6 +500,111 @@ class EventReadInteropTests {
         }
     }
 
+    // ---------------------------------------------------------------- a query over the events of every stream
+
+    /**
+     * `QueryEventsAsync(EventQuery)` and `queryEvents(EventQuery)` over the same rows: the total, the page number
+     * and size as reported, and the page's events by id, in order, for each of the queries. A filter on a metadata
+     * column the store does not write is refused by both, by the filter's name.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("configs")
+    fun `both runtimes answer the same queries over the events of every stream`(c: Config) {
+        val metadataFilters = setOf("correlationId", "causationId", "userName")
+        var answered = 0
+        var refused = 0
+        val totals = LinkedHashMap<String, Long>()
+
+        c.queries.forEachIndexed { i, (label, query) ->
+            val dotnet = c.queryAnswers[i]
+            val what = "${c.shape}, $label"
+            val jvm: Result<PagedEvents> = runCatching { c.store.querySession().use { it.events.queryEvents(query) } }
+
+            if (label == "a negative page size") {
+                // Marten sends it and the server refuses the page's LIMIT; the JVM refuses the call
+                assertFalse(dotnet["ok"].asBoolean(), "$what: $dotnet")
+                assertEquals("Marten.Exceptions.MartenCommandException", dotnet["error"].asString(), what)
+                assertEquals("2201W", text(dotnet["sqlState"]), what)
+                assertTrue(jvm.exceptionOrNull() is IllegalArgumentException, "$what: ${jvm.exceptionOrNull()}")
+                return@forEachIndexed
+            }
+
+            val unsupported = !c.metadata && (query.correlationId() != null || query.causationId() != null || query.userName() != null)
+            if (unsupported) {
+                assertFalse(dotnet["ok"].asBoolean(), "$what: $dotnet")
+                assertEquals("System.NotSupportedException", dotnet["error"].asString(), what)
+                val failure = jvm.exceptionOrNull()
+                assertTrue(failure is UnsupportedOperationException, "$what: $failure")
+                // both name the same filters, each in its own runtime's spelling of the member
+                for (member in metadataFilters) {
+                    val named = dotnet["message"].asString().contains("EventQuery." + member.replaceFirstChar { it.uppercase() })
+                    assertEquals(named, failure!!.message!!.contains("EventQuery.$member"), "$what: $member in ${failure.message} and in ${dotnet["message"]}")
+                }
+                refused++
+                return@forEachIndexed
+            }
+
+            assertTrue(dotnet["ok"].asBoolean(), "$what: Marten's answer $dotnet")
+            val page = jvm.getOrThrow()
+            assertEquals(dotnet["total"].asLong(), page.totalCount(), "$what: the total")
+            assertEquals(dotnet["pageNumber"].asInt(), page.pageNumber(), "$what: the page number")
+            assertEquals(dotnet["pageSize"].asInt(), page.pageSize(), "$what: the page size")
+            assertEquals(dotnet["ids"].items().map { it.asString() }, page.events().map { it.id().toString() }, "$what: the events of the page, in order")
+            assertEquals(dotnet["sequences"].items().map { it.asLong() }, page.events().map { it.sequence() }, "$what: their sequences")
+            assertEquals(dotnet["types"].items().map { it.asString() }, page.events().map { it.eventTypeName() }, "$what: their types")
+            totals[label] = page.totalCount()
+            answered++
+        }
+
+        // what Marten answers is what the queries mean: checked on totals both runtimes gave
+        assertEquals(10L, totals["no filter"], "the archived stream's two events are left out")
+        assertEquals(10L, totals["the second page of three"])
+        assertEquals(10L, totals["a page past the end"])
+        assertEquals(10L, totals["a page of no events"])
+        assertEquals(6L, totals["one type"])
+        assertEquals(4L, totals["two types"])
+        assertEquals(8L, totals["a type and a list that repeats it and names an unknown one"])
+        assertEquals(0L, totals["a type nobody has"])
+        assertEquals(5L, totals["Marten's stream"])
+        assertEquals(5L, totals["the JVM's stream"])
+        assertEquals(0L, totals["the archived stream"])
+        assertEquals(0L, totals["a stream nobody wrote"])
+        // a Guid is the same Guid in any of its forms; a key is the text it is
+        assertEquals(if (c.keyed) 0L else 5L, totals.entries.single { it.key.startsWith("Marten's stream in upper case") }.value)
+        assertEquals(0L, totals["a text of the other identity"])
+        assertEquals(5L, totals["a sequence window"])
+        assertEquals(3L, totals["a sequence floor"])
+        assertEquals(2L, totals["a sequence ceiling"])
+        assertEquals(1L, totals["a sequence window of one event"])
+        assertEquals(0L, totals["an inverted sequence window"])
+        assertEquals(0L, totals["before every event"])
+        assertEquals(10L, totals["the default tenant"])
+        assertEquals(0L, totals["another tenant"])
+        assertEquals(3L, totals["a stream and a type, the second page of one"])
+        if (c.metadata) {
+            assertEquals(10L, totals["a correlation id"])
+            assertEquals(0L, totals["a correlation id nobody set"])
+            assertEquals(10L, totals["a causation id"])
+            assertEquals(10L, totals["a user name"])
+            assertEquals(0L, totals["a user name in another case"])
+            assertEquals(1L, totals["the three metadata values, a type and a stream"])
+            assertEquals(0, refused)
+        } else {
+            assertEquals(6, refused, "the six queries that filter on a metadata column")
+        }
+        assertEquals(c.queries.size - 1 - refused, answered)
+
+        if (!c.keyed) {
+            Results.line(file, "- `${c.shape}`: $answered queries answer the same from `QueryEventsAsync` and `queryEvents` (the total, the page as reported, " +
+                "the page's events by id in order)" + (if (refused > 0) ", and $refused that filter on a metadata column the store does not write are refused by both " +
+                "(`System.NotSupportedException`, `UnsupportedOperationException`), naming the same filters" else "") +
+                ". From the third event's time on: ${totals["from the third event's time"]} events; up to it: ${totals["to the third event's time"]}; " +
+                "up to a microsecond before: ${totals["to a microsecond before the third event's time"]}; from `$OWN_TIMESTAMP` on: " +
+                "${totals["from the time some events were given"]}; a microsecond later: ${totals["from a microsecond after it"]}. " +
+                "A negative page size: Marten's `MartenCommandException` over 2201W after its count has run, the JVM's `IllegalArgumentException` at the call.")
+        }
+    }
+
     // ---------------------------------------------------------------- one event by its id
 
     @ParameterizedTest(name = "{0}")
@@ -508,4 +696,24 @@ class EventReadInteropTests {
                 "(`System.InvalidCastException`, `ClassCastException`) and give none for an id that is not stored.")
         }
     }
+}
+
+/** An [EventQuery] as the console's `query` step reads it. */
+internal fun eventQueryJson(query: EventQuery): String {
+    val members = ArrayList<String>()
+    fun text(name: String, value: Any?) { if (value != null) members.add("\"$name\":" + DotnetHarness.json.writeValueAsString(value.toString())) }
+    text("eventTypeName", query.eventTypeName())
+    if (query.eventTypeNames().isNotEmpty()) members.add("\"eventTypeNames\":" + DotnetHarness.json.writeValueAsString(query.eventTypeNames()))
+    text("streamId", query.streamId())
+    text("correlationId", query.correlationId())
+    text("causationId", query.causationId())
+    text("userName", query.userName())
+    text("tenantId", query.tenantId())
+    text("timestampFrom", query.timestampFrom())
+    text("timestampTo", query.timestampTo())
+    query.sequenceFloor()?.let { members.add("\"sequenceFloor\":$it") }
+    query.sequenceCeiling()?.let { members.add("\"sequenceCeiling\":$it") }
+    members.add("\"pageNumber\":${query.pageNumber()}")
+    members.add("\"pageSize\":${query.pageSize()}")
+    return "{" + members.joinToString(",") + "}"
 }

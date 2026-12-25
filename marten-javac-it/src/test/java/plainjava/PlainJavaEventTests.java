@@ -6,10 +6,13 @@ import net.jasperfx.events.Event;
 import net.jasperfx.events.EventAppendMode;
 import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.events.EventNamingStyle;
+import net.jasperfx.events.EventQuery;
+import net.jasperfx.events.EventQueryFilter;
 import net.jasperfx.events.EventStream;
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException;
 import net.jasperfx.events.ExistingStreamIdCollisionException;
 import net.jasperfx.events.NonExistentStreamException;
+import net.jasperfx.events.PagedEvents;
 import net.jasperfx.events.StreamAction;
 import net.jasperfx.events.StreamIdentity;
 import net.jasperfx.events.StreamState;
@@ -846,6 +849,92 @@ class PlainJavaEventTests {
             assertEquals(3, session.queryByPlan(new FetchStreamPlan(key)).size());
             assertEquals(1, session.queryByPlan(new FetchStreamPlan(key, 0, null, 3)).size());
             assertEquals(3L, session.queryByPlan(new FetchStreamStatePlan(key)).version());
+        }
+    }
+
+    @Test
+    void events_are_queried_by_a_criteria_object() throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists plain_java_events_query cascade");
+        }
+        DocumentStore queried = StoreOptions.builder(dataSource())
+            .databaseSchemaName("plain_java_events_query")
+            .events(events -> events
+                .addEventTypes(List.of(RideRequested.class, RideExtended.class, RideCancelled.class))
+                .correlationIdEnabled(true)
+                .userNameEnabled(true))
+            .buildStore();
+        try {
+            UUID one = UUID.randomUUID();
+            UUID two = UUID.randomUUID();
+            try (DocumentSession session = queried.lightweightSession()) {
+                session.setCorrelationId("trace-1");
+                session.setLastModifiedBy("ann");
+                session.getEvents().startStream(one, new RideRequested("eve"), new RideExtended(3), new RideExtended(4));
+                session.saveChanges();
+            }
+            try (DocumentSession session = queried.lightweightSession()) {
+                session.setCorrelationId("trace-2");
+                session.getEvents().startStream(two, new RideRequested("bob"), new RideCancelled());
+                session.saveChanges();
+            }
+
+            try (QuerySession session = queried.querySession()) {
+                long before = session.getRequestCount();
+                PagedEvents all = session.getEvents().queryEvents(EventQuery.all());
+                assertEquals(before + 1, session.getRequestCount());
+                assertEquals(5L, all.totalCount());
+                assertEquals(1, all.pageNumber());
+                assertEquals(EventQuery.DEFAULT_PAGE_SIZE, all.pageSize());
+                List<EventEnvelope<?>> events = all.events();
+                assertEquals(Arrays.asList(1L, 2L, 3L, 4L, 5L), events.stream().map(EventEnvelope::sequence).collect(Collectors.toList()));
+
+                // every member of the builder
+                EventQuery everything = EventQuery.builder()
+                    .eventTypeName("ride_requested")
+                    .eventTypeNames("ride_extended", "ride_cancelled")
+                    .streamId(one.toString())
+                    .correlationId("trace-1")
+                    .userName("ann")
+                    .tenantId("*DEFAULT*")
+                    .timestampFrom(events.get(0).timestamp())
+                    .timestampTo(events.get(4).timestamp())
+                    .sequenceFloor(2L)
+                    .sequenceCeiling(events.get(2).sequence())
+                    .pageNumber(1)
+                    .pageSize(10)
+                    .build();
+                PagedEvents page = session.getEvents().queryEvents(everything);
+                assertEquals(2L, page.totalCount());
+                assertEquals(Arrays.asList(3, 4),
+                    page.events().stream().map(e -> ((RideExtended) e.data()).kilometres).collect(Collectors.toList()));
+                assertEquals(EventQueryFilter.all().size() - 1, everything.specifiedFilters().size());
+                assertEquals(List.of("ride_requested", "ride_extended", "ride_cancelled"), everything.combinedEventTypeNames());
+
+                // the names as a collection, and paging through a copy of a query
+                EventQuery requested = EventQuery.builder().eventTypeNames(List.of("ride_requested")).pageSize(1).build();
+                assertEquals("eve", ((RideRequested) session.getEvents().queryEvents(requested).events().get(0).data()).rider);
+                PagedEvents second = session.getEvents().queryEvents(requested.toBuilder().pageNumber(2).build());
+                assertEquals("bob", ((RideRequested) second.events().get(0).data()).rider);
+                assertEquals(2L, second.totalCount());
+                assertEquals(2, second.pageNumber());
+
+                // a filter on a column the store does not write is refused by its name, with nothing sent
+                long sent = session.getRequestCount();
+                UnsupportedOperationException refused = assertThrows(UnsupportedOperationException.class,
+                    () -> session.getEvents().queryEvents(EventQuery.builder().causationId("command-9").correlationId("trace-1").build()));
+                assertTrue(refused.getMessage().contains("EventQuery.causationId"), refused.getMessage());
+                assertFalse(refused.getMessage().contains("EventQuery.correlationId"), refused.getMessage());
+                assertThrows(IllegalArgumentException.class, () -> session.getEvents().queryEvents(EventQuery.builder().pageSize(-1).build()));
+                assertEquals(sent, session.getRequestCount());
+            }
+
+            // a document session queries too
+            try (DocumentSession session = queried.lightweightSession()) {
+                assertEquals(2L, session.getEvents().queryEvents(EventQuery.builder().streamId(two.toString()).build()).totalCount());
+            }
+        } finally {
+            queried.close();
         }
     }
 

@@ -2,6 +2,8 @@ package net.jasperfx.marten.events
 
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventQuery
+import net.jasperfx.events.PagedEvents
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamState
@@ -98,6 +100,30 @@ interface QueryEventStore {
      * fails with `InvalidCastException`; it is never read as null.
      */
     fun <T : Any> load(eventType: Class<T>, eventId: UUID): EventEnvelope<T>?
+
+    /**
+     * One page of the events of every stream that [query] matches, by sequence ascending, with the number of
+     * events it matches across every page: Marten's `QueryEventsAsync(EventQuery)`. One round trip, where Marten
+     * sends the count and the page as two commands.
+     *
+     * ```
+     * val page = session.events.queryEvents(EventQuery.builder().streamId(id.toString()).pageSize(20).build())
+     * ```
+     *
+     * The filters are combined with AND. Archived events are left out; events marked as skipped and tombstones
+     * are returned, as in Marten. On a store with conjoined tenancy the events are the session's tenant's unless
+     * the query names a tenant, which then replaces the session's.
+     *
+     * The stream filter is text. On a store of Guid ids it is a `UUID`'s text in any form .NET's `Guid.TryParse`
+     * takes; on a store of string keys it is the key. A text of the other kind matches nothing, as in Marten.
+     *
+     * A filter on the correlation id, the causation id or the user name is refused with
+     * `UnsupportedOperationException` when the store does not write that column
+     * ([net.jasperfx.marten.EventStoreOptions.metadata]), and is never answered unfiltered. A page number below
+     * 1 is page 1; a page past the end is empty and keeps the total, and so is a page of size 0. A negative page size
+     * is refused with `IllegalArgumentException`.
+     */
+    fun queryEvents(query: EventQuery): PagedEvents
 }
 
 /**
