@@ -1,10 +1,10 @@
 package net.jasperfx.marten.events
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.QuerySession
-import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.projections.Aggregate
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -32,14 +32,14 @@ class KeyedQuest {
  *
  * Marten's theories run each test for three append modes, two tenancy styles and several tenants. These are the
  * rows the JVM has now: the default append mode, a single tenant, with the events in the store's schema and in
- * another (Marten's `…_in_another_database_schema`). `Quick` is this node's fifth push, conjoined
+ * another (Marten's `…_in_another_database_schema`), each under the default append mode and under `Quick`. Conjoined
  * tenancy for events is its own node, and the JVM has no `Rich` mode. Left for their nodes: the tests that read
  * with LINQ (`…_async_with_linq`, `query_before_saving`), and the two that compare with an inline snapshot
  * (`live_aggregate_equals_inlined_aggregate_without_hidden_contracts`,
  * `open_persisted_stream_in_new_store_with_same_settings`), whose inline half the snapshot tests cover.
  * Marten's `…_async` twins are the same call on the JVM, which has one.
  */
-abstract class EndToEndEventCaptureTests(schema: String, private val identity: StreamIdentity) : OneOffConfigurationsContext(schema) {
+abstract class EndToEndEventCaptureTests(schema: String, private val identity: StreamIdentity, mode: EventAppendMode) : AppendModeContext(schema, mode) {
     private fun theStore(eventSchema: String? = null) = storeOptions { options ->
         options.events {
             it.streamIdentity(identity)
@@ -258,7 +258,14 @@ abstract class EndToEndEventCaptureTests(schema: String, private val identity: S
     }
 }
 
-class EndToEndEventCaptureAndFetchingTheStreamTests : EndToEndEventCaptureTests("events_end_to_end", StreamIdentity.AS_GUID)
+class EndToEndEventCaptureAndFetchingTheStreamTests : EndToEndEventCaptureTests("events_end_to_end", StreamIdentity.AS_GUID, EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
 
 class EndToEndEventCaptureAndFetchingTheStreamWithStringIdentifiersTests :
-    EndToEndEventCaptureTests("events_end_to_end_string", StreamIdentity.AS_STRING)
+    EndToEndEventCaptureTests("events_end_to_end_string", StreamIdentity.AS_STRING, EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** The same under the `Quick` append mode: the `Quick` rows of Marten's theories. */
+class QuickEndToEndEventCaptureAndFetchingTheStreamTests :
+    EndToEndEventCaptureTests("events_end_to_end_quick", StreamIdentity.AS_GUID, EventAppendMode.QUICK)
+
+class QuickEndToEndEventCaptureAndFetchingTheStreamWithStringIdentifiersTests :
+    EndToEndEventCaptureTests("events_end_to_end_string_quick", StreamIdentity.AS_STRING, EventAppendMode.QUICK)

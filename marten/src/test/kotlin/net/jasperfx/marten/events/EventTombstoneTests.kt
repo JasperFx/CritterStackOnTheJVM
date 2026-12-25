@@ -1,5 +1,6 @@
 package net.jasperfx.marten.events
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventNamingStyle
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.events.ExistingStreamIdCollisionException
@@ -10,7 +11,6 @@ import net.jasperfx.marten.CommandPipeline
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.SessionHandler
-import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.weasel.CallerOwnedTransaction
 import net.jasperfx.weasel.DocumentAlreadyExistsException
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -31,12 +31,12 @@ import java.util.UUID
  * before and the events carry their sequences: Marten's `FailingOperation`, or an insert of a stored id. Where
  * Marten waits for its tombstones (`WaitForPendingTombstonesAsync`) these wait for the store's.
  *
- * Marten runs its theories once per append mode, stream identity and tenancy; here each runs on the store's one
- * mode, for Guid ids and string keys. The `Quick` rows come with that mode and the conjoined rows with conjoined
+ * Marten runs its theories once per append mode, stream identity and tenancy; here each runs under the default
+ * mode and under `Quick` (a leaf class each), for Guid ids and string keys. The conjoined rows come with conjoined
  * tenancy for events. A Marten test that reads a stream's state (`FetchStreamStateAsync`, the reads node's) reads
  * `mt_streams` here.
  */
-class EventTombstoneTests : OneOffConfigurationsContext("events_tombstones") {
+abstract class EventTombstoneTestsBase(schema: String, mode: EventAppendMode) : AppendModeContext(schema, mode) {
     private val rows = TestRows({ dataSource() }, { schemaName })
 
     private fun configure(identity: StreamIdentity): DocumentStore = storeOptions { options -> options.events { it.streamIdentity(identity) } }
@@ -495,3 +495,9 @@ class EventTombstoneTests : OneOffConfigurationsContext("events_tombstones") {
         assertEquals(1, tombstones(second).size)
     }
 }
+
+/** In the JVM's default append mode, `QuickWithServerTimestamps`. */
+class EventTombstoneTests : EventTombstoneTestsBase("events_tombstones", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** The same tests under the `Quick` append mode, in `events_tombstones_quick`: the `Quick` rows of Marten's theories. */
+class QuickEventTombstoneTests : EventTombstoneTestsBase("events_tombstones_quick", EventAppendMode.QUICK)

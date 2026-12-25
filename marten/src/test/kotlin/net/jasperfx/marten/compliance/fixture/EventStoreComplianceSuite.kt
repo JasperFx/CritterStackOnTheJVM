@@ -37,6 +37,7 @@ import net.jasperfx.marten.compliance.TrailStarted
 import net.jasperfx.marten.compliance.VersionedParcel
 import net.jasperfx.marten.compliance.WithdrawableParcel
 import net.jasperfx.marten.events.TestRows
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.marten.test.StoreContext
 import net.jasperfx.marten.test.StoreFixture
 import net.jasperfx.projections.ProjectionLifecycle
@@ -67,14 +68,28 @@ abstract class EventStoreComplianceSuite<F : StoreFixture> protected constructor
      * the JUnit extension hands over, and the rest of the fact works on its store.
      */
     protected fun use(configuration: StoreFixture) {
-        used = configuration
-        clean(configuration.store)
+        val onAxis = onAxis(configuration)
+        used = onAxis
+        clean(onAxis.store)
     }
+
+    /**
+     * The fixture a fact's [configuration] runs on in this leaf: itself, or, in a leaf that runs its suite a second
+     * time under a fixture axis (C#'s `AppendModeAxis`), the twin of that configuration under the axis. A fact asks
+     * for its configuration by the type its suite names, and the leaf answers with the store of its own run.
+     */
+    protected open fun onAxis(configuration: StoreFixture): StoreFixture = configuration
 
     private fun clean(store: DocumentStore) {
         store.advanced.clean.deleteAllEventData()
         store.advanced.clean.deleteAllDocuments()
     }
+
+    /**
+     * C#'s `SupportsEventTimestampOverrides`: the store keeps a timestamp the application set on an event. Not
+     * under the `Quick` append mode, where the append function stamps its events with the server's `now()`.
+     */
+    protected val supportsEventTimestampOverrides: Boolean get() = store.options.events.appendMode != EventAppendMode.QUICK
 
     /** C#'s `OpenSession()`: a lightweight session on the default tenant. Closed after the fact unless the fact closes it. */
     protected fun openSession(): DocumentSession = resources.add(store.lightweightSession())
@@ -87,7 +102,9 @@ abstract class EventStoreComplianceSuite<F : StoreFixture> protected constructor
  * The default store for Guid stream ids: the schema `compliance_guid`. A suite whose C# configuration only names a
  * schema and registers event types runs here, with its event types registered on this store.
  */
-class ComplianceGuidFixture : StoreFixture("compliance_guid") {
+open class ComplianceGuidFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_guid")
+
     override fun configure(options: StoreOptions.Builder) {
         options.events { events ->
             events.addEventTypes(
@@ -103,7 +120,9 @@ class ComplianceGuidFixture : StoreFixture("compliance_guid") {
 }
 
 /** `EventMetadataCompliance`'s own configuration: the schema `compliance_event_metadata`, with headers on. */
-class ComplianceEventMetadataFixture : StoreFixture("compliance_event_metadata") {
+open class ComplianceEventMetadataFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_event_metadata")
+
     override fun configure(options: StoreOptions.Builder) {
         options.events { events ->
             events.headersEnabled(true)
@@ -113,7 +132,9 @@ class ComplianceEventMetadataFixture : StoreFixture("compliance_event_metadata")
 }
 
 /** Every optional column on (correlation and causation, user name, headers): the schema `compliance_event_metadata_all`. */
-class ComplianceEventMetadataAllFixture : StoreFixture("compliance_event_metadata_all") {
+open class ComplianceEventMetadataAllFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_event_metadata_all")
+
     override fun configure(options: StoreOptions.Builder) {
         options.events { events ->
             events.enableAllMetadata()
@@ -123,7 +144,9 @@ class ComplianceEventMetadataAllFixture : StoreFixture("compliance_event_metadat
 }
 
 /** Every optional column off, Marten 10's default: the schema `compliance_event_metadata_none`. */
-class ComplianceEventMetadataNoneFixture : StoreFixture("compliance_event_metadata_none") {
+open class ComplianceEventMetadataNoneFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_event_metadata_none")
+
     override fun configure(options: StoreOptions.Builder) {
         options.events { events -> events.addEventTypes(listOf(ShipmentBooked::class.java, ShipmentDispatched::class.java)) }
     }
@@ -147,7 +170,9 @@ class ComplianceEventTypeMappingAliasedFixture : StoreFixture("compliance_event_
 }
 
 /** The default store for string stream keys: the schema `compliance_string`. */
-class ComplianceStringFixture : StoreFixture("compliance_string") {
+open class ComplianceStringFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_string")
+
     override fun configure(options: StoreOptions.Builder) {
         options.events { events ->
             events.streamIdentity(StreamIdentity.AS_STRING).addEventTypes(
@@ -176,7 +201,9 @@ class ComplianceStringStreamsFixture : StoreFixture("compliance_string_streams")
 }
 
 /** `SnapshotLifecycleCompliance`'s configuration, in the schema `compliance_snapshot_lifecycle`: one inline snapshot. */
-class ComplianceSnapshotLifecycleFixture : StoreFixture("compliance_snapshot_lifecycle") {
+open class ComplianceSnapshotLifecycleFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_snapshot_lifecycle")
+
     override fun configure(options: StoreOptions.Builder) {
         options.events { it.addEventTypes(listOf(ParcelShipped::class.java, ParcelScanned::class.java, ParcelDelivered::class.java)) }
         options.projections { it.snapshot(ParcelSnapshot::class.java, SnapshotLifecycle.INLINE) }
@@ -187,7 +214,9 @@ class ComplianceSnapshotLifecycleFixture : StoreFixture("compliance_snapshot_lif
  * `SnapshotLifecycleCompliance`'s extended configuration (jasperfx#1472), in the schema
  * `compliance_snapshot_lifecycle_ext`: four inline snapshots over the same parcel streams.
  */
-class ComplianceSnapshotLifecycleExtFixture : StoreFixture("compliance_snapshot_lifecycle_ext") {
+open class ComplianceSnapshotLifecycleExtFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_snapshot_lifecycle_ext")
+
     override fun configure(options: StoreOptions.Builder) {
         options.events {
             it.addEventTypes(
@@ -221,7 +250,9 @@ class ComplianceStringIdFixture : StoreFixture("compliance_string_id") {
 }
 
 /** `FetchForWritingCompliance`'s inline, Guid-keyed configuration, in the schema `compliance_fetch_writing`. */
-class ComplianceFetchWritingFixture : StoreFixture("compliance_fetch_writing") {
+open class ComplianceFetchWritingFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_fetch_writing")
+
     override fun configure(options: StoreOptions.Builder) {
         options.projections { it.snapshot(ComplianceAccount::class.java, SnapshotLifecycle.INLINE) }
     }
@@ -292,5 +323,74 @@ class ComplianceFetchWritingLiveStringFixture : StoreFixture("compliance_fetch_w
             it.streamIdentity(StreamIdentity.AS_STRING)
                 .addEventTypes(listOf(AccountOpened::class.java, MoneyDeposited::class.java, MoneyWithdrawn::class.java))
         }
+    }
+}
+
+// ---- The append mode axis (C#'s AppendModeAxis, jasperfx#1467) ----
+//
+// The JVM's default mode is QuickWithServerTimestamps, which every suite runs in. Under Quick the suites below run a
+// second time, each fixture in the schema of its default-mode twin with `_quick` after it, as in C#.
+
+/** The default store for Guid stream ids under the `Quick` append mode (C#'s `MartenQuickAppendComplianceFixture`), in `compliance_guid_quick`. */
+class ComplianceGuidQuickFixture : ComplianceGuidFixture("compliance_guid_quick") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.appendMode(EventAppendMode.QUICK) }
+    }
+}
+
+/** The default store for string stream keys under the `Quick` append mode (C#'s `MartenQuickAppendComplianceFixture`), in `compliance_string_quick`. */
+class ComplianceStringQuickFixture : ComplianceStringFixture("compliance_string_quick") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.appendMode(EventAppendMode.QUICK) }
+    }
+}
+
+/** `EventMetadataCompliance`'s own configuration under the `Quick` append mode (C#'s `MartenQuickAppendComplianceFixture`), in `compliance_event_metadata_quick`. */
+class ComplianceEventMetadataQuickFixture : ComplianceEventMetadataFixture("compliance_event_metadata_quick") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.appendMode(EventAppendMode.QUICK) }
+    }
+}
+
+/** Every optional metadata column on under the `Quick` append mode (C#'s `MartenQuickAppendComplianceFixture`), in `compliance_event_metadata_all_quick`. */
+class ComplianceEventMetadataAllQuickFixture : ComplianceEventMetadataAllFixture("compliance_event_metadata_all_quick") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.appendMode(EventAppendMode.QUICK) }
+    }
+}
+
+/** Every optional metadata column off under the `Quick` append mode (C#'s `MartenQuickAppendComplianceFixture`), in `compliance_event_metadata_none_quick`. */
+class ComplianceEventMetadataNoneQuickFixture : ComplianceEventMetadataNoneFixture("compliance_event_metadata_none_quick") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.appendMode(EventAppendMode.QUICK) }
+    }
+}
+
+/** `SnapshotLifecycleCompliance`'s configuration under the `Quick` append mode (C#'s `MartenQuickAppendComplianceFixture`), in `compliance_snapshot_lifecycle_quick`. */
+class ComplianceSnapshotLifecycleQuickFixture : ComplianceSnapshotLifecycleFixture("compliance_snapshot_lifecycle_quick") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.appendMode(EventAppendMode.QUICK) }
+    }
+}
+
+/** `SnapshotLifecycleCompliance`'s extended configuration under the `Quick` append mode (C#'s `MartenQuickAppendComplianceFixture`), in `compliance_snapshot_lifecycle_ext_quick`. */
+class ComplianceSnapshotLifecycleExtQuickFixture : ComplianceSnapshotLifecycleExtFixture("compliance_snapshot_lifecycle_ext_quick") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.appendMode(EventAppendMode.QUICK) }
+    }
+}
+
+/** `FetchForWritingCompliance`'s inline, Guid-keyed configuration under the `Quick` append mode (C#'s `MartenQuickAppendComplianceFixture`), in `compliance_fetch_writing_quick`. */
+class ComplianceFetchWritingQuickFixture : ComplianceFetchWritingFixture("compliance_fetch_writing_quick") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.appendMode(EventAppendMode.QUICK) }
     }
 }

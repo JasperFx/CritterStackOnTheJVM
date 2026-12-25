@@ -54,8 +54,9 @@ import java.util.UUID
 internal interface EventOperation
 
 /**
- * The store's event registry: Marten's `EventGraph` as JasperFx's `EventRegistry` sees it. The append mode is
- * Marten's default, `QuickWithServerTimestamps`: the timestamps come from the store's clock.
+ * The store's event registry: Marten's `EventGraph` as JasperFx's `EventRegistry` sees it. The append mode is the
+ * store's: Marten's default, `QuickWithServerTimestamps`, where the timestamps come from the store's clock, or
+ * `Quick`.
  */
 internal class StoreEventRegistry(
     options: EventStoreOptions,
@@ -64,7 +65,7 @@ internal class StoreEventRegistry(
 ) : EventRegistry() {
     init {
         streamIdentity(options.streamIdentity)
-        appendMode(EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+        appendMode(options.appendMode)
         clock(options.clock)
         // Marten names a type where it is added: each registered type under the style of its own call
         for (type in options.eventTypes) {
@@ -109,6 +110,8 @@ internal class StoreEventRegistry(
  *
  * **The append is Marten 10.7.0's:** one call of the store's own `mt_quick_append_events` per stream, for a start
  * and for an append alike, with the parameters in Marten's order and the values Marten binds. See [AppendEvents].
+ * Under the `Quick` mode a start is the stream's row and one insert per event instead ([InsertStream],
+ * [InsertEvent]), as Marten routes it.
  */
 internal class EventStorage(
     private val options: StoreOptions,
@@ -131,12 +134,25 @@ internal class EventStorage(
     }
 
     val conjoined: Boolean = settings.tenancyStyle == TenancyStyle.CONJOINED
+
+    /** The function takes the events' timestamps (`QuickWithServerTimestamps`); under `Quick` it stamps `now()`. */
+    val sendsTimestamps: Boolean = settings.appendMode == EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS
+
+    /**
+     * Marten's `startNeedsDedicatedStreamInsert` (`QuickEventAppender`): under `Quick` a start writes the stream's
+     * row and its events itself, where every other save goes through the function.
+     */
+    val startsInsertTheStream: Boolean = settings.appendMode == EventAppendMode.QUICK
+
+    /** Marten's `UseExclusiveLockOnConcurrentAppends`: the lock a save takes on a stream's row. */
+    val exclusiveStreamLock: Boolean = settings.useExclusiveLockOnConcurrentAppends
     val metadata: EventMetadataOptions = settings.metadata
 
     private val schema: Identifier = Identifier.of(settings.databaseSchemaName)
     val appendFunction: DbObjectName = EventTables.name(schema, EventFunctions.QUICK_APPEND)
     val streamsTable: DbObjectName = EventTables.name(schema, EventTables.STREAMS)
     val eventsTable: DbObjectName = EventTables.name(schema, EventTables.EVENTS)
+    val eventsSequence: DbObjectName = EventTables.name(schema, EventTables.EVENT_SEQUENCE)
 
     /**
      * The id of this store's tombstone stream under Guid stream ids (#43): one per store, picked when the store is
@@ -220,8 +236,20 @@ internal class EventStorage(
 
     // ---- writing ----
 
-    /** The statement that appends [stream]'s events. The stream is prepared: [StreamAction.prepareEvents] has run. */
-    fun appendOperation(stream: StreamAction, unitOfWork: UnitOfWork): StorageOperation = AppendEvents(this, stream, unitOfWork)
+    /**
+     * The statements that write a prepared [stream]'s events ([StreamAction.prepareEvents] has run), added to
+     * [unitOfWork]: Marten's routing in
+     * `QuickEventAppender.registerOperationsForStreams`. A start under the `Quick` mode is the stream's row and
+     * then one insert per event, each returning its sequence; everything else is one call of the function.
+     */
+    fun addAppendOperations(stream: StreamAction, unitOfWork: UnitOfWork) {
+        if (startsInsertTheStream && stream.actionType() == StreamActionType.START) {
+            unitOfWork.add(InsertStream(this, stream))
+            for (event in stream.events()) unitOfWork.add(InsertEvent(this, stream, event))
+        } else {
+            unitOfWork.add(AppendEvents(this, stream, unitOfWork))
+        }
+    }
 
     /**
      * Marten's `LockStreamsForAppend.QueueIfManyStreams` (marten#6083): when a save appends to more than one stream,
@@ -404,6 +432,8 @@ internal class EventStorage(
  * - `bodies` is each event's data as the store's serializer writes it, and `bdatas` is null (binary serialization
  *   is a later phase);
  * - the metadata arrays are sent only for the metadata the store keeps, in Marten's order;
+ * - `timestamps` is sent under `QuickWithServerTimestamps` only: under `Quick` the function has no such parameter
+ *   and stamps each event with `now()`;
  * - `expected_version` is 0 for a start, null for a plain append, and the version a fetch for writing read.
  *
  * The answer is `[the stream's version, seq_1 .. seq_n]`: the events take their versions and sequences from it.
@@ -417,7 +447,7 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
     private val types = unitOfWork.rentals.rentStrings(count)
     private val javaTypes = unitOfWork.rentals.rentStrings(count)
     private val bodies = unitOfWork.rentals.rentStrings(count)
-    private val timestamps = unitOfWork.rentals.rentStrings(count)
+    private val timestamps = if (storage.sendsTimestamps) unitOfWork.rentals.rentStrings(count) else null
     private val causationIds = if (storage.metadata.causationIdEnabled) unitOfWork.rentals.rentStrings(count) else null
     private val correlationIds = if (storage.metadata.correlationIdEnabled) unitOfWork.rentals.rentStrings(count) else null
     private val headers = if (storage.metadata.headersEnabled) unitOfWork.rentals.rentStrings(count) else null
@@ -434,7 +464,7 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
             val data = event.data()
             // the command pipeline's events come as JSON already; everything else is written by the store's serializer
             bodies[i] = if (data is SerializedEventBody) data.json else storage.serializer.toJson(data)
-            timestamps[i] = storage.timestampText(event.timestamp())
+            timestamps?.set(i, storage.timestampText(event.timestamp()))
             causationIds?.set(i, event.causationId())
             correlationIds?.set(i, event.correlationId())
             headers?.set(i, event.headers()?.let(storage.serializer::toJson))
@@ -458,7 +488,8 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
         if (correlationIds != null) builder.appendParameter(correlationIds).append("::varchar[], ")
         if (headers != null) builder.appendJsonbArray(headers).append(", ")
         if (userNames != null) builder.appendParameter(userNames).append("::varchar[], ")
-        builder.appendParameter(timestamps).append("::timestamptz[], ")
+        // under the Quick mode the function takes no timestamps and stamps each event with now()
+        if (timestamps != null) builder.appendParameter(timestamps).append("::timestamptz[], ")
         val expected = stream.expectedVersionOnServer()
         if (expected == null) builder.append("null::bigint") else builder.appendParameter(expected)
         builder.append(')')
@@ -516,9 +547,12 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
         return null
     }
 
-    override fun couldHaveRaised(sem: ServerErrorMessage): Boolean =
-        sem.where?.contains(EventFunctions.QUICK_APPEND) == true || sem.routine?.contains(EventFunctions.QUICK_APPEND) == true ||
-            sem.table == EventTables.EVENTS || sem.table == EventTables.STREAMS
+    override fun couldHaveRaised(sem: ServerErrorMessage): Boolean {
+        if (sem.where?.contains(EventFunctions.QUICK_APPEND) == true || sem.routine?.contains(EventFunctions.QUICK_APPEND) == true) return true
+        // A row of the event tables refused outside the function. Under the Quick mode that is an insert of a
+        // start ([InsertStream], [InsertEvent]): an error raised inside the function names it in its context.
+        return !storage.startsInsertTheStream && (sem.table == EventTables.EVENTS || sem.table == EventTables.STREAMS)
+    }
 
     override fun identifies(sem: ServerErrorMessage): Boolean {
         if (!couldHaveRaised(sem)) return false
@@ -569,6 +603,101 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
 }
 
 /**
+ * The stream's row of a start under the `Quick` mode: Marten 10.7.0's `InsertStream`
+ * (`insert into mt_streams (id, type, version, tenant_id) values (…)`), with the version the stream has after its
+ * events. A stream that is stored refuses the row over its key, before any event of the start draws a sequence:
+ * `ExistingStreamIdCollisionException`, Marten's `MapInsertStreamException`.
+ */
+internal class InsertStream(private val storage: EventStorage, val stream: StreamAction) : StorageOperation, EventOperation {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("insert into ").appendIdentifier(storage.streamsTable).append(" (id, type, version, tenant_id) values (")
+        if (storage.isGuid) builder.appendParameter(stream.id()) else builder.appendParameter(stream.key())
+        builder.append(", ").appendParameter(stream.aggregateTypeName()).append(", ").appendParameter(stream.version())
+        builder.append(", ").appendParameter(stream.tenantId()).append(')')
+    }
+
+    override fun transform(e: PSQLException): Throwable? =
+        if (e.sqlState == SqlStates.UNIQUE_VIOLATION && isStreams(e.serverErrorMessage?.table)) {
+            ExistingStreamIdCollisionException(storage.identityOf(stream), stream.aggregateType(), e)
+        } else null
+
+    /** The insert is a plain statement: an error on the streams' table raised inside the append function is not its own. */
+    override fun couldHaveRaised(sem: ServerErrorMessage): Boolean =
+        isStreams(sem.table) && sem.where?.contains(EventFunctions.QUICK_APPEND) != true
+
+    override fun identifies(sem: ServerErrorMessage): Boolean =
+        couldHaveRaised(sem) && sem.detail?.contains(storage.identityOf(stream).toString()) == true
+
+    private fun isStreams(table: String?): Boolean = table == EventTables.STREAMS || table?.startsWith(EventTables.STREAMS + "_") == true
+
+    override fun toString(): String = "Insert event stream ${storage.identityOf(stream)}"
+}
+
+/**
+ * One event of a start under the `Quick` mode: Marten 10.7.0's per-event insert
+ * (`QuickAppendEventWithVersionReadingSequenceOperation`), with the columns in Marten's order, the sequence drawn
+ * in the statement and handed back (`nextval(…)) returning seq_id`, marten#5454), so the event knows its number
+ * and a save that fails after this answer was read has it filled by a tombstone.
+ *
+ * The timestamp is the event's: the one the application gave it, else the store's clock at the save, cut as
+ * Npgsql cuts it. A start is the one write under `Quick` that the server does not stamp, as in Marten.
+ */
+internal class InsertEvent(private val storage: EventStorage, val stream: StreamAction, private val event: Event<*>) : StorageOperation, EventOperation {
+    private val body: String = event.data().let { if (it is SerializedEventBody) it.json else storage.serializer.toJson(it) }
+    private val timestamp: String = storage.timestampText(event.timestamp())
+    private val headers: String? = if (storage.metadata.headersEnabled) event.headers()?.let(storage.serializer::toJson) else null
+
+    override val returnsRows get() = true
+
+    override fun configureCommand(builder: CommandBuilder) {
+        val metadata = storage.metadata
+        builder.append("insert into ").appendIdentifier(storage.eventsTable)
+            .append(" (data, type, mt_dotnet_type, bdata, id, stream_id, version, timestamp, tenant_id")
+        // Marten's order: causation, correlation, headers, user name
+        if (metadata.causationIdEnabled) builder.append(", causation_id")
+        if (metadata.correlationIdEnabled) builder.append(", correlation_id")
+        if (metadata.headersEnabled) builder.append(", headers")
+        if (metadata.userNameEnabled) builder.append(", user_name")
+        builder.append(", seq_id) values (").appendJsonb(body).append(", ")
+            .appendParameter(event.eventTypeName()).append(", ").appendParameter(event.javaTypeName()).append(", null, ")
+            .appendParameter(event.id()).append(", ")
+        if (storage.isGuid) builder.appendParameter(stream.id()) else builder.appendParameter(stream.key())
+        builder.append(", ").appendParameter(event.version()).append(", ").appendParameter(timestamp).append("::timestamptz, ")
+            .appendParameter(event.tenantId())
+        if (metadata.causationIdEnabled) builder.append(", ").appendParameter(event.causationId())
+        if (metadata.correlationIdEnabled) builder.append(", ").appendParameter(event.correlationId())
+        if (metadata.headersEnabled) builder.append(", ").appendJsonb(headers)
+        if (metadata.userNameEnabled) builder.append(", ").appendParameter(event.userName())
+        builder.append(", nextval(").appendEscapedLiteral(storage.eventsSequence.sql).append(")) returning seq_id")
+    }
+
+    /** Marten's `QuickAppendEventWithVersionReadingSequenceOperation.Postprocess`: the event takes the sequence the row drew. */
+    override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
+        val rs = result.resultSet
+        if (rs == null || !rs.next()) { failures.add(CommandException("the insert of an event returned no sequence", null)); return }
+        event.sequence(rs.getLong(1))
+    }
+
+    /** Marten's `EventStreamUnexpectedMaxEventIdExceptionTransform`: the events' key on the stream and the version refused the row. */
+    override fun transform(e: PSQLException): Throwable? {
+        val sem = e.serverErrorMessage ?: return null
+        if (e.sqlState == SqlStates.UNIQUE_VIOLATION && sem.table == EventTables.EVENTS && sem.constraint?.contains("stream_and_version") == true) {
+            val actual = AppendEvents.versionInDetail(sem.detail)
+            return EventStreamUnexpectedMaxEventIdException(storage.identityOf(stream), null, if (actual < 0) -1L else actual - 1, actual, e)
+        }
+        return null
+    }
+
+    override fun couldHaveRaised(sem: ServerErrorMessage): Boolean =
+        sem.table == EventTables.EVENTS && sem.where?.contains(EventFunctions.QUICK_APPEND) != true
+
+    override fun identifies(sem: ServerErrorMessage): Boolean =
+        couldHaveRaised(sem) && sem.detail?.let { it.contains(storage.identityOf(stream).toString()) || it.contains(event.id().toString()) } == true
+
+    override fun toString(): String = "Insert ${event.eventTypeName()} into event stream ${storage.identityOf(stream)}"
+}
+
+/**
  * Marten 10.7.0's `LockStreamsForAppend` (marten#6083): the `mt_streams` rows of every stream a save appends to,
  * locked in one statement and one order ahead of the appends, with the lock the appends take themselves. A stream
  * that is not stored has no row to lock; its append inserts it.
@@ -601,7 +730,7 @@ internal class LockStreamsForAppend(private val storage: EventStorage, streams: 
             identities(builder)
             builder.append(") order by id")
         }
-        builder.append(" for no key update")
+        if (storage.exclusiveStreamLock) builder.append(" for update") else builder.append(" for no key update")
     }
 
     private fun identities(builder: CommandBuilder) {

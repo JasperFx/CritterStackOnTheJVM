@@ -54,6 +54,38 @@ public static class EventOptionShapes
             }
         }
 
+        // #43, the Quick append mode and the exclusive lock on concurrent appends, for both stream identities
+        foreach (var keyed in new[] { false, true })
+        {
+            var k = keyed;
+            var identity = keyed ? "string" : "guid";
+            yield return new Shape($"event-quick-{identity}",
+                $"{(keyed ? "String-keyed" : "Guid")} streams with the events of EventSliceFixtures.cs and Events.AppendMode = Quick.", o =>
+                {
+                    ConfigureMetadata(o, k, 0);
+                    o.Events.AppendMode = EventAppendMode.Quick;
+                });
+            yield return new Shape($"event-quick-metadata-{identity}",
+                $"{(keyed ? "String-keyed" : "Guid")} streams with Events.AppendMode = Quick and all four metadata settings.", o =>
+                {
+                    ConfigureMetadata(o, k, 15);
+                    o.Events.AppendMode = EventAppendMode.Quick;
+                });
+            yield return new Shape($"event-exclusive-lock-{identity}",
+                $"{(keyed ? "String-keyed" : "Guid")} streams with Events.UseExclusiveLockOnConcurrentAppends, under the default append mode.", o =>
+                {
+                    ConfigureMetadata(o, k, 0);
+                    o.Events.UseExclusiveLockOnConcurrentAppends = true;
+                });
+            yield return new Shape($"event-quick-exclusive-lock-{identity}",
+                $"{(keyed ? "String-keyed" : "Guid")} streams with Events.AppendMode = Quick and Events.UseExclusiveLockOnConcurrentAppends.", o =>
+                {
+                    ConfigureMetadata(o, k, 0);
+                    o.Events.AppendMode = EventAppendMode.Quick;
+                    o.Events.UseExclusiveLockOnConcurrentAppends = true;
+                });
+        }
+
         yield return new Shape("event-slice-live-indexes",
             "The events of EventSliceFixtures.cs with Events.EnableUniqueIndexOnEventId and Events.EnableEventTypeIndex.", o =>
             {

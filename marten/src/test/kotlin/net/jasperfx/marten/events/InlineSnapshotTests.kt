@@ -1,5 +1,6 @@
 package net.jasperfx.marten.events
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
@@ -338,12 +339,21 @@ class InlineSnapshotTests : OneOffConfigurationsContext("events_inline_snapshots
     }
 
     // =========== Marten: EventSourcingTests/Bugs/Aggregation/Bug_6230_quick_append_inline_snapshot_version.cs
-    // The `QuickWithServerTimestamps` row, the JVM's one append mode. Marten's reads of the stream's state, of the
-    // latest aggregate and through LINQ are the reads node's: the stream's version is read from mt_streams here.
+    // The `QuickWithServerTimestamps` row and the `Quick` row; the JVM has no `Rich` mode. Marten's reads of the
+    // stream's state, of the latest aggregate and through LINQ are the reads node's: the stream's version is read
+    // from mt_streams here.
 
     @Test
-    fun inline_snapshot_version_after_a_plain_append() {
-        snapshotOf(VersionedThing::class.java)
+    fun inline_snapshot_version_after_a_plain_append() = inline_snapshot_version_after_a_plain_append(EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+    @Test
+    fun inline_snapshot_version_after_a_plain_append_under_quick() = inline_snapshot_version_after_a_plain_append(EventAppendMode.QUICK)
+
+    private fun inline_snapshot_version_after_a_plain_append(mode: EventAppendMode) {
+        storeOptions { options ->
+            options.events { it.appendMode(mode) }
+            options.projections { p -> p.snapshot(VersionedThing::class.java, SnapshotLifecycle.INLINE) }
+        }
         val id = UUID.randomUUID()
         store.lightweightSession().use { session ->
             session.events.startStream(VersionedThing::class.java, id, Started())

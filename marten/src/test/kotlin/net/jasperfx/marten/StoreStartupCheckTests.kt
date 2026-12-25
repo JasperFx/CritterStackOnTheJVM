@@ -1,5 +1,6 @@
 package net.jasperfx.marten
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.NoDatabase
 import net.jasperfx.marten.testing.StoreTesting
@@ -231,6 +232,26 @@ class StoreStartupCheckTests {
         }
         Results.line("store-startup-checks", "**A function in another form**, what the assert adds to weasel's message:\n\n```\n" +
             message.substringAfter("Store 'orders'", "").let { "Store 'orders'$it" } + "\n```\n")
+    }
+
+    @Test
+    fun the_assert_of_a_store_under_quick_names_the_quick_mode() {
+        // the default mode's form, found by a store under Quick: the other way round
+        anotherStoresAppendFunction("$GUID_HEAD, timestamps timestamp with time zone[], expected_version bigint")
+        val store = store { it.appendMode(EventAppendMode.QUICK) }
+        val message = assertThrows(DatabaseValidationException::class.java) { store.storage.assertDatabaseMatchesConfiguration() }.message
+        for (expected in listOf(
+            "found:    ($GUID_HEAD, timestamps timestamp with time zone[], expected_version bigint) returns bigint[]",
+            "expected: ($GUID_HEAD, expected_version bigint) returns bigint[]",
+            "Events.AppendMode = EventAppendMode.Quick (the function found takes a timestamps parameter, as QuickWithServerTimestamps creates it)",
+        )) {
+            assertTrue(message.contains(expected), "expected <$expected> in:\n$message")
+        }
+        assertFalse(message.contains("EnableBigIntEvents"), message)
+
+        store.storage.applyAllConfiguredChangesToDatabase()
+        assertEquals("$GUID_HEAD, expected_version bigint", appendFunctionArguments())
+        store.storage.assertDatabaseMatchesConfiguration()
     }
 
     @Test

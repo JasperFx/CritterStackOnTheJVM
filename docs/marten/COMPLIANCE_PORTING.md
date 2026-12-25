@@ -94,6 +94,12 @@ behaviour and cuts the number of schemas:
 - **Axes.** The .NET fixtures run suites a second time under another configuration (append mode, tag storage, tenant
   partitions). The ledger's "Fixture axes" table says which the JVM runs. An axis run is a subclass of the suite
   class whose fixture sets the axis, in a schema with the axis's suffix (`_quick`, `_part`), as in C#.
+  `AppendModeAxis.Quick` runs (#43): a suite on that axis is an abstract `…ComplianceBase<F>` with the default leaf
+  under the suite's name and a `QuickAppend…Compliance` leaf, whose fixture is the default one's subclass with
+  `EventAppendMode.QUICK` in `<schema>_quick`. A fact that asks for another configuration (`use(…)`) gets that
+  configuration's twin under the axis through the leaf's `onAxis`. The facts gated on
+  `SupportsEventTimestampOverrides` keep the gate (`supportsEventTimestampOverrides`), so they are skipped on the
+  `Quick` leaves, as on Marten.
 
 ### The event suites' fixture (#8)
 

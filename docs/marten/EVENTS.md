@@ -34,8 +34,9 @@ the slice (#8). The whole append contract (#43) is being added in pushes; so far
 a lock ([below](#appends-that-name-a-version-or-a-lock)), the guard on what is handed over as an event, the guards
 on a stream's identity and type, the read failures, stream ids of the application's own type, and event
 [metadata](#metadata), [event type names](#event-type-names) and the
-[indexes on the event tables](#indexes-on-the-event-tables), and the [tombstones](#tombstones) of a failed save.
-Still to come on that node: the `Quick` append mode and the spike's retirement. The nodes after it own the rest: `fetchLatest`, `fetchManyForWriting`, the
+[indexes on the event tables](#indexes-on-the-event-tables), the [tombstones](#tombstones) of a failed save, and
+the [`Quick` append mode](#the-quick-append-mode) with the exclusive lock on concurrent appends.
+Still to come on that node: the spike's retirement. The nodes after it own the rest: `fetchLatest`, `fetchManyForWriting`, the
 fetches in a batch, the write cache, event reads with bounds and queries, conjoined tenancy for events, archiving,
 multi-stream and async projections, DCB.
 
@@ -49,6 +50,8 @@ StoreOptions.builder(dataSource)
         .mapEventType(TripEnded.class, "trip_closed")  // another alias than the class's own
         .enableAllMetadata()                           // correlation id, causation id, headers, user name: off by default
         .enableEventTypeIndex(true)                    // and enableUniqueIndexOnEventId, ignoreIndex
+        .appendMode(EventAppendMode.QUICK)             // QUICK_WITH_SERVER_TIMESTAMPS by default
+        .useExclusiveLockOnConcurrentAppends(true)     // off by default
         .clock(clock))                                 // where event timestamps come from; the system's UTC clock by default
     .projections(projections -> projections
         .add(new TripProjection(), ProjectionLifecycle.LIVE))
@@ -65,8 +68,12 @@ StoreOptions.builder(dataSource)
   each a setting of its own ([metadata](#metadata)). The two optional indexes and `ignoreIndex` are under
   [indexes on the event tables](#indexes-on-the-event-tables).
 - **The clock** is `java.time.Clock`. Marten's default append mode, `QuickWithServerTimestamps`, takes each event's
-  timestamp from the store's `TimeProvider`; this is its twin. It is the only append mode (the owner's scope
-  decisions: no rich append).
+  timestamp from the store's `TimeProvider`; this is its twin, and the JVM's default too.
+- **The append mode** is `QUICK_WITH_SERVER_TIMESTAMPS` or `QUICK` ([below](#the-quick-append-mode)); `RICH` is
+  refused when the options are built (the owner's scope decisions: no rich append).
+  **`useExclusiveLockOnConcurrentAppends(true)`** makes an append take `for update` on its stream's row where the
+  default is `for no key update` ([below](#the-exclusive-lock-on-concurrent-appends)). Both are Marten's settings,
+  and a .NET store on the same schema must hold the same values, because both are in the append function.
 - **`useMandatoryStreamTypeDeclaration(true)`** (off by default, as in Marten) asks every new stream for its
   stream type ([below](#a-store-that-asks-every-stream-for-its-type)).
 - **Projections.** `add(projection, LIVE)` registers a `SingleStreamProjection` with an explicit `evolve`, the path
@@ -168,6 +175,58 @@ others count down from it, as in Marten's `PostprocessAsync`; each takes its seq
 
 **Nothing a stream or an event carries is spliced into SQL** (#1): the stream key, the tenant id, the aliases and
 the class names are bound parameters, and the function's and tables' names go through `DbObjectName`.
+
+### The `Quick` append mode
+
+`events.appendMode(EventAppendMode.QUICK)` is Marten's `Events.AppendMode = EventAppendMode.Quick`. It changes
+three things, each as Marten 10.7.0 has it:
+
+| | `QUICK_WITH_SERVER_TIMESTAMPS` (the default) | `QUICK` |
+|---|---|---|
+| `mt_quick_append_events` | takes `timestamps timestamp with time zone[]` and writes `timestamps[index]` | has no such parameter and writes `now()` |
+| A start (`startStream`, `startNewStream`) | one call of the function, `expected_version` 0 | the stream's row, then one insert per event (below) |
+| An append, and a handle's events | one call of the function | one call of the function, with no timestamps |
+| An event's timestamp | the store's clock, or what the application set | for a start the store's clock, or what the application set; for an append the server's `now()`, whatever the application set |
+
+A start under `Quick` is Marten's routing (`QuickEventAppender`: an action of the type `Start` takes a dedicated
+stream insert), two kinds of statement in the same composite and round trip as everything else:
+
+```sql
+insert into <schema>.mt_streams (id, type, version, tenant_id) values (?, ?, ?, ?);
+insert into <schema>.mt_events (data, type, mt_dotnet_type, bdata, id, stream_id, version, timestamp, tenant_id,
+                                [causation_id,] [correlation_id,] [headers,] [user_name,] seq_id)
+values (?::jsonb, ?, ?, null, ?, ?, ?, ?::timestamptz, ?, […,] nextval('<schema>.mt_events_sequence'))
+returning seq_id;   -- once per event
+```
+
+- **Only an action that is a start takes this route.** A plain `append` to a stream that is not stored is an
+  append: the function inserts the stream's row.
+- **Each insert hands its sequence back** (marten#5454), so the events of a start know their numbers as after a
+  call of the function, and a save that fails behind a start whose answers were read gets its
+  [tombstones](#tombstones).
+- **A start of a stored stream is refused by the streams' key** (23505 on `mt_streams`), where the default mode's
+  is refused by the function (`MT003`). Both are `ExistingStreamIdCollisionException`, and neither draws a
+  sequence: the stream's row is inserted ahead of its events.
+- **The metadata columns** are written by the insert as the function writes them: the session's values, or the
+  event's own, and SQL NULL for an event with no headers.
+- **The timestamp of an append is the server's.** An application that sets one on an event (`Event.atTimestamp`,
+  `buildEvent`) keeps it on a start and loses it on an append, as in Marten, whose compliance fixture says so
+  (`SupportsEventTimestampOverrides => AppendMode != Quick`). The value is `now()`, the start of the transaction,
+  so the events of one save's appends share it; it is a `timestamptz`, so the session's time zone does not move it
+  (marten#6418).
+- **The mode is in the function's parameters,** so changing it on a schema that has the function is a
+  [migration](STORE_OPTIONS.md): the function is replaced, and no column or row changes. A .NET store on the same
+  schema needs the same mode, or each store's migration replaces the other's function.
+
+### The exclusive lock on concurrent appends
+
+`events.useExclusiveLockOnConcurrentAppends(true)` is Marten's `Events.UseExclusiveLockOnConcurrentAppends`. It is
+used in two places, Marten's two: the append function locks its stream's row `for update` where the default is
+`for no key update`, and so does the lock statement of a save with two or more streams. Under either lock two
+appends to one stream wait for each other; the exclusive lock also conflicts with the key-share lock a foreign key
+from `mt_events` takes, so an insert into a stream's events waits for an append in flight. The setting is in the
+function's body, so turning it on or off on a schema that has the function is a migration that replaces the
+function (weasel's diff reads the body).
 
 ### What a save refuses
 
@@ -865,8 +924,16 @@ for string keys:
   the stream the failed save was for where it was (`EventTombstoneInteropTests`). An application that lists
   `mt_streams` itself sees these rows.
 
+- **Under the `Quick` mode and under the exclusive lock the same holds** (`EventQuickAppendInteropTests`, eight
+  shapes): the function either runtime creates is the other's, the rows of a start and of an append are the same
+  from both, timestamps included by their rule (a start keeps the application's, a `Quick` append is the
+  server's), each appends to the other's stream, and an append by either waits behind a key-share lock on the
+  stream's row only under the exclusive lock.
+
 What both runtimes need, for one stream to be shared:
 
+- **The same append mode and the same lock setting.** Both are in `mt_quick_append_events`; with different values
+  each store's migration replaces the other's function ([the migration](STORE_OPTIONS.md)).
 - **The same alias for each event type.** The classes carry the same short name, or the JVM maps the alias
   (`mapEventType`, `@EventTypeName`).
 - **The same member names in the data.** The JVM's default names are the declared ones (`rider`); a .NET store
@@ -898,6 +965,14 @@ What both runtimes need, for one stream to be shared:
     **no tombstone for a number it does not know**: a guessed one could make a healthy concurrent append fail on
     the `mt_events` key. The numbers stay unfilled, and `StoreObserver.eventSequencesUnfilled(events, sqlState)`
     is told.
+  - **A start under the `Quick` mode is the same case.** Its inserts hand their sequences back one by one
+    (marten#5454), which Marten reads as they arrive. Measured on Marten (`EventQuickAppendInteropTests`, the
+    console's step `start-then-fail`): a start of two events followed in the same save by SQL the server refuses
+    (22012), and a start beside a start of a stored stream (23505 on `mt_streams`), each leave two tombstones and
+    no gap. On the JVM each leaves its two numbers unfilled and the observer told (`EventQuickAppendTests`); a
+    start whose answers the session read, refused by an operation of its own afterwards, is filled as Marten
+    fills it. A start of a stored stream alone draws nothing on either (Marten leaves its empty tombstone
+    stream row, the next difference; the JVM leaves nothing).
   - **The cost** is a reader of the events in sequence order waiting at the hole: a .NET async daemon on the same
     database skips it after its `StaleSequenceThreshold` (JasperFx `DaemonSettings`, 3 seconds by default), so it
     lags about that long after each such save *(inferred from the setting, not measured)*. Nothing else differs:
@@ -911,8 +986,9 @@ What both runtimes need, for one stream to be shared:
     numbers nobody knows of. A save that fails on one attempt and succeeds on the next leaves the first
     attempt's numbers unfilled.
 - **No tombstone stream with nothing in it.** When a failed save drew no sequence (a start of a stream that is
-  stored, refused by the function ahead of its `nextval`), Marten 10.7.0 still writes its tombstone stream's row,
-  at version 0 with no type and no events. The JVM writes nothing when it knows no number: `mt_streams` and
+  stored, refused by the function ahead of its `nextval`, or under the `Quick` mode by the streams' key ahead of
+  the events' inserts), Marten 10.7.0 still writes its tombstone stream's row, at version 0 with no type and no
+  events (reported upstream as JasperFx/marten#6451). The JVM writes nothing when it knows no number: `mt_streams` and
   `mt_events` are exactly as they were (`EventAppendTests`, `EventTombstoneTests`, for both stream identities).
   **A .NET process on the same schema still leaves its rows:** the JVM reads such a stream as one with no events
   (`EventSliceInteropTests`, on a row Marten left), and an application that lists `mt_streams` itself sees them.
@@ -1075,24 +1151,27 @@ The appends that name a version or a lock (#43), in `VersionedAndLockedAppendTes
 `events_append_locks_string`, `events_append_expected_version`, `events_append_attribution`,
 `events_append_start_race`, `events_append_concurrency`, `events_append_occ_gap`, `events_end_to_end`,
 `events_end_to_end_string`, `events_aggregate_repository`, `events_append_zero_events`). Marten runs most of them
-once per append mode; here each runs on the store's one mode, and the `Quick` rows come with that mode:
+once per append mode. Here such a class is an abstract class with a leaf per mode (`AppendModeContext`): the leaf of
+the default mode keeps the class's name and schema, the `Quick` leaf has `Quick` before the name and `_quick` after
+the schema, and the concurrency classes have leaves with the exclusive lock (`_lock`, `_quick_lock`). Marten's
+`Rich` rows have no twin:
 
 | Marten (`src/EventSourcingTests` unless said) | Ported | Not ported, and where it goes |
 |---|---|---|
-| `append_events_with_optimistic_or_exclusive_locks.cs` | 9 of 9 (5 names, for Guid ids and string keys) | its second store profile (`Quick`): this node's `Quick` push |
+| `append_events_with_optimistic_or_exclusive_locks.cs` | 9 of 9 (5 names, for Guid ids and string keys), under both modes: Marten's four profiles | - |
 | `asserting_on_expected_event_version_on_append.cs` | 7 of 7 | - |
 | `DocumentDbTests/Bugs/Storage/Bug_673_multiple_version_assertions.cs` | 2 of 2 | - |
 | `Bugs/Appending/Bug_2143_append_exclusive_then_append_throws_when_saving_changes.cs` | 1 of 1 | - |
 | `FetchForWriting/assert_stream_version.cs` | 6 of 6 | - |
-| `Bugs/Bug_5914_batch_exception_attribution.cs` | 4 of 5 | the theory over the session lifetimes (above) |
-| `Bugs/Appending/concurrent_start_stream_collision.cs` | 1 | its `Quick` row: the `Quick` push; `Rich`: not in scope |
+| `Bugs/Bug_5914_batch_exception_attribution.cs` | 4 of 5, under both modes | the theory over the session lifetimes (above) |
+| `Bugs/Appending/concurrent_start_stream_collision.cs` | 1, under both modes | `Rich`: not in scope |
 | `CoreTests/Exceptions/stream_lifecycle_exception_messages.cs` | 2 of 2, in `jasperfx` | - |
-| `Bugs/AppendConcurrency/Bug_6083_multi_stream_appends_lock_streams_in_a_stable_order.cs` | the first theory, 4 rows (Guid and string, with and without expected versions); the second was ported in #8 (`EventAppendTests`) | the `Quick` rows: the `Quick` push |
-| `Bugs/AppendConcurrency/Bug_6066_appends_and_exclusive_fetches_queue_on_the_stream_row.cs` | 2 of 2: the theory on the default mode, and `an_existing_database_gets_the_function_that_locks_the_stream_row_first` (a function without the lock is read as changed and migrated) on the default mode's function | the `Quick` rows: the `Quick` push |
-| `Bugs/AppendConcurrency/Bug_5539_quick_append_with_zero_events.cs` | 2 of 2, on the default mode's function | - |
-| `Bugs/Bug_4765_quick_occ_no_sequence_gap.cs` | 3 (`occ_loser_leaves_no_sequence_gap`, `quick_append_function_is_idempotent_with_expected_version`, `quick_with_server_timestamps_uses_client_timestamp_on_optimistic_path`) | `quick_mode_uses_server_timestamp_on_optimistic_path` and the `Quick` rows: the `Quick` push; `async_daemon_recovers_after_occ_loss`: the daemon's; `concurrent_occ_appends_to_same_stream_leave_no_sequence_gap`: this node's tombstone push |
+| `Bugs/AppendConcurrency/Bug_6083_multi_stream_appends_lock_streams_in_a_stable_order.cs` | the first theory, 4 rows (Guid and string, with and without expected versions), under both modes and each with the exclusive lock; the second was ported in #8 (`EventAppendTests`) | - |
+| `Bugs/AppendConcurrency/Bug_6066_appends_and_exclusive_fetches_queue_on_the_stream_row.cs` | 2 of 2: the theory under both modes, each with and without the exclusive lock (Marten's rows, and one more), and `an_existing_database_gets_the_function_that_locks_the_stream_row_first` (a function without the lock is read as changed and migrated) on each mode's function | - |
+| `Bugs/AppendConcurrency/Bug_5539_quick_append_with_zero_events.cs` | 2 of 2, on each mode's function (Marten's store is in `Quick`) | - |
+| `Bugs/Bug_4765_quick_occ_no_sequence_gap.cs` | 4 (`occ_loser_leaves_no_sequence_gap`, `quick_append_function_is_idempotent_with_expected_version`, `quick_with_server_timestamps_uses_client_timestamp_on_optimistic_path`, `quick_mode_uses_server_timestamp_on_optimistic_path`), under both modes and under `Quick` with the exclusive lock; each of the last two runs under its own mode | `async_daemon_recovers_after_occ_loss`: the daemon's; `concurrent_occ_appends_to_same_stream_leave_no_sequence_gap`: this node's tombstone push |
 | `ScenarioAggregateAndRepository.cs` | 3 of 4 | `CanStoreAndHydrateAggregatePreviousVersion` aggregates at a version: the reads node |
-| `end_to_end_event_capture_and_fetching_the_stream.cs`, `…_with_string_identifiers.cs` | 10 names of 14, for each identity (the four `…_in_another_database_schema` among them, with the events in a schema apart from the store's) | `…_async`: the same call on the JVM; `…_async_with_linq`, `query_before_saving`: `event-linq-queries`; `live_aggregate_equals_inlined_aggregate_without_hidden_contracts`, `open_persisted_stream_in_new_store_with_same_settings`: they aggregate at a version and a time, `aggregation-live-inline` |
+| `end_to_end_event_capture_and_fetching_the_stream.cs`, `…_with_string_identifiers.cs` | 10 names of 14, for each identity and under both modes (the four `…_in_another_database_schema` among them, with the events in a schema apart from the store's) | `…_async`: the same call on the JVM; `…_async_with_linq`, `query_before_saving`: `event-linq-queries`; `live_aggregate_equals_inlined_aggregate_without_hidden_contracts`, `open_persisted_stream_in_new_store_with_same_settings`: they aggregate at a version and a time, `aggregation-live-inline` |
 
 The guards, the mandatory stream type and the read failures (#43's second push), in
 `StreamGuardsAndReadFailureTests.kt` and `MandatoryStreamTypeBehaviorTests.kt` (schemas `events_stream_guards`,
@@ -1103,7 +1182,7 @@ The guards, the mandatory stream type and the read failures (#43's second push),
 | `CoreTests/Exceptions/stream_identity_mismatch_message.cs` | 2 of 2 | - |
 | `marking_stream_as_isnew_on_capture.cs` | 3 of 3 | - |
 | `DocumentDbTests/SessionMechanics/ejecting_all_pending_changes.cs` | `will_clear_all_event_operations` | `will_clear_all_document_changes` is the session node's, ported there |
-| `mandatory_stream_type_behavior.cs` | 8 of 8 names, on the store's one append mode, for both identities | the `Quick` rows: this node's `Quick` push |
+| `mandatory_stream_type_behavior.cs` | 8 of 8 names, under both modes, for both identities | - |
 | `Bugs/EventTypes/Bug_1019_event_type_not_found_bad_exception_message.cs` | 1 of 1 | - |
 | `CoreTests/Exceptions/UnknownEventTypeExceptionTests.cs` | 3 of 3, in `jasperfx` | - |
 | `CoreTests/Exceptions/EventFailureContextTests.cs` | 3 of 6, in `jasperfx` | the two on `ShardFailure` and the dead-letter event: the asynchronous daemon's |
@@ -1121,7 +1200,7 @@ The inline snapshots, in `InlineSnapshotTests.kt` (schema `events_inline_snapsho
 | `Aggregation/setting_version_number_on_aggregate.cs` | 3 | `set_on_async_single_stream_aggregation`: the asynchronous daemon's |
 | `Aggregation/aggregates_should_be_registered_as_document_mappings_automatically.cs` | 3 | `async_aggregations_are_registered`: the asynchronous daemon's |
 | `Aggregation/aggregation_projection_validation_rules.cs` | 4 | the six on conventional method signatures: the KSP processor checks those when it generates (`jasperfx-ksp`'s own tests) |
-| `Bugs/Aggregation/Bug_6230_quick_append_inline_snapshot_version.cs` | 1 | its `Quick` and `Rich` rows: the store has one append mode |
+| `Bugs/Aggregation/Bug_6230_quick_append_inline_snapshot_version.cs` | 1, for the default mode and for `Quick` | its `Rich` row |
 | `Bugs/Bug_3310_inline_projections_with_quick_append.cs` | 5 | - |
 
 The fetches for writing, in `FetchForWritingTests.kt`: Marten's two classes share a base there
@@ -1149,11 +1228,11 @@ Metadata, event type names and the indexes on the event tables (#43's third push
 | `Bugs/ClosedShape/Bug_4416_closed_shape_metadata_binders.cs` | 3 of 4, in the sixteen combinations | `event_skipping_flag…`: the JVM store has no such setting, the column is always there |
 | `always_create_event_store_objects.cs` | 2 of 2: the first as it is; the second as the refusal of a store with other metadata settings, which drops nothing | the flags of these tests are always on in the JVM store |
 | `CoreTests/Bugs/Schema/Bug_2103_able_to_add_metadata_tables_in_migrations_to_events_table.cs` | 1 of 1, with the function dropped before the second apply ([above](#metadata)) | - |
-| `QuickAppend/quick_append_end_to_end.cs` | 0 | the `Quick` push; its twin on the default mode was ported with #8 |
+| `QuickAppend/quick_append_end_to_end.cs` | `append_with_metadata_using_function` and the `Quick` row of `an_event_without_headers_stores_sql_null_rather_than_json_null` (`EventQuickAppendTests`); the class's other tests are those of `end_to_end_event_capture…`, which run under `Quick` as its leaves | - |
 | `opting_into_index_on_event_id.cs` | 1 of 1 | - |
 | `Daemon/event_type_index_tests.cs` | 2 of 2 | - |
 | `ignoring_indexes_on_event_store_tables.cs` | 7 of 7 | - |
-| `EventGraphTests.cs` | 10: the default of the unique index, the four on the naming style, `build_event`, `add_event_directly`, `register_event_types_and_retrieve`, `find_event_by_event_type_name`, `generic_add_event_type_registers_the_same_mapping_as_the_type_overload` | two defaults came with the second push; `switch_to_quick` and its twin are the `Quick` push's; the rest are the daemon's, the archiving node's and settings the JVM does not have |
+| `EventGraphTests.cs` | 10: the default of the unique index, the four on the naming style, `build_event`, `add_event_directly`, `register_event_types_and_retrieve`, `find_event_by_event_type_name`, `generic_add_event_type_registers_the_same_mapping_as_the_type_overload` | two defaults came with the second push; `switch_to_quick` is `EventExclusiveLockOptionTests.the_append_mode_and_the_lock_are_on_the_options_and_rich_is_refused`, and `switch_to_quick_and_back_to_rich` has no twin, `RICH` being refused; the rest are the daemon's, the archiving node's and settings the JVM does not have |
 | `EventMappingTests.cs` | 1 of 1 | - |
 | `Bugs/EventTypes/Bug_3880_able_to_use_different_event_types_with_same_name.cs` | the theory, for the smarter and the full style | - |
 | `Bugs/EventTypes/Bug_4178_nested_versioned_events_dispatch_to_wrong_projection_apply_overload.cs` | `classic_naming_raw_event_types_round_trip_correctly` | the two that fold the events through a projection's overloads: `aggregation-live-inline` |
@@ -1161,14 +1240,25 @@ Metadata, event type names and the indexes on the event tables (#43's third push
 | `Bugs/EventTypes/Bug_1069_using_generic_event_types_because_why_not.cs` | 2 of 2, with a class of its own for each type argument | - |
 | `Bugs/EventTypes/Bug_2465_make_event_serialization_strategy_be_lazy.cs` | 1 of 1 | - |
 | `appending_events_workflow_specs.cs` | `can_establish_the_tombstone_stream_from_scratch`, `can_re_run_the_tombstone_stream` and `exercise_tombstone_workflow_async`, each for Guid ids and string keys (`EventTombstoneTests`, schema `events_tombstones`) | `can_fetch_stream_async`: the reads node (a stream's state); `can_insert_a_new_stream` and the two on `UpdateStreamVersion`: operations of the rich append, which the JVM does not have; the profiles other than the store's one mode: `Quick` with its push, conjoined tenancy with the event tenancy node |
-| `Bugs/AppendConcurrency/Bug_5454_start_stream_sequence_gap.cs` | 3 of 3 | the `Quick` rows: the `Quick` push |
-| `Bugs/AppendConcurrency/Bug_5454_per_event_route_sequence_gap.cs` | 2 of 2, the row of each theory that is the store's one mode (`qwst`) | the other rows are configurations the JVM does not have or the `Quick` push's |
+| `Bugs/AppendConcurrency/Bug_5454_start_stream_sequence_gap.cs` | 3 of 3, under both modes (`EventTombstoneTests` and its `Quick` leaf; the collision that draws nothing also in `EventQuickAppendTests`) | - |
+| `Bugs/AppendConcurrency/Bug_5454_per_event_route_sequence_gap.cs` | 2 of 2, the `qwst` and the `quick` row of each theory | the other rows are configurations the JVM does not have (strict identity, archived-stream partitioning, conjoined tenancy) |
 | `Bugs/Appending/Bug_2260_tombstone_events_violate_streamid_version_uniqueness.cs` | 1 of 1, for both identities | - |
 | `Bugs/Appending/Bug_2289_tombstone_events_violate_seq_id_uniqueness.cs` | 1 of 1; where the C# reads the first raw event by LINQ, the rows are read | - |
 | `Bugs/EventTypes/Bug_3874_able_to_read_archived_and_tombstone_from_older_names.cs` | `write_then_read_tombstone`, also by a store that never wrote one | `write_then_read_archived`: the archiving node; `reproduction`: the daemon's |
 | `Bugs/Bug_5688_cancelled_save_leaves_transaction_open.cs` | `failed_save_on_a_caller_owned_transaction_does_not_wait_on_itself`, through the command pipeline on a caller-owned transaction | the three on a cancelled save: a JVM save takes no cancellation token |
 | (the JVM's own, #43) | `EventTombstoneTests`: the tombstone's row and its stream's against Marten's measured ones, no metadata on a tombstone, the alias under the full style, no number filled twice, no tombstone stream for a save that succeeds, a tombstone stream per store. `EventTombstoneBackgroundTests` (`events_tombstones_background`): the close waiting for a write in flight and interrupting one that is stuck, a closed store, the four attempts, the observer, the cleaners waiting, the failed saves of many threads. `EventUnfilledSequenceTests` (`events_unfilled_sequences`): the gap held for each kind of refusal by the server, and what tells the observer nothing | - |
 | (issue #1) | `EventInjectionRegressionTests`: a stream key on every call that takes one, an event type name, a header name and every metadata value, a tenant id, each with hostile text, stored and read back unchanged with the tables intact | - |
+
+The `Quick` append mode and the exclusive lock (#43), in `EventQuickAppendTests.kt` (schemas `events_quick_append`,
+`events_quick_append_time_zone`, `events_exclusive_lock_option`), beside the `Quick…` leaves of the classes above:
+
+| Marten (`src/EventSourcingTests` unless said) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `Bugs/Schema/Bug_6418_quick_append_timestamp_on_non_utc_session.cs` | 1 of 1, for both identities, on sessions in `Europe/Berlin` | - |
+| `QuickAppend/quick_append_end_to_end.cs` | the two named in the table above | - |
+| `Bugs/AppendConcurrency/Bug_5454_per_event_route_sequence_gap.cs` | the `quick` row of both theories | above |
+| `EventGraphTests.cs` | `switch_to_quick` | above |
+| (the JVM's own) | the function's form under `Quick` and under the exclusive lock; a start as the stream's row and an insert per event, counted in the composite's text; an append and an append that starts its stream as one call of the function; the lock statement ahead of a start and an append in one save; a start's and an append's timestamps, from the clock and from the application; the metadata columns of a start; a start of a stored stream that draws nothing; a start the server refuses and a collision behind another start, each leaving its sequences unfilled and the observer told; the events of a failed start drawing new sequences at the next save; the mode changed and changed back over rows, with the assert's note; an append behind a key-share lock under each lock; the lock turned on and off | - |
 
 `Aggregation/when_doing_live_aggregations.cs` (9) is not ported here: its tests fold events held in memory through
 the generated aggregator, with no store, so their twins are the generator's own tests; the two that bound a version
@@ -1243,6 +1333,19 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
   `JasperFx.Events.Tombstone`, and a JVM store that wrote none reading Marten's; each appending past the other's;
   and the save the server refuses behind its append on both, with Marten's two tombstones beside the JVM's gap
   (`build/spike-results/event-tombstones-interop.md`).
+- `:marten:test --tests '*EventQuickAppend*' --tests '*EventExclusiveLockOption*' --tests '*Quick*'` (#43's
+  `Quick` push): the function's parameters and body under each mode and each lock, read from the catalog; the
+  statements of a `Quick` start counted in the composite's text, with one round trip for a start and appends
+  together; the timestamps of a start and of an append against the store's clock, the application's value and
+  the server's time, on sessions in another time zone too; a start of a stored stream leaving the sequence where
+  it was; the two refusals by the server behind a start, with the numbers drawn, no row holding them and the
+  observer told; the mode and the lock changed over rows, every column compared before and after; an append
+  behind a key-share lock stored at once under the default lock and timing out under the exclusive one; and the
+  classes Marten runs per append mode, under `Quick` and with the exclusive lock.
+- `:interop:test --tests '*EventQuickAppendInteropTests*'`: the schema both ways on eight shapes with the
+  function's catalog form, the rows and the timestamp rule of both runtimes, each over the other's stream, the
+  key-share lock under each setting for both, and a failed `Quick` start on both
+  (`build/spike-results/event-quick-append-interop.md`).
 - `:marten:test --tests '*WrappedStreamIdTests*'`: the rows of a stream named by a declared type against the rows
   of the same calls with the value it wraps; every call that writes; each call shape that leaves the stream id out
   refused with nothing written; what is refused when the store is built.

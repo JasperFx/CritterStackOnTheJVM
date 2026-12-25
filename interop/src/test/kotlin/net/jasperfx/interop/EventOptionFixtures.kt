@@ -1,5 +1,6 @@
 package net.jasperfx.interop
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventNamingStyle
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.StoreOptions
@@ -50,7 +51,22 @@ object EventOptionShapes {
     private val metadataShapes: Map<String, Pair<Boolean, Int>> =
         listOf(false, true).flatMap { keyed -> (0..15).map { bits -> metadata(keyed, bits) to (keyed to bits) } }.toMap()
 
-    val names: Set<String> = metadataShapes.keys + setOf(INDEXES, IGNORED_INDEX, NAMES_MAPPED, NAMES_SMARTER, NAMES_FULL)
+    // #43, the Quick append mode and the exclusive lock on concurrent appends: four kinds, for both stream identities
+    const val QUICK = "quick"
+    const val QUICK_METADATA = "quick-metadata"
+    const val EXCLUSIVE_LOCK = "exclusive-lock"
+    const val QUICK_EXCLUSIVE_LOCK = "quick-exclusive-lock"
+
+    /** The four kinds of append shape: `Quick`, `Quick` with all four metadata settings, and each mode with the exclusive lock. */
+    val appendKinds: List<String> = listOf(QUICK, QUICK_METADATA, EXCLUSIVE_LOCK, QUICK_EXCLUSIVE_LOCK)
+
+    /** The append shape of one kind and one stream identity. */
+    fun append(kind: String, keyed: Boolean): String = "event-" + kind + "-" + (if (keyed) "string" else "guid")
+
+    private val appendShapes: Map<String, Pair<String, Boolean>> =
+        appendKinds.flatMap { kind -> listOf(false, true).map { keyed -> append(kind, keyed) to (kind to keyed) } }.toMap()
+
+    val names: Set<String> = metadataShapes.keys + appendShapes.keys + setOf(INDEXES, IGNORED_INDEX, NAMES_MAPPED, NAMES_SMARTER, NAMES_FULL)
 
     private val cargo: List<Class<*>> = listOf(
         CargoEvents.Loaded::class.java, CargoEvents.Unloaded::class.java, CargoWeighed::class.java, CargoSealed::class.java,
@@ -82,6 +98,17 @@ object EventOptionShapes {
                     .causationIdEnabled(bits and 2 != 0)
                     .headersEnabled(bits and 4 != 0)
                     .userNameEnabled(bits and 8 != 0)
+            }
+            return
+        }
+        val append = appendShapes[shape]
+        if (append != null) {
+            val (kind, keyed) = append
+            EventSliceShapes.configureLive(options, keyed)
+            options.events { events ->
+                if (kind == QUICK_METADATA) events.enableAllMetadata()
+                if (kind.startsWith(QUICK)) events.appendMode(EventAppendMode.QUICK)
+                if (kind.endsWith(EXCLUSIVE_LOCK)) events.useExclusiveLockOnConcurrentAppends(true)
             }
             return
         }

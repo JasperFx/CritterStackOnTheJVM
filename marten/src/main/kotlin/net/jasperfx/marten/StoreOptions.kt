@@ -37,7 +37,8 @@ import javax.sql.DataSource
  *   on inline projections, the event and fetch-for-writing metrics);
  * - **the JSON serializer**: one Jackson configuration with two settings ([serialization]); no mapper of the
  *   application's is used and there is no callback on the store's;
- * - **the append mode**: quick append with the application's timestamps ([EventStoreOptions.appendMode]).
+ * - **rich append**: an append is quick, with the application's timestamps or with the server's
+ *   ([EventStoreOptions.appendMode]).
  */
 class StoreOptions private constructor(b: Builder) {
     /** Where every connection comes from. The store never closes it. */
@@ -543,10 +544,22 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
     val useMandatoryStreamTypeDeclaration: Boolean = b.useMandatoryStreamTypeDeclaration
 
     /**
-     * Always quick append with the application's timestamps (Marten's `QuickWithServerTimestamps`). Not a setting:
-     * there is no rich append on the JVM, and a .NET store sharing the database must use this mode too.
+     * How an append is written: Marten's `Events.AppendMode`. `QUICK_WITH_SERVER_TIMESTAMPS`, Marten 10's default,
+     * unless set: every event is stamped by the store's [clock], or carries the timestamp the application gave it.
+     * Under `QUICK` an append is stamped by the database server (`now()`, the transaction's start), and only a
+     * `startStream` keeps the application's timestamps, as in Marten. There is no rich append on the JVM. The mode
+     * decides the parameters of `mt_quick_append_events`, so a .NET store sharing the database has the same one.
      */
-    val appendMode: EventAppendMode get() = EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS
+    val appendMode: EventAppendMode = b.appendMode
+
+    /**
+     * Lock a stream's row `for update` while a save appends to it, where the default is `for no key update`:
+     * Marten's `Events.UseExclusiveLockOnConcurrentAppends`. Off by default, as in Marten. The lock is taken by
+     * `mt_quick_append_events`, and by the statement that locks the rows of a save with several streams; it lasts
+     * until the save's transaction ends. With it on, a transaction that inserts into a table with a foreign key to
+     * `mt_streams` waits for the append too.
+     */
+    val useExclusiveLockOnConcurrentAppends: Boolean = b.useExclusiveLockOnConcurrentAppends
 
     /**
      * The event types registered up front: Marten's `Events.AddEventType`. A type is also registered the first time
@@ -609,12 +622,14 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
             .enableUniqueIndexOnEventId(enableUniqueIndexOnEventId).enableEventTypeIndex(enableEventTypeIndex)
             .useIdentityMapForAggregates(useIdentityMapForAggregates)
             .useMandatoryStreamTypeDeclaration(useMandatoryStreamTypeDeclaration)
+            .appendMode(appendMode).useExclusiveLockOnConcurrentAppends(useExclusiveLockOnConcurrentAppends)
         builder.databaseSchemaName = explicitSchema
         return builder
     }
 
     override fun toString(): String =
-        "EventStoreOptions(databaseSchemaName=$databaseSchemaName, streamIdentity=$streamIdentity, tenancyStyle=$tenancyStyle, metadata=$metadata)"
+        "EventStoreOptions(databaseSchemaName=$databaseSchemaName, streamIdentity=$streamIdentity, tenancyStyle=$tenancyStyle, metadata=$metadata, " +
+            "appendMode=$appendMode, useExclusiveLockOnConcurrentAppends=$useExclusiveLockOnConcurrentAppends)"
 
     class Builder internal constructor() {
         internal var databaseSchemaName: String? = null
@@ -628,6 +643,8 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         internal var enableEventTypeIndex: Boolean = false
         internal var useIdentityMapForAggregates: Boolean = true
         internal var useMandatoryStreamTypeDeclaration: Boolean = false
+        internal var appendMode: EventAppendMode = EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS
+        internal var useExclusiveLockOnConcurrentAppends: Boolean = false
         internal val eventTypes: LinkedHashSet<Class<*>> = LinkedHashSet()
         internal val eventTypeNamingStyles: LinkedHashMap<Class<*>, EventNamingStyle> = LinkedHashMap()
         internal val eventTypeAliases: LinkedHashMap<Class<*>, String> = LinkedHashMap()
@@ -655,6 +672,21 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         fun useIdentityMapForAggregates(value: Boolean): Builder { useIdentityMapForAggregates = value; return this }
         /** Marten's `Events.UseMandatoryStreamTypeDeclaration`: every new stream names its stream type. Off by default. */
         fun useMandatoryStreamTypeDeclaration(value: Boolean): Builder { useMandatoryStreamTypeDeclaration = value; return this }
+
+        /**
+         * Marten's `Events.AppendMode`: `QUICK_WITH_SERVER_TIMESTAMPS` (the default) or `QUICK`. `RICH` is refused:
+         * there is no rich append on the JVM.
+         */
+        fun appendMode(value: EventAppendMode): Builder {
+            require(value != EventAppendMode.RICH) {
+                "Rich append is not supported on the JVM: use EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS (the default) or EventAppendMode.QUICK"
+            }
+            appendMode = value
+            return this
+        }
+
+        /** Marten's `Events.UseExclusiveLockOnConcurrentAppends`: lock a stream's row `for update` while appending. Off by default. */
+        fun useExclusiveLockOnConcurrentAppends(value: Boolean): Builder { useExclusiveLockOnConcurrentAppends = value; return this }
 
         /**
          * Register an event type: Marten's `Events.AddEventType`. A sealed type registers what it permits. The type

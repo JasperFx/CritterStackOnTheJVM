@@ -1,9 +1,9 @@
 package net.jasperfx.marten.events
 
+import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.events.ExistingStreamIdCollisionException
 import net.jasperfx.marten.DocumentStore
-import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.DocumentAlreadyExistsException
 import net.jasperfx.weasel.StoreObserver
@@ -46,7 +46,7 @@ private class SequenceReports : StoreObserver {
  * both). Each test here holds the gap for one kind of refusal, until the node `tombstones-unknown-sequences`
  * closes it.
  */
-class EventUnfilledSequenceTests : OneOffConfigurationsContext("events_unfilled_sequences") {
+abstract class EventUnfilledSequenceTestsBase(schema: String, mode: EventAppendMode) : AppendModeContext(schema, mode) {
     private val rows = TestRows({ dataSource() }, { schemaName })
     private val reports = SequenceReports()
 
@@ -131,7 +131,8 @@ class EventUnfilledSequenceTests : OneOffConfigurationsContext("events_unfilled_
             assertThrows(ExistingStreamIdCollisionException::class.java) { session.saveChanges() }
         }
 
-        assertTheGapIsHeld(store, streamId, "MT003")
+        // the default mode's start is refused by the function, a Quick start by the streams' key
+        assertTheGapIsHeld(store, streamId, if (quick) "23505" else "MT003")
     }
 
     @Test
@@ -222,3 +223,9 @@ class EventUnfilledSequenceTests : OneOffConfigurationsContext("events_unfilled_
         assertEquals(listOf(listOf<Any?>(3L), listOf(4L)), rows.select("seq_id", "mt_events", "where type = ? order by seq_id", "tombstone"))
     }
 }
+
+/** In the JVM's default append mode, `QuickWithServerTimestamps`. */
+class EventUnfilledSequenceTests : EventUnfilledSequenceTestsBase("events_unfilled_sequences", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+
+/** The same tests under the `Quick` append mode, in `events_unfilled_sequences_quick`: the `Quick` rows of Marten's theories. */
+class QuickEventUnfilledSequenceTests : EventUnfilledSequenceTestsBase("events_unfilled_sequences_quick", EventAppendMode.QUICK)

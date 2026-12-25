@@ -18,6 +18,7 @@ public static partial class Program
     ///   { "op": "append", "stream", "events": [event] }
     ///   { "op": "fetch", "stream", "aggregate", "expected"?, "exclusive"?, "fetched"?, "waitForVersion"?, "holdMs"?, "events": [event] }
     ///   { "op": "append-then-fail", "stream", "events": [event] }
+    ///   { "op": "start-then-fail", "stream", "then": "sql" | "start", "second"?, "events": [event] }
     ///   { "op": "read", "stream", "snapshots": ["trip", ...] }
     /// and an event is { "kind": "started" | "leg" | "ended" | "refunded", "rider"?, "seats"?, "km"?, "paid"? };
     /// "refunded" is an event type no shape registers and the JVM has no class for. The cargo events of
@@ -74,6 +75,7 @@ public static partial class Program
                     "append" => await AppendStep(store, keyed, stream, step),
                     "append-then-fail" => await AppendThenFailStep(store, stream, step),
                     "append-then-refused-sql" => await AppendThenRefusedSqlStep(store, keyed, stream, step),
+                    "start-then-fail" => await StartThenFailStep(store, keyed, stream, step),
                     "fetch" => await FetchStep(store, keyed, stream, step),
                     "read" => await ReadStep(store, keyed, stream, step),
                     "archive" => await ArchiveStep(store, keyed, stream),
@@ -657,6 +659,49 @@ public static partial class Program
         }
 
         return new { op = "append-then-refused-sql", stream, ok = true, events = Stamped(action.Events) };
+    }
+
+    /// <summary>
+    /// A save that starts a stream and fails behind the start (#43, for the Quick append mode, whose start writes
+    /// the stream row and one insert per event and not the append function): "then": "sql" queues a statement the
+    /// server refuses, and "then": "start" starts a second stream, "second", in the same session, which fails when
+    /// that stream is stored. The step reports both streams' events as the session holds them after the failure.
+    /// </summary>
+    private static async Task<object> StartThenFailStep(DocumentStore store, bool keyed, string stream, JsonNode step)
+    {
+        var events = TripEvents(step);
+        var then = step["then"]!.GetValue<string>();
+        await using var session = store.LightweightSession();
+        var action = keyed ? session.Events.StartStream(stream, events) : session.Events.StartStream(Guid.Parse(stream), events);
+        StreamAction? second = null;
+        if (then == "sql") session.QueueSqlCommand("select 1 / 0");
+        else if (then == "start")
+        {
+            var other = step["second"]!.GetValue<string>();
+            second = keyed ? session.Events.StartStream(other, new TripLeg(1)) : session.Events.StartStream(Guid.Parse(other), new TripLeg(1));
+        }
+        else throw new ArgumentException($"Unknown failure '{then}'");
+
+        try
+        {
+            await session.SaveChangesAsync();
+        }
+        catch (Exception e)
+        {
+            return new
+            {
+                op = "start-then-fail",
+                stream,
+                ok = false,
+                error = e.GetType().FullName,
+                sqlState = SqlStateOf(e),
+                message = e.Message.Length > 400 ? e.Message[..400] : e.Message,
+                events = Stamped(action.Events),
+                secondEvents = second == null ? null : Stamped(second.Events)
+            };
+        }
+
+        return new { op = "start-then-fail", stream, ok = true, events = Stamped(action.Events) };
     }
 
     /// <summary>

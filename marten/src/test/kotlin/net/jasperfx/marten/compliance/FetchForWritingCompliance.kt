@@ -6,6 +6,7 @@ import net.jasperfx.events.ExistingStreamIdCollisionException
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.QuerySession
 import net.jasperfx.marten.compliance.fixture.ComplianceFetchWritingFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceFetchWritingQuickFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceFetchWritingLiveFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceFetchWritingLiveStringFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceFetchWritingStringFixture
@@ -346,3 +347,11 @@ class LiveFetchForWritingCompliance : FetchForWritingComplianceBase<ComplianceFe
 /** Live, string-keyed, in `compliance_fetch_writing_live_string`. */
 class StringKeyedLiveFetchForWritingCompliance : FetchForWritingComplianceBase<ComplianceFetchWritingLiveStringFixture, StringComplianceAccount>(
     ComplianceFetchWritingLiveStringFixture::class.java, StringComplianceAccount::class.java, inline = false)
+
+/**
+ * Inline and Guid-keyed, a second time under the `Quick` append mode: C#'s
+ * `quick_append_fetch_for_writing_compliance` (the `AppendModeAxis`, jasperfx#1467), in
+ * `compliance_fetch_writing_quick`.
+ */
+class QuickAppendFetchForWritingCompliance : FetchForWritingComplianceBase<ComplianceFetchWritingQuickFixture, ComplianceAccount>(
+    ComplianceFetchWritingQuickFixture::class.java, ComplianceAccount::class.java, inline = true)

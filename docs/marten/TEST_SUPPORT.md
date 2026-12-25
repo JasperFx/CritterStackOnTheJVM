@@ -101,6 +101,11 @@ class RevisionTests : OneOffConfigurationsContext() {          // schema "revisi
 }
 ```
 
+A test class that runs once per configuration (a base class with a leaf for each) overrides
+`OneOffConfigurationsContext.configureEveryStore(options)`: every store `storeOptions` builds starts from those
+settings, and the test's own callback runs after them and wins. The port's event tests use it to run a class under
+each append mode (`AppendModeContext`).
+
 `marten-javac-it/src/test/java/plainjava/PlainJavaTestSupportTests.java` is this written out and run: an
 application's tests in plain Java (javac, no Kotlin compiler), with its own `TestDatabase` provider.
 

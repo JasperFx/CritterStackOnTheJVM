@@ -2,7 +2,11 @@ package net.jasperfx.marten.compliance
 
 import net.jasperfx.marten.compliance.fixture.ComplianceSnapshotLifecycleExtFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceSnapshotLifecycleFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceSnapshotLifecycleExtQuickFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceSnapshotLifecycleQuickFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
+import net.jasperfx.marten.test.StoreFixture
+import org.junit.jupiter.api.BeforeEach
 import net.jasperfx.marten.events.aggregateStream
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -106,8 +110,7 @@ class WithdrawableParcel {
  * The suite's own configuration is [ComplianceSnapshotLifecycleFixture]; the facts of jasperfx#1472 ask for the
  * extended one, [ComplianceSnapshotLifecycleExtFixture], as in C#.
  */
-class SnapshotLifecycleCompliance :
-    EventStoreComplianceSuite<ComplianceSnapshotLifecycleFixture>(ComplianceSnapshotLifecycleFixture::class.java) {
+abstract class SnapshotLifecycleComplianceBase<F : StoreFixture>(fixtureType: Class<F>) : EventStoreComplianceSuite<F>(fixtureType) {
 
     private val story: List<Any> = listOf(ParcelShipped("Rivendell"), ParcelScanned("Bree"), ParcelScanned("Weathertop"), ParcelDelivered())
 
@@ -307,4 +310,24 @@ class SnapshotLifecycleCompliance :
             assertNull(query.load(WithdrawableParcel::class.java, laterSave))
         }
     }
+}
+
+/** The suite in the JVM's default append mode. */
+class SnapshotLifecycleCompliance :
+    SnapshotLifecycleComplianceBase<ComplianceSnapshotLifecycleFixture>(ComplianceSnapshotLifecycleFixture::class.java)
+
+/**
+ * The suite a second time under the `Quick` append mode: C#'s `quick_append_snapshot_lifecycle_compliance` (the
+ * `AppendModeAxis`, jasperfx#1467), which replaced Marten's `Bug_3310_inline_projections_with_quick_append` and
+ * `Bug_6230_quick_append_inline_snapshot_version`.
+ */
+class QuickAppendSnapshotLifecycleCompliance :
+    SnapshotLifecycleComplianceBase<ComplianceSnapshotLifecycleQuickFixture>(ComplianceSnapshotLifecycleQuickFixture::class.java) {
+    private lateinit var extended: StoreFixture
+
+    @BeforeEach
+    fun theQuickAxis(extended: ComplianceSnapshotLifecycleExtQuickFixture) { this.extended = extended }
+
+    override fun onAxis(configuration: StoreFixture): StoreFixture =
+        if (configuration is ComplianceSnapshotLifecycleExtFixture) extended else configuration
 }

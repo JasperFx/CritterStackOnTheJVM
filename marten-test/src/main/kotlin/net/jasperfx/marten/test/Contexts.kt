@@ -184,6 +184,13 @@ abstract class OneOffConfigurationsContext protected constructor(schemaName: Str
     protected open fun dataSource(): DataSource = TestDatabase.current().dataSource()
 
     /**
+     * Settings every store [storeOptions] builds starts from, ahead of the test's own: for a class whose tests run
+     * once per value of one setting (Marten's theories over an append mode, a tenancy style), with a leaf class per
+     * value. Nothing by default.
+     */
+    protected open fun configureEveryStore(options: StoreOptions.Builder) {}
+
+    /**
      * Drop the schema and build the test's store from [configure]: Marten's `StoreOptions(configure)`. The store
      * creates and migrates its schema as it goes (`AutoCreate.ALL`), which [configure] may change.
      */
@@ -204,6 +211,7 @@ abstract class OneOffConfigurationsContext protected constructor(schemaName: Str
         closeSession()
         val source = dataSource()
         val options = StoreOptions.builder(source).databaseSchemaName(schemaName).autoCreate(AutoCreate.ALL).observer(sql).migrationLogger(sql)
+        configureEveryStore(options)
         configure.accept(options)
         if (cleanAll) TestSchemas.drop(source, schemaName)
         val built = resources.add(options.buildStore())
