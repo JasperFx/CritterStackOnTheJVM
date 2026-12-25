@@ -659,6 +659,12 @@ Measured by `EventSliceMartenRowsTests` (Marten alone, on the console's four eve
   be 2, but was 8") and `JasperFx.Events.EventStreamUnexpectedMaxEventIdException` at the save, when the other
   write came behind the handle; both are raised against a JVM append as against a .NET one. **A start of a stream
   that exists** is `JasperFx.Events.ExistingStreamIdCollisionException`.
+- **An event the JVM's command pipeline appends has a NULL `mt_dotnet_type`** (a decider gives an alias and a
+  body and no class; the column is nullable in Marten's table), where `session.events` writes the Java class name
+  for the same event; every other column of the two rows is the same. Marten 10.7.0 reads the stream (each event
+  under its .NET class, found by the alias), aggregates it live and appends behind it
+  (`EventSliceInteropTests.an_event_the_command_pipeline_appends_has_no_type_name_and_is_read_and_aggregated_by_dotnet`).
+  Not measured: Marten reading such an event under an alias it has not registered.
 - **An event whose alias the reader has not registered** is resolved by neither runtime from the other's
   `mt_dotnet_type`. Marten's read of a stream with a JVM event of an alias it has no type for fails with
   `JasperFx.Events.UnknownEventTypeException`, "Unknown event type name alias '<the Java class name>'" (it tries

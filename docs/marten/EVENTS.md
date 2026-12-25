@@ -418,7 +418,13 @@ Marten's session stays in a failed transaction.
 still takes and returns JSON. Its load is the version statement and either the decider's snapshot or a fold of the
 stream's stored event bodies, in one round trip; its append is one `mt_quick_append_events` call through the
 session's event store, ahead of the decider's snapshot in the same composite. An event the pipeline appends has an
-alias and a body and no class, so `mt_dotnet_type` is empty for it.
+alias and a body and no class, so its `mt_dotnet_type` is NULL (the column is nullable in Marten's table), where
+`session.events` writes the Java class name for the same event; every other column of the two rows is the same.
+Marten 10.7.0 reads such a stream, aggregates it and appends behind it, because it finds an event's class by the
+alias and looks at `mt_dotnet_type` only for an alias it has not registered (measured,
+`EventSliceInteropTests.an_event_the_command_pipeline_appends_has_no_type_name_and_is_read_and_aggregated_by_dotnet`).
+Not measured: Marten reading such an event under an alias it has not registered; that is measured with event type
+mapping across runtimes (`event-append-complete`).
 
 The spike's own event operations (`QuickAppendEvents`, `AssertStreamVersion` in `Operations.kt`) stay for spike 1's
 execution and retry tests and its benchmark until `event-append-complete`.
@@ -587,8 +593,10 @@ What both runtimes need, for one stream to be shared:
   a failed transaction; the session rolls it back before the connection goes back.
 - **A wait for a locked stream ends at the command timeout** as the driver's query timer ends it (SQLSTATE 57014,
   or the socket's own timeout), and is `StreamLockedException`; Marten's ends at Npgsql's command timeout.
-- **An event the command pipeline appends has no class,** only an alias and a body, so `mt_dotnet_type` is empty
-  for it.
+- **An event the command pipeline appends has no class,** only an alias and a body, so its `mt_dotnet_type` is
+  NULL where `session.events` writes the Java class name for the same event: a stored value other than the one
+  the session API writes. Marten reads the event by its alias (measured); with the alias not registered on the
+  .NET side it is not measured.
 
 ## Marten's tests
 

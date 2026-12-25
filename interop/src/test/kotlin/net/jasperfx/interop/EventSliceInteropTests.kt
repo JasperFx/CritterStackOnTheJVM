@@ -1,7 +1,10 @@
 package net.jasperfx.interop
 
 import com.zaxxer.hikari.HikariDataSource
+import net.jasperfx.marten.CommandPipeline
+import net.jasperfx.marten.Decider
 import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.NewEvent
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.testing.Results
 import org.junit.jupiter.api.AfterAll
@@ -187,6 +190,53 @@ class EventSliceInteropTests {
         assertEquals(events.map { it.sequence() }.sorted(), events.map { it.sequence() })
         assertEquals(4, events.map { it.sequence() }.distinct().size)
         assertEquals(Triple(4, "ann", stream), side.jvmLog(stream))
+    }
+
+    /**
+     * An event the command pipeline appends comes from a decider as an alias and a body, with no class, so its
+     * `mt_dotnet_type` is NULL where `session.events` writes the Java class name for the same event. Marten reads
+     * the stream all the same: it finds the event's class by the alias, and looks at the column only for an alias
+     * it has not registered. (The pipeline takes Guid stream ids only.)
+     */
+    @Test
+    fun an_event_the_command_pipeline_appends_has_no_type_name_and_is_read_and_aggregated_by_dotnet() {
+        val side = side(false)
+        val stream = side.newStream()
+        side.jvmStart(stream, side.logType, TripStarted("ida", 2))
+
+        val decider = object : Decider<UUID, Int> {
+            override fun streamId(command: UUID): UUID = command
+            override fun initial(): Int = 0
+            override fun evolve(state: Int, type: String, json: String): Int = state + 1
+            override fun decide(command: UUID, state: Int): List<NewEvent> =
+                listOf(NewEvent("trip_leg", side.store.serializer.toJson(TripLeg(9))))
+        }
+        val result = CommandPipeline.builder(side.store).build().handle(decider, UUID.fromString(stream))
+        assertEquals(2L, result.version)
+
+        val typeNames = side.rows("select mt_dotnet_type, mt_dotnet_type is null from mt_events where stream_id = ? order by version", side.bound(stream))
+        assertEquals(listOf(listOf(TripStarted::class.java.name, "f"), listOf(null, "t")), typeNames)
+        // every other column of the pipeline's row is what session.events writes for the same event
+        val twin = side.newStream()
+        side.jvmStart(twin, side.logType, TripStarted("ida", 2))
+        side.jvmAppend(twin, TripLeg(9))
+        assertEquals(eventRows(side, twin), eventRows(side, stream))
+
+        val (read, append, after) = side.dotnet(
+            """{"op":"read","stream":${quoted(stream)},"snapshots":[]}""",
+            """{"op":"append","stream":${quoted(stream)},"events":[{"kind":"ended","paid":true}]}""",
+            """{"op":"read","stream":${quoted(stream)},"snapshots":[]}""",
+        )
+        assertOk(read, "Marten's read of a stream that holds an event with no type name")
+        assertEquals(listOf(1L, 2L), read.longs("version"))
+        assertEquals(listOf("trip_started", "trip_leg"), read.texts("eventTypeName"))
+        assertEquals(listOf("MartenInterop.TripStarted", "MartenInterop.TripLeg"), read.texts("clrType"))
+        assertEquals(9, read["events"][1]["data"]["Kilometres"].asInt())
+        assertEquals(2, read["log"]["Events"].asInt())
+        assertOk(append, "Marten's append behind the pipeline's event")
+        assertEquals(listOf(3L), append.longs("version"))
+        assertEquals(3, after["log"]["Events"].asInt())
+        Results.line(file, "- an event the JVM's command pipeline appended (mt_dotnet_type NULL), read by Marten: ${DotnetHarness.json.writeValueAsString(read["events"][1])}")
     }
 
     // ------------------------------------------------------------ .NET writes, the JVM reads and goes on
