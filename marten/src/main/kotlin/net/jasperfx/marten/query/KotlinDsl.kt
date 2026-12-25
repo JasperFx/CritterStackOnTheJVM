@@ -84,7 +84,7 @@ fun <T, V> KProperty1<T, V>.desc(): Ordering<T> = Ordering(step(this), true)
 infix fun <R, V, T> KProperty1<R, V>.from(source: KProperty1<T, V>): Binding<R, T> = Binding(NamedStep(name), step(source))
 
 /** One member of a projection from a nested member: `Label::zip from (Target::inner / Inner::zip)`. */
-infix fun <R, V, T> KProperty1<R, V>.from(source: MemberPath<T, V>): Binding<R, T> = Binding(NamedStep(name), source.steps)
+infix fun <R, V, T> KProperty1<R, V?>.from(source: MemberPath<T, V>): Binding<R, T> = Binding(NamedStep(name), source.steps)
 
 // ---- nested members: Target::inner / Inner::number. The result is a MemberPath, invariant in its value ----
 

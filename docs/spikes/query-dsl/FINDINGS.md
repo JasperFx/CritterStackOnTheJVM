@@ -1,39 +1,525 @@
-# Query DSL spike findings (draft, handed over)
+# Query DSL spike findings
 
-**Date:** 2026-12-25. **Issue:** [#28](https://github.com/JasperFx/CritterStackOnTheJVM/issues/28). **Plan node:**
-`query-dsl-spike` of `jvm-marten`.
+**Date:** 2026-12-25. **Issue:** [#28](https://github.com/JasperFx/CritterStackOnTheJVM/issues/28). **Pull request:**
+[#45](https://github.com/JasperFx/CritterStackOnTheJVM/pull/45), to be reviewed by the owner before anything here is
+taken as decided. **Plan node:** `query-dsl-spike` of `jvm-marten`.
 
-> **This is a draft and a hand-over, not a verdict.** The spike stopped after its first piece, the call-shape repro,
-> and continues in another session. Nothing here is to be merged as a decision. No code of the store changed: this
-> folder is a document and a throwaway repro, outside every Gradle module.
+**Verdict: go.** The API below is the one to build on; nothing measured argues for another shape. What the verdict
+rests on, and what it does not cover, is the next section.
 
-**Legend.** Everything is **measured** unless it is marked *(inferred)* or *(proposed)*. "Measured" here means
-compiled and run by the repro in [`repro/`](repro), whose kept outputs are
-[`repro/call-shapes.txt`](repro/call-shapes.txt) and [`repro/module-path.txt`](repro/module-path.txt).
+**Legend.** Everything is **measured** unless it is marked *(inferred)* or *(proposed)*. Two machines measured:
 
-**Tools.** JDK 25 (Temurin 25.0.5.1+2; `java` and `javac` 25.0.5.1). Kotlin 2.5.0: `kotlin-compiler-embeddable` 2.5.0
-(`K2JVMCompiler`), the compiler this repository's build uses, with `kotlin-stdlib` 2.5.0. On the compiler's own class
-path only: `kotlin-reflect` 1.6.10, `kotlin-script-runtime` 2.5.0, `kotlin-daemon-embeddable` 2.5.0, `annotations`
-23.0.0, `kotlinx-coroutines-core-jvm` 1.8.0. The shapes are compiled with `-no-reflect` and run with
-**no `kotlin-reflect` on the class path**. No Gradle, no KSP, no compiler plugin, no database. Read, never run:
-Marten 10.7.0 (tag `V10.7.0`) and JasperFx 3.35.0 (tag `v3.35.0`).
+- **The call-shape study** (the sections from "The call-shape study" down) was compiled and run by the repro in
+  [`repro/`](repro) in the session that handed this spike over, and its kept outputs are
+  [`repro/call-shapes.txt`](repro/call-shapes.txt) and [`repro/module-path.txt`](repro/module-path.txt).
+- **Everything else** was measured in **a cloud container: 4 cores, 15 GB**, OpenJDK 25.0.5.1, Kotlin 2.5.0,
+  Gradle 9.9.4, PostgreSQL 19.0 (the `latest` image) and 15.20 in Docker, .NET SDK 10.0.116, released Marten 10.7.0
+  through the interop console, and the compliance suites of JasperFx at tag `v3.38.1`. The cost numbers are from
+  that container and are labelled so again where they stand.
+
+## Verdict: go
+
+1. **The call shapes survive a real implementation.** The slice is built behind the two front doors the call-shape
+   study settled (Kotlin property references, Java method references), with no compiler plugin, no KSP and no
+   call into `kotlin-reflect`, and Java is not behind: every one of the 37 query shapes that build a statement builds **the
+   same statement from its Kotlin form and from its Java form** (`LinqShapesTests`, `PlainJavaLinqShapesTests`, and
+   the generator that sets them side by side).
+2. **Marten's member and filter model ports onto what the store already has.** 99 queries, each the whole statement
+   and the rows, against released Marten 10.7.0: **0 differences** over documents the JVM's storage wrote, 0 over
+   documents Marten wrote, 0 with enums stored as strings. The three canonical queries are among them.
+3. **Nothing in the storage, session, event or migration code had to change.** The slice is one package,
+   `net.jasperfx.marten.query`, and the entry point is an extension and a static function. Outside the package the
+   branch adds tests, test fixtures, a benchmark, one file and one dispatch line in the interop console, one row in
+   the interop README and a short section in `CLAUDE.md`.
+4. **The compliance suites can be written in it, from both languages.** Of the 214 facts, 46 are made only of shapes
+   the slice builds today; 161 need calls the spike proposes and did not build, **every one of which compiles from
+   Kotlin and from Java** as an opt-in member that refuses at the call; 7 have nothing to port. Four C# shapes have
+   no JVM form that stands in ([the translation table](LINQ_TRANSLATION.md)).
+5. **The cost is not in the API.** Building a query costs what resolving its members costs, and almost all of that
+   is two introspections the store's serializer does afresh at every call. With both kept, a query is built in
+   1.1 to 2.5 µs from Kotlin and 2.1 to 4.2 µs from Java, against 100 to 140 µs for the statement
+   by hand on localhost ("Cost" below).
+
+**What the verdict does not cover.** The SQL of the proposed calls (grouping, joins, aggregates, computed values,
+operators over a page) is not written, so nothing says yet that those statements can equal Marten's; they are
+the bulk of the 161 facts. Marten's LINQ front half is also where its own complexity sits. The go is for the shape
+of the API and for the member and filter model under it, not a forecast of the remaining work.
+
+**What would have meant "reshape", and did not happen:** a call shape the compiler could not check in one of the two
+languages; a statement that could only equal Marten's by reaching into the storage; member names that could not be
+resolved from what a reference carries; or a Java form that needed a generated class to say what Kotlin says.
 
 ## Where the spike stands
 
 | Piece of the brief | State |
 |---|---|
-| Call shapes from Kotlin and from Java: what binds, what the compiler refuses | **Done.** 66 Kotlin and 58 Java shapes, below |
-| Reading a Java method reference on the module path | **Done.** Below |
-| What an IDE completes for each candidate | Not measured: no IDE was driven. The readings below are *(inferred)* from the types |
-| A ported slice of Marten's member and filter model | Not started. Marten's source is read; notes below |
-| Three canonical queries end to end, SQL and rows compared with Marten 10.7.0 through the interop console | Not started |
-| Naming through `serializer.jsonNames(type)`, with a renamed and a nested member | Not started |
-| Replace or sit beside the mapping's member naming (indexes, duplicated fields, metadata members) | A leaning only, *(proposed)*, below |
-| The nine `Linq*Compliance` suites (210 facts) as a translation table | Not started: the suites are not read yet |
-| Cost (JMH time and allocations against the raw-JDBC floor) | Not started; it waits for the lead's go-ahead by the brief |
-| Go or reshape verdict | **None yet.** Nothing measured so far argues for a reshape |
+| Call shapes from Kotlin and from Java: what binds, what the compiler refuses | **Done** (handed over). 66 Kotlin and 58 Java shapes, under "The call-shape study" |
+| Reading a Java method reference on the module path | **Done** (handed over), and the real reader is the one that works there |
+| A ported slice of Marten's member and filter model, in a package of its own, with tests | **Done.** `net.jasperfx.marten.query`; "The slice" |
+| Three canonical queries end to end, SQL and rows compared with Marten 10.7.0 through the interop console | **Done.** "The three canonical queries" |
+| Naming through `serializer.jsonNames(type)`, with a renamed and a nested member | **Done.** "Naming" |
+| Replace or sit beside the mapping's member naming | **Answered: beside, in front of it.** "Replace or beside" |
+| The nine `Linq*Compliance` suites as a translation table | **Done**, for the 214 facts the suites hold at `v3.38.1` (the brief says 210). [`LINQ_TRANSLATION.md`](LINQ_TRANSLATION.md) |
+| Cost (JMH time and allocations against the raw-JDBC floor) | **Done**, in the cloud container. "Cost" |
+| What an IDE completes for each candidate | **Not measured:** no IDE was driven. The readings in the call-shape study are *(inferred)* from the types |
+| Go or reshape verdict | **Go** |
 
-## What the repro is
+## The API
+
+### What a caller writes
+
+Kotlin:
+
+```kotlin
+val late = session.query<Order>()
+    .where((Order::address / Address::city eq "north") and (Order::lines any (Line::quantity gt 5)))
+    .orderBy(Order::number.desc())
+    .take(10)
+    .toList()
+
+val summaries = session.query<Order>()
+    .select(OrderSummary::class.java, OrderSummary::customer from Order::customer, OrderSummary::number from Order::number)
+    .toList()
+```
+
+Java, with javac alone:
+
+```java
+List<Order> late = Queries.query(session, Order.class)
+    .where(member(Order::getAddress).then(Address::getCity).eq("north")
+        .and(member(Order::getLines).any(member(Line::getQuantity).gt(5))))
+    .orderBy(member(Order::getNumber).desc())
+    .take(10)
+    .toList();
+
+List<OrderSummary> summaries = Queries.query(session, Order.class)
+    .select(OrderSummary.class, bind(OrderSummary::getCustomer, member(Order::getCustomer)), bind(OrderSummary::getNumber, member(Order::getNumber)))
+    .toList();
+```
+
+- **One path model, three ways to make a path.** A filter, an ordering and a projection take a `MemberPath<T, V>` or
+  one of its typed sub-classes (`ComparablePath`, `StringPath`, `BooleanPath`, `CollectionPath`, `ObjectPath`), and
+  the operators a path has are those of its type: a number has `gt` and no `startsWith`. Kotlin makes a path from a
+  **property reference** (`Order::number`, nested with `/`), with the operators as infix extensions. Java makes one
+  from a **method reference to the getter** through one factory, `Members.member(…)`, overloaded by what the getter
+  returns, and nests with `.then(…)`. Both can write a **string path** of declared names
+  (`Members.comparable(Order.class, "address.zip", …)`), the form a mapping already takes for an index.
+- **A query is a value.** `DocumentQuery<T>` is immutable: `where`, `orderBy`, `skip`, `take` each answer a new one,
+  and a query runs as often as it is asked (`toList()`). `toCommand()` hands over the statement and its parameters
+  without running it, which is what the comparison with Marten reads. This is also the form a query plan needs: an
+  object that takes a session and answers a result holds a function from a session to such a query.
+- **The entry point is outside the session:** `session.query<T>()` is an extension, `Queries.query(session, type)` a
+  static function. Nothing was added to `QuerySession`.
+- **What is refused, and when.** The compiler refuses a value of another type than the member (except Kotlin's `eq`,
+  `ne`, `isOneOf` and `contains` on a bare property reference, below), an operator the member's type does not have,
+  a member of another class in a path, and a filter over another root. When the query is built: a path that names
+  no stored member (the message lists the members the class declares), a value of another type handed to the
+  lenient Kotlin forms, a lambda with a body or a Kotlin reference handed to the Java factory, and a shape outside
+  the slice (`UnsupportedOperationException`, naming this document). **A shape the slice does not cover is never
+  written as SQL nobody compared with Marten's.**
+
+### Why this one
+
+1. **It needs nothing but the compiler each language already has.** No KSP, no annotation processor, no compiler
+   plugin, no generated class, no call into `kotlin-reflect` (the store's Jackson module brings that library to
+   the class path whatever the API does): a property reference's `name` and a method reference's
+   `SerializedLambda` carry all the API reads.
+2. **Each language uses its own idiom for "this member",** and the two meet in one path model, so every operator
+   is written once and both languages get it.
+3. **Java is checked as far as Kotlin is, and in one place further:** the Java factory's overloads make every
+   operator and value typed, where Kotlin's `eq` on a bare reference is checked when the query is built.
+4. **It reduces to what the store already resolves:** a typed path is a dotted path of declared names, which
+   `StoredMembers` and the serializer already turn into stored names, kinds and locators for indexes, duplicated
+   fields and patches. The query side adds the table alias and the forms only a query needs.
+5. **It leaves room.** A generated metamodel, if the owner wants one later, makes the same path objects; nothing in
+   the model has to change for it.
+
+### The candidates that were set aside
+
+| Candidate | Why not |
+|---|---|
+| **A generated metamodel** (`Order_.address.city.eq("north")`) as the way in | It is the strictest and the shortest in Java, and it is the one candidate that needs a generator: an annotation processor for javac, and kapt or a second generator on KSP for Kotlin. The Java path must work with javac alone. It stays possible as a later layer over the same paths. Hand-written only, in the repro; nothing was generated |
+| **A Java factory with one path class** (`path(Order::getNumber)`) | The value is checked and the operators are not: `startsWith` on a number, `gt` on an object and an `any` with a filter over the wrong class all compile (j07, j08, j14) |
+| **Java factories named by kind** (`string(…)`, `number(…)`, `items(…)`) | They work, and they make the caller say what the compiler already knows; `number(Order::getName)` compiles (j35). They are the fallback if an overload of `member` ever turns out ambiguous. None did, for a `String`, an `int`, an `Integer`, a `boolean`, an enum, a `UUID`, a `BigDecimal`, a date, a nested object, a list, a set, a record's accessors and a Kotlin class's getters. Two types needed an overload of their own: `LocalDate` and `LocalDateTime` are comparable to a wider type than themselves |
+| **A lambda that is run or read** (`where(o -> o.getNumber() > 5)`) | A lambda's body cannot be read without a compiler plugin or bytecode analysis, which is the LINQ provider this port set out not to need. A lambda handed to the factory is refused with a message that asks for a method reference |
+| **A Kotlin reference handed to the Java factory, and the reverse** | Kotlin compiles a reference handed to a Java functional interface into a synthetic method of the calling file, and that is what the `SerializedLambda` names (k65, k66). Each language has its own front door, and the wrong one is refused when the query is built |
+| **String paths as the only form** | They work from both languages and are checked only when the query is built. They stay as the escape hatch, for a member no reference reaches: a Kotlin member whose type is a value class seen from Java, a public field of a Java class |
+| **Overloading `eq` for a comparison of two members** | With an `eq(MemberPath)` beside `eq(V)`, Java's `eq(null)` no longer compiles ("reference to eq is ambiguous", javac 25). The proposed names are `eqMember`, `neMember`, `gtMember`, `ltMember` |
+
+## The slice
+
+Package `net.jasperfx.marten.query` in the `marten` module, 2,000 lines in ten files, on the store's internal types
+and changing none of them.
+
+| Marten 10.7.0 | Here |
+|---|---|
+| `IQueryableMember` and the member classes of `Linq/Members` (`StringMember`, `SimpleCastMember`, `BooleanMember`, `EnumAsIntegerMember`, `EnumAsStringMember`, the date members, `ChildDocument`, `ChildCollectionMember`, `ValueCollectionMember`, `IdMember`), `DocumentQueryableMemberCollection` | `QueryMember`, `QueryMembers` (`QueryMembers.kt`), over the mapping's own `StoredMembers`, which already classifies a member as Marten's `CreateQueryableMember` does |
+| `WhereClauseParser` and the method parsers the slice covers (string `StartsWith` / `EndsWith` / `Contains`, `IsOneOf` and `Contains` on a list, `Any`, a collection's `Contains`) | `FilterCompiler` (`FilterCompiler.kt`) |
+| `ChildCollectionWhereClause.CompileFragment`: containment, an OR of containments, a JSONPath with a containment in front for a mixed AND, a correlated `EXISTS` | `FilterCompiler.any` |
+| `MemberComparisonFilter`, `IsNullFilter`, `IsNotNullFilter`, `BooleanFieldIsTrue`, `BooleanFieldIsFalse`, `IsOneOfFilter`, the three string filters, `ContainmentWhereFilter`, `JsonPathExistsFilter`, `ExistsCollectionFilter`, `CollectionIsNotEmpty`, Weasel's `CompoundWhereFragment`, `NotWhereFragment` and `IReversibleWhereFragment` | `Fragments.kt`; the text of a JSONPath is built in `JsonPathText.kt` |
+| `Statement.ParseWhereClause` with the storage's default filters (`ExcludeSoftDeletedFilter`, the tenant filter, the class filter of a hierarchy), `SelectorStatement`, `OrderByFragment`, paging, `SelectParser`'s `NewObject` and a scalar `Select` | `DocumentQuery.kt` |
+| What a caller writes | `Paths.kt`, `Filter.kt`, `Members.kt` (the Java factory and the reader of a method reference), `KotlinDsl.kt` |
+
+The slice covers: comparisons of a string, a number, a boolean, an enum under both storages, a `UUID`, the id, an
+instant and a date; null tests of a member and of a nested object; `and`, `or`, `!`; several `where` calls;
+`isOneOf` over strings, ints, longs and doubles; the three `LIKE` forms; a child collection's `any` with and
+without a filter, in each of Marten's four strategies; `contains` on a collection of scalars; ordering, `skip`,
+`take`; a projection into a class and of one scalar member; the tenant, soft-delete and hierarchy filters; an
+identity session answering the document it holds. Rows are read by the storage's own `readSelected`, so a query
+fills the identity map and the versions as a load does.
+
+Tests: `DocumentQueryTests` (20, in `documents_query`), `LinqShapesTests` (3, in `documents_query_shapes`),
+`PlainJavaQueryTests` (8) and `PlainJavaLinqShapesTests` (2) in `marten-javac-it`, `QueryDslInteropTests` (7) in
+`interop`. The injection rules hold in the slice: a value is a bound parameter, a stored member name an escaped
+literal, the schema an identifier; the gate reports no finding, and `a_value_is_a_bound_parameter_whatever_it_holds`,
+`a_stored_name_with_a_quote_or_a_backslash_is_escaped` and `the_text_of_a_like_is_escaped` hold the three cases.
+
+## The three canonical queries
+
+Each is in `QueryFixtures` (the catalogue both runtimes run), over eight documents the JVM's document storage wrote
+with `session.store`, in the schema `interop_query_dsl_jvm`. Marten 10.7.0 ran the same query with LINQ on the same
+rows, and printed its statement through `ToCommand()`. The text below is `build/spike-results/query-dsl-interop.md`
+as `QueryDslInteropTests` wrote it; rows are shown as `number:inner.number`.
+
+### A nested member comparison
+
+```kotlin
+session.query<Target>().where(Target::inner / Inner::number gt 5)
+```
+
+```java
+Queries.query(session, Target.class).where(member(Target::getInner).then(Inner::getNumber).gt(5))
+```
+
+```csharp
+session.Query<Target>().Where(x => x.Inner.Number > 5)
+```
+
+- Marten: `select d.data from interop_query_dsl_jvm.mt_doc_interopquerytarget as d where CAST(d.data -> 'inner' ->> 'number' as integer) > :p0;` with `[5]`
+- JVM: `select d.data from interop_query_dsl_jvm.mt_doc_interopquerytarget as d where CAST(d.data -> 'inner' ->> 'number' as integer) > ?` with `[5]`
+- Marten's rows (5): 4:4, 5:5, 6:6, 7:7, 8:8
+- The JVM's rows (5): 4:4, 5:5, 6:6, 7:7, 8:8
+
+### A child-collection `any`
+
+```kotlin
+session.query<Target>().where(Target::children any (Child::number gt 5))
+```
+
+```java
+Queries.query(session, Target.class).where(member(Target::getChildren).any(member(Child::getNumber).gt(5)))
+```
+
+```csharp
+session.Query<Target>().Where(x => x.Children.Any(c => c.Number > 5))
+```
+
+- Marten: `select d.data from interop_query_dsl_jvm.mt_doc_interopquerytarget as d where jsonb_path_exists(d.data, '$.children[*] ? (@.number > $val1)', :p0);` with `[{"val1":5}]`
+- JVM: `select d.data from interop_query_dsl_jvm.mt_doc_interopquerytarget as d where jsonb_path_exists(d.data, '$.children[*] ? (@.number > $val1)', ?)` with `[{"val1":5}]`
+- Marten's rows (2): 6:6, 7:7
+- The JVM's rows (2): 6:6, 7:7
+
+The same query with `=` takes Marten's containment (`d.data -> 'children' @> ?`), an OR of equalities an OR of
+containments, a mixed AND a containment in front of the JSONPath, and a boolean member a correlated `EXISTS`: the
+catalogue's fifteen `any` queries cover Marten's four strategies, each equal to Marten's statement.
+
+### A flat `select` projection
+
+```kotlin
+session.query<Target>().select(Summary::class.java, Summary::name from Target::name, Summary::number from Target::number)
+```
+
+```java
+Queries.query(session, Target.class).select(Summary.class, bind(Summary::getName, member(Target::getName)), bind(Summary::getNumber, member(Target::getNumber)))
+```
+
+```csharp
+session.Query<Target>().Select(x => new Summary { Name = x.Name, Number = x.Number })
+```
+
+- Marten: `select  (jsonb_build_object('name', d.data ->> 'name') || jsonb_strip_nulls(jsonb_build_object('number', CAST(d.data ->> 'number' as integer))))  as data from interop_query_dsl_jvm.mt_doc_interopquerytarget as d;` with `[]`
+- JVM: `select  (jsonb_build_object('name', d.data ->> 'name') || jsonb_strip_nulls(jsonb_build_object('number', CAST(d.data ->> 'number' as integer))))  as data from interop_query_dsl_jvm.mt_doc_interopquerytarget as d` with `[]`
+- Marten's rows (8): `{"name":"alpha","number":1}`, `{"name":"bravo","number":2}`, `{"name":"charlie","number":3}`, `{"name":"delta","number":4}`, `{"name":"echo","number":5}`, `{"name":"foxtrot","number":6}`, `{"name":"golf","number":7}`, `{"name":"hotel","number":8}`
+- The JVM's rows (8): the same eight, in the same order
+
+## The comparison with Marten
+
+- **What is compared:** the whole statement, the parameters and the rows, for each of the 99 queries of the
+  catalogue, in a query session. **What is brought together first, and nothing else:** Marten's placeholders (`:p0`)
+  become `?`, and its closing `;` is dropped. `QueryComparison` says so where it does it.
+- **Three runs, 0 differences each:** over the documents the JVM wrote; over documents Marten wrote in another
+  schema; and with both stores keeping enums as strings.
+- **Kept answers.** Marten's answers are kept under `marten-10-linq/queries.json` in marten's test fixtures, so
+  `DocumentQueryTests` compares the statements with no .NET SDK present, and `QueryDslInteropTests` fails when the
+  kept file is no longer what the console answers or was made by another Marten version.
+- **One difference, outside the query session.** In a lightweight or an identity session Marten's select list is
+  `select d.id, d.data` and the JVM's storage reads `select d.data`: the storage finds the id in the document. The
+  rows are the same. `QueryDslInteropTests` pins it; making it equal means changing what the storage selects, which
+  the spike did not touch.
+- **Two of the console's queries have no JVM form** and are named here and not dropped: `select-anonymous` (an
+  anonymous type; the JVM has none) and `tags-any-eq` (`x.Tags.Any(t => t == "c")`, a predicate on the element of
+  a collection of scalars, which the spike proposes as `element()` and did not build). A test holds the list to
+  these two.
+- **Four points of text that had to be decided to be equal,** each a choice the owner can overrule: a `jsonb`
+  parameter is bound as a `PGobject` behind a bare `?` (Marten binds `NpgsqlDbType.Jsonb` behind a bare `$1`; the
+  store's `appendJsonb` would write `?::jsonb`); Marten's `@?` operator is written `@??`, pgJDBC's escape for a
+  literal question mark, and reaches the server as `@?`; a projection strips nulls for the members of the result
+  that are JVM primitives, the nearest twin of .NET's non-nullable value types; and the default filters are put
+  together in Marten's order and spacing, which differs by the case (`DocumentQuery.where` lists them).
+
+## Naming
+
+**A reference carries a declared name, and the store's serializer says what that name is stored as.**
+
+- A Kotlin property reference gives the property's name. A Java method reference gives a method, and the member is
+  found among the keys of `serializer.jsonNames(type)`, which are the names the class declares: the method's own
+  name (a record's accessor), or the name with `get` or `is` taken off by the JavaBeans rule. A method that is no
+  stored member is refused with the members the class has.
+- The path of declared names then goes through the store's own resolution (`StoredMembers.find`, on
+  `StoreSerializer.memberSteps`), which gives each step's stored name: the value `jsonNames` reports for it.
+- **A renamed member and a nested one,** in `a_renamed_member_and_a_nested_renamed_member_are_read_under_their_stored_names`:
+  `Target::title`, declared with `@JsonProperty("display_name")`, is read as `d.data ->> 'display_name'`, and
+  `Target::inner / Inner::zip`, declared `@JsonProperty("zip_code")`, as `d.data -> 'inner' ->> 'zip_code'`. Both
+  are in the catalogue compared with Marten (`renamed-eq`, `nested-renamed-eq`, with `[JsonPropertyName]` on the
+  .NET side), and `PlainJavaQueryTests` does the same from a bean's getter.
+- **The store's casing is followed:** under `Casing.SNAKE_CASE`, `firstName` is `first_name` and
+  `homeAddress.postalCode` is `home_address ->> 'postal_code'` (`the_stored_names_follow_the_stores_casing`).
+- A stored name with a quote or a backslash is written as an escaped literal; one with a question mark is refused,
+  since a statement cannot carry it as text.
+
+## Replace or beside
+
+**Beside, in front of it.** The mapping names a member for an index, a duplicated field, a foreign key, a patch and
+a metadata member by a string path of declared names, checked when the store is built. The spike's typed paths
+reduce to exactly that string, and the slice resolves it with the mapping's own code. So:
+
+- **Keep the string path as the mapping's form.** It is what annotations can carry, what both languages can write,
+  and what every existing test and document uses.
+- **Let the mapping also take a typed path** where a caller prefers one: `index(Order::number)`,
+  `duplicate(member(Order::getAddress).then(Address::getCity))`. That is an overload per method that hands the
+  path's declared names to the existing one *(proposed, not built: it changes `DocumentMapping`, which the spike
+  must not)*. The reader of a method reference would then be used at configuration time, where its cost does not
+  matter.
+- **Do not replace.** A typed path cannot say everything a string path can (a map entry, a member behind `Any`),
+  and a replacement would touch every index, duplicated field and patch for no change in what is stored.
+- **One thing the query side should take from the mapping and does not yet:** a member that has a duplicated field
+  is read by Marten through its column (`d.<column>`, read in `DuplicatedField.cs`, not measured). The slice reads
+  it through the document, which gives the same rows *(inferred)* and not the same statement. It is the first
+  thing to port next, and it is why the catalogue has no duplicated field in it.
+
+## The compliance suites
+
+[`LINQ_TRANSLATION.md`](LINQ_TRANSLATION.md) gives each C# query shape of the nine suites in Kotlin and in Java,
+and each of the 214 facts with the shapes it is made of. It is generated from two source files the build compiles
+and from what their tests printed (`translation/generate.py`), so it cannot show a form that does not compile or a
+statement the code does not write.
+
+- **107 shapes:** 95 have a JVM form and 12 have none. Of the 95, **37 build a statement in the slice** (30 are
+  compared with Marten through the catalogue, 7 are not), **5 are outside the slice** (the call exists and the
+  slice's compiler refuses it), and **53 are proposed** and not built.
+- **214 facts:** 46 are made only of built shapes, 161 need at least one proposed or outside-slice shape, and 7
+  have nothing to port (they assert that Marten refuses a query the JVM's API cannot write). 12 facts have a part
+  with no JVM form.
+- **Every Kotlin form and every Java form compiles,** the Java ones with javac alone, and a built shape writes the
+  same statement from both.
+
+- **The proposed calls are in the API, as members marked `@ProposedQueryApi`** (`Proposed.kt`, and the members so
+  marked in `Paths.kt`, `Members.kt` and `DocumentQuery.kt`). Kotlin callers must opt in; every one refuses at the
+  call with `UnsupportedOperationException`. They are there so that the translation table is compiled and its types
+  are checked from both languages. **They are a proposal of names and signatures, and nothing about their SQL is
+  settled.** If the owner would rather not carry them in `main`, they come out as one file and the marked members.
+- **The decisions the table rests on:** a computed value (`x.Number % 3`, `x.String.Length`, an indexed element, a
+  date's year) is a path, so it is compared, ordered and projected with the calls a member has; a grouping and a
+  join hand the callback a scope (`it.count()`, `it.left(Order::number)`), because Kotlin cannot infer an aggregate
+  with no receiver and a join of a type with itself needs its sides named; an operator after a page starts a new
+  query over that page (`asSource()`); `count()` answers a `long` and stands for `Count` and `LongCount`.
+- **What has no JVM form:** an ordering by something that reads nothing from the document or by an `IComparer`; a
+  second `OrderBy` taking over as the primary key (here it adds its keys after the first); the `DateTimeKind` of a
+  projected date; and a `SelectMany` whose result selector reads the parent and the element. A jagged index
+  (`x.Grid[0][1]`) has a Kotlin form and no typed Java form.
+- **The mapping of facts to shapes was checked by a second reading** of all 214 rows against the suites, which
+  corrected 45 rows and added three shapes. It is still a reading, not a port: a fact counted "on the slice" has
+  shapes that build, and its harness is not ported.
+
+## Cost
+
+Measured with JMH (`./gradlew :spikes:jmh -Pjmh.includes=Query`: `QueryDslBenchmark.kt` and
+`QueryBuildJavaBenchmark.java` in `spikes`) **in a cloud container: 4 cores, 15 GB, OpenJDK 25.0.5.1, PostgreSQL
+19.0 in Docker on the same machine.** One fork, three warm-up and five measured iterations of one second (two
+seconds with the database); the error is JMH's 99.9% interval over the five. The whole set was run twice and agreed
+within those intervals. Nothing here was measured on the owner's hardware: **read the ratios, not the absolute
+numbers.** The queries are the three canonical ones.
+
+### Building a query, no database
+
+Time and allocation per query. "Floor" is hand-written JDBC before the statement is sent: the text is a constant
+and the value is at hand, so there is nothing to build. "The expression" is the caller's filter or bindings alone;
+"to its statement" is the whole way from `session.query<T>()` to the text and its parameters (`toCommand()`).
+
+| Query | Floor | Kotlin: the expression | Kotlin: to its statement | Java: the expression | Java: to its statement |
+|---|---|---|---|---|---|
+| nested comparison | 0.35 ns, 0 B | 24.9 ± 2.1 ns, 144 B | 22,339 ± 2,215 ns, 58,000 B | 733 ± 26 ns, 5,056 B | 55,251 ± 4,447 ns, 151,264 B |
+| child-collection `any` | 0.34 ns, 0 B | 17.9 ± 3.3 ns, 144 B | 12,310 ± 570 ns, 38,256 B | 737 ± 7 ns, 5,056 B | 46,229 ± 6,006 ns, 128,800 B |
+| flat `select` | 0.26 ns, 0 B | 19.8 ± 2.4 ns, 160 B | 2,614 ± 350 ns, 12,552 B | 1,574 ± 133 ns, 9,984 B | 60,217 ± 3,980 ns, 181,824 B |
+
+- **The expression is cheap in Kotlin** (a few small objects) **and costs one read per method reference in Java:**
+  396 ± 121 ns and 2,512 B each (`methodReferenceRead`; two in the first two queries, four in the projection). The
+  read is the `ObjectOutputStream` the module-path study chose. A lookup keyed by the reference's class answers in
+  1.9 ± 0.3 ns and allocates nothing (`methodReferenceCached`, a `ClassValue` in the benchmark). The spike did not
+  build it: the member a lambda class names is derived from that class alone, so it would be one of the listed
+  exceptions to the no-shared-mutable-state rule, which is the owner's to grant.
+- **Almost all of the rest is two introspections in the store's serializer,** found with JMH's stack profiler and
+  confirmed by taking them away:
+  - `StoreSerializer.written(type)` asks Jackson to introspect the class at every call. `memberSteps` calls it for
+    each step of a path, which until now happened only while a store is built (indexes, duplicated fields). Each
+    introspection costs about 10 µs and 26 to 30 KB; the slice runs it twice for the nested comparison and once
+    for the `any`. The projection goes through no object member and pays none.
+  - `StoreSerializer.jsonNames(type)` introspects at every call too: 24,522 ± 4,157 ns and 69,240 B for the
+    catalogue's document class (`jsonNamesOfOneClass`). The Java form asks it once for each method reference.
+
+**With both kept** (a scratch copy with ten lines added to `StoreSerializer`: a `ClassLookup` in front of
+`jsonNames` and a `KeyLookup` in front of `written`, as `membersByType` is beside them; **not in this branch**,
+which must not change that file):
+
+| Query | Kotlin: to its statement | Java: to its statement |
+|---|---|---|
+| nested comparison | 1,124 ± 93 ns, 5,704 B | 2,080 ± 384 ns, 11,112 B |
+| child-collection `any` | 1,884 ± 163 ns, 8,576 B | 2,802 ± 114 ns, 13,984 B |
+| flat `select` | 2,549 ± 182 ns, 12,552 B | 4,242 ± 147 ns, 23,272 B |
+
+`jsonNames` then answers in 2.0 ± 0.1 ns. What is left is the members' locators, written afresh as strings each time
+a member is resolved (the profiler's top frames for the projection are `SqlText.appendEscapedLiteral` under
+`QueryMembers.queryMember` and under `StoredMembers.find`), and in Java the reads of the references. A lookup of
+resolved members by type and path, owned by the store, would take the first away *(inferred, not measured)*.
+
+### With the database
+
+One connection, localhost. "By hand" is the same statement as a constant on a `PreparedStatement`, the same value,
+and the rows read with the store's serializer; the benchmark checks that the text is the one the query writes and
+that both return the same number of rows. "The query" is the Kotlin form built and run, `…toList()`, in a query
+session.
+
+| Query | By hand | The query, as the branch is | The query, with the two lookups kept |
+|---|---|---|---|
+| nested comparison (5 documents) | 140.1 ± 8.5 µs, 71,296 B | 185.8 ± 9.4 µs, 128,008 B | 157.0 ± 32.7 µs, 74,800 B |
+| child-collection `any` (2 documents) | 113.7 ± 8.5 µs, 31,344 B | 146.8 ± 12.4 µs, 69,016 B | 126.2 ± 9.4 µs, 38,584 B |
+| flat `select` (8 rows) | 103.8 ± 8.7 µs, 13,272 B | 115.8 ± 15.3 µs, 24,592 B | 117.5 ± 6.6 µs, 24,320 B |
+
+(The by-hand numbers of the run with the lookups kept were 132.9 ± 4.6, 113.8 ± 13.6 and 102.3 ± 9.0 µs.)
+
+- As the branch is, a query costs 12 to 46 µs more than the statement by hand, a tenth to a third of a round trip
+  on localhost. With the two lookups kept it is 12 to 24 µs, of which the build is 1 to 2.5 µs.
+- **The rest was not attributed.** It is in how a session runs a read and reads a document (the storage's
+  `readSelected` against a bare `fromJson`, a second resolution of the members in `toList`), not in the query API
+  *(inferred)*.
+- Against a database that is not on the same machine every one of these differences is smaller in proportion.
+
+**One thing about the environment.** The `spikes` JMH source set also holds the lookup benchmark (#27), and one of
+its dependencies comes from a repository host the cloud environment's network does not allow. The query benchmarks
+were run with a Gradle init script kept outside the repository that leaves that benchmark and its dependency out;
+nothing in the build was changed for it, and on a machine that reaches the host the command above runs as written.
+
+**What the numbers say about the verdict:** the API costs nanoseconds to write in Kotlin and under two microseconds
+in Java; the statement costs one to four microseconds to build once the store keeps what it has already worked
+out. The tens of microseconds measured today are a missing lookup in existing code, asked about in a comment on the
+pull request, and not a property of the query model.
+
+## Choices the owner can overrule
+
+**The shape of the API**
+
+1. Kotlin's form is property references with infix operators and `/` for nesting; Java's is method references
+   through one factory, `Members.member`, overloaded by the getter's return type, with `.then(…)`; both have a
+   string path. A generated metamodel is left for later.
+2. The typed paths sit in front of the mapping's string paths; they do not replace them.
+3. The slice is a package inside `marten` (`net.jasperfx.marten.query`), because it stands on the store's internal
+   types. A module of its own would need those made public.
+4. The entry point is an extension and a static function, named `query`. In the real thing it is presumably a
+   member of `QuerySession`; `query(type)` does not clash by arity with the raw SQL call `query(type, sql, values…)`,
+   whose name #41 left provisional until this spike. `Row2` and `Row3` are untouched: the slice projects into a
+   named class or one scalar.
+5. A query is immutable and public about its statement (`toCommand()`), which the comparison with Marten needs.
+
+**What is checked where**
+
+6. A lambda with a body, a Kotlin reference handed to the Java factory and a path that names no stored member are
+   refused when the query is built, not silently read.
+7. Kotlin's `eq`, `ne`, `isOneOf`, `contains` and a projection's `from` on a bare property reference take any value
+   at compile time (a property reference is covariant in its value) and are checked when the query is built, with a
+   message that names the two types and never the value. A nested path and every Java form are checked by the
+   compiler.
+8. An `Int` is taken for a `Long`, a `Double` and a `BigDecimal` member, as the literal `5` is in C#.
+9. A Java method reference is turned into a member by its name among the keys of `jsonNames`: the method's own
+   name, then the name with `get` or `is` taken off. A method that computes something is refused, since it is no
+   stored member.
+10. A method reference is read at every call; nothing is cached ("Cost").
+
+**What equals Marten, and how**
+
+11. A shape outside the slice is refused and never approximated.
+12. A `jsonb` parameter is a `PGobject` behind a bare `?`, and `@?` is written `@??`, so the text equals Marten's.
+13. A projection strips nulls for the members of the result that are JVM primitives.
+14. The default filters (tenant, soft delete, class of a hierarchy) are put together in Marten's order and spacing.
+15. In a session that tracks documents the select list stays the storage's (`d.data`), where Marten's is
+    `d.id, d.data`.
+16. `LIKE` is case-sensitive with the value escaped, as Marten's three string filters are.
+17. A stored member name that holds a question mark is refused.
+
+**The proposal**
+
+18. The calls not built are in the API as members marked `@ProposedQueryApi` that refuse at the call, so that the
+    translation table is compiled from both languages.
+19. Their names: `eqMember`, `neMember`, `gtMember`, `ltMember` for a comparison of two members; one `count()` for
+    `Count` and `LongCount`; `firstOrNull()` and `singleOrNull()` for the `OrDefault` forms; `size` for `Count`,
+    `Count()` and `Length`; `isNullOrBlank` for `IsNullOrWhiteSpace`; `element()` for the element of a collection of
+    scalars; `asSource()` to go on over a page; scopes for a grouping and a join.
+20. A second `orderBy` adds its keys after the first, where LINQ's second `OrderBy` takes over as the primary key.
+21. A filter and an ordering are written over the document's members before a `select`, never over the projected
+    values after it.
+
+**The harness**
+
+22. Marten's answers are kept under `marten-10-linq/queries.json` in marten's test fixtures, guarded by the interop
+    test, so the statements are compared in a build with no .NET SDK.
+23. The interop console has one more command, `linq-calls`, and its own fixture documents (`InteropQuery*`).
+
+## What was left out
+
+- **The SQL of every proposed call:** the 53 proposed shapes of the translation table, that is grouping, joins,
+  the terminal operators and aggregates, computed values, operators over a page, the string functions, `all`,
+  `count`, `size` and an index on a collection, the parts of a date, `distinct` and `selectMany`. No statement of
+  theirs is written or compared.
+- **Five shapes outside the slice:** `isOneOf` over an enum, a decimal or a `UUID`; `contains` and `any` inside an
+  `any`; a projection of a whole object or collection member; a projection of a date.
+- **Seven built shapes not compared with Marten** (W17, W22, S02, C03, D02, D03, P04 in the translation table):
+  they are made of compared parts or of a member kind the catalogue has no document for.
+- **Duplicated fields as query members** ("Replace or beside"), dictionary members, an array member from Java
+  (it falls to the object overload, j39k), a `float` member.
+- **Marten's other query features:** includes, the full-text and ngram search operators, a patch by a where clause
+  and a list element named by a predicate (both wait for this model, by `docs/marten/PATCHING.md` and
+  `INDEXES.md`), a query as a batch item, a streamed result, statistics and paged lists, query plans as a type.
+  Compiled queries are set aside by the owner's decision.
+- **The compliance suites themselves:** no fact is ported and none runs. The translation table is a reading of
+  them.
+- **A cache of method references and of resolved members,** which needs a home in the store ("Cost").
+- **What an IDE completes,** for either front door.
+- **Cost beyond the three canonical queries,** and any measurement on the owner's hardware.
+
+## The call-shape study
+
+*As handed over, unchanged but for its heading levels. It was measured before the slice existed, on the stub API of
+the repro; where the slice later decided a point, the sections above say so. Three names differ in the built API:
+the repro's `typed(…)` and `path(…)` factories are `Members.member(…)`, its `selectInto` is `select(type, …)`, and
+its `select` of two members into a `Row2` was not built.*
+
+**Tools of the study.** JDK 25 (Temurin 25.0.5.1+2; `java` and `javac` 25.0.5.1). Kotlin 2.5.0:
+`kotlin-compiler-embeddable` 2.5.0 (`K2JVMCompiler`), the compiler this repository's build uses, with
+`kotlin-stdlib` 2.5.0. On the compiler's own class path only: `kotlin-reflect` 1.6.10, `kotlin-script-runtime`
+2.5.0, `kotlin-daemon-embeddable` 2.5.0, `annotations` 23.0.0, `kotlinx-coroutines-core-jvm` 1.8.0. The shapes are
+compiled with `-no-reflect` and run with **no `kotlin-reflect` on the class path**. No Gradle, no KSP, no compiler
+plugin, no database.
+
+### What the repro is
 
 A stub API with no SQL in it: a `Filter<T>` that prints itself, a `MemberPath<T, V>` with typed sub-classes
 (`ComparablePath`, `StringPath`, `CollectionPath`, `ObjectPath`), and three front doors onto them.
@@ -50,7 +536,7 @@ a refusal is that shape's and nobody else's. The model classes ([`repro/model/`]
 a value-class id, nullable members, an enum, nested objects, lists, an array and a set, a Kotlin sub-class, a Java
 bean with a public field and a sub-class, and a Java record.
 
-### Running it again
+#### Running it again
 
 From `docs/spikes/query-dsl/repro`, with a JDK 25 on the `PATH` and this repository built once (any Gradle task puts
 the Kotlin 2.5.0 compiler in Gradle's module cache, which is where the script takes it from):
@@ -88,7 +574,7 @@ javac -d out/run Run.java && java -cp "out/run:out/base:out/k:out/j:$STDLIB" Run
 gave for that file or what the expression evaluated to. One line can differ between two machines: `j08` prints an
 object's identity hash.
 
-## Settled: Kotlin property references
+### Settled: Kotlin property references
 
 No compiler plugin, no KSP and no `kotlin-reflect`: a property reference's `name` is all the API reads, and it is the
 name as declared (`isOpen`, `URL`; rows k50, k51).
@@ -204,7 +690,7 @@ name as declared (`isOpen`, `URL`; rows k50, k51).
 | `k90_string_path` | `path(Target::class.java, "inner.number", Int::class.javaObjectType) gt 5` | `inner.number > 5:Integer` |
 | `k91_string_path_wrong_value` | `path(Target::class.java, "inner.number", Int::class.javaObjectType) gt "x"` | `DOES NOT COMPILE: argument type mismatch: actual type is 'String', but 'Int' was expected.` |
 
-## Settled: Java method references through a `Serializable` getter
+### Settled: Java method references through a `Serializable` getter
 
 The factory takes `interface Getter<T, V> extends Serializable { V get(T instance); }`; the lambda javac makes for it
 carries a `SerializedLambda`, which names the class and the method the reference points at.
@@ -302,7 +788,7 @@ carries a `SerializedLambda`, which names the class and the method the reference
 | `j50_string_path` | `ApiKt.path(JavaTarget.class, "inner.number", Integer.class).eq(5)` | `inner.number = 5:Integer` |
 | `j51_string_path_wrong_value` | `ApiKt.path(JavaTarget.class, "inner.number", Integer.class).eq("x")` | `DOES NOT COMPILE: incompatible types: String cannot be converted to Integer` |
 
-## Settled: reading the reference on the module path
+### Settled: reading the reference on the module path
 
 `repro/api/Paths.java` reads the `SerializedLambda` by calling the lambda's private `writeReplace` reflectively. That
 **fails when the application is a named module that does not open its package to the library**
@@ -319,7 +805,7 @@ class path  ->  writeReplace by reflection: app/Main$Doc#getNumber ; through Obj
 So the real implementation should read through `ObjectOutputStream`. Its cost against the reflective call was not
 measured.
 
-## The generated metamodel
+### The generated metamodel
 
 `Target_` was written by hand to see what a generated class would give, and it gives the strictest checking of the
 three in both languages, the shortest Java (`Target_.children.any(Target_.Child_.number.gt(5))`) and members a caller
@@ -328,54 +814,12 @@ processor does not serve a build with javac alone, which the Java path must have
 `marten-javac-it` assert for the rest of the port), so Java needs an annotation processor, and Kotlin either the
 same one through kapt or a second generator on KSP.
 
-## Where this points *(proposed, not built, not confirmed with the lead or the owner)*
+## Notes on Marten 10.7.0's LINQ back half (paths under `src/Marten`)
 
-- **One path model, three front doors.** `MemberPath<T, V>` and its typed sub-classes are what a filter, an order and
-  a projection take. Kotlin reaches them from property references, Java from method references through the
-  overloaded factory, and both from a string path. A generated metamodel would be an optional later layer that makes
-  the same path objects; neither language needs it for the three canonical queries.
-- **Java is not second-class in what it can say or in what the compiler checks.** It is longer:
-  `typed(JavaTarget::getInner).then(JavaInner::getNumber).gt(5)` against `Target::inner / Inner::number gt 5`.
-- **A typed path reduces to the dotted path of declared names** (`"inner.number"`) that the mapping already takes for
-  indexes, duplicated fields and patches, and that `StoredMembers.find` and `StoreSerializer.memberSteps` already
-  resolve to stored names. So the leaning on the brief's question is **beside, in front of it**: the typed forms
-  become another way to write the path a mapping takes, and the resolution stays where it is. Building the slice may
-  change this.
-- **Reading a reference is deferred to the point where the query is built,** against a cache the store owns (the
-  no-shared-mutable-state rule excludes a static one), keyed by the lambda's class.
-- **Where the code would go:** a package of its own inside the `marten` module (`net.jasperfx.marten.query` was the
-  working name), so it can use the `internal` storage types without a change to any existing file, with the entry
-  point an extension or a static function, since the session must not change in the spike.
-
-## Still open
-
-1. **The member and filter slice.** No code exists. The parts of Marten it ports are listed below.
-2. **The three canonical queries** (a nested member comparison, a child-collection `any`, a flat `select`
-   projection), end to end on documents the existing storage writes, with Marten's SQL and rows beside the JVM's.
-3. **Naming:** the path a caller writes resolved through `serializer.jsonNames(type)`, shown with a renamed member
-   (`@JsonProperty`) and a nested one.
-4. **How to refuse the lenient `eq`** (Kotlin point 2): a check when the query is built is the candidate; whether a
-   stricter signature exists that keeps `Target::number eq 5` was not explored beyond the nested and metamodel forms.
-5. **The 210 facts.** The nine suites of JasperFx.Events.ComplianceTests at 3.35.0 hold, by their `[Fact]` and
-   `[Theory]` attributes: `LinqAggregateCompliance` 25, `LinqChildCollectionCompliance` 18, `LinqDateCompliance` 13,
-   `LinqGroupByCompliance` 27, `LinqJoinCompliance` 28, `LinqOrderingAndPagingCompliance` 32, `LinqSelectCompliance`
-   29, `LinqStringCompliance` 19, `LinqWhereCompliance` 19. None is read yet. Group by, join and the aggregates are
-   the likeliest places for a C# shape with no JVM equivalent *(inferred)*.
-6. **What an IDE completes** for each front door.
-7. **Cost:** JMH time and allocations to build a query and its SQL against the raw-JDBC floor, including what reading
-   a method reference costs with and without the cache. By the brief it runs only after the lead says so.
-8. **The entry point's name.** `QuerySession.query(type, sql, values…)` is the raw SQL call today, and #41 left the
-   names `query`, `Row2` and `Row3` provisional until this spike. A `query(type)` with no SQL does not clash by
-   arity.
-9. **Two points of SQL text** that decide whether the JVM's statement equals Marten's character for character, below
-   under "jsonb parameters" and "a projection's nulls".
-
-## Notes for whoever continues
-
-### Marten 10.7.0, the back half of LINQ (read; paths under `src/Marten`)
-
-Marten's SQL in this section is **read from its source, not printed by a running Marten** *(inferred)* until the
-interop console prints it.
+These notes were written from Marten's source before the slice existed. **What the catalogue covers has since been
+printed by a running Marten 10.7.0 and compared** (comparisons, the four `any` strategies, a projection into an
+object, the default filters); the two points where the source was read wrongly are corrected below. Anything the
+catalogue does not cover is still read and not measured *(inferred)*.
 
 - **How a member is classified:** `StoreOptions.MemberFactory.cs`, `CreateQueryableMember`. In order: a `string` is a
   `StringMember`; a registered child document type a `ChildDocument`; a dictionary a `DictionaryMember`; an enum
@@ -396,38 +840,40 @@ interop console prints it.
   `CAST(d.data -> '<inner>' ->> '<number>' as integer) > $1`.
 - **A child collection's `Any`:** `Linq/Members/ChildCollectionWhereClause.cs`, `CompileFragment`, picks the first
   strategy that fits:
-  1. equality only, or an `AND` of equalities: **containment**, `d.data @> $1` with a `jsonb` parameter such as
-     `{"Children":[{"Number":5}]}` (`ContainmentWhereFilter.cs`, usage `Collection`);
+  1. equality only, or an `AND` of equalities: **containment**. Measured: `d.data -> 'children' @> $1` with the
+     `jsonb` parameter `[{"number":5}]`, on the collection and not on the document as first read
+     (`ContainmentWhereFilter.cs`, usage `Collection`);
   2. an `OR` whose branches are each containment-eligible: an `OR` of containments;
   3. anything `JsonPathExistsFilter.TryBuild` takes:
      `jsonb_path_exists(d.data, '$.<collection>[*] ? (@.<member> > $val1)', $1)`, the parameter a `jsonb` object of
      the variables (`{"val1":5}`). `=` is written `==` (`CorrectJsonPathOperator`, `Linq/Parsing/LinqInternalExtensions.cs`),
      the variables are named `val1`, `val2`, … there too. For an `AND` that mixes equality with something else, at
      the document's root only, the equalities are also written as a containment in front of it
-     (`<containment> and <jsonpath>`), so a GIN index can prune. A null and a `DateTime` or `DateTimeOffset` value are
+     (`<containment> and  <jsonpath>`, with two spaces after the `and`, measured), so a GIN index can prune. A null and a `DateTime` or `DateTimeOffset` value are
      not put into a JSONPath;
   4. else a correlated `EXISTS (SELECT 1 FROM (<element source>) AS d WHERE <inner>)`, the element source being
      `select elem.value as data from jsonb_array_elements(CAST(d.data ->> '<collection>' as jsonb)) as elem`
      (`ExistsCollectionFilter.cs`; the derived table is aliased `d` on purpose, so the inner filter's locators need
-     no change);
+     no change). Measured for a boolean member of the element;
   5. else the older sub-query correlated on `ctid` (`SubQueryFilter.cs`).
-  The canonical `any` with `>` therefore lands on strategy 3, and the same query with `=` on strategy 1: both are
-  worth comparing.
+  The canonical `any` with `>` lands on strategy 3, and the same query with `=` on strategy 1: both are compared.
+  Strategy 5 was not reached by any query of the catalogue and is not ported.
 - **A projection:** `Linq/Parsing/SelectParser.cs`. A `Select` to a new object is `NewObject` (from line 440):
   `jsonb_build_object('<key>', <locator>, …)`, the keys through `FormatCase(serializer.Casing)`. The statement is
   `select <selector> as data from <table> as d` (`Linq/SqlGeneration/SelectDataSelectClause.cs`).
 - **A projection's nulls.** `NewObject` wraps in `jsonb_strip_nulls(…)` the pairs whose **target** member is a
   non-nullable value type (line 571), in three forms: all pairs stripped, none, or
   `(<kept> || jsonb_strip_nulls(<stripped>))`. .NET's "non-nullable value type" has no exact JVM twin: a Java
-  primitive is the nearest, and it differs for a non-null `UUID`, enum or date target. This is a choice the owner
-  can overrule once it is measured.
+  primitive is the nearest, and it differs for a non-null `UUID`, enum or date target. The slice strips for a
+  primitive, which gives Marten's statement for the catalogue's projections; it is a choice the owner can overrule.
 - **jsonb parameters.** Marten binds the containment and the JSONPath variables as a parameter typed `jsonb`
   (`NpgsqlDbType.Jsonb`), so its text is a bare `$1`. The JVM's `CommandBuilder.appendJsonb` writes `?::jsonb`.
   Equal text needs either a bare `?` bound as a `PGobject` of type `jsonb`, or the comparison to normalise the cast
-  away; the second hides a real difference in the statement.
-- **Not read yet:** `Linq/Parsing/WhereClauseParser.cs` (260 lines), `Linq/SqlGeneration/Statement.cs` (153),
-  `SelectorStatement.cs` (214), `OrderByFragment.cs` (78), the tenant and soft-delete default filters
-  (`CurrentTenantFilter.cs`, `ExcludeSoftDeletedFilter.cs`), and the nine compliance suites.
+  away; the second hides a real difference in the statement. The slice does the first.
+- **Read since and ported for the slice:** `Linq/Parsing/WhereClauseParser.cs`, `Linq/SqlGeneration/Statement.cs`,
+  `SelectorStatement.cs`, `OrderByFragment.cs`, and the tenant and soft-delete default filters. **Not read:** the
+  parsers and statements of grouping, joins, `SelectMany`, `Distinct`, the aggregates and the operators over a
+  page, which the proposed calls need.
 
 ### What the JVM store already has for this (all read, none changed)
 
@@ -451,30 +897,9 @@ interop console prints it.
   escaped literal, `append(String)` only for SQL written in code; the gate reads test sources too), and no static
   cache (`NoSharedMutableStateTests`).
 
-### The interop comparison
-
-- The console is `interop/dotnet/MartenInterop/Program.cs`: one command per run, dispatched in `Run`, the commands in
-  partial-class files; Marten is pinned at 10.7.0 in `MartenInterop.csproj`. A new command that prints each query's
-  `ToCommand()` text, its parameters and its rows is the smallest addition.
-- The interop tests see only `marten`'s public API, so the spike needs a public way to hand over its statement and
-  parameters.
-- For the same stored names on both sides: the JVM's default casing with .NET's `Casing.CamelCase` (`docs/marten/JSON.md`);
-  a renamed member takes `@JsonProperty` here and `[JsonPropertyName]` there.
-- Marten writes `$1`, the JVM `?`: the comparison has to bring one to the other, and nothing else.
-
 ### Reading Marten and JasperFx
 
-Marten at tag `V10.7.0` and JasperFx at tag `v3.35.0` are what the port is measured against. A local checkout may sit
-on another commit; `git archive V10.7.0 src/Marten/Linq | tar -x -C <a scratch folder>` reads the tag without
-touching the checkout. The compliance suites are in JasperFx under
-`src/JasperFx.Events.ComplianceTests/Suites/Linq*Compliance.cs`.
-
-## Choices the owner can overrule, so far
-
-1. Kotlin's form is property references with infix operators and `/` for nesting; Java's is method references
-   through one factory overloaded by return type; a generated metamodel is left for later.
-2. A lambda, an extension property and a Kotlin reference handed to the Java factory are refused when the query is
-   built, not silently read.
-3. The lenient Kotlin `eq` is caught when the query is built, not by the compiler.
-4. The typed paths sit in front of the mapping's string paths; they do not replace them.
-5. Which members a projection strips nulls for (above).
+Marten at tag `V10.7.0` is what the port is measured against, and the compliance suites were read in JasperFx at
+tag `v3.38.1` (`src/JasperFx.Events.ComplianceTests/Suites/Linq*Compliance.cs`). A local checkout may sit on another
+commit; `git archive V10.7.0 src/Marten/Linq | tar -x -C <a scratch folder>` reads the tag without touching the
+checkout.

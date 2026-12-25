@@ -26,6 +26,19 @@ fun interface ComparableGetter<T, V : Comparable<V>> : Serializable {
 }
 
 /** A method reference to a getter that answers a list or a set. */
+/**
+ * A getter of a `LocalDate`, which is comparable to a wider type than itself (`ChronoLocalDate`), so the
+ * [ComparableGetter] overloads do not take it.
+ */
+fun interface LocalDateGetter<T> : Serializable {
+    fun get(instance: T): java.time.LocalDate?
+}
+
+/** A getter of a `LocalDateTime`, for the same reason as [LocalDateGetter]. */
+fun interface LocalDateTimeGetter<T> : Serializable {
+    fun get(instance: T): java.time.LocalDateTime?
+}
+
 fun interface CollectionGetter<T, E> : Serializable {
     fun get(instance: T): Collection<E>?
 }
@@ -54,6 +67,12 @@ object Members {
     fun <T, V : Comparable<V>> member(getter: ComparableGetter<T, V>): ComparablePath<T, V> = ComparablePath(listOf(MethodReferences.read(getter)))
 
     @JvmStatic
+    fun <T> member(getter: LocalDateGetter<T>): ComparablePath<T, java.time.LocalDate> = ComparablePath(listOf(MethodReferences.read(getter)))
+
+    @JvmStatic
+    fun <T> member(getter: LocalDateTimeGetter<T>): ComparablePath<T, java.time.LocalDateTime> = ComparablePath(listOf(MethodReferences.read(getter)))
+
+    @JvmStatic
     fun <T, E> member(getter: CollectionGetter<T, E>): CollectionPath<T, E> = CollectionPath(listOf(MethodReferences.read(getter)))
 
     @JvmStatic
@@ -67,6 +86,16 @@ object Members {
     fun <R, T, V> bind(target: Getter<R, V>, source: MemberPath<T, V>): Binding<R, T> = Binding(MethodReferences.read(target), source.steps)
 
     // ---- the string forms: a path of the names the classes declare, as a mapping takes for an index ----
+
+    /** In `any` and `all` over a collection of scalars, the element itself: `any(element(Integer.class).gt(3))`. */
+    @ProposedQueryApi
+    @JvmStatic
+    fun <E : Comparable<E>> element(type: Class<E>): ComparablePath<E, E> = proposed("element(type)")
+
+    /** [element] for a collection of strings. */
+    @ProposedQueryApi
+    @JvmStatic
+    fun textElement(): StringPath<String> = proposed("textElement()")
 
     /** The member [path] names in a document of [type], as a string: `"inner.name"`. */
     @JvmStatic

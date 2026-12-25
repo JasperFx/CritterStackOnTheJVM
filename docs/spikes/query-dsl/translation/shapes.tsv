@@ -1,0 +1,115 @@
+# The C# query shapes of the nine shared Linq*Compliance suites (JasperFx.Events.ComplianceTests at v3.38.1).
+# id <TAB> group <TAB> C# shape <TAB> the catalogue queries that compare it with Marten 10.7.0 (comma separated, or -) <TAB> note
+# A shape whose id starts with N has no JVM form: its fourth column is its kind (spelling: the JVM writes the same
+# query another way; rewrite: the same rows by a query in another order; refused: Marten refuses it and the JVM cannot
+# write it; absent: nothing stands in; proposed: can be written and is to be refused when built) and its note says why
+# and what stands in. Every other id is a line in
+# marten/src/test/kotlin/net/jasperfx/marten/query/shapes/LinqShapes.kt and in
+# marten-javac-it/src/test/java/plainjava/PlainJavaLinqShapes.java. generate.py reads this file.
+W01	Where	`x.Number > 5` (and `==`, `!=`, `>=`, `<`, `<=`; an int, a long, a double, a decimal)	int-eq,int-ne,int-ge,int-lt,int-le,long-gt,double-gt,decimal-gt	A `float` member was not tried
+W02	Where	`x.String == "a"`, `x.String != "a"`	string-eq,string-ne,string-null	With a null: `is null` / `is not null`, as Marten reads `== null`
+W03	Where	`x.String.CompareTo("a") > 0` (the ordering of strings)	string-gt	A string has `gt`, `ge`, `lt`, `le`
+W04	Where	`x.Flag`	bool-member	
+W05	Where	`!x.Flag`	bool-not	`isFalse()` is the same test
+W06	Where	`x.Flag == true`, `x.Flag == false`, a nullable bool against a value	bool-eq-true,bool-eq-false,nullable-bool-eq-true,nullable-bool-ne-true	
+W07	Where	`x.Color == Color.Blue`, `!=` (an enum, stored as an integer or as a string)	enum-eq,enum-ne	Compared with Marten under both enum storages
+W08	Where	`x.Id == id`, `x.OtherGuid == id` (a `Guid`, the id or another member)	id-eq,guid-eq	
+W09	Where	`x.Inner.Number > 5` (a nested member, any depth)	nested-gt,nested-string-eq,nested-renamed-eq,three-levels-ge	Kotlin nests with `/`, Java with `then`
+W10	Where	`a && (b || c)`	and,or,and-or,and-three	The parentheses are the caller's, as in C#
+W11	Where	`!(a && b)`, `!(x.Number > 3)`	not-compare,not-and	Marten reverses a comparison and wraps anything else in `NOT(…)`; so does the port
+W12	Where	`x.NullableNumber == null`, `!x.NullableNumber.HasValue`	null-eq	
+W13	Where	`x.NullableNumber != null`, `x.NullableNumber.HasValue`	null-ne	
+W14	Where	`x.NullableNumber > 5`, `x.NullableNumber.Value > 5`	nullable-gt	No `.Value`: a nullable member compares as it is
+W15	Where	`x.Inner == null`, `x.Inner != null` (a nested object)	child-document-null,child-document-not-null	
+W16	Where	`values.Contains(x.Number)` (a captured array or list of int, long, double or string)	is-one-of,string-is-one-of	Marten's `IsOneOf`; an empty and a 3,000-element collection were not tried
+W17	Where	`!values.Contains(x.Number)`	-	Built from compared parts; this combination was not compared
+W18	Where	`values.Contains(x.Color)` (an enum, a decimal, a float, a `Guid`)	-	The form is the built one; the slice binds an array of strings, ints, longs and doubles only
+W19	Where	`.Where(a).Where(b)`	two-wheres	Marten writes the later call first; so does the port
+W20	Where	`x.Number == x.Other` (two members of one document)	-	Not an overload of `eq`: with one, Java's `eq(null)` does not compile (measured with javac 25: "reference to eq is ambiguous")
+W21	Where	`x.Number % 2 == 0` (arithmetic in a predicate)	-	A computed value is a path, so `eq`, `gt`, `asc` and `select` take it unchanged
+W22	Where	`x.OtherGuid.CompareTo(pivot) < 0` (the ordering of two Guids)	-	PostgreSQL orders the two as `uuid` values; whether that is .NET's order of Guids was not compared
+S01	String	`x.String.StartsWith("a")`, `EndsWith`, `Contains`	starts-with,ends-with,contains	Case-sensitive `LIKE`, the value escaped and bound
+S02	String	`!x.String.Contains("a")`	-	Built from compared parts; this combination was not compared
+S03	String	`x.String.StartsWith("a", StringComparison.OrdinalIgnoreCase)` (and `EndsWith`, `Contains`)	-	
+S04	String	`x.String.Equals("a", StringComparison.OrdinalIgnoreCase)`	-	
+S05	String	`x.String.Trim().ToLower() == "a"` (`ToLower`, `ToUpper`, `Trim`, chained)	-	
+S06	String	`x.String.Length > 3`	-	A property in Kotlin, a method in Java
+S07	String	`string.IsNullOrEmpty(x.String)`	-	
+S08	String	`string.IsNullOrWhiteSpace(x.String)`	-	Kotlin's and Java's name for it is "blank"
+S09	String	`x.String == x.Another` (two string members)	-	As W20
+S10	String	`x.String + "-" + x.Number`, `x.Category + x.String` (a concatenation, as a key or as a value)	-	The parts are members and values, in order
+C01	Collection	`x.Tags.Contains("c")` (a collection of scalars)	tags-contains,numbers-contains	
+C02	Collection	`x.Children.Any()`	any-no-predicate	
+C03	Collection	`!x.Children.Any()`	-	Built from compared parts; this combination was not compared. `isEmpty()` is proposed as its name
+C04	Collection	`x.Children.Any(c => c.Number > 5)`	any-gt,any-eq,any-eq-string,any-ne,any-enum-eq,any-bool	Marten picks containment, a JSONPath or `EXISTS` by the predicate; so does the port
+C05	Collection	`x.Children.Any(c => c.Number == 6 && c.Name == "a")` (both on one element)	any-and-eq,any-mixed-and,any-or-eq,any-or-mixed,any-ge-and-lt	
+C06	Collection	`!x.Children.Any(c => c.Number == 6)`	not-any-eq,not-any-gt	
+C07	Collection	`x.Numbers.Any(n => n > 3)`, `x.Tags.Any(t => t.StartsWith("u"))` (the element itself); the rows of a flattened collection of scalars: `.SelectMany(x => x.Tags).Where(t => t.Length > 3)`	-	The element of a collection of scalars needs a name: `element()`
+C08	Collection	`x.Children.All(c => c.Number > 3)`	-	
+C09	Collection	`x.Tags.Count == 3`, `x.Tags.Count()`, `x.Array.Length`	-	One name, `size`, for the three
+C10	Collection	`x.Children.Count(c => c.Active) == 3`	-	
+C11	Collection	`x.Children.Any(c => c.Tags.Contains("fuel"))`	-	The form is the built one; the slice's `any` takes comparisons of the element's members
+C12	Collection	`x.Children.Any(c => c.Grandchildren.Any(g => g.Name == "bill"))`	-	As C11
+C13	Collection	`x.Numbers[0] == 3` (an index into a collection of scalars)	-	An indexed element is a path, so it orders and projects as a member does. A negative index would be refused at the call, where Marten refuses it when the query runs
+C14	Collection	`x.Children[1].Number > 2` (a member of an indexed element)	-	
+C15	Collection	`x.Grid[0][1] == 3` (a jagged array)	-	**Kotlin only.** Java has no typed form for a collection of collections: a string path with indexes is the candidate, not compiled
+D01	Date	`x.DateOffset >= boundary` (`DateTimeOffset`; here `OffsetDateTime`)	date-gt	Compared by instant
+D02	Date	`x.Date > pivot` (`DateTime`; here `LocalDateTime`)	-	Builds a statement in the slice; not compared with Marten. Java needed an overload of its own: `LocalDateTime` is comparable to a wider type than itself
+D03	Date	`x.Day >= day` (`DateOnly`; here `LocalDate`)	-	As D02
+D04	Date	`x.Date.Year == 2025` (`Month`, `Day`, `Hour`, `Minute`, `Second`)	-	
+D05	Date	`.OrderByDescending(x => x.Date.Year).Select(x => x.Date.Year)`	-	
+D06	Date	`.Select(x => x.Day)` (a date, a time or a duration as the one member read)	-	The form is the built one; the slice reads a string, a number, a boolean, an enum or an id
+O01	Order	`.OrderBy(x => x.String).ThenByDescending(x => x.Number)`	order-by,order-by-desc,order-by-string	One call takes the keys in order
+O02	Order	`.OrderBy(x => x.Inner.Number)`	order-by-nested-then	
+O03	Order	`.OrderBy(x => x.Number).Skip(2).Take(3)`	where-order-take-skip,take	
+O04	Order	`.OrderBy(x => x.Number % 3)`, `-x.Number`, `x.String.Length` (a computed key)	-	
+O05	Order	`.OrderBy(a).Take(5).Where(b)` (a filter over a page)	-	The builder has one place for each part; `asSource()` starts a new query over the rows of this one
+O06	Order	`.OrderBy(a).Take(5).OrderByDescending(b)` (a page ordered again), `.Take(5).Take(3)`	-	As O05
+P01	Select	`.Select(x => x.Number)`	select-scalar-int,select-scalar-string	
+P02	Select	`.Select(x => x.Inner.Number)`	select-scalar-nested	
+P03	Select	`.Select(x => new NameAndNumber { Name = x.String, Number = x.Number })`	select-flat	The pairs name the result's member and the document's; a constructor is the same call (Jackson builds the result)
+P04	Select	`.Select(x => new NameAndNumber(x.Inner.Name, x.Inner.Number))` (nested sources)	-	Builds a statement in the slice; not compared with Marten
+P05	Select	`.Select(x => x.Inner)`, `.Select(x => x.Tags)` (a whole object or collection member)	-	The form is the built one; the slice reads one scalar member
+P06	Select	`.Select(x => x.Number % 3)`, `x.String.ToLower()`, `x.Number.ToString()` (a computed value)	-	
+P07	Select	`.Select(x => x.Number).Distinct()`	-	
+P08	Select	`.DistinctBy(x => x.String)`	-	Marten 10.7.0 refuses it over whole documents (`SupportsDistinctByOnDocuments` is false)
+P09	Select	`.SelectMany(x => x.Children).Where(c => c.Number > 3).OrderBy(c => c.Name)`	-	The elements become the rows, named by their own members
+P10	Select	`.SelectMany(x => x.Numbers).Count()`	-	
+P11	Select	`.OrderBy(x => x.Number).Select(x => x.Number).First()` (a terminal over a projection)	-	
+A01	Aggregate	`.Count()`, `.LongCount()`	-	One method: the JVM's `count()` answers a `long`
+A02	Aggregate	`.Count(x => x.Number > 3)`	-	
+A03	Aggregate	`.Any()`, `.Any(x => x.Number == 2)`	-	
+A04	Aggregate	`.First()`, `.FirstOrDefault()`, `.FirstOrDefault(x => x.Number < 3)`	-	`first()` fails over no rows; `firstOrNull()` is Kotlin's name, and an `Optional` is the alternative for Java. A predicate is a `where` in front
+A05	Aggregate	`.Single()`, `.SingleOrDefault()`	-	
+A06	Aggregate	`.Last()`, `.LastOrDefault()`	-	Marten 10.7.0 refuses both (`SupportsLinqLast` is false)
+A07	Aggregate	`.Sum(x => x.Number)` (`Min`, `Max`, `Average`; an int, a long, a double, a decimal)	-	
+A08	Aggregate	`.Sum(x => x.Number % 3)` (a computed selector)	-	
+A09	Aggregate	`.OrderBy(a).Take(3).Sum(x => x.Number)`, `.Take(3).Count()`, `.Take(1).Single()`, `.Take(3).Last()` (an aggregate or a terminal over a page)	-	As O05
+G01	GroupBy	`.GroupBy(x => x.Color).Select(g => new ColorStats { Color = g.Key, Count = g.Count(), Total = g.Sum(x => x.Number) })`	-	A key is named by its member; an aggregate is read from the group the callback is handed
+G02	GroupBy	`.GroupBy(x => new { x.Color, x.String })` (a composite key)	-	Several keys, no anonymous type
+G03	GroupBy	`.GroupBy(x => x.Color).Select(g => g.Key)`	-	
+G04	GroupBy	`.GroupBy(x => x.Color).Where(g => g.Count() > 1)`, `g.Max(x => x.Number) > 40`, two tests joined or in two `Where` calls (a HAVING)	-	
+G05	GroupBy	`.GroupBy(x => x.Color).Select(g => g.Count(x => x.Number > 3))`, `.Select(g => g.Count())`, `.Select(g => g.Sum(x => x.Number))` (one aggregate as the value)	-	
+G06	GroupBy	`.GroupBy(k).Select(…).OrderByDescending(r => r.Total).Skip(1).Take(2)`, `.GroupBy(k).OrderByDescending(g => g.Count()).Select(…)` (groups ordered by a key or an aggregate, paged)	-	The ordering is written on the groups, before the `select`
+G07	GroupBy	`.GroupBy(x => x.Color).Select(g => g.Key).Count()`, `.Any()` (how many groups, whether any)	-	
+J01	Join	`orders.Join(customers, o => o.CustomerId, c => c.Id, (o, c) => new OrderLine(o.Number, c.Name))`; the same through `GroupJoin` and `SelectMany`	-	A member is named with its side, since a join of a type with itself has two of each
+J02	Join	`orders.LeftJoin(customers, …)`, and `GroupJoin` with `DefaultIfEmpty`	-	No null guard to write: a member of the missing side reads as null
+J03	Join	`orders.RightJoin(customers, …)`	-	
+J04	Join	a `Where` on a source before the join	-	The source is a query, filtered as any query is
+J05	Join	a `Where` after the join, on a member of either side	-	
+J06	Join	an ordering and paging after the join	-	
+J07	Join	both documents of each row (the tuple overload of `Join`); a whole document as a member of the result, `new Row(c, …)`	-	`left()` and `right()` name a side's whole document
+J08	Join	`Count`, `Any`, `Sum`, `Min`, `Max`, `Average` over the joined rows	-	
+J09	Join	a join of a type with itself, on a string key and on a nullable key (`(Guid?)p.Id`)	-	No cast: the key types are checked without their nullability
+N01	None	a constant on the left: `5 < x.Number`, `"a" == x.String`, `0 < x.Number.CompareTo(5)`	spelling	The member is always the receiver: write the mirrored operator (`Doc::number gt 5`)
+N02	None	`x.Number.Equals(5)`, `x.Number.CompareTo(5) > 0`	spelling	These are `eq` and the comparison operators; there is no second spelling
+N03	None	a captured variable, a static member, a value computed in the expression (`pivot.AddHours(1)`, `values[0]`, a nullable guard decided on the client)	spelling	Any Kotlin or Java expression is evaluated before the call and handed over as a value: there is nothing to translate, to cache or to read again
+N04	None	an anonymous type: `.Select(x => new { x.Number, x.String })`	spelling	The JVM has none: a named class or record with bindings (P03). The call-shape repro's `Row2` / `Row3` is the candidate for a result nobody names; not built
+N05	None	an expression Marten must refuse because it does not translate: `CompareTo` against anything but zero or used as a value, `Math.Abs`, a ternary, `Substring`, a narrowing cast, `!x.Flag` as an ordering key, `TimeSpan.TotalHours`, a comparer overload, `FullJoin`, a join of a join, a `GroupJoin` with no `SelectMany`	refused	It cannot be written: the API has no member for it, so the compiler refuses what Marten refuses when the query runs
+N06	None	an ordering by a key that reads nothing from the document (a static, a captured value, a literal), or with an `IComparer`	absent	An ordering takes a member path
+N07	None	a second `OrderBy`, which in LINQ becomes the primary key	absent	`orderBy` adds its keys after the ones already given. The owner can overrule this
+N08	None	a `Where`, an ordering or a predicate terminal after a `Select`, on the projected members	rewrite	A query filters and orders by the document's members and then projects: write the filter before the `select`, over the source members. So Marten's refusal of a filter on a member the projection did not set has nothing to refuse here
+N09	None	the `DateTimeKind` of a projected `DateTime`	absent	The JVM has no kind: an `Instant` or an `OffsetDateTime` is a moment and a `LocalDateTime` is not, by their types
+N10	None	a ternary null guard in a join's projection: `c == null ? null : c.Name`	spelling	Not needed: a member of the missing side reads as null (J02)
+N11	None	a `Where` on the nullable side after a left or right join, an ordering by a member a grouping's projection did not set, a negative index, and three computed values Marten refuses that the proposed members can spell (`x.Decimal / 3m`, `x.Double % 2.0`, `x.Double.ToString()`)	proposed	These can be written and are to be refused when the query is built, as Marten refuses them when it runs (proposed, not built)
+N12	None	`SelectMany` with a result selector that reads the parent and the element: `.SelectMany(x => x.Children, (x, c) => new { x.Number, c.Name })`	absent	Not proposed: `selectMany` gives the elements alone. A scope with two sides, as a join has, is the candidate

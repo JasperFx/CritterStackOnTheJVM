@@ -45,6 +45,11 @@ open class MemberPath<T, V> internal constructor(internal val steps: List<PathSt
     /** Marten's `IsOneOf`: `member = ANY(?)`. */
     infix fun isOneOf(values: Collection<V>): Filter<T> = Filter(OneOfNode(steps, ArrayList<Any?>(values)))
 
+    /** `x.A == x.B`. Not an overload of [eq]: with one, `eq(null)` does not compile in Java (ambiguous, measured). */
+    @ProposedQueryApi infix fun eqMember(other: MemberPath<T, V>): Filter<T> = proposed("eqMember")
+
+    @ProposedQueryApi infix fun neMember(other: MemberPath<T, V>): Filter<T> = proposed("neMember")
+
     /** This member, ascending, for [DocumentQuery.orderBy]. */
     fun asc(): Ordering<T> = Ordering(steps, false)
 
@@ -64,6 +69,32 @@ class ComparablePath<T, V> internal constructor(steps: List<PathStep>) : MemberP
     infix fun ge(value: V): Filter<T> = Filter(CompareNode(steps, ">=", value))
     infix fun lt(value: V): Filter<T> = Filter(CompareNode(steps, "<", value))
     infix fun le(value: V): Filter<T> = Filter(CompareNode(steps, "<=", value))
+
+    // ---- proposed, not built: every call is refused (ProposedQueryApi) ----
+
+    @ProposedQueryApi infix fun gtMember(other: MemberPath<T, V>): Filter<T> = proposed("gtMember")
+    @ProposedQueryApi infix fun ltMember(other: MemberPath<T, V>): Filter<T> = proposed("ltMember")
+
+    /** `x.Number % 3` and the other arithmetic: a computed value is a path. Refused on a member that is no number. */
+    @ProposedQueryApi fun mod(divisor: V): ComparablePath<T, V> = proposed("mod")
+    @ProposedQueryApi fun plus(value: V): ComparablePath<T, V> = proposed("plus")
+    @ProposedQueryApi fun minus(value: V): ComparablePath<T, V> = proposed("minus")
+    @ProposedQueryApi fun times(value: V): ComparablePath<T, V> = proposed("times")
+    @ProposedQueryApi fun dividedBy(value: V): ComparablePath<T, V> = proposed("dividedBy")
+    @ProposedQueryApi fun plus(other: MemberPath<T, V>): ComparablePath<T, V> = proposed("plus(member)")
+    @ProposedQueryApi fun minus(other: MemberPath<T, V>): ComparablePath<T, V> = proposed("minus(member)")
+    @ProposedQueryApi fun negated(): ComparablePath<T, V> = proposed("negated")
+
+    /** `x.Number.ToString()`. */
+    @ProposedQueryApi fun asText(): StringPath<T> = proposed("asText")
+
+    /** The parts of a date or a time: `x.Date.Year`. Refused on a member that is neither. */
+    @ProposedQueryApi fun year(): ComparablePath<T, Int> = proposed("year")
+    @ProposedQueryApi fun month(): ComparablePath<T, Int> = proposed("month")
+    @ProposedQueryApi fun day(): ComparablePath<T, Int> = proposed("day")
+    @ProposedQueryApi fun hour(): ComparablePath<T, Int> = proposed("hour")
+    @ProposedQueryApi fun minute(): ComparablePath<T, Int> = proposed("minute")
+    @ProposedQueryApi fun second(): ComparablePath<T, Int> = proposed("second")
 }
 
 /** A `String` member. */
@@ -81,6 +112,22 @@ class StringPath<T> internal constructor(steps: List<PathStep>) : MemberPath<T, 
 
     /** Marten's `Contains` on a string. */
     infix fun contains(value: String): Filter<T> = Filter(LikeNode(steps, LikeShape.CONTAINS, value))
+
+    // ---- proposed, not built: every call is refused (ProposedQueryApi) ----
+
+    @ProposedQueryApi fun startsWith(value: String, ignoreCase: Boolean): Filter<T> = proposed("startsWith(value, ignoreCase)")
+    @ProposedQueryApi fun endsWith(value: String, ignoreCase: Boolean): Filter<T> = proposed("endsWith(value, ignoreCase)")
+    @ProposedQueryApi fun contains(value: String, ignoreCase: Boolean): Filter<T> = proposed("contains(value, ignoreCase)")
+    @ProposedQueryApi infix fun eqIgnoreCase(value: String): Filter<T> = proposed("eqIgnoreCase")
+    @ProposedQueryApi fun lower(): StringPath<T> = proposed("lower")
+    @ProposedQueryApi fun upper(): StringPath<T> = proposed("upper")
+    @ProposedQueryApi fun trim(): StringPath<T> = proposed("trim")
+    @ProposedQueryApi fun length(): ComparablePath<T, Int> = proposed("length")
+    @ProposedQueryApi fun isNullOrEmpty(): Filter<T> = proposed("isNullOrEmpty")
+    @ProposedQueryApi fun isNullOrBlank(): Filter<T> = proposed("isNullOrBlank")
+
+    /** `x.A + x.B`: this text, then each part, a path or a value. */
+    @ProposedQueryApi fun concat(vararg parts: Any): StringPath<T> = proposed("concat")
 }
 
 /** A `boolean` member. */
@@ -102,6 +149,25 @@ class CollectionPath<T, E> internal constructor(steps: List<PathStep>) : MemberP
 
     /** Marten's `Contains(value)` on a collection of scalars. */
     infix fun contains(value: E): Filter<T> = Filter(ContainsNode(steps, value))
+
+    // ---- proposed, not built: every call is refused (ProposedQueryApi) ----
+
+    @ProposedQueryApi fun isEmpty(): Filter<T> = proposed("isEmpty")
+
+    /** Marten's `All(predicate)`. */
+    @ProposedQueryApi infix fun all(filter: Filter<E>): Filter<T> = proposed("all")
+
+    /** Marten's `Count`, `Count()` and `Length`. */
+    @ProposedQueryApi fun size(): ComparablePath<T, Int> = proposed("size")
+
+    /** Marten's `Count(predicate)`. */
+    @ProposedQueryApi fun count(filter: Filter<E>): ComparablePath<T, Int> = proposed("count(filter)")
+
+    /** Marten's `x.Children[index]`, an element that is an object. */
+    @ProposedQueryApi fun at(index: Int): ObjectPath<T, E> = proposed("at")
+
+    /** Marten's `x.Numbers[index]`, an element that is a scalar. */
+    @ProposedQueryApi fun valueAt(index: Int): ComparablePath<T, E> = proposed("valueAt")
 }
 
 /** A member that is an object with members of its own: Java goes into it with [then]. Kotlin writes `/`. */
@@ -109,6 +175,8 @@ class ObjectPath<T, V> internal constructor(steps: List<PathStep>) : MemberPath<
     fun then(next: StringGetter<V>): StringPath<T> = StringPath(steps + MethodReferences.read(next))
     fun then(next: BooleanGetter<V>): BooleanPath<T> = BooleanPath(steps + MethodReferences.read(next))
     fun <N : Comparable<N>> then(next: ComparableGetter<V, N>): ComparablePath<T, N> = ComparablePath(steps + MethodReferences.read(next))
+    fun then(next: LocalDateGetter<V>): ComparablePath<T, java.time.LocalDate> = ComparablePath(steps + MethodReferences.read(next))
+    fun then(next: LocalDateTimeGetter<V>): ComparablePath<T, java.time.LocalDateTime> = ComparablePath(steps + MethodReferences.read(next))
     fun <E> then(next: CollectionGetter<V, E>): CollectionPath<T, E> = CollectionPath(steps + MethodReferences.read(next))
     fun <N> then(next: Getter<V, N>): ObjectPath<T, N> = ObjectPath(steps + MethodReferences.read(next))
 }

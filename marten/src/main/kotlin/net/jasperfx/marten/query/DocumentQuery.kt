@@ -72,6 +72,57 @@ class DocumentQuery<T : Any> internal constructor(
     /** The statement [toList] sends. */
     fun toCommand(): QueryCommand = command { sql -> writeDocuments(Plan(session, type), sql) }
 
+    // ---- proposed, not built: every call is refused (ProposedQueryApi). One method for Count and LongCount ----
+
+    @ProposedQueryApi fun count(): Long = proposed("count()")
+    @ProposedQueryApi fun count(filter: Filter<in T>): Long = proposed("count(filter)")
+    @ProposedQueryApi fun any(): Boolean = proposed("any()")
+    @ProposedQueryApi fun any(filter: Filter<in T>): Boolean = proposed("any(filter)")
+
+    /** Marten's `First`: fails with `NoSuchElementException` over no rows. */
+    @ProposedQueryApi fun first(): T = proposed("first()")
+    @ProposedQueryApi fun firstOrNull(): T? = proposed("firstOrNull()")
+
+    /** Marten's `Single`: fails over no rows and over two. */
+    @ProposedQueryApi fun single(): T = proposed("single()")
+    @ProposedQueryApi fun singleOrNull(): T? = proposed("singleOrNull()")
+    @ProposedQueryApi fun last(): T = proposed("last()")
+    @ProposedQueryApi fun lastOrNull(): T? = proposed("lastOrNull()")
+
+    @ProposedQueryApi fun <V : Number> sum(member: MemberPath<in T, V>): V = proposed("sum(member)")
+    @ProposedQueryApi fun <V : Any> min(member: MemberPath<in T, V>): V? = proposed("min(member)")
+    @ProposedQueryApi fun <V : Any> max(member: MemberPath<in T, V>): V? = proposed("max(member)")
+    @ProposedQueryApi fun average(member: MemberPath<in T, out Number>): Double? = proposed("average(member)")
+    @ProposedQueryApi fun <V : Number> sum(member: KProperty1<in T, V?>): V = proposed("sum(member)")
+    @ProposedQueryApi fun <V : Any> min(member: KProperty1<in T, V?>): V? = proposed("min(member)")
+    @ProposedQueryApi fun <V : Any> max(member: KProperty1<in T, V?>): V? = proposed("max(member)")
+    @ProposedQueryApi fun average(member: KProperty1<in T, Number?>): Double? = proposed("average(member)")
+
+    /** Marten's `DistinctBy`. */
+    @ProposedQueryApi fun distinctBy(member: MemberPath<in T, *>): DocumentQuery<T> = proposed("distinctBy(member)")
+    @ProposedQueryApi fun distinctBy(member: KProperty1<in T, *>): DocumentQuery<T> = proposed("distinctBy(member)")
+
+    /** Marten's `SelectMany`: the elements of a collection member as the rows, filtered, ordered and projected by their own members. */
+    @ProposedQueryApi fun <E : Any> selectMany(collection: CollectionPath<in T, E>): DocumentQuery<E> = proposed("selectMany(collection)")
+    @ProposedQueryApi fun <E : Any> selectMany(collection: KProperty1<in T, Iterable<E>?>): DocumentQuery<E> = proposed("selectMany(collection)")
+
+    /** Marten's `GroupBy`, by one key or several. */
+    @SafeVarargs
+    @ProposedQueryApi fun groupBy(vararg keys: MemberPath<in T, *>): GroupedQuery<T> = proposed("groupBy(keys)")
+    @SafeVarargs
+    @ProposedQueryApi fun groupBy(vararg keys: KProperty1<in T, *>): GroupedQuery<T> = proposed("groupBy(keys)")
+
+    /** Marten's `Join`: the rows of both whose keys are equal. */
+    @ProposedQueryApi fun <R : Any, K> join(other: DocumentQuery<R>, leftKey: MemberPath<in T, K>, rightKey: MemberPath<in R, K>): JoinedQuery<T, R> = proposed("join")
+    @ProposedQueryApi fun <R : Any, K> leftJoin(other: DocumentQuery<R>, leftKey: MemberPath<in T, K>, rightKey: MemberPath<in R, K>): JoinedQuery<T, R> = proposed("leftJoin")
+    @ProposedQueryApi fun <R : Any, K> rightJoin(other: DocumentQuery<R>, leftKey: MemberPath<in T, K>, rightKey: MemberPath<in R, K>): JoinedQuery<T, R> = proposed("rightJoin")
+
+    /**
+     * LINQ applies its operators in the order they are written, so a `Where` after a `Take` filters the page. This
+     * builder has one place for each of its parts; the rows of this query as the source of a new one is this call.
+     */
+    @ProposedQueryApi fun asSource(): DocumentQuery<T> = proposed("asSource()")
+
     /**
      * Marten's `Select(x => new R { … })`: each document as an [resultType] made of the members [bindings] name.
      * The result's JSON is built by the server (`jsonb_build_object`) and read by the store's serializer.
@@ -269,6 +320,15 @@ class ProjectedQuery<R : Any> internal constructor(
 
     /** The statement [toList] sends. */
     fun toCommand(): QueryCommand = command(write)
+
+    // ---- proposed, not built: every call is refused (ProposedQueryApi) ----
+
+    @ProposedQueryApi fun distinct(): ProjectedQuery<R> = proposed("distinct()")
+    @ProposedQueryApi fun count(): Long = proposed("count() of a projection")
+    @ProposedQueryApi fun any(): Boolean = proposed("any() of a projection")
+    @ProposedQueryApi fun first(): R = proposed("first() of a projection")
+    @ProposedQueryApi fun firstOrNull(): R? = proposed("firstOrNull() of a projection")
+    @ProposedQueryApi fun single(): R = proposed("single() of a projection")
 }
 
 /** The entry point for Java, and what the Kotlin extension calls: `Queries.query(session, Target.class)`. */
