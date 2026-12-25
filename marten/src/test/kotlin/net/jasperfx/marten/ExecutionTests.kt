@@ -1,5 +1,6 @@
 package net.jasperfx.marten
 
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.weasel.*
 
 import net.jasperfx.marten.testing.*

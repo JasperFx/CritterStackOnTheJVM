@@ -805,10 +805,10 @@ not this file. Theory cases count once.
 
 | Test | Status | Where, or why |
 |---|---|---|
-| `carries_the_same_hint_for_an_IRevisioned_document` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
-| `carries_the_update_revision_hint_for_a_document_with_no_revision_interface` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
-| `keeps_the_opening_that_ConcurrencyException_uses` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
-| `the_exception_still_carries_the_doc_type_and_id` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException. |
+| `carries_the_same_hint_for_an_IRevisioned_document` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare net.jasperfx.ConcurrencyException. |
+| `carries_the_update_revision_hint_for_a_document_with_no_revision_interface` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare net.jasperfx.ConcurrencyException. |
+| `keeps_the_opening_that_ConcurrencyException_uses` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare net.jasperfx.ConcurrencyException. |
+| `the_exception_still_carries_the_doc_type_and_id` | deferred | marten: document storage, the numeric revision guard's concurrency message. Compare net.jasperfx.ConcurrencyException. |
 
 ## Weasel.Core.Tests / object_name_normalization_conformance.cs
 

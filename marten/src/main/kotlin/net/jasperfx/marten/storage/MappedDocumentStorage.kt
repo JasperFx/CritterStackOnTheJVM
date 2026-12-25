@@ -12,7 +12,7 @@ import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
-import net.jasperfx.weasel.ConcurrencyException
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.weasel.DocumentAlreadyExistsException
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.ScalarReader

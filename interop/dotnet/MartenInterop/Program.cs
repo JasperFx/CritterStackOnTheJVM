@@ -19,7 +19,7 @@ namespace MartenInterop;
 /// The answer is one JSON document written to --out. The exit code is 0 unless the command itself could not run;
 /// a schema difference or a failed append is DATA in the answer, for the JVM test to assert on.
 /// </summary>
-public static class Program
+public static partial class Program
 {
     // The console's own report format, deliberately not Marten's serializer: enums by name, so a report shows that
     // .NET decoded a stored integer into the member it stands for.
@@ -66,6 +66,7 @@ public static class Program
                 "duplicated-calls" => await DuplicatedCalls(options),
                 "foreign-key-calls" => await ForeignKeyCalls(options),
                 "search-calls" => await SearchCalls(options),
+                "event-calls" => await EventCalls(options),
                 "serialize-matrix" => SerializeMatrix(options),
                 "naming" => await Naming(options),
                 "deserialize-matrix" => await DeserializeMatrix(options),

@@ -23,7 +23,7 @@ import net.jasperfx.marten.test.WireCounter
 import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.testing.NoDatabase
 import net.jasperfx.marten.testing.TestDataSource
-import net.jasperfx.weasel.ConcurrencyException
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.SqlText
 import net.jasperfx.weasel.tables.Table

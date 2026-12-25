@@ -135,6 +135,16 @@ object InteropShapes {
      */
     const val SEARCH_TWO_INDEXES_OF_ONE_NAME = "search-two-indexes-of-one-name"
 
+    /**
+     * The first event slice (#8): Guid streams with the inline snapshots of the event slice fixtures, the same with
+     * string-keyed streams, and both with no snapshot, where every aggregate is live. Camel-cased JSON on the .NET
+     * side, which is the JVM store's default names.
+     */
+    const val EVENT_SLICE = "event-slice"
+    const val EVENT_SLICE_STRING = "event-slice-string"
+    const val EVENT_SLICE_LIVE = "event-slice-live"
+    const val EVENT_SLICE_LIVE_STRING = "event-slice-live-string"
+
     /** The two search index shapes. */
     val search: List<String> = listOf(SEARCH_INDEXES, SEARCH_INDEXES_UNACCENT)
 
@@ -153,7 +163,7 @@ object InteropShapes {
     /** The shapes the schema parity checks run on. */
     val parity: List<String> =
         listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
-            INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS + search
+            INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS + search + EVENT_SLICE_LIVE + EVENT_SLICE_LIVE_STRING
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix
@@ -214,6 +224,9 @@ object JvmStoreSchema {
                     InteropShapes.SEARCH_INDEXES_UNACCENT -> SearchShapes.configure(options.useNGramSearchWithUnaccent(true))
                     InteropShapes.SEARCH_WEIGHTED_ON_VARCHAR_COLUMN -> SearchShapes.configureWeightedOnVarcharColumn(options)
                     InteropShapes.SEARCH_TWO_INDEXES_OF_ONE_NAME -> SearchShapes.configureTwoIndexesOfOneName(options)
+                    // #8: the events of EventSliceFixtures.cs with every aggregate live, as EventSliceShapes.ConfigureLive
+                    InteropShapes.EVENT_SLICE_LIVE -> EventSliceShapes.configureLive(options, keyed = false)
+                    InteropShapes.EVENT_SLICE_LIVE_STRING -> EventSliceShapes.configureLive(options, keyed = true)
                 }
             }
             .registerDocumentType(InteropUser::class.java)
@@ -249,7 +262,9 @@ object JvmStoreSchema {
                     InteropShapes.DEFAULT, InteropShapes.NUMERIC_IDS, InteropShapes.NUMERIC_IDS_OUTSIDE_THE_SCHEMA,
                     InteropShapes.INDEXES, InteropShapes.INDEXES_STRING_ENUMS, in InteropShapes.duplicated,
                     InteropShapes.DUPLICATED_LOCAL_TIME_WITH_ZONE, InteropShapes.FOREIGN_KEYS, in InteropShapes.search,
-                    InteropShapes.SEARCH_WEIGHTED_ON_VARCHAR_COLUMN, InteropShapes.SEARCH_TWO_INDEXES_OF_ONE_NAME, in InteropShapes.foreignKeyDeclaredTwice, in InteropShapes.foreignKeyProbes -> {}
+                    InteropShapes.SEARCH_WEIGHTED_ON_VARCHAR_COLUMN, InteropShapes.SEARCH_TWO_INDEXES_OF_ONE_NAME, in InteropShapes.foreignKeyDeclaredTwice, in InteropShapes.foreignKeyProbes,
+                    // set where the shape's documents are, above: the event types, and the stream identity of the keyed shape
+                    InteropShapes.EVENT_SLICE_LIVE, InteropShapes.EVENT_SLICE_LIVE_STRING -> {}
                     InteropShapes.METADATA -> events.enableAllMetadata()
                     InteropShapes.STRING_STREAMS -> events.streamIdentity(StreamIdentity.AS_STRING)
                     InteropShapes.CONJOINED -> events.tenancyStyle(TenancyStyle.CONJOINED)

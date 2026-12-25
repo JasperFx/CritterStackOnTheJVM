@@ -2,7 +2,7 @@ package net.jasperfx.interop
 
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.testing.TestDataSource
-import net.jasperfx.weasel.ConcurrencyException
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.SqlText
 import net.jasperfx.weasel.testing.Results

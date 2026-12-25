@@ -59,7 +59,7 @@ Weasel.Core.Tests	event_loader_base	*	deferred	marten: event loading, EventLoade
 Weasel.Core.Tests	OrderAggregate	*	deferred	event_storage_eventloader_seams: marten, event loading (allow list with upcast sources, shared row reader, per-event Quick append with metadata binders).
 Weasel.Core.Tests	identification_has_a_non_generic_facade	*	n/a	.NET Native AOT: identity strategies reachable without closing a generic over value types at runtime (MakeGenericType); the JVM erases generics.
 Weasel.Core.Tests	neutral_type_mapping_failure_names_no_provider	*	n/a	The message of Weasel.Core's provider-neutral builder named SQL Server's package for every provider; one provider here.
-Weasel.Core.Tests	numeric_revision_concurrency_message	*	deferred	marten: document storage, the numeric revision guard's concurrency message. Compare weasel ConcurrencyException.
+Weasel.Core.Tests	numeric_revision_concurrency_message	*	deferred	marten: document storage, the numeric revision guard's concurrency message. Compare net.jasperfx.ConcurrencyException.
 Weasel.Core.Tests	overrides_keep_their_trim_annotations	*	n/a	.NET trimming annotations (DynamicallyAccessedMembers on overrides).
 Weasel.Core.Tests	parameter_count_reports_the_current_command	counts_parameters_appended_one_at_a_time	adapted	CommandBuilderTests.statement_1_parameter_count_restarts_per_statement_and_pgjdbc_renumbers_on_the_wire: parameterCount counts the open statement's parameters.
 Weasel.Core.Tests	parameter_count_reports_the_current_command	resets_at_a_command_boundary_that_really_splits	adapted	CommandBuilderTests.statement_1_parameter_count_restarts_per_statement_and_pgjdbc_renumbers_on_the_wire: parameterCount restarts at startNewCommand, totalParameterCount does not.

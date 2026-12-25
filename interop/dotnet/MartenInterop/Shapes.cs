@@ -181,6 +181,17 @@ public static class Shapes
         // Not a parity shape: an index both runtimes read as changed at every migration. The harness records it.
         new("search-two-indexes-of-one-name", "A full-text index and an ngram index given one name by their callbacks.", SearchShapes.ConfigureTwoIndexesOfOneName),
         new("search-weighted-on-varchar-column", "A weighted full-text index over a duplicated varchar column.", SearchShapes.ConfigureWeightedOnVarcharColumn),
+
+        // The first event slice (#8): streams either runtime starts, appends to, fetches for writing and aggregates,
+        // with inline single-stream snapshots stored as documents. Camel-cased JSON, the JVM store's default names.
+        new("event-slice", "Guid streams with the inline snapshots of EventSliceFixtures.cs.", EventSliceShapes.Configure),
+        new("event-slice-string", "String-keyed streams with the inline snapshots of EventSliceFixtures.cs.", EventSliceShapes.ConfigureKeyed),
+        new("event-slice-live", "Guid streams with the events of EventSliceFixtures.cs and no snapshot: every aggregate is live.", EventSliceShapes.ConfigureLive),
+        new("event-slice-live-string", "String-keyed streams with the events of EventSliceFixtures.cs and no snapshot.", o =>
+        {
+            EventSliceShapes.ConfigureLive(o);
+            o.Events.StreamIdentity = StreamIdentity.AsString;
+        }),
     ];
 
     /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>

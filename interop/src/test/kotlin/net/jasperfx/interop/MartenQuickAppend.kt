@@ -1,6 +1,6 @@
 package net.jasperfx.interop
 
-import net.jasperfx.weasel.EventStreamUnexpectedMaxEventIdException
+import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.PgArrays
@@ -85,7 +85,7 @@ class MartenQuickAppend(
 
     /** MT003 is the function's own version check: Marten's `EventStreamUnexpectedMaxEventIdException`. */
     override fun transform(e: PSQLException): Throwable? =
-        if (e.sqlState == "MT003") EventStreamUnexpectedMaxEventIdException(e.serverErrorMessage?.message ?: "MT003", e) else null
+        if (e.sqlState == "MT003") EventStreamUnexpectedMaxEventIdException(stream, null, expectedVersion ?: -1L, -1L, e) else null
 
     override fun couldHaveRaised(sem: ServerErrorMessage): Boolean =
         sem.where?.contains("mt_quick_append_events") == true || sem.routine?.contains("mt_quick_append_events") == true

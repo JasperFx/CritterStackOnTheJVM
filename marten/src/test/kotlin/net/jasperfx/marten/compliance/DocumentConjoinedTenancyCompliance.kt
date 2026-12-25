@@ -6,7 +6,7 @@ import net.jasperfx.marten.compliance.model.ComplianceGadget
 import net.jasperfx.marten.compliance.model.ComplianceLedgerEntry
 import net.jasperfx.marten.compliance.model.ComplianceShipment
 import net.jasperfx.marten.compliance.model.ComplianceWidget
-import net.jasperfx.weasel.ConcurrencyException
+import net.jasperfx.ConcurrencyException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows

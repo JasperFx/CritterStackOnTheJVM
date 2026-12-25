@@ -9,7 +9,7 @@ import net.jasperfx.marten.SessionOptions;
 import net.jasperfx.marten.StoreOptions;
 import net.jasperfx.marten.UseOptimisticConcurrency;
 import net.jasperfx.marten.Version;
-import net.jasperfx.weasel.ConcurrencyException;
+import net.jasperfx.ConcurrencyException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;

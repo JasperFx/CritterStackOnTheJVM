@@ -1,0 +1,333 @@
+# Events: start a stream, append, read it and aggregate it (#8)
+
+The first event slice on the real store. A session starts a stream or appends to one through `session.events`; the
+save writes each stream's events with one call of the store's own `mt_quick_append_events`, in the same composite and
+the same round trip as the session's documents. A stream is read back whole, and aggregated live.
+
+The reference is Marten 10.7.0 (`src/Marten/Events`: `EventStore.Operations.cs`, `EventGraph.Actions.cs`,
+`QuickEventAppender.cs`, `Operations/QuickAppendEventsOperationBase.cs`, `LockStreamsForAppend.cs`,
+`EventStatement.cs`) with JasperFx 3.38.1, which it pins. The database side is Marten's exactly: the same function
+with the same source, the same parameters in the same order, and the same rows. The names of the API are the JVM's.
+
+```java
+try (DocumentSession session = store.lightweightSession()) {
+    session.getEvents().startStream(Trip.class, tripId, new TripStarted("ann", 3), new TripLeg(5));
+    session.store(invoice);
+    session.saveChanges();            // one round trip: the events first, then the document
+}
+
+try (QuerySession session = store.querySession()) {
+    List<EventEnvelope<?>> events = session.getEvents().fetchStream(tripId);
+    Trip trip = session.getEvents().aggregateStream(Trip.class, tripId);
+}
+```
+
+Kotlin has the same calls, `session.events`, and the reified `startStream<Trip>(tripId, …)` and
+`aggregateStream<Trip>(tripId)`.
+
+**Scope.** This page grows with the slice. Built so far: starting a stream, appending, reading a whole stream and
+live aggregation, for Guid stream ids and for string keys. Inline snapshots, `fetchForWriting` and the command
+pipeline on this path are the slice's next two pushes. The nodes after the slice own the rest: the appends that
+expect a version or take the stream exclusively, the identity guards, strong-typed stream ids, event reads with
+bounds and queries, `fetchLatest`, conjoined tenancy for events, archiving, multi-stream and async projections, DCB.
+
+## Configuration
+
+```java
+StoreOptions.builder(dataSource)
+    .events(events -> events
+        .streamIdentity(StreamIdentity.AS_STRING)      // AS_GUID by default
+        .addEventType(TripStarted.class)               // or addEventTypes(collection)
+        .mapEventType(TripEnded.class, "trip_closed")  // another alias than the class's own
+        .clock(clock))                                 // where event timestamps come from; the system's UTC clock by default
+    .projections(projections -> projections
+        .add(new TripProjection(), ProjectionLifecycle.LIVE))
+    .buildStore();
+```
+
+- **Event types.** An event is any object. Its class is registered at its first append; `addEventType` registers it
+  up front, which a store needs for a type it only reads (an event another service or runtime appended). A sealed
+  type registers what it permits. The alias (the `type` column) is the cross-runtime key
+  ([the event model](../core/EVENT_MODEL.md)): the class's short name in snake case (`TripStarted` is
+  `trip_started`), `@EventTypeName`, or `mapEventType`.
+- **The clock** is `java.time.Clock`. Marten's default append mode, `QuickWithServerTimestamps`, takes each event's
+  timestamp from the store's `TimeProvider`; this is its twin. It is the only append mode (the owner's scope
+  decisions: no rich append).
+- **Projections.** `add(projection, LIVE)` registers a `SingleStreamProjection` with an explicit `evolve`, the path
+  every language has: plain `javac`, no annotation processor. The aggregate type is read from the projection's
+  first type argument, or named with `add(aggregateType, projection, LIVE)`. An aggregate with conventional
+  `create` / `apply` methods needs no registration: its evolver is the one the KSP processor generated
+  (`jasperfx-ksp`, Kotlin). `liveStreamAggregation(type)` names such a type so that the store knows it as an
+  aggregate type. Only `LIVE` is accepted until the inline snapshots are built.
+
+## The calls
+
+`session.events` is a `QueryEventStore` on a query session and an `EventStoreOperations` on a document session
+(`net.jasperfx.marten.events`).
+
+| JVM | Marten |
+|---|---|
+| `startStream(aggregateType, id, events…)` | `StartStream<T>(Guid, …)`, `StartStream(Type, Guid, …)` |
+| `startStream(aggregateType, key, events…)` | `StartStream<T>(string, …)`, `StartStream(Type, string, …)` |
+| `startStream(id, events…)`, `startStream(key, events…)` | `StartStream(Guid, …)`, `StartStream(string, …)` |
+| `startNewStream(aggregateType, events…)` | `StartStream<T>(…)`, `StartStream(Type, …)`: the store makes the id |
+| `append(id, events…)`, `append(key, events…)` | `Append(Guid, …)`, `Append(string, …)` |
+| `fetchStream(id)`, `fetchStream(key)` | `FetchStreamAsync(Guid)`, `FetchStreamAsync(string)`, with no bound |
+| `aggregateStream(aggregateType, id)`, `aggregateStream(aggregateType, key)` | `AggregateStreamAsync<T>(Guid)`, `AggregateStreamAsync<T>(string)`, with no bound |
+
+- **Every call that takes events comes twice:** with the events one by one, and with a collection
+  (`Iterable`). Java and Kotlin pick the collection form for a `List`; a collection handed to the first form would
+  be one event.
+- **Each write call returns the `StreamAction`** (`net.jasperfx.events`), which holds the events. After the save
+  each event has its version, its sequence and its timestamp.
+- **`startNewStream`** is Marten's `StartStream<T>(params object[] events)`. It has a name of its own because, on
+  the JVM, a first event that is a `UUID` or a `String` would otherwise pick the overload that takes an id. The id
+  is a sequential Guid (`SequentialGuid`, as Marten's `StreamIdGenerator`), or a random Guid as text for a store
+  with string keys, as in Marten.
+- **`fetchStream`** reads the whole stream. It is here because the ported tests, and the interop checks, read
+  streams back; its bounds (a version, a time, a starting point), the stream's state and the queries over events
+  are the reads node's.
+- **An event the application wrapped itself** (`Event.of(data)`, with its own id, timestamp or headers) is taken as
+  it is, as in Marten's `BuildEvent`.
+
+### What is refused at the call
+
+| Call | Refusal |
+|---|---|
+| a call with a `UUID` on a store with string keys, or with a key on a store with Guid ids | `IllegalStateException` (Marten: `InvalidOperationException`) |
+| a start or an append with the empty `UUID`, or an empty key | `IllegalArgumentException` (Marten: `ArgumentOutOfRangeException`) |
+| a start with no event | `EmptyEventStreamException` |
+| a write on a query session, or on a closed one | as every session write |
+
+An append with no event is taken, as in Marten, and writes nothing.
+
+## The save
+
+`saveChanges()` writes the session's streams with its documents, in one composite and one round trip:
+
+1. **When two or more streams have events,** Marten's lock statement first (marten#6083), so that two sessions
+   appending to the same streams in opposite orders wait for each other and neither deadlocks:
+   `select 1 from <schema>.mt_streams where id = any(?) order by id for no key update`.
+2. **One statement per stream that has events,** in the order the session saw the streams, for a start and for an
+   append alike:
+   `select <schema>.mt_quick_append_events(?, ?::varchar, ?::varchar, ?, ?::varchar[], ?::varchar[], ?::jsonb[], null::bytea[], [metadata,] ?::timestamptz[], <expected version>)`.
+3. **Then the session's other operations,** in the order the session's foreign keys give them
+   ([Indexes](INDEXES.md)). Marten writes a save's events first too.
+
+Two appends to one stream in one session are one `StreamAction` and one statement, as in Marten (a start is always
+its own).
+
+### What the statement binds
+
+| Parameter | Value |
+|---|---|
+| `stream` | the `UUID`, or the key (`::varchar`) |
+| `stream_type` | the aggregate type's alias (`QuestParty` is `quest_party`: the class's short name as a table alias, as Marten's), or null for a start with no aggregate type and for an append |
+| `tenantid` | the session's tenant |
+| `event_ids` | each event's id: a random `UUID` unless the application set one |
+| `event_types` | each event's alias |
+| `dotnet_types` | each event's Java class name (see "Where the JVM differs") |
+| `bodies` | each event's data as the store's serializer writes it ([JSON](JSON.md)) |
+| `bdatas` | null: binary serialization is a later phase. Marten sends an array of nulls; the rows are the same |
+| `causation_ids`, `correlation_ids`, `headers`, `user_names` | only for the metadata the store keeps, in this order, which is Marten's: the session's ids and headers, or what the application set on the event. An event with no header is a SQL null in the array |
+| `timestamps` | each event's timestamp: the store's clock at the save, once for all the events of the stream, unless the application set one. Cut to microseconds as Npgsql cuts a `DateTimeOffset`, through `NpgsqlMoments`. A time outside the years 1 to 9999, which .NET cannot hold, is refused |
+| `expected_version` | 0 for a start, so that a stream that exists refuses it; null for an append |
+
+The function answers `[the stream's version, seq_1 … seq_n]`. The last event takes the stream's version and the
+others count down from it, as in Marten's `PostprocessAsync`; each takes its sequence.
+
+**Nothing a stream or an event carries is spliced into SQL** (#1): the stream key, the tenant id, the aliases and
+the class names are bound parameters, and the function's and tables' names go through `DbObjectName`.
+
+### What a save refuses
+
+| Refusal | Exception |
+|---|---|
+| a start of a stream that is stored (the function's `MT003`, or the streams' key when two starts race) | `ExistingStreamIdCollisionException` (`net.jasperfx.events`), with the id and the aggregate type |
+| two appends that could not see each other (the key of `mt_events` on the stream and the version) | `EventStreamUnexpectedMaxEventIdException`, a `ConcurrencyException` |
+
+Both are Marten's, from the same conditions (`QuickAppendEventsOperationBase.TryTransform`,
+`EventStreamUnexpectedMaxEventIdExceptionTransform`). `ConcurrencyException` is now in `jasperfx`
+(`net.jasperfx.ConcurrencyException`), where JasperFx has it, so that the event exceptions and the document ones
+derive from one type; it was in `weasel`. `weasel` had a class of its own called
+`EventStreamUnexpectedMaxEventIdException` for the spike-era event operations: it is gone, and those operations
+raise this one, so a catch or an assertion names one class whichever path wrote the events.
+
+pgJDBC does not say which statement of a composite failed, so an error is given to the operation that the
+server's message singles out: the function names the stream, and, when two operations of one save are on one stream
+(an append to it and a start of it), the version it was given, which only one of them sent. Marten is told the
+statement by Npgsql and gives the error to the same operation.
+
+**A refused save writes nothing and keeps the session's streams,** as it keeps the session's documents: the next
+`saveChanges()` sends them again, each once, and `ejectAllPendingChanges()` drops them.
+`pendingChanges.streams()` lists them, and a commit's `ChangeSet.streams()` is what a listener is told.
+
+## Reading a stream
+
+```sql
+select d.id, d.type, d.version, d.data, d.seq_id, d.stream_id, d.timestamp, d.tenant_id, d.mt_dotnet_type,
+       d.correlation_id, d.causation_id, d.headers, d.user_name, d.is_archived
+from <schema>.mt_events as d
+where d.is_archived = FALSE and d.is_skipped = FALSE and d.stream_id = ?
+order by d.seq_id
+```
+
+Marten's `EventStatement` for a stream: archived and skipped events are left out, and the order is by sequence. One
+round trip. An event's class is found by its alias among the registered types, then by the row's `mt_dotnet_type`
+when that names a class this JVM can load (an event this store appended, of a type a new process has not registered
+yet); a row that gives neither fails the read with `UnknownEventTypeException`, naming the alias.
+
+## Live aggregation
+
+`aggregateStream(type, id)` reads the stream as above and applies its events in order, in one round trip, and stores
+nothing. The result is null for a stream with no event, and when the last event deleted the aggregate (an `evolve`
+or a conventional `apply` that returns null, or a `shouldDelete`).
+
+- **How the events are applied.** By the projection registered for the type, else by the evolver the KSP processor
+  generated for the type's conventional methods. A type with neither is refused at the call, naming the generated
+  class that is missing.
+- **The id.** The stream's id is written to the aggregate's id member (`@Identity`, or `id`) when it is settable and
+  of the stream's kind, as Marten sets the identity from the stream. A read-only id is left as the fold made it. A
+  live aggregate needs no document mapping, and none is made for it.
+
+## With a .NET store on the same schema
+
+`EventSliceInteropTests` runs against released Marten 10.7.0, on one schema that Marten created, for Guid ids and
+for string keys:
+
+- A stream the JVM starts is read by Marten (`FetchStreamStateAsync`, `FetchStreamAsync`: each event under its own
+  .NET class), aggregated live (`AggregateStreamAsync`) and appended to; the JVM then reads what both wrote. And the
+  reverse.
+- **The rows are compared column by column.** For a typed start, an untyped start and an append that starts the
+  stream, each followed by an append, every column of the `mt_streams` row and of each `mt_events` row is the same
+  from either runtime, but the ids, the sequence, the times and `mt_dotnet_type`.
+- **Both appending to one stream at once** leave every append in the stream, once, in one version sequence with no
+  gap, and the sequence follows the version. A plain append waits for the stream's row (`for no key update`) and is
+  not refused.
+- **Both appending to one stream in turn,** four turns each after the start: versions 1 to 9 in the order of the
+  sequence, written by the JVM and Marten alternately, and both read the nine.
+- **A version Marten expects that a JVM append has passed is refused on Marten's side,** by the exception Marten
+  raises against its own writes: at the fetch, when it is told the version (`FetchForWriting(id, 2)` of a stream the
+  JVM moved to 3), `JasperFx.ConcurrencyException` with "Expected the existing version to be 2, but was 3"; at the
+  save, when the JVM's append came behind its handle, `JasperFx.Events.EventStreamUnexpectedMaxEventIdException`.
+  Nothing of a refused write is stored. The JVM's side of this, a JVM write that names the version it expects, comes
+  with `fetchForWriting`, later in this slice; the two exceptions have the same names on the JVM
+  (`net.jasperfx.ConcurrencyException`, `net.jasperfx.events.EventStreamUnexpectedMaxEventIdException`).
+- **An event whose alias the reader has not registered is read by neither runtime.** The JVM writes an event of a
+  class .NET has nothing for (`type` `trip_rerouted`, `mt_dotnet_type` the Java class name): Marten's read of the
+  stream fails with `JasperFx.Events.UnknownEventTypeException`, "Unknown event type name alias
+  'net.jasperfx.interop.TripRerouted'": with no mapping for the alias Marten tries the row's `mt_dotnet_type` as a
+  .NET type name, and names that in its message. Marten writes an event the JVM has no class for (`trip_refunded`,
+  `MartenInterop.TripRefunded, MartenInterop`): the JVM's read fails with `UnknownEventTypeException`, naming the
+  alias. Each resolves the other's events by the alias alone, so each registers the types it reads.
+
+- **A failed save on Marten's side leaves a row the JVM reads past:** a stream at version 0 with no type (Marten's
+  tombstone stream, see the differences below). `fetchStream` of it is empty and `aggregateStream` null. An
+  application that lists `mt_streams` itself sees these rows.
+
+What both runtimes need, for one stream to be shared:
+
+- **The same alias for each event type.** The classes carry the same short name, or the JVM maps the alias
+  (`mapEventType`, `@EventTypeName`).
+- **The same member names in the data.** The JVM's default names are the declared ones (`rider`); a .NET store
+  writes those under `Casing.CamelCase`. See [JSON](JSON.md).
+- **Each registers the event types it reads.** Neither can load the other's class from `mt_dotnet_type`.
+- **The same aggregate alias,** where the stream's `type` is read: the aggregate classes carry the same short name.
+
+## Where the JVM differs from Marten 10.7.0
+
+- **`mt_dotnet_type` holds the Java class name** (`com.example.TripStarted`), where Marten writes
+  `"<FullName>, <Assembly>"`. The column names the writer's own type, so the two cannot be one value
+  ([the event model](../core/EVENT_MODEL.md)); both runtimes read an event by its alias. Measured: Marten reads the
+  JVM's events, and the JVM Marten's.
+- **A failed save writes no tombstones.** After a save with events that failed, Marten 10.7.0 writes, apart from the
+  caller's transaction, a tombstone stream: a stream row at version 0 with no type, under an id of the process's own
+  (a random Guid per process; the key `mt_tombstone` for string keys), and under it a tombstone event for every
+  event of the failed save that had been given a sequence number. The JVM writes neither. The two cases are apart:
+  - **No sequence was drawn.** The save failed before the append function took a sequence (a start of a stream that
+    is stored, refused by the function ahead of its `nextval`). Marten leaves the stream row alone, with no events
+    under it. The JVM leaves no row, by the lead's answer on the slice's node: `mt_streams` and `mt_events` are
+    exactly as they were (`EventAppendTests`, for both stream identities). **A .NET process on the same schema
+    still leaves its rows:** the JVM reads such a stream as one with no events (`EventSliceInteropTests`, on a row
+    Marten left), and an application that lists `mt_streams` itself sees them.
+  - **Sequences were drawn.** The append function ran, and a later operation of the same save failed. The
+    rollback takes the event rows with it and not the sequence numbers, which a sequence never gives back.
+    - **Marten 10.7.0 fills them with tombstone events** (marten#5454, marten#4765), so `mt_events` has no gap for
+      the async daemon's high-water mark to wait out. Measured (`EventSliceMartenRowsTests`, the console's step
+      `append-then-fail`): an append of two events to a stream at version 2, with three events stored in the
+      schema, in a save whose insert of a stored document id then failed
+      (`JasperFx.DocumentAlreadyExistsException`). Marten had copied the sequences the function answered, 4 and 5,
+      onto the events (their versions 3 and 4). Afterwards the stream is still at version 2; the tombstone
+      stream's row is at version 0 with no type; under it are two events of type `tombstone`
+      (`mt_dotnet_type` `JasperFx.Events.Tombstone, JasperFx.Events`, data `{}`) with `seq_id` 4 and 5 and
+      `version` 4 and 5: a tombstone's version is its sequence, not the version its event would have had
+      (`EventGraph.TryCreateTombstoneBatch`: "to avoid clashes on the id/version constraint"). The next append
+      to the stream takes `seq_id` 6 and version 3; `seq_id` runs 1 to 6 with no gap.
+    - **Marten's write is off the failing save's path, and a process that ends right after the failed save can
+      end without it** (marten#5688): the save throws at once and the tombstones are written by a task of the
+      store's. `DocumentStore.DisposeAsync` then disposes the store's data source before the event graph waits
+      for that task, so a write that has not opened its connection yet fails with `ObjectDisposedException`
+      (`Npgsql.UnpooledDataSource`) and is not made again. Measured with the interop console, each save in a
+      process of its own that disposes its store with `await using` and ends: of 40 refused starts, 3 left no
+      tombstone stream row on PostgreSQL 15 and 3 on PostgreSQL latest; of 40 saves that failed behind an
+      append, none lost its tombstone events on PostgreSQL 15 and 3 lost both on PostgreSQL latest, which left
+      six sequence numbers unused there, as the JVM leaves them. Nothing was written later in any of those. With
+      the console waiting for Marten's pending writes before it disposes the store (Marten's own, internal,
+      `WaitForPendingTombstonesAsync`), 20 of 20 were written in each of the four cases. The interop console
+      waits that way, so the tests that read Marten's tombstones read them every time. A .NET service that keeps
+      running is not in this race *(inferred: its data source stays open)*.
+    - **The JVM writes nothing, in this slice,** and the numbers stay unused (measured, `EventAppendTests`: after
+      two such saves of two events each, the next event's `seq_id` is five past the last stored one). Whether the
+      session knows the numbers depends on how the later operation failed. One the store refuses on reading its
+      answer is read after the append's answer, so the session's events carry the sequences the function drew
+      (measured with an insert of a stored id, which the affected-row count decides; an update of a missing
+      document and a version check are decided the same way *(inferred)*). One the server refuses fails the whole
+      round trip, and pgJDBC hands over no answer of the statements before it: the events keep sequence 0
+      (measured with a start of a stored stream behind the append; a unique index or a foreign key refusing a
+      later statement is the same kind *(inferred)*). So the composite, as built, can know the numbers only in
+      the first kind. Marten knew them in the case measured, where its insert is a plain `insert` that the server
+      refuses *(the statement inferred from its source)*: Npgsql hands over each statement's answer up to the
+      failing one.
+    - **Not decided here.** What the JVM does about such a gap is recorded on the node `event-append-complete`.
+      Until then a failed save of this kind leaves a gap in `seq_id` that a .NET async daemon on the same schema
+      has to wait out as it does any other gap *(inferred)*.
+    - **For the nodes that read across streams.** The tombstone events Marten writes carry the alias `tombstone`,
+      which no JVM store has a class for: a JVM read of the tombstone stream itself would fail as any unknown
+      alias does *(inferred)*. The reads node and the daemon have to know the alias.
+- **Names.** `startNewStream` (above). The guards throw the JDK's `IllegalStateException` and
+  `IllegalArgumentException`.
+- **One way to save.** There is no synchronous and asynchronous pair, and no rich append.
+
+## Marten's tests
+
+Ported by name, in `marten/src/test/kotlin/net/jasperfx/marten/events/EventAppendTests.kt` (schema `events_append`;
+the wire counts are `EventRoundTripTests`, in `events_round_trips`):
+
+| Marten (`src/EventSourcingTests`) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `QuickAppend/quick_append_function_writes_one_stream_tuple_on_start.cs` | 3 | `fetch_for_writing_against_a_missing_stream_still_versions_from_one`: with `fetchForWriting`, in this slice |
+| `QuickAppend/quick_append_with_server_timestamps_end_to_end.cs` | 2 | - |
+| `cannot_start_a_stream_with_zero_events.cs` | 3 | - |
+| `start_stream_should_enforce_that_it_is_a_new_stream.cs` | 1 | the conjoined rows are the event tenancy node's |
+| `capturing_event_versions_on_existing_streams_after_append.cs` | 1 | `running_synchronously` is the same test on the JVM, which has one way to save |
+
+A test that reads a stream's state (`FetchStreamStateAsync`) reads `mt_streams` here: that call is the reads node's.
+
+The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 3 of 7,
+`EventAppendCompliance` 4, `StringStreamIdentityCompliance` 2. The event half of the compliance fixture is
+`EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
+
+## What is measured
+
+- `:marten:test --tests '*EventAppendTests*'`: the event statements ahead of the document's in one composite and one
+  request; one lock statement for a save of several streams; the row a start writes; a refused save leaving both
+  tables exactly as they were, for both stream identities, and keeping the session's streams; a save that failed
+  behind its append leaving no row and a gap in the sequence, with what the session knows of the numbers.
+- `:marten:test --tests '*EventRoundTripTests*'`: counted on the wire, over one connection: a save of events and a
+  document is the composite and the `COMMIT`, however many streams it writes; a read of a stream and a live
+  aggregation are one round trip each.
+- `:interop:test --tests '*EventSlice*'`: the rows of either runtime column by column, both appending at once and
+  in turn, Marten's two refusals of a version a JVM append has passed, and an alias the reader has not registered
+  (`build/spike-results/event-slice-interop.md`); what Marten itself writes for the slice, and what it leaves
+  after a save that failed behind its append (`build/spike-results/event-slice-marten-rows.md`).
+- `:marten-javac-it:test --tests '*PlainJavaEventTests*'`: every call from plain Java, with an explicit `evolve`.

@@ -3,6 +3,7 @@ package net.jasperfx.critterstack.spring
 import net.jasperfx.weasel.*
 
 import net.jasperfx.critterstack.spring.testing.JoinedService
+import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.marten.*
 import net.jasperfx.marten.testing.*
 import net.jasperfx.weasel.testing.*

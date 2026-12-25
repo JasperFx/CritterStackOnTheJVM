@@ -90,7 +90,8 @@ What can be queued on a `DocumentSession`:
 | `queueSqlCommand(placeholder, sql, values...)` | the `char placeholder` overload | for SQL that uses `?` itself (the `jsonb` operators) |
 | `eject(document)`, `ejectAllOfType(type)` | `Eject`, `EjectAllOfType` | below |
 | `ejectAllPendingChanges()` | `EjectAllPendingChanges` | discards everything queued; the identity map is kept |
-| `pendingChanges` | `PendingChanges` | a snapshot: `operations()`, `inserted()`, `updated()`, `deleted()` (a `DocumentDeletion` each: the type and the id), `operationsFor(type)`, `hasOutstandingWork()` |
+| `pendingChanges` | `PendingChanges` | a snapshot: `operations()`, `inserted()`, `updated()`, `deleted()` (a `DocumentDeletion` each: the type and the id), `operationsFor(type)`, `hasOutstandingWork()`, and `streams()`: the streams started or appended to (#8) |
+| `events` | `Events` | the event store: reads on a query session, starts and appends on a document session ([Events](EVENTS.md)) |
 
 `queueSqlCommand` follows Marten's rule: one statement per call. A trailing semicolon is dropped and a statement that
 holds another one is refused. The SQL is the application's own text; a value never goes into it. A `null` value is
@@ -106,16 +107,21 @@ Raw SQL that reads (a query by SQL, the advanced SQL calls, a stream, the next v
 `saveChanges()`, in order (Marten's `SaveChangesAsync`):
 
 1. Nothing pending: return. No round trip, no connection, no listener call.
-2. Every listener's `beforeSaveChanges(session)`. A listener may queue more work. An exception stops the save:
-   nothing is sent and the pending work is kept.
-3. The pending operations are built into one composite statement and sent, in the order they were queued, unless
-   two of the document types written are joined by a foreign key: then the deletes go first (a referencing type
-   before the type it references), then the operations that name no document type, then the other writes (a
-   referenced type before the type that references it), the operations of one table keeping their order
-   ([INDEXES.md](INDEXES.md), "The order of the writes"; Marten's `UnitOfWork.Sort`).
-4. The commit.
-5. Every listener's `afterCommit(session, changeSet)`.
-6. The unit of work is empty again.
+2. The session's streams become statements, ahead of every other operation ([EVENTS.md](EVENTS.md); Marten's
+   `ProcessEventsAsync`).
+3. The pending operations are put in the order they were queued, unless two of the document types written are
+   joined by a foreign key: then the deletes go first (a referencing type before the type it references), then the
+   operations that name no document type, then the other writes (a referenced type before the type that references
+   it), the operations of one table keeping their order ([INDEXES.md](INDEXES.md), "The order of the writes";
+   Marten's `UnitOfWork.Sort`).
+4. Every listener's `beforeSaveChanges(session)`, which sees all of the above pending. A listener may queue more
+   document work, which is written after what was sorted. An exception stops the save: nothing is sent and the
+   pending work is kept. Events a listener appends here are not part of this save's statements, as in Marten
+   *(inferred from Marten's source, not measured)*.
+5. The operations are built into one composite statement and sent.
+6. The commit.
+7. Every listener's `afterCommit(session, changeSet)`.
+8. The unit of work is empty again.
 
 **When a save fails, nothing was committed and the pending work is kept**, so the caller may eject what failed and
 save again. A kept operation writes its command again on the next save, from the document as it is then.
@@ -311,8 +317,9 @@ store's options (or the `mt_streams` name) and `QuickAppendEvents` the store's o
 `mt_quick_append_events`, Marten 10's function, in the store's events schema, with the tenant of the session that
 appends and, for the metadata columns the store keeps, the session's correlation id, causation id, user name and
 headers, read when the command is written and therefore after the before-save listeners. It is still the spike's
-append (Guid stream ids, no stream type, no .NET type name, no tags, one metadata value for every event of the call);
-`event-append-complete` replaces it. A version check that fails in the function (`MT003`) and the unique violations
+append (Guid stream ids, no stream type, no .NET type name, no tags, one metadata value for every event of the call).
+The store's own append is `session.events` ([Events](EVENTS.md), #8); the spike operations stay only until the
+command pipeline moves onto it, later in #8. A version check that fails in the function (`MT003`) and the unique violations
 two concurrent appends to one stream end in (`mt_events`' stream-and-version key, or the streams' primary key when
 both started the stream) are `EventStreamUnexpectedMaxEventIdException`, so the pipeline re-runs the command.
 

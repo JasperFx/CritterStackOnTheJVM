@@ -18,7 +18,7 @@ import net.jasperfx.marten.test.WireCounter
 import net.jasperfx.marten.testing.NoDatabase
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.AggregateFailureException
-import net.jasperfx.weasel.ConcurrencyException
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.DocumentAlreadyExistsException
 import net.jasperfx.weasel.Identifier

@@ -3,9 +3,8 @@ package net.jasperfx.marten
 import net.jasperfx.marten.testing.SpikeStore
 import net.jasperfx.marten.testing.Accounts
 import net.jasperfx.marten.testing.NoDatabase
-import net.jasperfx.weasel.ConcurrencyException
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.weasel.ConcurrentUpdateException
-import net.jasperfx.weasel.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.weasel.testing.Db
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -31,7 +30,7 @@ class ConflictRerunSettingTests {
     private fun isConflict(e: Throwable): Boolean {
         var t: Throwable? = e
         while (t != null) {
-            if (t is EventStreamUnexpectedMaxEventIdException || t is ConcurrentUpdateException || t is ConcurrencyException) return true
+            if (t is ConcurrentUpdateException || t is ConcurrencyException) return true
             if (t is org.postgresql.util.PSQLException && (t.sqlState == "40001" || t.sqlState == "MT003")) return true
             t = t.cause
         }

@@ -1,12 +1,12 @@
 package net.jasperfx.interop
 
 import com.zaxxer.hikari.HikariDataSource
+import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.marten.StreamVersion
 import net.jasperfx.marten.UpsertDocument
 import net.jasperfx.weasel.BatchExecutor
 import net.jasperfx.weasel.BatchedQuery
 import net.jasperfx.weasel.DbObjectName
-import net.jasperfx.weasel.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.weasel.UnitOfWork
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals

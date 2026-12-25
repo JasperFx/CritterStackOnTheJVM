@@ -3,6 +3,7 @@ package net.jasperfx.marten
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
+import net.jasperfx.marten.events.EventStorage
 import net.jasperfx.marten.events.schema.EventTables
 import net.jasperfx.marten.sessions.AutoClosingLifetime
 import net.jasperfx.marten.sessions.BoundLifetime
@@ -77,6 +78,9 @@ class DocumentStore private constructor(
     // What every session of this store shares. Each is safe to share between threads, and none is static: a second
     // store has its own.
     internal val documents = DocumentStorageRegistry(database, serializer)
+
+    /** The store's event side (#8): its registry, and what a session appends and reads with. */
+    internal val events = EventStorage(options, serializer, database)
     internal val compositeCache = CompositeCache()
     internal val readPolicy: RetryPolicy = options.resilience.readRetryPolicy()
     internal val writePolicy: RetryPolicy = options.resilience.writeRetryPolicy()

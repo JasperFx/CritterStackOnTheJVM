@@ -25,7 +25,7 @@ import net.jasperfx.marten.test.StoreFixture
 import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.test.WireCounter
 import net.jasperfx.marten.testing.TestDataSource
-import net.jasperfx.weasel.ConcurrencyException
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.SqlText
 import org.junit.jupiter.api.Assertions.assertArrayEquals

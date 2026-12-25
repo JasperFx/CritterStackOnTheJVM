@@ -13,6 +13,7 @@ import net.jasperfx.weasel.WriteRetryRules
 import net.jasperfx.weasel.schema.AutoCreate
 import net.jasperfx.weasel.schema.MigrationLogger
 import net.jasperfx.weasel.schema.SchemaObject
+import java.time.Clock
 import java.time.Duration
 import java.util.function.Consumer
 import javax.sql.DataSource
@@ -80,6 +81,9 @@ class StoreOptions private constructor(b: Builder) {
 
     /** The event store's settings: Marten's `Events`. */
     val events: EventStoreOptions = b.events.build(b.databaseSchemaName)
+
+    /** The store's projections (#8): Marten's `Projections`. */
+    val projections: ProjectionOptions = b.projections.build()
 
     /** Retries and re-runs. */
     val resilience: ResilienceOptions = b.resilience.build()
@@ -205,6 +209,7 @@ class StoreOptions private constructor(b: Builder) {
             .defaultTenantUsageEnabled(defaultTenantUsageEnabled).observer(unboundObserver).migrationLogger(migrationLogger)
         builder.applyChangesLockId = explicitLockId
         builder.events = events.toBuilder(databaseSchemaName)
+        builder.projections = projections.toBuilder()
         builder.resilience = resilience.toBuilder()
         builder.serialization = serialization.toBuilder()
         builder.extended.addAll(if (addedUnaccent) extendedSchemaObjects.dropLast(1) else extendedSchemaObjects)
@@ -243,6 +248,7 @@ class StoreOptions private constructor(b: Builder) {
         internal var tenantIdStyle: TenantIdStyle = TenantIdStyle.CASE_SENSITIVE
         internal var defaultTenantUsageEnabled: Boolean = true
         internal var events: EventStoreOptions.Builder = EventStoreOptions.Builder()
+        internal var projections: ProjectionOptions.Builder = ProjectionOptions.Builder()
         internal var resilience: ResilienceOptions.Builder = ResilienceOptions.Builder()
         internal var serialization: SerializationOptions.Builder = SerializationOptions.Builder()
         internal val extended: MutableList<SchemaObject> = ArrayList()
@@ -298,6 +304,9 @@ class StoreOptions private constructor(b: Builder) {
 
         /** Change the event store's settings: `events(e -> e.streamIdentity(StreamIdentity.AS_STRING))`. */
         fun events(configure: Consumer<EventStoreOptions.Builder>): Builder { configure.accept(events); return this }
+
+        /** Register projections: `projections(p -> p.add(new TripProjection(), ProjectionLifecycle.LIVE))`. */
+        fun projections(configure: Consumer<ProjectionOptions.Builder>): Builder { configure.accept(projections); return this }
 
         /** Change the retry settings: `resilience(r -> r.writeRetryRules(WriteRetryRuleSet.MARTEN_PARITY))`. */
         fun resilience(configure: Consumer<ResilienceOptions.Builder>): Builder { configure.accept(resilience); return this }
@@ -491,10 +500,29 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
      */
     val appendMode: EventAppendMode get() = EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS
 
+    /**
+     * The event types registered up front: Marten's `Events.AddEventType`. A type is also registered the first time
+     * it is appended. Registering matters for reading: an event another runtime wrote is found by its alias, and
+     * only a registered type has one. A sealed type registers what it permits.
+     */
+    val eventTypes: List<Class<*>> = java.util.List.copyOf(b.eventTypes)
+
+    /** The aliases given to event types apart from their class names: Marten's `Events.MapEventType`. */
+    val eventTypeAliases: Map<Class<*>, String> = java.util.Collections.unmodifiableMap(LinkedHashMap(b.eventTypeAliases))
+
+    /**
+     * The clock that stamps an event's timestamp when the application set none: Marten's `Events.TimeProvider`.
+     * Read once per stream in a save, and cut to microseconds as Npgsql cuts it.
+     */
+    val clock: Clock = b.clock
+
     private val explicitSchema: String? = b.databaseSchemaName
 
     internal fun toBuilder(storeSchema: String): Builder {
-        val builder = Builder().streamIdentity(streamIdentity).tenancyStyle(tenancyStyle)
+        val builder = Builder().streamIdentity(streamIdentity).tenancyStyle(tenancyStyle).clock(clock)
+        builder.eventTypes.addAll(eventTypes)
+        builder.eventTypeAliases.putAll(eventTypeAliases)
+        builder
             .correlationIdEnabled(metadata.correlationIdEnabled).causationIdEnabled(metadata.causationIdEnabled)
             .headersEnabled(metadata.headersEnabled).userNameEnabled(metadata.userNameEnabled)
             .enableUniqueIndexOnEventId(enableUniqueIndexOnEventId).enableEventTypeIndex(enableEventTypeIndex)
@@ -517,6 +545,9 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         internal var enableUniqueIndexOnEventId: Boolean = false
         internal var enableEventTypeIndex: Boolean = false
         internal var useIdentityMapForAggregates: Boolean = true
+        internal val eventTypes: LinkedHashSet<Class<*>> = LinkedHashSet()
+        internal val eventTypeAliases: LinkedHashMap<Class<*>, String> = LinkedHashMap()
+        internal var clock: Clock = Clock.systemUTC()
 
         /** A schema for the event store apart from the documents'. Lower-cased, as Marten does. */
         fun databaseSchemaName(value: String): Builder { databaseSchemaName = StoreOptions.schemaName(value); return this }
@@ -535,6 +566,26 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         fun enableUniqueIndexOnEventId(value: Boolean): Builder { enableUniqueIndexOnEventId = value; return this }
         fun enableEventTypeIndex(value: Boolean): Builder { enableEventTypeIndex = value; return this }
         fun useIdentityMapForAggregates(value: Boolean): Builder { useIdentityMapForAggregates = value; return this }
+
+        /** Register an event type: Marten's `Events.AddEventType`. A sealed type registers what it permits. */
+        fun addEventType(eventType: Class<*>): Builder { eventTypes.add(eventType); return this }
+
+        /** Register several event types: Marten's `Events.AddEventTypes`. */
+        fun addEventTypes(types: Collection<Class<*>>): Builder { eventTypes.addAll(types); return this }
+
+        /**
+         * Store [eventType] under [alias] in the `type` column, whatever its class is called: Marten's
+         * `Events.MapEventType`. The alias is what another runtime reads the event by.
+         */
+        fun mapEventType(eventType: Class<*>, alias: String): Builder {
+            require(alias.isNotEmpty()) { "An event type alias cannot be empty" }
+            eventTypes.add(eventType)
+            eventTypeAliases[eventType] = alias
+            return this
+        }
+
+        /** The clock that stamps events: Marten's `Events.TimeProvider`. The system's UTC clock unless set. */
+        fun clock(value: Clock): Builder { clock = value; return this }
 
         internal fun build(storeSchema: String): EventStoreOptions = EventStoreOptions(this, storeSchema)
     }

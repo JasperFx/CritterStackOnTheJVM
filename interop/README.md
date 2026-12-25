@@ -78,6 +78,7 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `duplicated-calls` | Writes against the duplicated-field shapes' documents (#42), each call one session and one commit, or one bulk insert: `Store`, `Insert`, `Update`, `BulkInsertAsync` in a named mode, or a named patch, in a tenant or in the default one. A document arrives as the JSON a store keeps for it and is read with Marten's own serializer. Answers with the exception a call raises, PostgreSQL's SQLSTATE and the constraint under it |
 | `foreign-key-calls` | Writes against the foreign key shapes' documents (#42), each call one session and one commit of its steps in the order given, in a tenant or in the default one: a step is a `Store`, an `Insert`, an `Update` or a `Delete` by id of one document. Answers with the exception a key raises, its SQLSTATE and the constraint PostgreSQL names |
 | `search-calls` | Marten's search operators against the search index shapes (#42): stores the documents it is given (a session and a commit for each tenant), then runs each named search (`Search`, `PlainTextSearch` under another configuration, `NgramSearch` on a member, on a nested member and on a duplicated one) in a tenant or in the default one, and answers with the ids each found, or the exception |
+| `event-calls` | The event slice (#8, `docs/marten/EVENTS.md`), each step one session: `start` (typed by an aggregate, or untyped), `append`, `fetch` (`FetchForWritingAsync`, with an expected version or exclusively, then an append and a save) and `read` (the stream's state, its events with every column Marten reads, the live aggregate and the inline snapshots). A fetch can hold its handle until another writer has moved the stream to a version, then append and save. Answers with each step's versions, or the exception a refused step raises |
 | `serialize-matrix` | What Marten's serializer writes, as text, for the fixture of every supported member type (#31): the event and the document. No database |
 | `write-matrix` | Writes that fixture through Marten's session: one event on a new stream and one document |
 | `read-matrix` | Reads fixture events and documents through Marten, whoever wrote them, and says whether each holds the fixture's values |
@@ -109,7 +110,8 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `search-indexes`, `search-indexes-unaccent` | The default, with the eight search index documents of `SearchFixtures.cs` (#42, `docs/marten/INDEXES.md`, "Search indexes") and their 23 search indexes: `InteropSearchWhole` and `InteropSearchConfigured` (the whole document: the default, `italian`, and a name and `french` set in a callback), `InteropSearchArticle` (three full-text indexes over members, one renamed in a callback, one over a nested member, and three ngram indexes, one with a name of its own), `InteropSearchWeighted` (three weighted indexes: the default, `french`, and `italian` with a given name), `InteropSearchDuplicated` (a member duplicated before its full-text and ngram indexes are declared and one duplicated after, and a weighted index over a member duplicated into a `text` column), `InteropSearchTenant` (conjoined, its indexes starting by tenant), `InteropSearchBook` (`[FullTextIndex]` on the class) and `InteropSearchPost` (`[FullTextIndex]` on members: a group of three with a `[DuplicateField]` member among them, another configuration, a name). The second shape sets `Advanced.UseNGramSearchWithUnaccent`, which changes every ngram index and adds the `unaccent` extension |
 | `search-weighted-on-varchar-column` | One document with a weighted full-text index over a member duplicated into its default `varchar` column. No parity shape: both runtimes read the index as changed at every migration (finding 10) |
 | `search-two-indexes-of-one-name` | A full-text index and an ngram index given one name in their callbacks. A shape of the console only: the JVM refuses it when the store is built, and Marten cannot apply it (finding 10) |
-
+| `event-slice-live`, `event-slice-live-string` | The default with the three trip events of `EventSliceFixtures.cs` (#8) and no projection registered: the trip log is aggregated live. Guid stream ids, and string keys. Parity shapes |
+| `event-slice`, `event-slice-string` | The same events with four inline single-stream snapshots (a conventional aggregate, one with an explicit `Evolve`, one with an `int` version member, one that is deleted by an event). Shapes of the console only until the JVM builds inline snapshots, the slice's next push: `EventSliceMartenRowsTests` measures on them what Marten writes |
 | `json-camel`, `json-camel-string-enums`, `json-snake-string-enums` | The serializer settings a .NET store shares JSON with a JVM store under (#31): `UseSystemTextJsonForSerialization` with `Casing.CamelCase`, with `Casing.CamelCase` and `EnumStorage.AsString`, and with `Casing.SnakeCase` and `EnumStorage.AsString`. The JVM store's names are the JVM's own (`taskId`), so no shape has Marten's default casing here. They also register `MemberTypesRecorded` and `MemberTypesDocument`, the fixture of every supported member type (`MemberTypes.cs`). Not schema parity shapes: the event store's schema is the default's |
 
 Every shape also registers the fixture event types and the fixture documents (`Shapes.Baseline`): `InteropUser`
@@ -150,6 +152,7 @@ the member annotation.
 | **Duplicated fields, both directions** (#42) | `SchemaParityTests`, `DuplicatedFieldInteropTests` | **Live** (`docs/marten/INDEXES.md`, "Duplicated fields"). **The columns and their indexes:** the four duplicated-field shapes are parity shapes, so every column's name, type and nullability and every index is compared both ways. **Every write path:** in a schema .NET created and in one the JVM created, under each of the four shapes, a full document, a sparse one and five at .NET's two extremes and with a seventh digit of a second, written by .NET Marten and by the JVM through `store`, `insert`, `update` and a bulk insert in three modes, leave the same values in every duplicated column (`tags` apart in the rows a bulk insert copies, which Marten's cannot write); so does a patch, in the columns it refreshes. **Fractions of a second:** 28 times around a microsecond and around 2000-01-01 hold the same values after Marten's `Store` and after the JVM's, and the value is Npgsql's cut of the ticks. **Writes Marten refuses:** a list in `jsonb`, a UTC time in a column with no zone, a time with no zone in a column with one, an offset that is not zero, and a bulk insert of a `string[]`, each recorded with its error. **A hierarchy, a conjoined table and annotations:** the same, and a unique index over duplicated fields refuses the same writes from either runtime, each with its `DocumentAlreadyExistsException`. **The fill:** the JVM's migration adds the columns to a table with rows, and the rows it filled equal rows .NET Marten stores, inserts and updates, the extremes and the fractions included (finding 8) |
 | **Foreign keys, both directions** (#42) | `SchemaParityTests`, `ForeignKeyInteropTests` | **Live** (`docs/marten/INDEXES.md`, "Foreign keys"). **The constraints:** `foreign-keys` is a parity shape, so every key's name, columns, referenced table and cascade actions, every column a key adds and every index on one are compared both ways with the rest of the schema. **The same writes refused:** in a schema either runtime created, a reference to a document that is not there (stored, inserted or moved by an update), a delete of a referenced document, a reference to another tenant's document between two conjoined types, a reference to a missing row of a table no store owns, and the same for a key on the id, on a nested member, to a string id, to the type itself, to a hierarchy's root and declared by attribute: Marten raises `MartenCommandException` and the JVM `CommandException`, each over 23503 on the same constraint. **The same writes made:** a cascading delete from either runtime removes the other's documents, and a save handed over in an order the keys would refuse (the referencing document first; the referenced document deleted first; a sub-class before the document its root's key names) is saved by both |
 | **Search indexes, both directions** (#42) | `SchemaParityTests`, `SearchIndexInteropTests` | **Live** (`docs/marten/INDEXES.md`, "Search indexes"). **The definitions:** the two search shapes are parity shapes, so each of their 23 full-text, weighted and ngram indexes is compared both ways with the rest of the schema, with the accents kept and taken off; under the setting both stores hold the `unaccent` extension. **The indexes at work:** in a schema either runtime created, through the console's `search-calls`, Marten's `Search`, `PlainTextSearch` and `NgramSearch` find the documents the JVM stored and the ones .NET stored: the whole document, a member index (a word in another member is not found), the index of another configuration over a nested member, the weighted index with null members, trigrams of a member, a nested member and a duplicated column, the group the attribute makes, one tenant's documents; `creme` finds `Crème` only under the setting. The JVM has no search operators yet, and reads the same rows by SQL over the indexed expressions |
+| **The event slice, both directions** (#8) | `SchemaParityTests`, `EventSliceInteropTests`, `EventSliceMartenRowsTests` | **Live** (`docs/marten/EVENTS.md`), through the store's public `session.events` and the console's `event-calls`, for Guid stream ids and for string keys, in one schema .NET created. **Each way:** a stream one runtime starts is read event by event, aggregated live and appended to by the other, and the first then reads what both wrote. **The rows:** for a typed start, an untyped start and an append that starts a stream, every column of the `mt_streams` row and of each `mt_events` row is the same from either runtime, but the ids, the sequence, the times and `mt_dotnet_type`. **Both at once:** .NET and the JVM appending to one stream leave every append in it once, in one version sequence with no gap, and neither is refused. **A failed save:** the stream row at version 0 a refused start on Marten's side leaves is read by the JVM as a stream with no events, and a refused start on the JVM leaves no row. **What Marten writes** for the slice is recorded from Marten itself (finding 11) |
 | **Every supported member type, both directions** (#31) | `MemberTypeRoundTripTests` | **Live**, under four pairs of settings that give both sides the same names (`MemberTypeShapes`: a default JVM store with a .NET store on camel case, with enums as integers and as strings; both on camel case; both on snake case with enums as strings), for a Kotlin class and a Java record with no annotation on a member. The enums carry their .NET names (declared so in Kotlin, `@JsonProperty` on each constant in Java), because .NET stores `InProgress` for a string enum and for a dictionary key. Then: the raw JSON of the two serializers is the same token for token; the JVM reads what .NET wrote into both twins and writes it back the same; .NET reads what the JVM wrote and finds its own fixture's values; and `data::text` of the event and document rows the JVM wrote equals that of the rows .NET wrote. Two probes of values only the JVM can hold: nine fraction digits in a date-time, and nesting deeper than 64 |
 
 The fifteen document tables are the store's own (#34, #36, #37, #39; `docs/marten/DOCUMENTS.md`). Marten 10 creates no
@@ -184,8 +187,10 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
   `InteropShapes.parity` so the schema checks cover it), and add its fixtures to `Fixtures.cs`.
 - **The JVM store's settings for a shape**: `JvmStoreSchema.optionsFor(shape, schema)` maps a shape's name to the
   store's `StoreOptions`. A node that adds a store setting adds its shape there.
-- **The store's append operation**: `MartenQuickAppend` is the harness's stand-in, for the `default` shape only. The
-  `metadata` shape's function takes four more arrays, which nothing sends yet.
+- **The store's append operation**: `MartenQuickAppend` is the harness's stand-in, for the `default` shape only, in
+  the tests that predate `session.events` and name an expected version (`JvmWritesDotnetReadsTests`,
+  `RichAppendCoexistenceTests`, `MemberTypeRoundTripTests`). The store's own append (#8) is what
+  `EventSliceInteropTests` runs; the stand-in goes with the spike event operations, in `event-append-complete`.
 - **A new supported member type** (#31, `docs/marten/JSON.md`): add the member to `MemberTypesRecorded` in
   `MemberTypes.cs` and to both JVM twins (marten's test fixtures, `net.jasperfx.marten.testing.membertypes`:
   `MemberTypes.kt` and `JavaMemberTypes.java`), with the same value in all three. Then run the harness: the test
@@ -198,7 +203,7 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
 
 ## Findings
 
-All ten are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
+All eleven are **measured** by tests in this module, against Marten 10.7.0 on PostgreSQL latest and 15, and regenerated
 into `build/spike-results/` on every run. Anything not measured is marked *(inferred)*.
 
 ### 1. Can a JVM store in the default append mode run beside a .NET store in Rich append mode?
@@ -605,3 +610,70 @@ the store is built (`InvalidDocumentException` naming the index).
 **What the documentation can say.** A .NET store and a JVM store keep a search index the same when they store the
 same names, declare a type's duplicated fields and search indexes in the same order and set the unaccent setting
 alike. A weighted index over a duplicated member wants that member in a `text` column.
+
+### 11. What does Marten write for a stream, and what do two runtimes need to share one?
+
+Measured by `EventSliceMartenRowsTests` (Marten alone, on the console's four event slice shapes) and by
+`EventSliceInteropTests` (#8), against Marten 10.7.0, on PostgreSQL latest and 15. The first is regenerated into
+`build/spike-results/event-slice-marten-rows.md`, the second into `build/spike-results/event-slice-interop.md`.
+
+**What Marten writes.**
+
+- **`mt_streams.type`** is the aggregate's alias (`InteropTripLog` is `interop_trip_log`) for a typed start, and
+  for a stream that `FetchForWritingAsync<T>` starts; it is null for an untyped start and for a plain `Append` that
+  starts the stream.
+- **The events of one save carry one timestamp,** the store's `TimeProvider` at the save, cut to microseconds. The
+  stream's `timestamp` and `created` are the server's `now()`.
+- **`mt_dotnet_type`** is `"<FullName>, <Assembly>"` (`MartenInterop.TripStarted, MartenInterop`). The JVM writes
+  its own class name there. Each runtime reads the other's events by the alias in `type`.
+- **A save with events that failed leaves a tombstone stream,** written apart from the caller's transaction: a
+  stream row at version 0 with no type, under an id of the process's own (a random Guid per process; the key
+  `mt_tombstone` for string keys). Marten 10.7.0 queues the write off the failing save's path (marten#5688), and
+  a process that ends right after the failed save can end without it: `DocumentStore.DisposeAsync` disposes the
+  data source before the event graph waits for the queued write, which then fails with
+  `ObjectDisposedException` (`Npgsql.UnpooledDataSource`) and is not made again. Measured, each save in a
+  console process of its own that ends its store with `await using`: 3 of 40 refused starts left no row on
+  PostgreSQL 15 and 3 of 40 on PostgreSQL latest; of 40 saves that failed behind an append, none on PostgreSQL
+  15 and 3 on PostgreSQL latest lost both tombstone events and left their sequences unused. The console
+  therefore waits for Marten's pending writes before it disposes its store (`WaitForPendingTombstonesAsync`,
+  internal, called by reflection; a request with `"tombstones": "unawaited"` leaves the wait out and logs what
+  is thrown): 20 of 20 written in each of the four cases. What is under the row depends on where the save
+  failed:
+  - **Before the function drew a sequence** (seen after a start of a stream that is stored): no event. The JVM's
+    failed save leaves nothing (the lead's answer on the slice's node), and the JVM reads a row Marten left as a
+    stream with no events, and builds nothing from it.
+  - **After the function drew sequences** (seen with an append followed, in the same save, by an insert of a
+    document whose id is stored: the console's step `append-then-fail`): Marten had copied the sequences the
+    function answered onto the events, and wrote, under the tombstone stream, one event of type `tombstone` for
+    each (`mt_dotnet_type` `JasperFx.Events.Tombstone, JasperFx.Events`, data `{}`), with the failed event's
+    `seq_id`, and that number again as its `version` (4 and 5, where the failed events would have been versions 3
+    and 4 of their stream). The stream itself stays at version 2, the tombstone stream's row at version 0, the
+    next append takes `seq_id` 6 and version 3, and `seq_id` has no gap. The JVM's save of the same kind leaves no row and a gap in `seq_id`
+    (`EventAppendTests`); the session knows the numbers only when the later operation was refused on reading its
+    answer, not when the server refused it. What the JVM does about the gap is the node `event-append-complete`'s.
+- **A stale expected version** is `JasperFx.ConcurrencyException` at the fetch ("Expected the existing version to
+  be 2, but was 8") and `JasperFx.Events.EventStreamUnexpectedMaxEventIdException` at the save, when the other
+  write came behind the handle; both are raised against a JVM append as against a .NET one. **A start of a stream
+  that exists** is `JasperFx.Events.ExistingStreamIdCollisionException`.
+- **An event whose alias the reader has not registered** is resolved by neither runtime from the other's
+  `mt_dotnet_type`. Marten's read of a stream with a JVM event of an alias it has no type for fails with
+  `JasperFx.Events.UnknownEventTypeException`, "Unknown event type name alias '<the Java class name>'" (it tries
+  the column as a .NET type name and names it); the JVM's read of a stream with such an event of Marten's fails
+  with `net.jasperfx.events.UnknownEventTypeException`, naming the alias. With the alias registered on the
+  reader's side, each reads the other's events whatever the column holds.
+- **An inline snapshot** *(the JVM's are the slice's next push)*: its table has `mt_version bigint NOT NULL DEFAULT
+  0` (`integer` for an `IRevisioned` type) holding the stream's version; the JSON of a snapshot written by a plain
+  `Append` holds `"version": 0`, since the projection runs before the function has given the events their
+  versions; a snapshot none of whose events are in a save is not written; an untyped start and a plain append
+  write the snapshot all the same.
+
+**What two runtimes need.** The same alias for each event type, the same member names in the events' data (a .NET
+store on `Casing.CamelCase` beside a JVM store on its default names), each runtime registering the event types it
+reads, and aggregate classes of the same short name where the stream's `type` is read. With those, a stream is one
+stream to both: the rows are the same column by column, and both appending at once, or in turn, give one version
+sequence. A
+plain append takes the stream's row `for no key update` inside `mt_quick_append_events`, so the second waits for
+the first and is not refused.
+
+**What the documentation can say.** A .NET service and a JVM service can append to the same streams. Each must
+register the event types it reads, under the same aliases, and store the same member names.

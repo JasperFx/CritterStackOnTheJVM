@@ -3,7 +3,7 @@ package net.jasperfx.marten.compliance
 import net.jasperfx.marten.compliance.fixture.ComplianceRevisionsFixture
 import net.jasperfx.marten.compliance.fixture.DocumentStorageComplianceSuite
 import net.jasperfx.marten.compliance.model.ComplianceLedgerEntry
-import net.jasperfx.weasel.ConcurrencyException
+import net.jasperfx.ConcurrencyException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test

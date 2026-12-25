@@ -1,0 +1,64 @@
+package net.jasperfx.marten.events
+
+import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.Identifier
+import net.jasperfx.weasel.SqlText
+import javax.sql.DataSource
+
+/**
+ * Rows of a test's schema read and changed with plain JDBC, for the tests of `session.events`.
+ *
+ * It is a file of its own because of the injection gate (#1), which reads every `append(...)` in a file that builds
+ * SQL as an append to SQL: a test that calls `events.append(...)` builds no SQL itself and asks here. The column
+ * lists, the assignments and the rest of a statement are SQL written in the test; a value is always bound.
+ */
+internal class TestRows(private val dataSource: () -> DataSource, private val schemaName: () -> String) {
+    fun table(name: String): DbObjectName = DbObjectName(Identifier.of(schemaName()), Identifier.of(name))
+
+    /** `select <columns> from <table> <rest>`, each row as the driver gives its columns. */
+    fun select(columns: String, table: String, rest: String = "", vararg values: Any?): List<List<Any?>> {
+        val sql = SqlText().append("select ").appendFragment(columns).append(" from ").appendIdentifier(table(table))
+        if (rest.isNotEmpty()) sql.append(' ').appendFragment(rest)
+        return dataSource().connection.use { connection ->
+            connection.prepareStatement(sql.toString()).use { statement ->
+                values.forEachIndexed { i, value -> statement.setObject(i + 1, value) }
+                statement.executeQuery().use { rs ->
+                    val out = ArrayList<List<Any?>>()
+                    while (rs.next()) out.add((1..rs.metaData.columnCount).map { rs.getObject(it) })
+                    out
+                }
+            }
+        }
+    }
+
+    /** `update <table> set <assignments> <rest>`; the number of rows it changed. */
+    fun update(table: String, assignments: String, rest: String, vararg values: Any?): Int {
+        val sql = SqlText().append("update ").appendIdentifier(table(table)).append(" set ").appendFragment(assignments)
+        if (rest.isNotEmpty()) sql.append(' ').appendFragment(rest)
+        return dataSource().connection.use { connection ->
+            connection.prepareStatement(sql.toString()).use { statement ->
+                values.forEachIndexed { i, value -> statement.setObject(i + 1, value) }
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    /** How many rows [table] has. */
+    fun count(table: String): Long = select("count(*)", table)[0][0] as Long
+
+    /** `mt_streams`' version, type and tenant for one stream, or null when it is not stored. */
+    fun streamRow(id: Any): List<Any?>? = select("version, type, tenant_id", "mt_streams", "where id = ?", id).singleOrNull()
+
+    /** `mt_streams.version` of one stream, or null when it is not stored. */
+    fun streamVersion(id: Any): Long? = streamRow(id)?.get(0) as Long?
+
+    /** The type PostgreSQL gives a column of a table of the test's schema, or null when there is none. */
+    fun columnType(table: String, column: String): String? = dataSource().connection.use { connection ->
+        connection.prepareStatement("select data_type from information_schema.columns where table_schema = ? and table_name = ? and column_name = ?").use { statement ->
+            statement.setString(1, schemaName())
+            statement.setString(2, table)
+            statement.setString(3, column)
+            statement.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+        }
+    }
+}

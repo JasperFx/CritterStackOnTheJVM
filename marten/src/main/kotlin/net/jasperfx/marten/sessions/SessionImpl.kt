@@ -1,6 +1,8 @@
 package net.jasperfx.marten.sessions
 
 import net.jasperfx.documents.PatchExpression
+import net.jasperfx.events.StreamAction
+import net.jasperfx.marten.events.EventStoreOperations
 import net.jasperfx.marten.AdvancedSql
 import net.jasperfx.marten.storage.DocumentPatch
 import net.jasperfx.documents.DocumentDeletion
@@ -94,8 +96,11 @@ internal class Capture<T>(private val inner: QueryHandler<T>) : QueryHandler<T> 
 }
 
 /** A snapshot of a unit of work: what is pending, or what was just committed. */
-internal class ChangeSetSnapshot(operations: List<StorageOperation>) : PendingChanges {
+internal class ChangeSetSnapshot(operations: List<StorageOperation>, streams: List<StreamAction>) : PendingChanges {
     private val all: List<StorageOperation> = ArrayList(operations)
+    private val actions: List<StreamAction> = Collections.unmodifiableList(ArrayList(streams))
+
+    override fun streams(): List<StreamAction> = actions
 
     override fun operations(): List<StorageOperation> =
         Collections.unmodifiableList(all.map { if (it is DocumentOperation) it.inner else it })
@@ -104,7 +109,7 @@ internal class ChangeSetSnapshot(operations: List<StorageOperation>) : PendingCh
     override fun updated(): List<Any> = documents(ChangeKind.UPDATED)
     override fun deleted(): List<DocumentDeletion> =
         all.filter { it is DocumentOperation && it.kind == ChangeKind.DELETED }.map { Deletion((it as DocumentOperation).documentType, it.id!!) }
-    override fun hasOutstandingWork(): Boolean = all.isNotEmpty()
+    override fun hasOutstandingWork(): Boolean = all.isNotEmpty() || actions.any { it.events().isNotEmpty() }
 
     override fun operationsFor(documentType: Class<*>): List<StorageOperation> =
         all.filter { it is DocumentOperation && it.documentType == documentType }.map { (it as DocumentOperation).inner }
@@ -156,14 +161,25 @@ internal class SessionCore(
     val unitOfWork: UnitOfWork
         get() = unitOfWorkField ?: UnitOfWork(cache = store.compositeCache).also { unitOfWorkField = it }
 
-    val hasPendingWork: Boolean get() = unitOfWorkField?.isEmpty == false
+    /** The streams this session writes at its next save (#8), in the order they were started or appended to: Marten's `WorkTracker.Streams`. */
+    var streams: ArrayList<PendingStream>? = null
+
+    private fun hasPendingEvents(): Boolean {
+        val pending = streams ?: return false
+        for (i in pending.indices) if (pending[i].action.events().isNotEmpty()) return true
+        return false
+    }
+
+    val hasPendingWork: Boolean get() = unitOfWorkField?.isEmpty == false || hasPendingEvents()
+
+    fun pendingStreams(): List<StreamAction> = streams?.map { it.action } ?: emptyList()
 
     /** The session's own batch for `load` and `loadMany`, reused: a session reads one thing at a time. */
     val batch: BatchedQuery get() = batchField ?: lifetime.newBatch().also { batchField = it }
 
     fun pendingOperations(): List<StorageOperation> = unitOfWorkField?.operations ?: emptyList()
 
-    fun discardPendingWork() { unitOfWorkField?.reset() }
+    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear() }
 
     fun assertOpen() = check(!closed) { "This session is closed" }
 
@@ -258,7 +274,10 @@ internal open class SessionImpl(
 
     final override val concurrencyChecks: ConcurrencyChecks get() = core.options.concurrencyChecks
     final override val listeners: MutableList<DocumentSessionListener> get() = core.listeners
-    final override val pendingChanges: PendingChanges get() = ChangeSetSnapshot(core.pendingOperations())
+    final override val pendingChanges: PendingChanges get() = ChangeSetSnapshot(core.pendingOperations(), core.pendingStreams())
+
+    /** The event store on this session (#8): Marten's `session.Events`. A query session's writes are refused at the call. */
+    final override val events: EventStoreOperations by lazy(LazyThreadSafetyMode.NONE) { SessionEvents(this) }
 
     /** What this session contributes to the events it appends: JasperFx's `IMetadataContext`. */
     val metadataContext: MetadataContext by lazy(LazyThreadSafetyMode.NONE) {
@@ -438,7 +457,7 @@ internal open class SessionImpl(
 
     // ---- writes ----
 
-    private fun assertWritable() {
+    internal fun assertWritable() {
         core.assertOpen()
         check(!isReadOnly) { "This is a query session: it cannot write" }
     }
@@ -657,30 +676,46 @@ internal open class SessionImpl(
     }
 
     /**
-     * Marten's `SaveChangesAsync`: nothing pending, nothing done; the before-save listeners; the composite; the
-     * commit; the after-commit listeners with what was written; a clean unit of work. A failure keeps the pending
-     * work, so the caller may eject from it and save again.
+     * Marten's `SaveChangesAsync`: nothing pending, nothing done; the streams' statements and the inline
+     * projections; the sort; the before-save listeners; the composite; the commit; the after-commit listeners with
+     * what was written; a clean unit of work. A failure keeps the pending work, so the caller may eject from it and
+     * save again. Events a before-save listener appends are not part of this save's statements, as in Marten.
      */
     final override fun saveChanges() {
         assertWritable()
         if (!core.hasPendingWork) return
         val session = root
         val listeners = core.listeners
-        for (i in listeners.indices) listeners[i].beforeSaveChanges(session)
-        // a patch nobody added an action to has no statement to write: it is left out, and the rest is saved (marten#6361)
-        core.unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }
-        if (!core.hasPendingWork) return
         val unitOfWork = core.unitOfWork
+        // Marten's order (#8): the streams become statements and the inline projections run (ProcessEventsAsync),
+        // the operations are sorted, and only then are the before-save listeners told, which see all of it pending
+        val events = SessionEvents.queue(core, unitOfWork)
         // Marten's UnitOfWork.Sort: a referenced document is written before the ones that reference it (#42)
         OperationOrder.sort(unitOfWork, core.store.documents)
+        // Marten writes a save's event operations before its document operations
+        if (events) unitOfWork.sortWith(SessionEvents.EVENTS_FIRST)
+        try {
+            for (i in listeners.indices) listeners[i].beforeSaveChanges(session)
+        } catch (e: Throwable) {
+            // the streams stay pending, and their statements are built again at the next save
+            if (events) SessionEvents.unqueue(unitOfWork)
+            throw e
+        }
+        // a patch nobody added an action to has no statement to write: it is left out, and the rest is saved (marten#6361)
+        unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }
+        if (!core.hasPendingWork) return
         unitOfWork.build()
         core.requestCount += unitOfWork.pageCount
         try {
             core.lifetime.commit(unitOfWork)
         } catch (e: Throwable) {
             unitOfWork.rewind()
+            // the streams stay pending, and their statements are built again at the next save
+            if (events) SessionEvents.unqueue(unitOfWork)
             throw e
         }
+        val streams = if (events) core.pendingStreams() else emptyList()
+        core.streams?.clear()
         if (core.hasAfterCommitWork) {
             core.hasAfterCommitWork = false
             // the versions a write put reach the documents and the session only now that they are stored
@@ -692,7 +727,7 @@ internal open class SessionImpl(
             unitOfWork.reset()
             return
         }
-        val committed = ChangeSetSnapshot(unitOfWork.operations)
+        val committed = ChangeSetSnapshot(unitOfWork.operations, streams)
         unitOfWork.reset()
         val after = ArrayList(listeners)
         core.lifetime.afterCommit { for (i in after.indices) after[i].afterCommit(session, committed) }

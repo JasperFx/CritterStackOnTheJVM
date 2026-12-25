@@ -3,6 +3,9 @@
 plugins {
     kotlin("jvm")
     `java-test-fixtures`
+    // Tests only (#8): the conventional aggregates of the ported event tests and compliance suites get their evolvers
+    // from the KSP processor, as an application's would. The library itself is compiled without it.
+    id("com.google.devtools.ksp")
 }
 
 repositories { mavenCentral() }
@@ -25,6 +28,7 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    kspTest(project(":jasperfx-ksp"))
 
     // Marten-shaped test fixtures (Fixtures, Matrix, Accounts) on top of weasel's database plumbing; used by :critterstack-spring, :critterstack-spring-modulith and :spikes.
     testFixturesApi(testFixtures(project(":weasel")))

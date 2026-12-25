@@ -1,5 +1,8 @@
 package net.jasperfx.marten
 
+import net.jasperfx.events.StreamAction
+import net.jasperfx.marten.events.EventStoreOperations
+import net.jasperfx.marten.events.QueryEventStore
 import net.jasperfx.documents.PatchExpression
 import net.jasperfx.documents.DocumentChangeSet
 import net.jasperfx.documents.DocumentSessionOperations
@@ -222,6 +225,9 @@ interface QuerySession : AutoCloseable {
     /** Marten's advanced SQL calls: scalars, documents and rows of up to three values from a whole statement. */
     val advancedSql: AdvancedSql
 
+    /** The event store as this session reads it (#8, `docs/marten/EVENTS.md`): Marten's `session.Events`. */
+    val events: QueryEventStore
+
     /**
      * The next value of the sequence [sequenceName], as an `int`: Marten's `NextSequenceValue`. The name is bound as
      * a value and resolved by the server as it resolves any name written in SQL (`my_schema.my_sequence`; a name that
@@ -260,6 +266,12 @@ interface QuerySession : AutoCloseable {
  * There is no automatic dirty checking: a document is written because it was stored, never because it changed.
  */
 interface DocumentSession : QuerySession, DocumentSessionOperations {
+    /**
+     * The event store as this session writes it (#8, `docs/marten/EVENTS.md`): Marten's `session.Events`. A stream
+     * started or appended to here is written by [saveChanges], in the same round trip as the documents.
+     */
+    override val events: EventStoreOperations
+
     /**
      * Queue an insert-or-replace of each document: Marten's `Store`. The documents may be of any mix of types; each
      * is stored as its runtime class, so there is no separate untyped form (Marten's `StoreObjects`). Nothing is
@@ -443,6 +455,9 @@ interface DocumentSession : QuerySession, DocumentSessionOperations {
 
 /** What a unit of work wrote, as a [DocumentSessionListener] sees it after the commit: Marten's `IChangeSet`. */
 interface ChangeSet : DocumentChangeSet {
+    /** The streams started or appended to, with their events: Marten's `GetStreams()`. */
+    fun streams(): List<StreamAction>
+
     /** Every operation of the unit of work, in the order it was written. */
     fun operations(): List<StorageOperation>
 }

@@ -1,5 +1,6 @@
 package net.jasperfx.marten
 
+import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.events.StorageConstants
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.events.schema.EventFunctions
@@ -7,10 +8,9 @@ import net.jasperfx.marten.events.schema.EventTables
 import net.jasperfx.marten.sessions.SessionImpl
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.CommandException
-import net.jasperfx.weasel.ConcurrencyException
+import net.jasperfx.ConcurrencyException
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.DocumentAlreadyExistsException
-import net.jasperfx.weasel.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.PgArrays
 import net.jasperfx.weasel.PooledLongArray
@@ -117,7 +117,7 @@ class AssertStreamVersion(private val streams: DbObjectName, val streamId: UUID,
     override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
         val rs = result.resultSet ?: run { failures.add(CommandException("expected a result set", null)); return }
         val actual = if (rs.next()) rs.getLong(1) else -1L
-        if (actual != expected) failures.add(EventStreamUnexpectedMaxEventIdException("Stream $streamId is at $actual, expected $expected", null))
+        if (actual != expected) failures.add(EventStreamUnexpectedMaxEventIdException(streamId, null, expected, actual))
     }
 
     override fun couldHaveRaised(sem: ServerErrorMessage) = sem.table == streams.name.value
@@ -213,13 +213,13 @@ class QuickAppendEvents internal constructor(
      * for the events' stream-and-version key; the streams' primary key when both started the stream).
      */
     override fun transform(e: PSQLException): Throwable? {
-        if (e.sqlState == "MT003") return EventStreamUnexpectedMaxEventIdException(e.serverErrorMessage?.message ?: "MT003", e)
+        if (e.sqlState == "MT003") return EventStreamUnexpectedMaxEventIdException(streamId, null, expected ?: -1L, -1L, e)
         if (e.sqlState != SqlStates.UNIQUE_VIOLATION) return null
         val sem = e.serverErrorMessage ?: return null
         val constraint = sem.constraint ?: return null
         val collided = (sem.table == EventTables.EVENTS && constraint.contains("stream_and_version")) ||
             (sem.table == EventTables.STREAMS && constraint.startsWith("pkey_"))
-        return if (collided) EventStreamUnexpectedMaxEventIdException("Stream $streamId was appended to by another writer (${sem.message})", e) else null
+        return if (collided) EventStreamUnexpectedMaxEventIdException(streamId, null, expected ?: -1L, -1L, e) else null
     }
 
     override fun couldHaveRaised(sem: ServerErrorMessage): Boolean =

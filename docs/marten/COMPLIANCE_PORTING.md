@@ -95,10 +95,30 @@ behaviour and cuts the number of schemas:
   partitions). The ledger's "Fixture axes" table says which the JVM runs. An axis run is a subclass of the suite
   class whose fixture sets the axis, in a schema with the axis's suffix (`_quick`, `_part`), as in C#.
 
+### The event suites' fixture (#8)
+
+- `net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite<F>` is the base of every event suite: a
+  `StoreContext<F>` of the test-support module (#35, `TEST_SUPPORT.md`), with `openSession()` (C#'s `OpenSession()`)
+  and `shouldNotBeNull(value)`. C#'s `EventsFor(session)` is `session.events`, and
+  `ShouldFailWithAsync(ComplianceExceptionKind.X, …)` is `assertThrows` on the exception of that kind
+  (`ExistingStreamIdCollision` is `ExistingStreamIdCollisionException`).
+- **The default stores are `ComplianceGuidFixture` (`compliance_guid`) and `ComplianceStringFixture`
+  (`compliance_string`).** A suite that runs on one registers its event types in that fixture's `configure`, under a
+  comment naming the suite. The two string-enum stores are added with the first test that needs them.
+- **A configuration of its own is a `StoreFixture` subclass** in the schema the C# configuration names:
+  `ComplianceStringStreamsFixture` (`compliance_string_streams`).
+- **A fact that asks for another configuration than its suite's** (C#'s `await useAsync(_stringConfiguration)`)
+  takes that configuration's fixture as a parameter of the test method, which the JUnit extension hands over, and
+  calls `use(fixture)` first. The method's name stays the C# name.
+- **Every fact starts on an empty store:** the base runs `deleteAllEventData()` and `deleteAllDocuments()` on the
+  store before each fact, and `use(fixture)` does the same for the store it switches to.
+- **A conventional aggregate** (C#'s `Create` / `Apply` methods) is a Kotlin class with `create` in its companion
+  object and `apply` methods; its evolver comes from the KSP processor, which marten's test source set applies
+  (`kspTest`). C#'s `decimal` is `BigDecimal`, compared with `compareTo`.
+
 ### The document suites' fixture (#36)
 
-The document suites were the first to be ported, so the document half of the fixture exists and the event half is
-still to be built to the rules above:
+The document half of the fixture:
 
 - `net.jasperfx.marten.compliance.fixture.DocumentStorageComplianceSuite<F>` is the base of every document suite: a
   `StoreContext<F>` of the test-support module (#35, `TEST_SUPPORT.md`), with `lightweightSession()`,

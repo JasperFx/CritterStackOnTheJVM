@@ -1,0 +1,468 @@
+package net.jasperfx.marten.events
+
+import net.jasperfx.events.Event
+import net.jasperfx.events.EventAppendMode
+import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventRegistry
+import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
+import net.jasperfx.events.EventTypeNames
+import net.jasperfx.events.ExistingStreamIdCollisionException
+import net.jasperfx.events.StreamAction
+import net.jasperfx.events.StreamIdentity
+import net.jasperfx.events.TenancyStyle
+import net.jasperfx.events.UnknownEventTypeException
+import net.jasperfx.internal.ClassLookup
+import net.jasperfx.marten.EventMetadataOptions
+import net.jasperfx.marten.EventStoreOptions
+import net.jasperfx.marten.StoreOptions
+import net.jasperfx.marten.StoreSerializer
+import net.jasperfx.marten.events.schema.EventFunctions
+import net.jasperfx.marten.events.schema.EventTables
+import net.jasperfx.marten.storage.DocumentMember
+import net.jasperfx.marten.storage.DocumentMembers
+import net.jasperfx.marten.storage.MartenDatabase
+import net.jasperfx.marten.storage.NpgsqlMoments
+import net.jasperfx.projections.Evolver
+import net.jasperfx.projections.Evolvers
+import net.jasperfx.projections.Identity
+import net.jasperfx.weasel.CommandBuilder
+import net.jasperfx.weasel.CommandException
+import net.jasperfx.weasel.DbObjectName
+import net.jasperfx.weasel.Identifier
+import net.jasperfx.weasel.PgArrays
+import net.jasperfx.weasel.QueryHandler
+import net.jasperfx.weasel.SqlStates
+import net.jasperfx.weasel.StatementResult
+import net.jasperfx.weasel.StorageOperation
+import net.jasperfx.weasel.UnitOfWork
+import org.postgresql.util.PSQLException
+import org.postgresql.util.ServerErrorMessage
+import java.sql.ResultSet
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+
+/** An operation of the event store: `saveChanges()` writes these before any document operation, as Marten does. */
+internal interface EventOperation
+
+/**
+ * The store's event registry: Marten's `EventGraph` as JasperFx's `EventRegistry` sees it. The append mode is
+ * Marten's default, `QuickWithServerTimestamps`: the timestamps come from the store's clock.
+ */
+internal class StoreEventRegistry(options: EventStoreOptions, private val aggregateTypes: () -> Collection<Class<*>>) : EventRegistry() {
+    init {
+        streamIdentity(options.streamIdentity)
+        appendMode(EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)
+        clock(options.clock)
+        for (type in options.eventTypes) addEventType(type)
+        for ((type, alias) in options.eventTypeAliases) mapEventType(type, alias)
+    }
+
+    /** Marten's `EventGraph.BuildEvent`: an event the application wrapped itself keeps its own id, time and metadata. */
+    override fun buildEvent(eventData: Any): Event<*> {
+        if (eventData !is Event<*>) return super.buildEvent(eventData)
+        val mapping = eventMappingFor(eventData.eventType())
+        eventData.eventTypeName(mapping.eventTypeName())
+        eventData.javaTypeName(mapping.javaTypeName())
+        return eventData
+    }
+
+    /** Marten's `EventGraph.AliasFor`: the class's short name as a table alias (`InteropTrip` is `interop_trip`). */
+    override fun aliasFor(aggregateType: Class<*>): String = EventTypeNames.toTableAlias(aggregateType.simpleName)
+
+    /** Marten's `EventGraph.FindAggregateType`: the registered aggregate type of that alias, whatever its case. */
+    override fun findAggregateType(aggregateTypeName: String): Class<*>? =
+        aggregateTypes().firstOrNull { aggregateTypeName.equals(aggregateAliasFor(it), ignoreCase = true) }
+}
+
+/**
+ * The event store of one `DocumentStore`: its registry, the names of its schema objects, and what a session writes
+ * and reads with them (#8). One per store, with no state beyond lookups that are written once per type.
+ *
+ * **The append is Marten 10.7.0's:** one call of the store's own `mt_quick_append_events` per stream, for a start
+ * and for an append alike, with the parameters in Marten's order and the values Marten binds. See [AppendEvents].
+ */
+internal class EventStorage(
+    private val options: StoreOptions,
+    val serializer: StoreSerializer,
+    private val database: MartenDatabase,
+) {
+    val settings: EventStoreOptions = options.events
+    val registry: StoreEventRegistry = StoreEventRegistry(settings) { options.projections.aggregateTypes }
+
+    val isGuid: Boolean = settings.streamIdentity == StreamIdentity.AS_GUID
+    val conjoined: Boolean = settings.tenancyStyle == TenancyStyle.CONJOINED
+    val metadata: EventMetadataOptions = settings.metadata
+
+    private val schema: Identifier = Identifier.of(settings.databaseSchemaName)
+    val appendFunction: DbObjectName = EventTables.name(schema, EventFunctions.QUICK_APPEND)
+    val streamsTable: DbObjectName = EventTables.name(schema, EventTables.STREAMS)
+    val eventsTable: DbObjectName = EventTables.name(schema, EventTables.EVENTS)
+
+    // How the events of a type are applied, by aggregate type. Written once per type, at its first aggregation; read
+    // on every aggregation. Per store: two stores may register different projections for one type.
+    private val evolvers = ClassLookup<Evolver<*>>()
+
+    // The member a live aggregate's stream id is written to, by aggregate type; NO_MEMBER for a type with none.
+    private val identities = ClassLookup<DocumentMember>()
+
+    /** The event tables and functions exist before the first statement that uses them: Marten's `EnsureStorageExists(typeof(IEvent))`. */
+    fun ensureStorage() = database.ensureStorage(EventEnvelope::class.java)
+
+    // ---- guards (Marten's EventOperationsBase.assertStream) ----
+
+    fun assertGuidIdentity() = check(isGuid) {
+        "This event store names its streams by a string (events.streamIdentity = AS_STRING): use the calls that take a " +
+            "stream key, or set events.streamIdentity to AS_GUID"
+    }
+
+    fun assertStringIdentity() = check(!isGuid) {
+        "This event store names its streams by a UUID (events.streamIdentity = AS_GUID): use the calls that take a " +
+            "UUID stream id, or set events.streamIdentity to AS_STRING"
+    }
+
+    fun assertStreamId(id: UUID) =
+        require(id.mostSignificantBits != 0L || id.leastSignificantBits != 0L) { "Cannot use an empty UUID as the stream id" }
+
+    fun assertStreamKey(key: String) = require(key.isNotEmpty()) { "The stream key cannot be empty" }
+
+    // ---- writing ----
+
+    /** The statement that appends [stream]'s events. The stream is prepared: [StreamAction.prepareEvents] has run. */
+    fun appendOperation(stream: StreamAction, unitOfWork: UnitOfWork): StorageOperation = AppendEvents(this, stream, unitOfWork)
+
+    /**
+     * Marten's `LockStreamsForAppend.QueueIfManyStreams` (marten#6083): when a save appends to more than one stream,
+     * the rows of all of them are locked first, in one statement and one order, so two sessions appending to the same
+     * streams in opposite orders wait for each other and neither deadlocks. Null when at most one stream is written.
+     */
+    fun lockOperation(streams: List<StreamAction>, unitOfWork: UnitOfWork): StorageOperation? {
+        if (streams.size < 2) return null
+        val distinct = ArrayList<StreamAction>(streams.size)
+        for (stream in streams) {
+            val known = distinct.any { identityOf(it) == identityOf(stream) && (!conjoined || it.tenantId() == stream.tenantId()) }
+            if (!known) distinct.add(stream)
+        }
+        return if (distinct.size < 2) null else LockStreamsForAppend(this, distinct, unitOfWork)
+    }
+
+    fun identityOf(stream: StreamAction): Any = if (isGuid) stream.id() else stream.key()
+
+    /**
+     * An event's timestamp as `mt_quick_append_events` takes it: cut to microseconds as Npgsql cuts a
+     * `DateTimeOffset`, in UTC. Only what a .NET `DateTimeOffset` holds is taken, since .NET reads the row too.
+     */
+    fun timestampText(timestamp: Instant): String {
+        val utc = timestamp.atOffset(ZoneOffset.UTC)
+        val sent = (if (utc.year in 1..9999) NpgsqlMoments.timestampTz(utc) else null)
+            ?: throw IllegalArgumentException("An event's timestamp of $timestamp is outside the years 1 to 9999, which is what the events table holds for both runtimes")
+        return when (sent) {
+            OffsetDateTime.MIN -> "-infinity"
+            OffsetDateTime.MAX -> "infinity"
+            else -> TIMESTAMP.format(sent)
+        }
+    }
+
+    // ---- reading ----
+
+    /** The events of one stream in the order they were appended, archived and skipped ones left out. */
+    fun streamEvents(id: UUID?, key: String?, tenantId: String): QueryHandler<List<Event<*>>> = StreamEvents(this, id, key, tenantId)
+
+    /** One row of the stream select as an event: Marten's `EventDocumentStorage.Resolve`. */
+    fun readEvent(rs: ResultSet): Event<*> {
+        val alias = rs.getString(2)
+        val storedType = rs.getString(9)
+        val mapping = registry.eventMappingForAlias(alias)
+            ?: registry.resolveEventType(storedType)?.let { registry.eventMappingFor(it) }
+            ?: throw UnknownEventTypeException(alias)
+        val event = mapping.wrap(serializer.fromJson(rs.getString(4), mapping.eventType()))
+        event.id(rs.getObject(1, UUID::class.java))
+        event.version(rs.getLong(3))
+        event.sequence(rs.getLong(5))
+        if (isGuid) event.streamId(rs.getObject(6, UUID::class.java)) else event.streamKey(rs.getString(6))
+        event.timestamp(rs.getObject(7, OffsetDateTime::class.java).toInstant())
+        event.tenantId(rs.getString(8))
+        if (storedType != null) event.javaTypeName(storedType)
+        event.correlationId(rs.getString(10))
+        event.causationId(rs.getString(11))
+        rs.getString(12)?.let { event.headers(readHeaders(it)) }
+        event.userName(rs.getString(13))
+        event.archived(rs.getBoolean(14))
+        return event
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun readHeaders(json: String): Map<String, Any?> = serializer.fromJson(json, LinkedHashMap::class.java) as Map<String, Any?>
+
+    // ---- aggregating ----
+
+    /**
+     * [events] applied in order to a new aggregate of [type]: Marten's `AggregatorFor<T>().BuildAsync`, then the
+     * stream's id written to the aggregate's id member when it has a settable one of the stream's kind. Null for no
+     * events, and when the last event deleted the aggregate.
+     */
+    fun <T : Any> aggregate(type: Class<T>, identity: Any, events: List<Event<*>>): T? {
+        if (events.isEmpty()) return null
+        val evolver = evolverFor(type)
+        var snapshot: T? = null
+        for (event in events) snapshot = evolver.evolve(snapshot, identity, event)
+        if (snapshot != null) identityMember(type)?.write?.invoke(snapshot, identity)
+        return snapshot
+    }
+
+    /** The evolver of [type]: the projection registered for it, else the one generated for its conventional methods. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> evolverFor(type: Class<T>): Evolver<T> {
+        evolvers.get(type)?.let { return it as Evolver<T> }
+        val projection = options.projections.projectionFor(type)
+        val evolver: Evolver<T> = if (projection != null) Evolvers.forProjection(projection) else Evolvers.forAggregate(type)
+        return (evolvers.putIfAbsent(type, evolver) ?: evolver) as Evolver<T>
+    }
+
+    private fun identityMember(type: Class<*>): DocumentMember? {
+        val known = identities.get(type)
+        if (known != null) return if (known === NO_MEMBER) null else known
+        val wanted: Class<*> = if (isGuid) UUID::class.java else String::class.java
+        val member = (DocumentMembers.annotated(type, Identity::class.java) ?: DocumentMembers.called(type, "id"))
+            ?.takeIf { it.isSettable && it.type == wanted }
+        identities.putIfAbsent(type, member ?: NO_MEMBER)
+        return member
+    }
+
+    private companion object {
+        val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
+        val NO_MEMBER = DocumentMember("", Void.TYPE, { null }, null)
+    }
+}
+
+/**
+ * One stream's events through the store's `mt_quick_append_events`: Marten 10.7.0's `QuickAppendEventsOperation`,
+ * for a start and for an append alike in the default append mode.
+ *
+ *     mt_quick_append_events(stream, stream_type, tenantid, event_ids, event_types, dotnet_types, bodies, bdatas,
+ *         [causation_ids, correlation_ids, headers, user_names,] timestamps, expected_version) returns bigint[]
+ *
+ * - `stream_type` is the aggregate's alias, or null when the stream was given no aggregate type;
+ * - `dotnet_types` holds each event's Java class name: .NET reads an event by its alias, and the JVM falls back to
+ *   this column for a type nobody registered;
+ * - `bodies` is each event's data as the store's serializer writes it, and `bdatas` is null (binary serialization
+ *   is a later phase);
+ * - the metadata arrays are sent only for the metadata the store keeps, in Marten's order;
+ * - `expected_version` is 0 for a start, null for a plain append, and the version a fetch for writing read.
+ *
+ * The answer is `[the stream's version, seq_1 .. seq_n]`: the events take their versions and sequences from it.
+ *
+ * Built once per save, after the stream is prepared, with everything it sends held in arrays rented from the unit of
+ * work: [configureCommand] writes the same statement however often the page builder asks.
+ */
+internal class AppendEvents(private val storage: EventStorage, val stream: StreamAction, unitOfWork: UnitOfWork) : StorageOperation, EventOperation {
+    private val count = stream.events().size
+    private val ids = unitOfWork.rentals.rentUuids(count)
+    private val types = unitOfWork.rentals.rentStrings(count)
+    private val javaTypes = unitOfWork.rentals.rentStrings(count)
+    private val bodies = unitOfWork.rentals.rentStrings(count)
+    private val timestamps = unitOfWork.rentals.rentStrings(count)
+    private val causationIds = if (storage.metadata.causationIdEnabled) unitOfWork.rentals.rentStrings(count) else null
+    private val correlationIds = if (storage.metadata.correlationIdEnabled) unitOfWork.rentals.rentStrings(count) else null
+    private val headers = if (storage.metadata.headersEnabled) unitOfWork.rentals.rentStrings(count) else null
+    private val userNames = if (storage.metadata.userNameEnabled) unitOfWork.rentals.rentStrings(count) else null
+    private val decoded = LongArray(count + 1)
+
+    init {
+        val events = stream.events()
+        for (i in 0 until count) {
+            val event = events[i]
+            ids[i] = event.id()
+            types[i] = event.eventTypeName()
+            javaTypes[i] = event.javaTypeName()
+            bodies[i] = storage.serializer.toJson(event.data())
+            timestamps[i] = storage.timestampText(event.timestamp())
+            causationIds?.set(i, event.causationId())
+            correlationIds?.set(i, event.correlationId())
+            headers?.set(i, event.headers()?.let(storage.serializer::toJson))
+            userNames?.set(i, event.userName())
+        }
+    }
+
+    override val returnsRows get() = true
+
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select ").appendIdentifier(storage.appendFunction).append('(')
+        if (storage.isGuid) builder.appendParameter(stream.id()) else builder.appendParameter(stream.key()).append("::varchar")
+        builder.append(", ").appendParameter(stream.aggregateTypeName()).append("::varchar, ")
+        builder.appendParameter(stream.tenantId()).append("::varchar, ")
+        builder.appendParameter(ids).append(", ")
+        builder.appendParameter(types).append("::varchar[], ")
+        builder.appendParameter(javaTypes).append("::varchar[], ")
+        builder.appendJsonbArray(bodies).append(", null::bytea[], ")
+        // Marten's order: causation, correlation, headers, user name
+        if (causationIds != null) builder.appendParameter(causationIds).append("::varchar[], ")
+        if (correlationIds != null) builder.appendParameter(correlationIds).append("::varchar[], ")
+        if (headers != null) builder.appendJsonbArray(headers).append(", ")
+        if (userNames != null) builder.appendParameter(userNames).append("::varchar[], ")
+        builder.appendParameter(timestamps).append("::timestamptz[], ")
+        val expected = stream.expectedVersionOnServer()
+        if (expected == null) builder.append("null::bigint") else builder.appendParameter(expected)
+        builder.append(')')
+    }
+
+    /** Marten's `PostprocessAsync`: the last event has the stream's version, and each event its sequence. */
+    override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {
+        val rs = result.resultSet
+        if (rs == null || !rs.next()) { failures.add(CommandException("mt_quick_append_events returned no row", null)); return }
+        val n = PgArrays.decodeLongs(rs.getBytes(1), decoded)
+        if (n != count + 1) { failures.add(CommandException("mt_quick_append_events returned $n values for $count events", null)); return }
+        val events = stream.events()
+        var version = decoded[0]
+        for (i in count - 1 downTo 0) events[i].version(version--)
+        for (i in 0 until count) events[i].sequence(decoded[i + 1])
+    }
+
+    /**
+     * Marten's `QuickAppendEventsOperationBase.TryTransform`. The function's own version check (MT003), or the
+     * streams' key refusing a start that lost a race with another start, is a stream id already in use for a start
+     * (`ExistingStreamIdCollisionException`) and a version that moved for anything else
+     * (`EventStreamUnexpectedMaxEventIdException`, with the version the function found). The events' key on
+     * the stream and the version refusing a row is two appends that could not see each other: Marten's
+     * `EventStreamUnexpectedMaxEventIdExceptionTransform`, which reads the version out of the detail.
+     *
+     * An archived stream (MT001) is its own node's: until then it is weasel's `CommandException`.
+     */
+    override fun transform(e: PSQLException): Throwable? {
+        val sem = e.serverErrorMessage
+        val state = e.sqlState
+        val identity = storage.identityOf(stream)
+        val unique = state == SqlStates.UNIQUE_VIOLATION
+        val lostStartRace = stream.isStarting && unique && sem?.table.let { it == EventTables.STREAMS || it?.startsWith(EventTables.STREAMS + "_") == true }
+        if (state == VERSION_MISMATCH || lostStartRace) {
+            if (stream.isStarting) return ExistingStreamIdCollisionException(identity, stream.aggregateType(), e)
+            val actual = if (state == VERSION_MISMATCH) numberAfter(sem?.message, "actual ") else -1L
+            return EventStreamUnexpectedMaxEventIdException(identity, stream.aggregateType(), stream.expectedVersionOnServer() ?: -1L, actual, e)
+        }
+        if (unique && sem?.table == EventTables.EVENTS && sem.constraint?.contains("stream_and_version") == true) {
+            val actual = versionInDetail(sem.detail)
+            return EventStreamUnexpectedMaxEventIdException(identity, null, if (actual < 0) -1L else actual - 1, actual, e)
+        }
+        return null
+    }
+
+    override fun couldHaveRaised(sem: ServerErrorMessage): Boolean =
+        sem.where?.contains(EventFunctions.QUICK_APPEND) == true || sem.routine?.contains(EventFunctions.QUICK_APPEND) == true ||
+            sem.table == EventTables.EVENTS || sem.table == EventTables.STREAMS
+
+    override fun identifies(sem: ServerErrorMessage): Boolean {
+        if (!couldHaveRaised(sem)) return false
+        val identity = storage.identityOf(stream).toString()
+        if (sem.message?.contains(identity) != true && sem.detail?.contains(identity) != true) return false
+        // One save can hold two operations on one stream (an append to it and a start of it), and the driver does
+        // not say which statement failed. The function's version check names the version it was given, and only
+        // the operation that sent that version can have raised it: Marten, which is told the statement, gives
+        // the error to that one.
+        if (sem.sqlState == VERSION_MISMATCH) {
+            val expected = leadingNumberAfter(sem.message, "expected ")
+            if (expected >= 0) return stream.expectedVersionOnServer() == expected
+        }
+        return true
+    }
+
+    override fun toString(): String = "Append ${stream.events().joinToString { it.eventTypeName() }} to event stream ${storage.identityOf(stream)}"
+
+    private companion object {
+        const val VERSION_MISMATCH = "MT003"
+
+        /** The number that follows the last [marker] in [text], or -1: Marten's `ReadActualVersion`. */
+        fun numberAfter(text: String?, marker: String): Long {
+            val at = text?.lastIndexOf(marker) ?: -1
+            return if (at < 0) -1L else text!!.substring(at + marker.length).trim().toLongOrNull() ?: -1L
+        }
+
+        /** The digits that follow the last [marker] in [text], whatever comes after them, or -1. */
+        fun leadingNumberAfter(text: String?, marker: String): Long {
+            val at = text?.lastIndexOf(marker) ?: -1
+            if (at < 0) return -1L
+            val digits = text!!.substring(at + marker.length).takeWhile { it in '0'..'9' }
+            return digits.toLongOrNull() ?: -1L
+        }
+
+        /** The version in `Key (stream_id, version)=(…, 7) already exists.`, or -1. */
+        fun versionInDetail(detail: String?): Long {
+            val end = detail?.lastIndexOf(") already exists") ?: -1
+            if (end < 0) return -1L
+            val start = detail!!.lastIndexOf(", ", end)
+            return if (start < 0) -1L else detail.substring(start + 2, end).trim().toLongOrNull() ?: -1L
+        }
+    }
+}
+
+/**
+ * Marten 10.7.0's `LockStreamsForAppend` (marten#6083): the `mt_streams` rows of every stream a save appends to,
+ * locked in one statement and one order ahead of the appends, with the lock the appends take themselves. A stream
+ * that is not stored has no row to lock; its append inserts it.
+ */
+internal class LockStreamsForAppend(private val storage: EventStorage, streams: List<StreamAction>, unitOfWork: UnitOfWork) : StorageOperation, EventOperation {
+    private val count = streams.size
+    private val ids = if (storage.isGuid) unitOfWork.rentals.rentUuids(count) else null
+    private val keys = if (storage.isGuid) null else unitOfWork.rentals.rentStrings(count)
+    private val tenants = if (storage.conjoined) unitOfWork.rentals.rentStrings(count) else null
+
+    init {
+        for (i in 0 until count) {
+            val stream = streams[i]
+            ids?.set(i, stream.id())
+            keys?.set(i, stream.key())
+            tenants?.set(i, stream.tenantId())
+        }
+    }
+
+    override val returnsRows get() = true
+
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select 1 from ").appendIdentifier(storage.streamsTable)
+        if (tenants != null) {
+            builder.append(" where (id, tenant_id) in (select * from unnest(")
+            identities(builder)
+            builder.append(", ").appendParameter(tenants).append("::varchar[])) order by id, tenant_id")
+        } else {
+            builder.append(" where id = any(")
+            identities(builder)
+            builder.append(") order by id")
+        }
+        builder.append(" for no key update")
+    }
+
+    private fun identities(builder: CommandBuilder) {
+        if (ids != null) builder.appendParameter(ids) else builder.appendParameter(keys!!).append("::varchar[]")
+    }
+
+    override fun toString(): String = "Lock $count streams for append"
+}
+
+/**
+ * The events of one stream: Marten's `EventStatement` for a stream, which leaves out the archived events, and the
+ * skipped ones (`EnableEventSkippingInProjectionsOrSubscriptions`, on in Marten 10), and orders by `seq_id`.
+ */
+internal class StreamEvents(
+    private val storage: EventStorage,
+    private val id: UUID?,
+    private val key: String?,
+    private val tenantId: String,
+) : QueryHandler<List<Event<*>>> {
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append(
+            "select d.id, d.type, d.version, d.data, d.seq_id, d.stream_id, d.timestamp, d.tenant_id, d.mt_dotnet_type, " +
+                "d.correlation_id, d.causation_id, d.headers, d.user_name, d.is_archived from ",
+        ).appendIdentifier(storage.eventsTable).append(" as d where d.is_archived = FALSE and d.is_skipped = FALSE")
+        if (storage.conjoined) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
+        builder.append(" and d.stream_id = ")
+        if (id != null) builder.appendParameter(id) else builder.appendParameter(key)
+        builder.append(" order by d.seq_id")
+    }
+
+    override fun handle(rs: ResultSet, index: Int): List<Event<*>> {
+        val events = ArrayList<Event<*>>()
+        while (rs.next()) events.add(storage.readEvent(rs))
+        return events
+    }
+}

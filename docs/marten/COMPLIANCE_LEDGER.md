@@ -17,9 +17,9 @@ row then says what), so a node's count below is what it really has to port.
 
 | Node | Plan assigned | Ported | Adapted | Deferred | Out of scope | Owns |
 |---|---|---|---|---|---|---|
-| `event-append-complete` | 99 | 0 | 0 | 62 | 0 | 62 |
+| `event-append-complete` | 99 | 4 | 0 | 58 | 0 | 62 |
 | `event-reads` | 76 | 0 | 0 | 56 | 0 | 56 |
-| `aggregation-live-inline` | 48 | 0 | 0 | 52 | 0 | 52 |
+| `aggregation-live-inline` | 48 | 5 | 0 | 47 | 0 | 52 |
 | `fetch-for-writing` | 70 | 0 | 0 | 82 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 154 | 0 | 1483 | 1 | 1638 |
+| **Total** | 1638 | 163 | 0 | 1474 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -964,10 +964,10 @@ Node: `event-append-complete`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `starting_a_stream_that_already_exists_is_refused` | deferred | `event-append-complete` |  |
-| `starting_the_same_stream_again_on_the_session_that_started_it_is_refused` | deferred | `event-append-complete` |  |
-| `a_stream_cannot_be_started_without_events` | deferred | `event-append-complete` |  |
-| `a_string_keyed_stream_cannot_be_started_without_events` | deferred | `event-append-complete` |  |
+| `starting_a_stream_that_already_exists_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
+| `starting_the_same_stream_again_on_the_session_that_started_it_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
+| `a_stream_cannot_be_started_without_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
+| `a_string_keyed_stream_cannot_be_started_without_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
 | `under_conjoined_tenancy_starting_an_existing_stream_in_its_own_tenant_is_refused` | deferred | `event-conjoined-tenancy` | gated by `SupportsConjoinedEventTenancy`; uses conjoined event tenancy |
 | `appending_optimistically_to_a_string_key_that_does_not_exist_is_refused` | deferred | `event-append-complete` |  |
 | `appending_exclusively_to_a_string_key_that_does_not_exist_is_refused` | deferred | `event-append-complete` |  |
@@ -1699,11 +1699,11 @@ Node: `aggregation-live-inline`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `aggregate_stream_folds_every_event` | deferred | `aggregation-live-inline` |  |
+| `aggregate_stream_folds_every_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
 | `aggregate_stream_bounded_by_version` | deferred | `aggregation-live-inline` |  |
 | `aggregate_stream_bounded_by_timestamp` | deferred | `aggregation-live-inline` |  |
-| `aggregate_stream_for_an_unknown_stream_is_null` | deferred | `aggregation-live-inline` |  |
-| `aggregate_stream_is_null_once_the_fold_deletes_the_aggregate` | deferred | `aggregation-live-inline` |  |
+| `aggregate_stream_for_an_unknown_stream_is_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
+| `aggregate_stream_is_null_once_the_fold_deletes_the_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
 | `aggregate_stream_to_last_known_walks_back_past_the_deletion` | deferred | `aggregation-live-inline` |  |
 | `aggregate_stream_to_last_known_matches_aggregate_stream_when_nothing_is_deleted` | deferred | `aggregation-live-inline` |  |
 
@@ -2454,9 +2454,9 @@ Node: `event-append-complete`. Its shared configuration also registers an inline
 | `stream_state_for_an_unknown_key_is_null` | deferred | `event-append-complete` |  |
 | `fetch_stream_bounded_by_version_on_a_string_key` | deferred | `event-append-complete` |  |
 | `fetch_stream_from_a_starting_version_on_a_string_key` | deferred | `event-append-complete` |  |
-| `aggregate_a_string_keyed_stream_live` | deferred | `aggregation-live-inline` | uses live aggregation |
+| `aggregate_a_string_keyed_stream_live` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `aggregate_a_string_keyed_stream_at_an_earlier_version` | deferred | `aggregation-live-inline` | uses live aggregation |
-| `aggregate_an_unknown_string_key_is_null` | deferred | `aggregation-live-inline` | uses live aggregation |
+| `aggregate_an_unknown_string_key_is_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `fetch_for_writing_a_string_keyed_stream_that_does_not_exist_yet` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
 | `fetch_for_writing_an_existing_string_keyed_stream` | deferred | `fetch-for-writing` | uses live aggregation, the fetch-for-writing family |
 | `fetch_for_writing_a_string_key_with_a_stale_expected_version_fails` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |

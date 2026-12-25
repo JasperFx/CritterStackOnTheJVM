@@ -1,0 +1,94 @@
+package net.jasperfx.marten.compliance
+
+import net.jasperfx.marten.compliance.fixture.ComplianceStringStreamsFixture
+import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
+import net.jasperfx.marten.events.aggregateStream
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+import java.math.BigDecimal
+import java.util.UUID
+
+// ---- String-keyed stream events and aggregate ----
+
+data class StringLedgerOpened(val owner: String)
+
+data class StringLedgerEntryPosted(val amount: BigDecimal)
+
+data class StringLedgerAudited(val auditor: String)
+
+/**
+ * A plain self-aggregating type keyed by the stream's string key. The subject of this suite is the stream identity,
+ * not the aggregation conventions, so the folding is as dull as possible.
+ */
+class StringLedger {
+    var id: String = ""
+    var owner: String = ""
+    var balance: BigDecimal = BigDecimal.ZERO
+    var entryCount: Int = 0
+
+    fun apply(e: StringLedgerEntryPosted) {
+        balance += e.amount
+        entryCount++
+    }
+
+    companion object {
+        @JvmStatic
+        fun create(e: StringLedgerOpened): StringLedger = StringLedger().also { it.owner = e.owner }
+    }
+}
+
+/**
+ * The event store operations against streams named by a string, the string-keyed counterpart of the Guid-only read,
+ * fetch-for-writing and archiving suites: JasperFx.Events.ComplianceTests' `Suites/StringStreamIdentityCompliance.cs`
+ * at JasperFx 3.35.0.
+ *
+ * Stream identity is a store-level setting, so string-keyed behaviour needs its own store, and therefore its own
+ * suite. This is the seam where a store is most likely to have implemented one identity well and the other by
+ * analogy. No capability gates: a store that declares string identity owes the same contract on the same methods as
+ * it does for Guids; the only thing that changes is which column carries the identity.
+ *
+ * The facts on the reads, on fetching for writing and on archiving wait for their nodes.
+ */
+class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStringStreamsFixture>(ComplianceStringStreamsFixture::class.java) {
+    /**
+     * Keys deliberately carry a slash and a dash. Both are legal in a stream key and neither is special to a store,
+     * but an implementation that ever interpolates a key into SQL rather than parameterizing it tends to fall over
+     * on punctuation first.
+     */
+    private fun streamKey(): String = "ledger/" + UUID.randomUUID().toString().replace("-", "") + "-01"
+
+    private fun aLedger(vararg events: Any): String {
+        val key = streamKey()
+
+        openSession().use { session ->
+            val all = ArrayList<Any>()
+            all.add(StringLedgerOpened("Hilda"))
+            all.addAll(events)
+            session.events.startStream(StringLedger::class.java, key, all)
+            session.saveChanges()
+        }
+
+        return key
+    }
+
+    @Test
+    fun aggregate_a_string_keyed_stream_live() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(40)), StringLedgerEntryPosted(BigDecimal(2)))
+
+        val query = openSession()
+        val ledger = shouldNotBeNull(query.events.aggregateStream<StringLedger>(key))
+
+        assertEquals("Hilda", ledger.owner)
+        assertEquals(0, BigDecimal(42).compareTo(ledger.balance))
+        assertEquals(2, ledger.entryCount)
+    }
+
+    @Test
+    fun aggregate_an_unknown_string_key_is_null() {
+        val query = openSession()
+        val ledger = query.events.aggregateStream<StringLedger>(streamKey())
+
+        assertNull(ledger)
+    }
+}

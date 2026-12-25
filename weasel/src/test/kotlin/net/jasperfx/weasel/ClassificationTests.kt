@@ -1,6 +1,8 @@
 package net.jasperfx.weasel
 
 
+import net.jasperfx.ConcurrencyException
+import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -161,7 +163,7 @@ class ClassificationTests {
     fun domain_exceptions_are_not_retried() {
         assertFalse(safe(ConcurrencyException("version moved")))
         assertFalse(safe(DocumentAlreadyExistsException("dup", server("23505"))))
-        assertFalse(safe(EventStreamUnexpectedMaxEventIdException("MT003", server("MT003"))))
+        assertFalse(safe(EventStreamUnexpectedMaxEventIdException("a stream", null, 2L, 3L, server("MT003"))))
         assertFalse(safe(ConcurrentUpdateException("40001", server("40001"))))
     }
 

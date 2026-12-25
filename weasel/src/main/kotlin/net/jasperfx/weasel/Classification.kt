@@ -1,5 +1,6 @@
 package net.jasperfx.weasel
 
+import net.jasperfx.ConcurrencyException
 import org.postgresql.util.PSQLException
 import java.io.IOException
 import java.sql.BatchUpdateException
@@ -198,7 +199,8 @@ object WriteRetryClassifier {
             // Marten's MartenCommandException/EventLoaderException: the batch reached the server and came back, and our own
             // result handling threw; the attempt's transaction is rolled back by the executor, so the outcome is known.
             is CommandException -> acc.sawRetryableWrapper = true
-            is ConcurrencyException, is EventStreamUnexpectedMaxEventIdException, is ConcurrentUpdateException ->
+            // JasperFx's EventStreamUnexpectedMaxEventIdException and the document exceptions are ConcurrencyExceptions
+            is ConcurrencyException, is ConcurrentUpdateException ->
                 if (acc.handlerLevel) acc.sawConflict = true
         }
         val c = t.cause

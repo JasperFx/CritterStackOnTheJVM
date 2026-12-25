@@ -4,7 +4,11 @@
 //
 // It needs a .NET SDK (10 or later) on the PATH. Where there is none, `dotnetBuild` and `test` are SKIPPED with a
 // message, and nothing fails. See README.md.
-plugins { kotlin("jvm") }
+plugins {
+    kotlin("jvm")
+    // #8: the conventional aggregates of the event-slice fixtures get their evolvers from the KSP processor
+    id("com.google.devtools.ksp")
+}
 
 repositories { mavenCentral() }
 
@@ -21,6 +25,7 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    kspTest(project(":jasperfx-ksp"))
 }
 
 // ---- the .NET side ----------------------------------------------------------------------------------------------

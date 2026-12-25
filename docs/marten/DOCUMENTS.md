@@ -448,7 +448,7 @@ and that carries no version is refused. The calls that name a version or a revis
 
 ### What a refused write says
 
-`ConcurrencyException` (in `weasel`, JasperFx's exception) carries `documentType` and `id`. Its message is JasperFx's
+`ConcurrencyException` (`net.jasperfx.ConcurrencyException`, in `jasperfx` since #8, as JasperFx has it) carries `documentType` and `id`. Its message is JasperFx's
 `Optimistic concurrency check failed for <type> #<id>`, followed for a numeric revision by a sentence on what a
 revision means. It never holds a version, a revision or any other bound value.
 
