@@ -1,15 +1,33 @@
 package net.jasperfx.projections
 
 import net.jasperfx.events.EventEnvelope
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 
 /**
  * The async evolver the KSP processor generates when any conventional method is `suspend`, returns a
  * `CompletionStage`, or takes a [ProjectionSession]: Marten's `IGeneratedAsyncEvolver`. Kotlin-only by nature;
  * a Java user's async path is [SingleStreamProjection.evolveAsync].
+ *
+ * It is an [AsyncEvolver] too, the form a store runs (#46): [evolveAsync] starts the coroutine on the calling
+ * thread, in no dispatcher of its own, and completes the stage with what [evolve] returns or throws. A handler
+ * that never suspends has completed the stage when the call returns.
  */
-interface SuspendEvolver<S> {
+interface SuspendEvolver<S> : AsyncEvolver<S> {
     suspend fun evolve(snapshot: S?, id: Any?, session: ProjectionSession?, event: EventEnvelope<*>): S?
-    fun handledEventTypes(): Set<Class<*>>
+    override fun handledEventTypes(): Set<Class<*>>
+
+    override fun evolveAsync(snapshot: S?, id: Any?, session: ProjectionSession?, event: EventEnvelope<*>): CompletionStage<S?> {
+        val result = CompletableFuture<S?>()
+        val body: suspend () -> S? = { evolve(snapshot, id, session, event) }
+        body.startCoroutine(Continuation(EmptyCoroutineContext) { outcome ->
+            outcome.fold({ result.complete(it) }, { result.completeExceptionally(it) })
+        })
+        return result
+    }
 }
 
 /** The generated async evolver for a self-aggregating type. */

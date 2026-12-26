@@ -48,6 +48,10 @@ class MyAggregate {
     var bCount: Int = 0
     var cCount: Int = 0
     var dCount: Int = 0
+    var eCount: Int = 0
+    var created: String? = null
+    var updatedBy: String? = null
+    var eventId: UUID? = null
 }
 
 /** Marten's `AllSync` (and `SampleSingleStream`, `AllGood`: the same methods), as an explicit `evolve`. */

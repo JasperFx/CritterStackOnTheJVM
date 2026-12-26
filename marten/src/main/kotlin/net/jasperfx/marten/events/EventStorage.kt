@@ -33,8 +33,7 @@ import net.jasperfx.marten.storage.DocumentMembers
 import net.jasperfx.marten.storage.IdColumnType
 import net.jasperfx.marten.storage.MartenDatabase
 import net.jasperfx.marten.storage.NpgsqlMoments
-import net.jasperfx.projections.Evolver
-import net.jasperfx.projections.Evolvers
+import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.DbObjectName
@@ -170,7 +169,7 @@ internal class EventStorage(
 
     // How the events of a type are applied, by aggregate type. Written once per type, at its first aggregation; read
     // on every aggregation. Per store: two stores may register different projections for one type.
-    private val evolvers = ClassLookup<Evolver<*>>()
+    private val evolvers = ClassLookup<AggregateEvolver<*>>()
 
     // The id of a live aggregate, by aggregate type (a DocumentIdentity); NO_IDENTITY for a type with none.
     private val identities = ClassLookup<Any>()
@@ -484,14 +483,15 @@ internal class EventStorage(
      * `AggregatorFor<T>().BuildAsync(events, session, state)`, then the stream's id written to the aggregate's id
      * member when it has a settable one of the stream's kind (bare or wrapped in a strong-typed id), and the version
      * of the last event to its version member when it has one (JasperFx's `AggregateVersioning`). [state] for no
-     * events, and null when the last event deleted the aggregate.
+     * events, and null when the last event deleted the aggregate. [session] is what a handler that asks for a
+     * session reads through.
      */
-    fun <T : Any> aggregate(type: Class<T>, identity: Any, events: List<Event<*>>, state: T? = null): T? {
+    fun <T : Any> aggregate(type: Class<T>, identity: Any, events: List<Event<*>>, session: ProjectionSession, state: T? = null): T? {
         if (events.isEmpty()) return state
         val evolver = evolverFor(type)
         val id = aggregateIdentity(type, identity)
         var snapshot: T? = state
-        for (event in events) snapshot = evolver.evolve(snapshot, id, event)
+        for (event in events) snapshot = evolver.evolve(snapshot, id, session, event)
         if (snapshot != null) stamp(type, snapshot, identity, events[events.size - 1].version())
         return snapshot
     }
@@ -501,18 +501,18 @@ internal class EventStorage(
      * `buildToLastKnownAsync`. One fold forward finds the last event after which there is an aggregate, and that
      * prefix is then built once from nothing, so the aggregate is the one a walk back from the end would find.
      */
-    fun <T : Any> aggregateToLastKnown(type: Class<T>, identity: Any, events: List<Event<*>>): T? {
+    fun <T : Any> aggregateToLastKnown(type: Class<T>, identity: Any, events: List<Event<*>>, session: ProjectionSession): T? {
         if (events.isEmpty()) return null
         val evolver = evolverFor(type)
         val id = aggregateIdentity(type, identity)
         var state: T? = null
         var lastKnown = 0
         for (i in events.indices) {
-            state = evolver.evolve(state, id, events[i])
+            state = evolver.evolve(state, id, session, events[i])
             if (state != null) lastKnown = i + 1
         }
         if (lastKnown == 0) return null
-        return aggregate(type, identity, if (lastKnown == events.size) events else events.subList(0, lastKnown))
+        return aggregate(type, identity, if (lastKnown == events.size) events else events.subList(0, lastKnown), session)
     }
 
     private fun <T : Any> stamp(type: Class<T>, snapshot: T, identity: Any, lastVersion: Long) {
@@ -543,13 +543,15 @@ internal class EventStorage(
         return member
     }
 
-    /** The evolver of [type]: the projection registered for it, else the one generated for its conventional methods. */
+    /**
+     * The evolver of [type]: the projection registered for it, else the one generated for the type's conventional
+     * methods or its own `evolve`, synchronous or asynchronous ([AggregateEvolver]).
+     */
     @Suppress("UNCHECKED_CAST")
-    fun <T : Any> evolverFor(type: Class<T>): Evolver<T> {
-        evolvers.get(type)?.let { return it as Evolver<T> }
-        val projection = options.projections.projectionFor(type)
-        val evolver: Evolver<T> = if (projection != null) Evolvers.forProjection(projection) else Evolvers.forAggregate(type)
-        return (evolvers.putIfAbsent(type, evolver) ?: evolver) as Evolver<T>
+    fun <T : Any> evolverFor(type: Class<T>): AggregateEvolver<T> {
+        evolvers.get(type)?.let { return it as AggregateEvolver<T> }
+        val evolver: AggregateEvolver<T> = AggregateEvolver.of(type, options.projections.projectionFor(type))
+        return (evolvers.putIfAbsent(type, evolver) ?: evolver) as AggregateEvolver<T>
     }
 
     /**

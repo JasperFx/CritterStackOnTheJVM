@@ -34,7 +34,12 @@ class ProjectionOptions private constructor(b: Builder) {
     /** The registrations, in the order they were made. */
     val registrations: List<ProjectionRegistration> = java.util.List.copyOf(b.registrations)
 
-    /** Every aggregate type a registration names: what Marten's `AllAggregateTypes()` gives. */
+    /**
+     * Every aggregate type a registration names, and no other. Marten's `AllAggregateTypes()` also holds the
+     * self-aggregating types it found among the loaded assemblies when the store was built; the JVM store scans
+     * nothing, so a type that is only ever aggregated live through its generated evolver is never in this list,
+     * before or after its first use.
+     */
     val aggregateTypes: Collection<Class<*>> = java.util.List.copyOf(LinkedHashSet(registrations.map { it.aggregateType }))
 
     /** The projections that run in the commit of their events, in the order they were registered. */

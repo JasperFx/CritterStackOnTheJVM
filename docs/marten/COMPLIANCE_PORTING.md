@@ -93,6 +93,10 @@ behaviour and cuts the number of schemas:
   picks the store: the Live row runs on the suite's default store, which registers the event types and no
   projection, and the Inline row calls `use(fixture)` with the store that keeps the suite's aggregates as inline
   snapshots (`ComplianceAggregationConventionsFixture`, `compliance_aggregation_conventions`).
+- **A suite whose aggregates have `suspend` handlers** (`SelfAggregatingEvolveCompliance`) needs nothing more:
+  `marten`'s tests have `jasperfx-kotlin` on their classpath for the generated `SuspendEvolver`. C#'s
+  `Task EvolveAsync(IEvent e, IQuerySession session)` is `suspend fun evolveAsync(e: EventEnvelope<*>, session:
+  ProjectionSession)`.
 - **Every fact starts on an empty store:** the fixture deletes the store's event data and documents before each fact,
   as `CleanEventDataAsync()` does. Facts still use fresh stream ids and keys, as in C#.
 - **One database, one class at a time.** The stores use the `Db` test fixture's DataSource (`weasel` testFixtures),

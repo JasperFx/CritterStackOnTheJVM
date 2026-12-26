@@ -1,5 +1,6 @@
 package net.jasperfx.marten.sessions
 
+import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.documents.PatchExpression
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
@@ -265,6 +266,12 @@ internal open class SessionImpl(
 
     /** The Guid versions this session loaded and wrote for its tenant: Marten's `Versions`. */
     final override val versions: VersionTracker = VersionTracker()
+
+    /**
+     * What a projection's handler that asks for a session reads through (#46): this session, for its tenant, as
+     * Marten hands a handler the `IQuerySession` the aggregation runs in. Made at the first aggregation that needs it.
+     */
+    val projectionSession: ProjectionSession by lazy(LazyThreadSafetyMode.NONE) { SessionProjectionSession(this) }
 
     final override val checksConcurrency: Boolean get() = core.options.concurrencyChecks == ConcurrencyChecks.ENABLED
 
@@ -1120,4 +1127,10 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
     }
 
     private fun assertPending() = check(!executed) { "This batch has already been executed. Create a new one." }
+}
+
+/** A session as a projection's handler sees it: a load by id, through the session and so through its identity map. */
+private class SessionProjectionSession(private val session: SessionImpl) : ProjectionSession {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> load(type: Class<T>, id: Any): T? = session.load(type as Class<Any>, id) as T?
 }

@@ -19,7 +19,7 @@ row then says what), so a node's count below is what it really has to port.
 |---|---|---|---|---|---|---|
 | `event-append-complete` | 99 | 62 | 0 | 0 | 0 | 62 |
 | `event-reads` | 76 | 55 | 0 | 0 | 0 | 55 |
-| `aggregation-live-inline` | 48 | 42 | 0 | 10 | 0 | 52 |
+| `aggregation-live-inline` | 48 | 51 | 0 | 0 | 1 | 52 |
 | `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 328 | 0 | 1309 | 1 | 1638 |
+| **Total** | 1638 | 337 | 0 | 1299 | 2 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -54,6 +54,7 @@ row then says what), so a node's count below is what it really has to port.
 |---|---|---|---|
 | `AggregateStreamStatsCompliance` | `diagnostics-explorer` | 13 | `diagnostics-explorer` 12, `stream-lifecycle` 1 |
 | `AsyncDaemonCompliance` | `daemon-core` | 7 | `daemon-core` 6, `rebuilds` 1 |
+| `AutoDiscoveredAggregateCompliance` | `aggregation-live-inline` | 2 | out of scope 1, `aggregation-live-inline` 1 |
 | `ConjoinedEventTenancyCompliance` | `event-conjoined-tenancy` | 26 | `event-conjoined-tenancy` 14, `event-linq-queries` 5, `stream-lifecycle` 2, `rebuilds` 2, `daemon-core` 1, `subscriptions-side-effects` 1, `inline-projections` 1 |
 | `DateOnlyIdDocumentCompliance` | `documents-core` | 7 | `documents-core` 4, `query-where-order` 2, `diagnostics-explorer` 1 |
 | `DcbConjoinedTenancyCompliance` | `dcb-core` | 11 | `dcb-core` 7, `stream-lifecycle` 3, `dcb-queries-projections` 1 |
@@ -265,8 +266,8 @@ Node: `aggregation-live-inline`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `self_aggregating_types_are_auto_discovered` | deferred | `aggregation-live-inline` |  |
-| `auto_discovered_type_works_for_live_aggregation` | deferred | `aggregation-live-inline` |  |
+| `self_aggregating_types_are_auto_discovered` | out of scope | Generated-evolver discovery at startup is not ported (#29, accepted by the owner): the JVM store finds a generated evolver at the first use of its type and scans nothing, so `projections.aggregateTypes` holds the registered types only (the lead's answer on #46). |  |
+| `auto_discovered_type_works_for_live_aggregation` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AutoDiscoveredAggregateCompliance.kt |  |
 
 ## BackfillCompliance
 
@@ -2173,14 +2174,14 @@ Node: `aggregation-live-inline`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `mutable_ievent_evolve_inline` | deferred | `aggregation-live-inline` |  |
-| `mutable_object_evolve_inline` | deferred | `aggregation-live-inline` |  |
-| `immutable_ievent_evolve_inline` | deferred | `aggregation-live-inline` |  |
-| `immutable_object_evolve_inline` | deferred | `aggregation-live-inline` |  |
-| `async_evolve_inline` | deferred | `aggregation-live-inline` |  |
-| `immutable_async_evolve_inline` | deferred | `aggregation-live-inline` |  |
-| `mutable_ievent_evolve_with_append_to_existing_stream` | deferred | `aggregation-live-inline` |  |
-| `live_aggregation_with_evolve` | deferred | `aggregation-live-inline` |  |
+| `mutable_ievent_evolve_inline` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SelfAggregatingEvolveCompliance.kt |  |
+| `mutable_object_evolve_inline` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SelfAggregatingEvolveCompliance.kt |  |
+| `immutable_ievent_evolve_inline` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SelfAggregatingEvolveCompliance.kt |  |
+| `immutable_object_evolve_inline` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SelfAggregatingEvolveCompliance.kt |  |
+| `async_evolve_inline` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SelfAggregatingEvolveCompliance.kt |  |
+| `immutable_async_evolve_inline` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SelfAggregatingEvolveCompliance.kt |  |
+| `mutable_ievent_evolve_with_append_to_existing_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SelfAggregatingEvolveCompliance.kt |  |
+| `live_aggregation_with_evolve` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/SelfAggregatingEvolveCompliance.kt |  |
 
 ## SingleStreamRebuildCompliance
 

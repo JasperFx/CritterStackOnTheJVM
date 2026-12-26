@@ -5,22 +5,22 @@ import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.compliance.AccountOpened
-import net.jasperfx.marten.compliance.ConventionCounterWithCreate
-import net.jasperfx.marten.compliance.ConventionCounterWithDefaultCtor
-import net.jasperfx.marten.compliance.ConventionCounterWithCreateAndDefaultCtor
-import net.jasperfx.marten.compliance.ConventionTaggedThing
-import net.jasperfx.marten.compliance.ConventionSomething
-import net.jasperfx.marten.compliance.ConventionVersioned
-import net.jasperfx.marten.compliance.ConventionQuestParty
-import net.jasperfx.marten.compliance.conventionEventTypes
 import net.jasperfx.marten.compliance.AppendLedgerCredited
 import net.jasperfx.marten.compliance.AppendLedgerNoted
 import net.jasperfx.marten.compliance.AppendLedgerOpened
+import net.jasperfx.marten.compliance.AsyncEvolveAggregate
 import net.jasperfx.marten.compliance.CampMade
 import net.jasperfx.marten.compliance.CargoInspected
 import net.jasperfx.marten.compliance.CargoLoaded
 import net.jasperfx.marten.compliance.CargoUnloaded
 import net.jasperfx.marten.compliance.ComplianceAccount
+import net.jasperfx.marten.compliance.ConventionCounterWithCreate
+import net.jasperfx.marten.compliance.ConventionCounterWithCreateAndDefaultCtor
+import net.jasperfx.marten.compliance.ConventionCounterWithDefaultCtor
+import net.jasperfx.marten.compliance.ConventionQuestParty
+import net.jasperfx.marten.compliance.ConventionSomething
+import net.jasperfx.marten.compliance.ConventionTaggedThing
+import net.jasperfx.marten.compliance.ConventionVersioned
 import net.jasperfx.marten.compliance.ExpeditionFinished
 import net.jasperfx.marten.compliance.ExpeditionPlanned
 import net.jasperfx.marten.compliance.ExpeditionStarted
@@ -28,9 +28,14 @@ import net.jasperfx.marten.compliance.ExplorerJoined
 import net.jasperfx.marten.compliance.GuardLetterA
 import net.jasperfx.marten.compliance.GuardLetterB
 import net.jasperfx.marten.compliance.GuardLetterC
+import net.jasperfx.marten.compliance.ImmutableAsyncEvolveAggregate
+import net.jasperfx.marten.compliance.ImmutableIEventEvolveAggregate
+import net.jasperfx.marten.compliance.ImmutableObjectEvolveAggregate
 import net.jasperfx.marten.compliance.MilesWalked
 import net.jasperfx.marten.compliance.MoneyDeposited
 import net.jasperfx.marten.compliance.MoneyWithdrawn
+import net.jasperfx.marten.compliance.MutableIEventEvolveAggregate
+import net.jasperfx.marten.compliance.MutableObjectEvolveAggregate
 import net.jasperfx.marten.compliance.ParcelDelivered
 import net.jasperfx.marten.compliance.ParcelLabelPrinted
 import net.jasperfx.marten.compliance.ParcelRoute
@@ -41,7 +46,6 @@ import net.jasperfx.marten.compliance.ParcelWithdrawn
 import net.jasperfx.marten.compliance.SelfAggregatingStringQuest
 import net.jasperfx.marten.compliance.ShipmentBooked
 import net.jasperfx.marten.compliance.ShipmentDispatched
-import net.jasperfx.marten.compliance.TypeMappingV2
 import net.jasperfx.marten.compliance.StringComplianceAccount
 import net.jasperfx.marten.compliance.StringLedger
 import net.jasperfx.marten.compliance.StringLedgerAudited
@@ -51,8 +55,10 @@ import net.jasperfx.marten.compliance.StringQuestPartyProjection
 import net.jasperfx.marten.compliance.SuppliesLoaded
 import net.jasperfx.marten.compliance.TrailAbandoned
 import net.jasperfx.marten.compliance.TrailStarted
+import net.jasperfx.marten.compliance.TypeMappingV2
 import net.jasperfx.marten.compliance.VersionedParcel
 import net.jasperfx.marten.compliance.WithdrawableParcel
+import net.jasperfx.marten.compliance.conventionEventTypes
 import net.jasperfx.marten.events.TestRows
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.marten.test.StoreContext
@@ -475,5 +481,22 @@ class ComplianceFetchWritingQuickFixture : ComplianceFetchWritingFixture("compli
     override fun configure(options: StoreOptions.Builder) {
         super.configure(options)
         options.events { it.appendMode(EventAppendMode.QUICK) }
+    }
+}
+
+/**
+ * `SelfAggregatingEvolveCompliance`'s configuration, in the schema `compliance_evolve`: six self-aggregating types
+ * with an `evolve` of their own, each an inline snapshot. No event type is registered, as in C#.
+ */
+class ComplianceEvolveFixture : StoreFixture("compliance_evolve") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.projections {
+            it.snapshot(MutableIEventEvolveAggregate::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(MutableObjectEvolveAggregate::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ImmutableIEventEvolveAggregate::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ImmutableObjectEvolveAggregate::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(AsyncEvolveAggregate::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ImmutableAsyncEvolveAggregate::class.java, SnapshotLifecycle.INLINE)
+        }
     }
 }

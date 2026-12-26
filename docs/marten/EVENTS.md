@@ -915,8 +915,9 @@ Kotlin names the bounds: `session.events.aggregateStream<Trip>(tripId, timestamp
 `aggregateStream<Trip>(tripId, state = snapshot, fromVersion = 6)`, `aggregateStreamToLastKnown<Trip>(tripId)`.
 
 - **How the events are applied.** By the projection registered for the type, else by the evolver the KSP processor
-  generated for the type's conventional methods. A type with neither is refused at the call, naming the generated
-  class that is missing.
+  generated for the type's conventional methods or for its own `evolve`. A type with neither is refused at the
+  call, naming the generated class that is missing. The handlers may be asynchronous, read through the session
+  and take the event in its wrapper ([below](#handlers-the-wrapper-the-session-and-asynchronous-code)).
 - **The id.** The stream's id is written to the aggregate's id member (`@Identity`, or `id`) when it is settable and
   of the stream's kind, or of a type that wraps it ([below](#an-aggregate-with-a-strong-typed-id)), as Marten sets
   the identity from the stream. A read-only id is left as the fold made it. A type with no id member, or with one
@@ -974,6 +975,53 @@ Payment stored  = session.load(Payment.class, new PaymentId(streamId)); // an in
 - The stream is still named by a `UUID` or a `String` in every call, or by a
   [declared stream id type](#a-stream-id-of-the-applications-own-type); the aggregate's id type need not be declared
   as one, and declaring it lets the calls take it.
+
+### Handlers: the wrapper, the session and asynchronous code
+
+The same rules hold for a live aggregation, an inline snapshot and a fetch for writing, because one evolver per
+aggregate type serves all three.
+
+| | Java (plain `javac`) | Kotlin with the KSP processor |
+|---|---|---|
+| The event with its metadata | `evolve(snapshot, id, EventEnvelope<?> event)`: the wrapper is what an explicit `evolve` is handed | the same, or a conventional method that takes `EventEnvelope<TripStarted>`, or the event and the wrapper (`create(e: TripStarted, envelope: EventEnvelope<*>)`) |
+| A mutable or an immutable aggregate | `evolve` returns the instance it was handed, or a new one | the same; a conventional `apply` returns nothing or the new aggregate; a type's own `evolve(e)` likewise |
+| Asynchronous code | override `evolveAsync(snapshot, id, session, event)`, which returns a `CompletionStage` | a `suspend` handler, or one that returns a `CompletionStage`; a type's own `evolveAsync(e, session)` |
+| Reading while projecting | the `ProjectionSession` handed to `evolveAsync`: `session.load(type, id)` | a handler parameter of type `ProjectionSession` |
+| No aggregate | return null (or complete with null) | the same, or `shouldDelete`, or `@DeleteOn` |
+
+```java
+public class RideAuditProjection extends SingleStreamProjection<RideAudit, UUID, Object> {
+    @Override
+    public CompletionStage<RideAudit> evolveAsync(RideAudit snapshot, UUID id, ProjectionSession session, EventEnvelope<?> event) {
+        return CompletableFuture.supplyAsync(() -> {
+            RideAudit audit = snapshot == null ? new RideAudit() : snapshot;
+            if (event.data() instanceof RideRequested requested) audit.city = session.load(RiderProfile.class, requested.rider).city;
+            audit.lastEventId = event.id();                     // the wrapper: id, version, sequence, timestamp, headers
+            return audit;
+        });
+    }
+}
+```
+
+- **An asynchronous handler is run to its end before the next event is applied,** on the calling thread, as
+  JasperFx awaits each `EvolveAsync`. The core is blocking, on virtual threads, so the wait is the thread's own;
+  nothing of the store runs on another thread. What a handler throws comes out of the call as it was thrown (not
+  wrapped in a `CompletionException`), and an inline save that fails so has written nothing.
+- **A synchronous evolver is called directly**: no stage is made for an explicit `evolve` or for conventional
+  methods that are all synchronous. A projection is run through `evolveAsync` only when its class overrides it.
+- **The session is the calling session,** as Marten hands a handler the `IQuerySession` the aggregation runs in: a
+  load goes through its identity map and its tenant, and takes a round trip of its own (the application's, beside
+  the one round trip of the aggregation). The type is `ProjectionSession` (`net.jasperfx.projections`, pure Java):
+  a load by id. Inside an inline save the load runs before the save's composite is sent, so it does not see the
+  save's own writes.
+- **How the store runs generated asynchronous code.** The processor generates a `SuspendEvolver` (`jasperfx-kotlin`)
+  for a type with a `suspend` handler, one returning a `CompletionStage` or one taking a session. A
+  `SuspendEvolver` is an `AsyncEvolver` (`net.jasperfx.projections`, pure Java: `evolveAsync` returning a
+  `CompletionStage`), which is what the store runs; `marten` itself has no coroutine dependency. The coroutine
+  starts on the calling thread with no dispatcher of its own, so a handler that never suspends has finished when
+  the call returns. An application with such handlers has `jasperfx-kotlin` on its classpath, as before.
+- **Marten's `ApplyMetadata(aggregate, lastEvent)` has no twin:** `evolve` is handed every event in its wrapper,
+  so the aggregate ends with the last event's metadata. Marten's `using_apply_metadata` tests are ported that way.
 
 ### Several streams in one round trip
 
@@ -1558,7 +1606,26 @@ What both runtimes need, for one stream to be shared:
   annotation. Marten's source generator takes any type handed to `AggregateStreamAsync<T>`.
 - **`DetermineAction` has no twin** (#46): a JVM projection answers through `evolve` alone, and null is "no
   aggregate". Marten's tests that decide by `DetermineAction` are ported with an `evolve` that gives the same
-  aggregates at every version.
+  aggregates at every version. **What `evolve` cannot say:** `ActionType.StoreThenSoftDelete` (write the aggregate
+  and mark it deleted in one step) and `UnDeleteAndStore`; Marten's `StartAndStopProjection` tests have no twin for
+  that reason.
+- **An aggregate nobody registered is found at its first use, never at startup** (#46, the lead's answer on the
+  node). Marten's store walks the loaded assemblies for the evolvers its source generator wrote when it is built,
+  so `AllAggregateTypes()` holds them. The JVM store scans nothing (generated-evolver discovery at startup is not
+  ported, #29): it finds the evolver the KSP processor generated by its name when the type is first aggregated.
+  `store.options.projections.aggregateTypes` holds the types of the registrations and no other, before and after.
+  What depends on that list: the aggregate type of a stream's state that another store started
+  ([reads](#a-streams-state)). The shared fact `self_aggregating_types_are_auto_discovered` is out of scope for
+  that reason; `auto_discovered_type_works_for_live_aggregation` is ported.
+- **A Java type is not self-aggregating** (#46, the lead's answer on the node): a type's own `evolve` is found
+  through the KSP processor, which plain `javac` does not run. The Java form is an explicit `evolve` on a
+  `SingleStreamProjection`, registered; nothing else is needed and no annotation processor is involved.
+- **`ApplyMetadata` has no twin** (#46): `evolve` is handed the wrapper of every event
+  ([handlers](#handlers-the-wrapper-the-session-and-asynchronous-code)).
+- **A handler's session is a `ProjectionSession`** (#46), a load by id through the calling session, where Marten
+  hands over the `IQuerySession` itself. It grows with the query model.
+- **An asynchronous handler holds the calling thread** (#46) until its stage completes, where .NET awaits it. The
+  calls have no asynchronous form, as everywhere in the store.
 
 ## Marten's tests
 
@@ -1740,6 +1807,18 @@ in `events_live_aggregation_round_trips`) and `StrongTypedAggregateIdTests.kt` (
 | `ScenarioAggregateAndRepository` (`scenarios/`) | `CanStoreAndHydrateAggregatePreviousVersion` (`ScenarioAggregateAndRepositoryTests`), which waited for a version bound | - |
 | (the JVM's own) | a state with `fromVersion` and the other bounds; a state returned untouched when no event is in the bounds; a time before the stream and after it; the last known aggregate of a stream that never had one; a `long` version member and a read-only id; a declared stream id type within every bound, and an undeclared type refused; the other identity's id refused; a strong-typed id and the version written to an aggregate that leaves them alone, and the snapshot loaded by the wrapped id only; every form one round trip | - |
 
+Handlers that are asynchronous, read through the session or take the wrapper, and explicit code (#46, second
+push), in `AggregationHandlerTests.kt` (schema `events_aggregation_handlers`):
+
+| Marten (`src/EventSourcingTests`) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `Aggregation/when_doing_live_aggregations.cs` | the other 7 of 9: `sync_apply_and_default_create`, `sync_apply_and_specific_create`, `async_create_and_apply_with_session`, `using_sync_value_task_with_otherwise_async_create`, `async_create_and_sync_apply`, `sync_create_and_async_apply`, `using_event_metadata`. Marten folds events held in memory through the projection's aggregator; here the projection is registered `LIVE` and the events are a stream of the store, so the session a handler gets is the store's | - |
+| `Projections/using_explicit_code_for_live_aggregation.cs` | 4 of 4 | - |
+| `Aggregation/explicit_code_for_aggregation_logic.cs` | `use_strong_typed_guid_based_identifier`, `use_strong_typed_string_based_identifier` | `use_inline_asynchronous` and `use_inline_synchronous` are a multi-stream projection (`inline-projections`); the five on `StartAndStopProjection` decide by `DetermineAction` with `ActionType.StoreThenSoftDelete` and `UnDeleteAndStore`, which an `evolve` cannot say (below) |
+| `Aggregation/using_apply_metadata.cs` | `apply_metadata`, `apply_metadata_on_record`, and the `Live` and `Inline` rows of `use_with_fetch_for_writing` and `use_with_fetch_for_writing_for_specific_version` | `use_with_fetch_latest`: `fetch-for-writing`; the `Async` rows: `daemon-core` |
+| `Aggregation/aggregate_stream_samples.cs` | 1 of 1 | - |
+| (the JVM's own) | a projection's `evolveAsync` completing on another thread, live, inline, within bounds, onto a state and to the last known aggregate; what a `CompletionStage` and a `suspend` handler throw, as thrown, with nothing written by the inline save; a handler reading through the identity map of the session it runs in; `SuspendEvolverTests` (`:jasperfx-kotlin:test`): the stage of a handler that never suspends, of one that does, of a null and of a failure | - |
+
 Fixed with them, in the KSP processor: two `apply` overloads on `EventEnvelope<V1.Created>` and
 `EventEnvelope<V2.Created>` were read as one handler (the analyzer compared signatures without their type
 arguments), so the second was never called. `JvmConventionTests` holds it.
@@ -1760,7 +1839,9 @@ language's refusal), `PendingStreamActionsCompliance` 8 of 9 (the ninth is the d
 `EventTypeMappingCompliance` 5 of 5 (the two that aggregate live with #46), `AggregationConventionCompliance` 10 of
 10 for the Live and Inline rows of each theory (#46; the Async row is `daemon-core`'s) and
 `StrongTypedIdentityCompliance` 2 of 12 (#46: live aggregation and the inline snapshot; eight are
-`fetch-for-writing`'s and two `daemon-core`'s),
+`fetch-for-writing`'s and two `daemon-core`'s), `SelfAggregatingEvolveCompliance` 8 of 8 (#46: a type's own `evolve`
+and `evolveAsync`, mutable and immutable, inline and live), `AutoDiscoveredAggregateCompliance` 1 of 2 (#46: an
+unregistered type aggregated live; the fact that asks the store for it at startup is out of scope, below),
 and `FetchForWritingCompliance` 10 of 28 on four leaves (inline and live,
 Guid ids and string keys; the row of each theory that fetches directly, the batched row being `fetch-for-writing`'s). The event half of the compliance fixture is
 `EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
@@ -1782,6 +1863,9 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
   counted on the wire over one connection: every form is one round trip, whether it finds a stream or not, with a
   state, with every bound, and by a declared stream id type; a document session takes the connection for the
   aggregation and gives it back; and no document table exists for a type that is only aggregated live.
+- `:marten:test --tests '*AggregationHandlerTests*'` (#46): each kind of handler (a `suspend` function, one
+  returning a `CompletionStage`, a projection's `evolveAsync`, a conventional method taking the wrapper, a session)
+  through the real store, live, inline and through a fetch for writing; a failure as thrown, with nothing written.
 - `:marten:test --tests '*StrongTypedAggregateId*'` (#46): the wrapped id on a live aggregate, on an inline
   snapshot loaded by the wrapped id and brought forward by a later append, and on the aggregate of a fetch for
   writing, under both append modes and for both stream identities.

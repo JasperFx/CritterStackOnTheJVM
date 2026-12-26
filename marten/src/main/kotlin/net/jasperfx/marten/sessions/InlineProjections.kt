@@ -2,7 +2,7 @@ package net.jasperfx.marten.sessions
 
 import net.jasperfx.events.Event
 import net.jasperfx.marten.storage.DocumentStorage
-import net.jasperfx.projections.Evolver
+import net.jasperfx.marten.events.AggregateEvolver
 import net.jasperfx.weasel.QueryHandler
 
 /**
@@ -52,7 +52,7 @@ internal object InlineProjections {
     }
 
     /** JasperFx's `AppliesTo`: a projection that names no event type takes every stream; a sub-class of a named type counts. */
-    private fun appliesTo(evolver: Evolver<*>, events: List<Event<*>>): Boolean {
+    private fun appliesTo(evolver: AggregateEvolver<*>, events: List<Event<*>>): Boolean {
         val handled = evolver.handledEventTypes()
         if (handled.isEmpty()) return true
         for (event in events) {
@@ -66,7 +66,7 @@ internal object InlineProjections {
     private class Slice<T : Any>(
         private val type: Class<T>,
         private val storage: DocumentStorage<T>,
-        private val evolver: Evolver<T>,
+        private val evolver: AggregateEvolver<T>,
         stream: PendingStream,
         guid: Boolean,
     ) {
@@ -94,7 +94,7 @@ internal object InlineProjections {
             val before: T? = stored ?: read?.value
             var snapshot: T? = before
             val events = action.events()
-            for (event in events) snapshot = evolver.evolve(snapshot, identity, event)
+            for (event in events) snapshot = evolver.evolve(snapshot, identity, session.projectionSession, event)
             if (snapshot != null) {
                 storage.setIdentity(snapshot, identity)
                 storage.applyStreamVersion(snapshot, events[events.size - 1].version())

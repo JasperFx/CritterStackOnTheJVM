@@ -1,5 +1,8 @@
 package plainjava;
 
+import net.jasperfx.projections.ProjectionSession;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CompletableFuture;
 import net.jasperfx.ConcurrencyException;
 import net.jasperfx.events.EmptyEventStreamException;
 import net.jasperfx.events.Event;
@@ -171,6 +174,46 @@ class PlainJavaEventTests {
         }
     }
 
+    /** A document a projection reads through the session it is handed. */
+    public static class RiderProfile {
+        public String id;
+        public String city;
+        public RiderProfile() { }
+        public RiderProfile(String id, String city) { this.id = id; this.city = city; }
+    }
+
+    /** What the asynchronous projection keeps: the rider's city, read from a document, and the last event's metadata. */
+    public static class RideAudit {
+        public UUID id;
+        public long version;
+        public String city;
+        public int events;
+        public UUID lastEventId;
+        public Instant lastEventAt;
+    }
+
+    /**
+     * The asynchronous path a Java caller has: {@code evolveAsync}, handed the event in its wrapper and a session,
+     * completing on another thread. The store waits for each event's stage before it applies the next.
+     */
+    public static class RideAuditProjection extends SingleStreamProjection<RideAudit, UUID, Object> {
+        @Override
+        public CompletionStage<RideAudit> evolveAsync(RideAudit snapshot, UUID id, ProjectionSession session, EventEnvelope<?> event) {
+            if (event.data() instanceof RideCancelled) return CompletableFuture.completedFuture(null);
+            return CompletableFuture.supplyAsync(() -> {
+                RideAudit audit = snapshot == null ? new RideAudit() : snapshot;
+                if (event.data() instanceof RideRequested requested) {
+                    RiderProfile profile = session.load(RiderProfile.class, requested.rider);
+                    audit.city = profile == null ? null : profile.city;
+                }
+                audit.events++;
+                audit.lastEventId = event.id();
+                audit.lastEventAt = event.timestamp();
+                return audit;
+            });
+        }
+    }
+
     private static PGSimpleDataSource dataSource() {
         boolean pg15 = "15".equals(System.getProperty("spike.pg"));
         String database = System.getenv("SPIKE_DATABASE") == null || System.getenv("SPIKE_DATABASE").isBlank() ? "spike" : System.getenv("SPIKE_DATABASE");
@@ -208,7 +251,8 @@ class PlainJavaEventTests {
             .databaseSchemaName("plain_java_events_inline")
             .projections(projections -> projections
                 .add(new RideSummaryProjection(), ProjectionLifecycle.INLINE)
-                .add(new ParcelProjection(), ProjectionLifecycle.INLINE))
+                .add(new ParcelProjection(), ProjectionLifecycle.INLINE)
+                .add(new RideAuditProjection(), ProjectionLifecycle.INLINE))
             .buildStore();
     }
 
@@ -870,6 +914,42 @@ class PlainJavaEventTests {
             assertEquals(11, live.kilometres);
             assertEquals(2, live.version);
             assertEquals(18, session.getEvents().aggregateStreamToLastKnown(Parcel.class, id).kilometres);
+        }
+    }
+
+    @Test
+    void an_asynchronous_projection_reads_through_the_session_and_takes_the_event_in_its_wrapper_live_and_inline() {
+        UUID id = UUID.randomUUID();
+        UUID lastEventId;
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            session.store(new RiderProfile("zoe", "Oslo"));
+            session.saveChanges();
+            StreamAction started = session.getEvents().startStream(RideAudit.class, id, new RideRequested("zoe"), new RideExtended(5));
+            session.saveChanges();
+            lastEventId = started.events().get(1).id();
+        }
+        try (QuerySession session = inlineStore.querySession()) {
+            // inline: written by the save, by a handler that finished on another thread
+            RideAudit stored = session.load(RideAudit.class, id);
+            assertEquals("Oslo", stored.city);
+            assertEquals(2, stored.events);
+            assertEquals(lastEventId, stored.lastEventId);
+            assertEquals(2L, stored.version);
+
+            // live: the same fold, within bounds and to the last known aggregate
+            RideAudit live = session.getEvents().aggregateStream(RideAudit.class, id);
+            assertEquals("Oslo", live.city);
+            assertEquals(lastEventId, live.lastEventId);
+            // the stored event's time is cut to microseconds, as the column holds it; the save's own event still has the clock's
+            assertEquals(stored.lastEventAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS), live.lastEventAt);
+            assertEquals(1, session.getEvents().aggregateStream(RideAudit.class, id, 1).events);
+        }
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            session.getEvents().append(id, new RideCancelled());
+            session.saveChanges();
+            assertNull(session.load(RideAudit.class, id));
+            assertNull(session.getEvents().aggregateStream(RideAudit.class, id));
+            assertEquals(2, session.getEvents().aggregateStreamToLastKnown(RideAudit.class, id).events);
         }
     }
 

@@ -116,7 +116,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         if (read.isEmpty()) return state
         // a version past the end of the stream is no version of it
         if (version != 0L && version > read[read.size - 1].version()) return null
-        return storage.aggregate(type, identity, read, state)
+        return storage.aggregate(type, identity, read, session.projectionSession, state)
     }
 
     // Marten's AggregateStreamToLastKnownAsync
@@ -124,7 +124,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         val read = events(handler)
         if (read.isEmpty()) return null
         if (version != 0L && version > read[read.size - 1].version()) return null
-        return storage.aggregateToLastKnown(type, identity, read)
+        return storage.aggregateToLastKnown(type, identity, read, session.projectionSession)
     }
 
     override fun fetchStream(streamId: UUID): List<EventEnvelope<*>> = fetchStream(streamId, 0L, null, 0L)
@@ -491,7 +491,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                 val stored = version.value ?: 0L
                 assertExpectedVersion(type, identity, expected, stored)
                 val read = events.value ?: emptyList()
-                aggregate = storage.aggregate(type, identity, read)
+                aggregate = storage.aggregate(type, identity, read, session.projectionSession)
                 // Marten's completeStream: an append that committed between the two statements is in the events
                 val reached = if (read.isEmpty()) stored else maxOf(stored, read[read.size - 1].version())
                 starting = if (expected == null) reached else stored
