@@ -42,7 +42,8 @@ docker compose up -d       # PostgreSQL latest and 15, plus Toxiproxy (ports 154
 ./gradlew :jasperfx:test :jasperfx-kotlin:test                             # the jasperfx event model (#7), no database
 ./gradlew :jasperfx-ksp:test :jasperfx-ksp-it:test :jasperfx-javac-it:test # spike 3, no database
 ./gradlew :spikes:jmh :jasperfx-ksp-it:jmh                                 # the JMH benchmarks
-./gradlew databaseLayerTest modulesTest -PskipDisruptive                   # what CI runs (add -Dspike.pg=15 for PostgreSQL 15)
+./gradlew databaseLayerTest modulesTest -PskipDisruptive                   # every module's tests (add -Dspike.pg=15 for PostgreSQL 15)
+./gradlew localGate                                                        # what every push is checked with: the SQL gate and the above on both versions
 ```
 
 JDK 25 is required (Gradle toolchain). See [`CLAUDE.md`](CLAUDE.md) for every option, and for the tests that restart

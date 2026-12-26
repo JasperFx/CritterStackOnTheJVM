@@ -12,6 +12,7 @@ allprojects { group = "net.jasperfx" }
 // keeps a test run of its own, whatever its module ends up being called or wherever its code moves. Today that code is
 // the `weasel` module; when it moves, change the list here and nothing else.
 val databaseLayerProjects = listOf(":weasel")
+extra["databaseLayerProjects"] = databaseLayerProjects // read by gradle/local-gate.gradle.kts
 
 tasks.register("databaseLayerTest") {
     group = "verification"
@@ -49,3 +50,6 @@ tasks.register<JavaExec>("sqlInjectionGate") {
     args(listOf(rootDir.absolutePath, file("config/sql-gate-allowlist.txt").absolutePath) + sqlGateDirs.map { file(it).absolutePath })
     inputs.files(sqlGateDirs.map { fileTree(it) })
 }
+
+// Issue #25: everything a push is checked with, in one command.
+apply(from = "gradle/local-gate.gradle.kts")

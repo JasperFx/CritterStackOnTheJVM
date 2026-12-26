@@ -70,7 +70,7 @@ let's keep a separate test run for the migrations and low level database executi
   Nothing moves until that is sorted out.
 - **Fixed, wherever the code ends up:** the migrations and the low-level database execution code (command building,
   batched execution, retries) keep their own separate test run: their own test task or module, and their own CI job.
-  Its stable entry point is `./gradlew databaseLayerTest` (today `:weasel:test`), run locally before every push (CI's "Database layer" job while CI ran).
+  Its stable entry point is `./gradlew databaseLayerTest` (today `:weasel:test`), part of `./gradlew localGate` (CI's "Database layer" job while CI ran).
 
 ## Decisions made during the spikes (2026-12-21)
 
@@ -718,7 +718,7 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
   bound parameter (`appendParameter`, `?`), a name only through `Identifier` / `DbObjectName` (`appendIdentifier`,
   quoted like `quote_ident`), and a literal that cannot be a parameter only through `appendEscapedLiteral`.
   `append(String)` and `SqlText.append` take SQL written in code, never a value. Stored values (tenant ids, stream
-  keys) are untrusted. `./gradlew sqlInjectionGate` enforces it (run locally before every push); a deliberate exception takes a trailing
+  keys) are untrusted. `./gradlew sqlInjectionGate` enforces it (part of `localGate`); a deliberate exception takes a trailing
   `// sql-gate: <reason>`. Port Marten's injection regression tests, with their names, as each feature lands.
 
 - **No shared mutable state in a store (#32, `docs/marten/STORE_OPTIONS.md`).** An application may run several stores
@@ -735,13 +735,11 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
   repository. Let's do pushes directly to main until I say otherwise. Avoid using GitHub Action runners on that
   project". Push straight to `main`, normally; never force-push. The `CI` workflow is disabled
   (`gh workflow disable CI`): don't re-enable or dispatch it. So **verify locally before every push**, holding
-  critterstack's `heavy` resource for the runs:
-  - `./gradlew databaseLayerTest -PskipDisruptive`;
-  - `./gradlew modulesTest -PskipDisruptive`;
-  - `./gradlew sqlInjectionGate`;
-  - all on PostgreSQL latest, plus `-Dspike.pg=15` when the database layer changed.
+  critterstack's `heavy` resource for the run: **`./gradlew localGate`** (#25). It runs the SQL gate, the database layer
+  and the modules on PostgreSQL latest, then both again on PostgreSQL 15; every step runs whatever the others did, and
+  it ends with one line per step. It fails when any step failed.
 
-  Report the local results in the commit message or the issue comment. Tell any agent or session started in this
+  Report those lines in the commit message or the issue comment. Tell any agent or session started in this
   repository.
 - This repository is public. Never commit machine-specific paths, credentials or anything private.
 - Measured vs inferred: findings mark anything not measured as *(inferred)*.
@@ -749,7 +747,8 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
 
 ## Build & test
 
-**Prerequisites:** Docker, and a JDK 25 (the Gradle wrapper's toolchain asks for 25; any JDK can launch Gradle).
+**Prerequisites:** Docker, and a JDK 25 (any JDK can launch the Gradle wrapper;
+`gradle/gradle-daemon-jvm.properties` and the toolchain find the 25 and run the build on it).
 The interop harness also needs a .NET SDK 10 or later on the `PATH`; without one it is skipped with a message and
 nothing fails.
 
@@ -766,8 +765,9 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 
 | Command | What it runs |
 |---|---|
-| `./gradlew databaseLayerTest -PskipDisruptive` | **the database layer's own test run**, run before every push: the low-level database code (command building, batched execution, retries, migrations). Today that is `:weasel:test`; this name stays when the code moves (the list is `databaseLayerProjects` in the root `build.gradle.kts`) |
-| `./gradlew modulesTest -PskipDisruptive` | every other module's tests, KSP and javac integration modules and the interop harness included; run before every push |
+| `./gradlew localGate` | **the gate of a push** (#25, `gradle/local-gate.gradle.kts`): `sqlInjectionGate`, `databaseLayerTest` and `modulesTest` on PostgreSQL latest, then the two test runs on PostgreSQL 15, each a Gradle build of its own, never with the disruptive tests. No result of an earlier run is counted. A step also fails when a module that has tests reported none, and says when a test case of its last passed run did not run, by name. Under `build/local-gate/`: `report.md` (each suite's counts and duration beside the last run's, the slowest classes), `durations.csv` (every run so far) and each step's output and list of test cases. The interop harness is still skipped without a .NET SDK, and the gate then says that it did not run |
+| `./gradlew databaseLayerTest -PskipDisruptive` | **the database layer's own test run**, part of `localGate`: the low-level database code (command building, batched execution, retries, migrations). Today that is `:weasel:test`; this name stays when the code moves (the list is `databaseLayerProjects` in the root `build.gradle.kts`) |
+| `./gradlew modulesTest -PskipDisruptive` | every other module's tests, KSP and javac integration modules and the interop harness included; part of `localGate` |
 | `./gradlew interopTest` | the interop harness against released .NET Marten 10 (#24, `interop/README.md`), today `:interop:test`: schema parity through weasel's diff, .NET writes and the JVM reads, the JVM writes and .NET reads. About 20 seconds, so it is also part of `modulesTest`. Add `-Dspike.pg=15` for PostgreSQL 15. Needs a .NET SDK 10 or later; skipped with a message without one |
 | `./gradlew :weasel:test` | weasel: spike 1's command builder and the retry classifiers |
 | `./gradlew :marten:test` | marten: the store (#32: options, schema layout, apply / assert / AutoCreate, startup checks, cleaning, statistics, two stores, the no-shared-mutable-state scan), the JSON serializer (#31: naming, .NET number and time forms, and the fixture of every member type against Marten's kept answers; no database), sessions (#33, `net.jasperfx.marten.sessions`: opening, the unit of work and the batched query counted on the wire, the identity map, listeners and correlation, the command timeout and the isolation levels, each class in a `sessions_*` schema), document storage (#34, `net.jasperfx.marten.documents`: the mapping with no database, and the storage on a real table in `documents_storage`; #38's numeric ids and HiLo sequences in `documents_numeric_ids` and `documents_hilo`, the prefetch in `documents_hilo_prefetch`; #39's patching in `documents_patching` and `documents_patching_naming`, with `PatchingCompliance` in `compliance_patching`; #40's bulk insert in `documents_bulk_insert`; #41's raw SQL that reads in `documents_raw_sql`; #42's indexes in `documents_indexes`, duplicated fields in `documents_duplicated_fields`, foreign keys in `documents_foreign_keys` and search indexes in `documents_search_indexes`, with `DocumentForeignKeyCompliance` in `compliance_foreign_keys*` and the order of a save's operations in `sessions_operation_ordering`), events (#8, `net.jasperfx.marten.events`: start, append, read and live aggregation in `events_append`, the wire counts in `events_round_trips`, inline snapshots in `events_inline_snapshots` and their wire counts in `events_snapshot_round_trips`, the fetches for writing in `events_fetch_live` and `events_fetch_inline` and their wire counts in `events_fetch_round_trips`, #43's appends that name a version or a lock in `events_append_locks*`, `events_append_expected_version`, `events_append_attribution`, `events_append_start_race`, `events_append_concurrency`, `events_append_occ_gap`, `events_append_zero_events`, `events_append_value_guard`, `events_end_to_end*` and `events_aggregate_repository`, the guards and read failures in `events_stream_guards`, `events_read_failures`, `events_archived_append` and `events_mandatory_stream_type`, declared stream id types in `events_wrapped_stream_ids` and on the reads (#44) in `events_wrapped_stream_id_reads`, the refused expected version in `events_append_refused_version*`, #43's metadata in `events_metadata`, the event table indexes in `events_index_options`, event type names in `events_type_mapping` and the injection regressions in `events_injection`, the tombstones in `events_tombstones`, their background write, the close and the cleaners in `events_tombstones_background` and the gap a refusal by the server leaves in `events_unfilled_sequences`, the `Quick` append mode in `events_quick_append` and `events_quick_append_time_zone`, the exclusive lock in `events_exclusive_lock_option`, and the classes Marten runs once per append mode again under `Quick` and with the exclusive lock in their schemas with `_quick`, `_lock` and `_quick_lock`, #44's reads of a stream, its state and one event in `events_stream_reads` and `events_stream_reads_quick` and their wire counts in `events_read_round_trips`, the same reads in a batch and the stream query plans in `events_batched_reads` and `events_batched_reads_quick` and their wire counts in `events_batched_read_round_trips`, the queries by an `EventQuery` in `events_query` and `events_query_quick`, every read under conjoined tenancy in `events_read_tenancy`, the wire counts of a load under it (#47) in `events_read_tenancy_round_trips*`, and the queries' wire counts in `events_query_round_trips`, #46's live aggregation within bounds in `events_live_aggregation` and `events_live_aggregation_quick` with its wire counts in `events_live_aggregation_round_trips`, strong-typed aggregate ids in `events_strong_typed_ids` and `events_strong_typed_ids_quick`, the handlers of an aggregation in `events_aggregation_handlers` and the life of a snapshot (constructors, the id on a base class, when a save reads it, an ending event) in `events_snapshot_lifecycle`, with `SelfAggregatingEvolveCompliance` (in `compliance_evolve`), `AutoDiscoveredAggregateCompliance` (in `compliance_auto_discover`), `AggregationConventionCompliance` (in `compliance_aggregation_conventions` for its Inline rows), `StrongTypedIdentityCompliance` (in `compliance_strong_typed*`), `StreamReadCompliance` (in `compliance_stream_reads`), `StreamQueryPlanCompliance` (in `compliance_stream_plans*`), `EventQueryCompliance` (in `compliance_event_query`), `DocumentSessionEventsCompliance` (on the store of `PendingStreamActionsCompliance`), `EventMetadataCompliance` and `EventTypeMappingCompliance` (in `compliance_event_metadata*` and `compliance_event_type_mapping*`), `EventAppendCompliance`, `StreamIdentityGuardCompliance`, `PendingStreamActionsCompliance`, `LiveAggregationCompliance`, `StringStreamIdentityCompliance`, `SnapshotLifecycleCompliance`, `StringIdentitySingleStreamCompliance`, `EventFailureCategoryCompliance` and `FetchForWritingCompliance` (four leaves) on the compliance event fixtures; its test source set applies the KSP processor), spike 1's execution and retries over Marten-shaped operations, and spike 2 Q1 (handler pipeline) |
