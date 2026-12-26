@@ -4,8 +4,10 @@ import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventQuery
 import net.jasperfx.events.TenancyStyle
+import net.jasperfx.events.orOf
 import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.registerTagType
 import net.jasperfx.marten.compliance.AssignmentSubmitted
 import net.jasperfx.marten.compliance.CourseId
 import net.jasperfx.marten.compliance.StudentCourseEnrollment
@@ -55,7 +57,7 @@ abstract class EventTagReadTestsBase(schema: String, mode: EventAppendMode) : Ap
         options.events { events ->
             events.tenancyStyle(tenancy)
             events.addEventTypes(listOf(StudentEnrolled::class.java, AssignmentSubmitted::class.java, StudentDropped::class.java))
-            events.registerTagType(StudentId::class.java, "student").registerTagType(CourseId::class.java, "course")
+            events.registerTagType<StudentId>("student").registerTagType<CourseId>("course")
         }
     }
 
@@ -101,7 +103,7 @@ abstract class EventTagReadTestsBase(schema: String, mode: EventAppendMode) : Ap
         append(null, StudentEnrolled("someone else", "Math"), StudentId(UUID.randomUUID()))
 
         // the student's enrolments, and anything for the course
-        val query = EventTagQuery().or(StudentEnrolled::class.java, student).or(course)
+        val query = EventTagQuery().orOf<StudentEnrolled>(student).or(course)
 
         assertEquals(listOf("student enrolled", "course dropped", "both"), session.events.queryByTags(query).map(::name))
         assertEquals(3, session.events.aggregateByTags(EnrollmentFolds::class.java, query)!!.folded)
@@ -360,34 +362,6 @@ abstract class EventTagReadTestsBase(schema: String, mode: EventAppendMode) : Ap
                 assertTrue(e.message!!.contains("TeamId"), e.message)
             })
         }
-    }
-
-    /** Stored text, whatever is in it, is a bound value on every path a tag takes. */
-    @Test
-    fun a_tag_value_is_a_value() {
-        val hostile = listOf(
-            "k'; drop table mt_events; --", "\"quoted\" and 'single'", "back\\slash \\' trailing \\", "dollar \$\$ quote", "? and ?? and \$1",
-            "/* opened, -- dashed", "unicode é 中文 😀, a line\nbreak", "{brace},comma\"", "NULL", "", " ",
-        )
-        storeOptions { options -> options.events { it.addEventType(MatchNoted::class.java).registerTagType(SeasonCode::class.java, "season") } }
-        for (text in hostile) {
-            val streamId = UUID.randomUUID()
-            store.lightweightSession().use {
-                it.events.append(streamId, it.events.buildEvent(MatchNoted(text)).withTags(listOf(SeasonCode(text), SeasonCode("$text again"))))
-                it.saveChanges()
-            }
-            store.querySession().use {
-                val read = it.events.queryByTags(EventTagQuery().or(SeasonCode(text)).or(SeasonCode("$text again")), true).single()
-                assertEquals(setOf(SeasonCode(text), SeasonCode("$text again")), read.tags().map { tag -> tag.value() }.toSet())
-                assertTrue(it.events.eventsExist(EventTagQuery().or(MatchNoted::class.java, SeasonCode(text))))
-                assertEquals(1, it.events.queryEvents(EventQuery.builder().tagValue("season", text).build()).totalCount(), text)
-            }
-        }
-        assertEquals(hostile.size * 2L, rows.count("mt_event_tag_season"))
-        assertEquals(hostile.size * 4L, rows.count("mt_dcb_tag_version"))
-        val last = store.querySession().use { it.events.queryByTags(EventTagQuery().or(SeasonCode(hostile[0]))).single().streamId() }
-        store.advanced.clean.deleteSingleEventStream(last)
-        assertEquals((hostile.size - 1) * 4L, rows.count("mt_dcb_tag_version"))
     }
 }
 

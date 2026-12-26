@@ -262,7 +262,7 @@ class TagScriptInteropTests {
             for (type in listOf("student", "course", "term", "ledger", "room", "day")) {
                 val names = v.tags(type).toMap()
                 c.prepareStatement(
-                    "select t.value::text, ${if (conjoined) "t.tenant_id" else "''"}, e.tenant_id, e.data::text, e.version from mt_event_tag_$type t " +
+                    "select t.value::text, coalesce(to_jsonb(t) ->> 'tenant_id', ''), e.tenant_id, e.data::text, e.version from mt_event_tag_$type t " + // sql-gate: one of the six names above
                         "join mt_events e on e.seq_id = t.seq_id where t.value::text = any(?)",
                 ).use { s ->
                     s.setArray(1, c.createArrayOf("text", names.keys.toTypedArray()))
