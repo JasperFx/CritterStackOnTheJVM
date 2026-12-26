@@ -35,6 +35,12 @@ internal interface SessionLifetime {
     fun afterCommit(action: Runnable)
 
     /**
+     * True while a transaction is open that outlives the call: one this lifetime holds from an earlier read, or a
+     * caller's. Marten's `HasSurvivingTransaction`. False right after a [commit] this lifetime ended itself.
+     */
+    val transactionIsOpen: Boolean
+
+    /**
      * Send the one statement in [builder] and read its rows through a server cursor, a page at a time (#41). What
      * the read took is given back when the cursor is closed.
      */
@@ -130,6 +136,8 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
     }
 
     override fun afterCommit(action: Runnable) = action.run()
+
+    override val transactionIsOpen: Boolean get() = held?.transactionIsOpen == true
 
     /**
      * On a connection of its own, with autocommit off for as long as the cursor is open: the driver reads a result
@@ -237,6 +245,8 @@ internal class HeldTransactionLifetime(
 
     override fun afterCommit(action: Runnable) = action.run()
 
+    override val transactionIsOpen: Boolean get() = connection != null
+
     /** The cursors open in the held transaction: they end with it. */
     private var cursors: ArrayList<SessionCursor>? = null
 
@@ -315,6 +325,8 @@ internal class BoundLifetime(
     }
 
     override fun afterCommit(action: Runnable) = strategy.afterCommit(context, action)
+
+    override val transactionIsOpen: Boolean get() = true
 
     /** On the attempt's connection, in its transaction. */
     override fun openCursor(builder: CommandBuilder): SessionCursor =

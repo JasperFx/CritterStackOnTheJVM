@@ -61,6 +61,9 @@ public static partial class Program
             };
         }
 
+        // the aggregate write cache (#48), for every aggregate a script fetches
+        if (request["cache"]?.GetValue<bool>() ?? false) o["cache"] = "true";
+
         await using var store = OpenStore(o);
         var keyed = store.Options.Events.StreamIdentity == StreamIdentity.AsString;
 

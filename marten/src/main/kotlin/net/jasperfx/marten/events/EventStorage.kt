@@ -418,10 +418,14 @@ internal class EventStorage(
 
     /** `select <the event columns> from mt_events as d`, the select every read of whole events starts with. */
     fun appendEventSelect(builder: CommandBuilder): CommandBuilder =
+        appendEventColumns(builder.append("select ")).append(" from ").appendIdentifier(eventsTable).append(" as d")
+
+    /** The [EVENT_COLUMN_COUNT] columns [readEvent] reads, from `mt_events as d`. */
+    fun appendEventColumns(builder: CommandBuilder): CommandBuilder =
         builder.append(
-            "select d.id, d.type, d.version, d.data, d.seq_id, d.stream_id, d.timestamp, d.tenant_id, d.mt_dotnet_type, " +
-                "d.correlation_id, d.causation_id, d.headers, d.user_name, d.is_archived from ",
-        ).appendIdentifier(eventsTable).append(" as d")
+            "d.id, d.type, d.version, d.data, d.seq_id, d.stream_id, d.timestamp, d.tenant_id, d.mt_dotnet_type, " +
+                "d.correlation_id, d.causation_id, d.headers, d.user_name, d.is_archived",
+        )
 
     /** One row of the streams table as a state: Marten's `ISelector<StreamState>.Resolve`. */
     fun readStreamState(rs: ResultSet): StreamState {
@@ -598,14 +602,17 @@ internal class EventStorage(
         return identity
     }
 
-    private companion object {
-        val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
-        val NO_MEMBER = DocumentMember("", Void.TYPE, { null }, null)
-        val NO_IDENTITY = Any()
+    companion object {
+        /** How many columns [appendEventColumns] writes: what a statement adds comes after them. */
+        const val EVENT_COLUMN_COUNT = 14
+
+        private val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
+        private val NO_MEMBER = DocumentMember("", Void.TYPE, { null }, null)
+        private val NO_IDENTITY = Any()
 
         /** 0001-01-01T00:00:00Z and 10000-01-01T00:00:00Z in seconds of the epoch: the years a `DateTimeOffset` holds lie between them. */
-        const val FIRST_SECOND_OF_YEAR_1 = -62_135_596_800L
-        const val FIRST_SECOND_OF_YEAR_10000 = 253_402_300_800L
+        private const val FIRST_SECOND_OF_YEAR_1 = -62_135_596_800L
+        private const val FIRST_SECOND_OF_YEAR_10000 = 253_402_300_800L
     }
 }
 

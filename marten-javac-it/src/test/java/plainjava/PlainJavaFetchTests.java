@@ -6,6 +6,10 @@ import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.events.EventStream;
 import net.jasperfx.events.StreamIdentity;
 import net.jasperfx.events.StubEventStream;
+import net.jasperfx.events.fetching.AggregateCacheKey;
+import net.jasperfx.events.fetching.AggregateWriteCache;
+import net.jasperfx.events.fetching.CachedAggregate;
+import net.jasperfx.events.fetching.RecentlyUsedAggregateWriteCache;
 import net.jasperfx.marten.BatchResult;
 import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.marten.DocumentStore;
@@ -45,7 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * #48, the Java path: plain Java (javac, no Kotlin compiler and no annotation processor) fetches the latest
  * aggregate, projects it with what the session has pending, writes to an aggregate with a lambda, fetches several
  * streams at once and in a batch, names a stream by the aggregate's own id type, turns the aggregates' identity map
- * off, and tests a handler with a {@link StubEventStream} and no store.
+ * off, keeps aggregates in the write cache (the store's and one written in Java), and tests a handler with a
+ * {@link StubEventStream} and no store.
  */
 class PlainJavaFetchTests {
     private static DocumentStore store;
@@ -267,6 +272,59 @@ class PlainJavaFetchTests {
             assertEquals(1, session.getEvents().fetchManyForWriting(Parcel.class, List.of(id)).size());
             assertThrows(IllegalArgumentException.class, () -> session.getEvents().fetchLatest(Parcel.class, new RideExtended(1)));
         }
+    }
+
+    /** The write cache: the default one with a limit, and one of the application's own, as a decorator is written. */
+    @Test
+    void aggregates_cached_between_sessions() {
+        CountingCache cache = new CountingCache();
+        try (DocumentStore cached = StoreOptions.builder(dataSource())
+            .databaseSchemaName("plain_java_fetches")
+            .events(events -> events.userNameEnabled(true)
+                .cacheAggregatesForWriting(Ride.class)
+                .cacheAggregatesForWriting(Parcel.class, 50)
+                .aggregateWriteCache(cache))
+            .projections(projections -> projections
+                .add(new RideProjection(), ProjectionLifecycle.LIVE)
+                .add(new ParcelProjection(), ProjectionLifecycle.INLINE)
+                .add(new RideLogProjection(), ProjectionLifecycle.INLINE))
+            .buildStore()) {
+            UUID ride = ride(cached, 5);
+            ParcelId parcel = new ParcelId(UUID.randomUUID());
+            for (int round = 0; round < 3; round++) {
+                try (DocumentSession session = cached.lightweightSession()) {
+                    EventStream<Ride> stream = session.getEvents().fetchForWriting(Ride.class, ride);
+                    assertEquals(5 + round, stream.aggregate().kilometres);
+                    stream.appendOne(new RideExtended(1));
+                    EventStream<Parcel> other = session.getEvents().fetchForWriting(Parcel.class, parcel);
+                    assertEquals(round, other.aggregate() == null ? 0 : other.aggregate().kilometres);
+                    if (round > 0) assertEquals(parcel, other.aggregate().id);
+                    other.appendOne(new RideExtended(1));
+                    session.saveChanges();
+                }
+            }
+            // the first fetch of each finds nothing, and a parcel that is not stored yet leaves nothing behind
+            assertEquals(3, cache.hits);
+        }
+        assertThrows(IllegalArgumentException.class, () -> new RecentlyUsedAggregateWriteCache(0));
+    }
+
+    static class CountingCache implements AggregateWriteCache {
+        private final RecentlyUsedAggregateWriteCache entries = new RecentlyUsedAggregateWriteCache(10);
+        int hits;
+
+        @Override
+        public CachedAggregate take(AggregateCacheKey key) {
+            CachedAggregate entry = entries.take(key);
+            if (entry != null) hits++;
+            return entry;
+        }
+
+        @Override
+        public void store(AggregateCacheKey key, Object aggregate, long version) { entries.store(key, aggregate, version); }
+
+        @Override
+        public void evict(AggregateCacheKey key) { entries.evict(key); }
     }
 
     /** A handler as an application writes one: it is handed the stream, and decides. */

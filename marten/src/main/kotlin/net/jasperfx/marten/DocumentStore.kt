@@ -6,6 +6,7 @@ import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.events.EventStorage
 import net.jasperfx.marten.events.TombstoneWriter
 import net.jasperfx.marten.events.schema.EventTables
+import net.jasperfx.marten.sessions.AggregateWriteCaching
 import net.jasperfx.marten.sessions.AutoClosingLifetime
 import net.jasperfx.marten.sessions.BoundLifetime
 import net.jasperfx.marten.sessions.HeldTransactionLifetime
@@ -59,7 +60,7 @@ class DocumentStore private constructor(
     val storage: StoreStorage = StoreStorage(database)
 
     /** Cleaning and diagnostics. Marten's `store.Advanced`. */
-    val advanced: AdvancedOperations = AdvancedOperations(database) { documents }
+    val advanced: AdvancedOperations = AdvancedOperations(database, { aggregateWriteCaching.forgetEverything() }) { documents }
 
     /**
      * This store's JSON serializer, built from [StoreOptions.serialization] and owned by the store: Marten's
@@ -82,6 +83,9 @@ class DocumentStore private constructor(
 
     /** The store's event side (#8): its registry, and what a session appends and reads with. */
     internal val events = EventStorage(options, serializer, database)
+
+    /** The aggregates kept between sessions for `fetchForWriting` (#48), for the types that opted in. */
+    internal val aggregateWriteCaching = AggregateWriteCaching(options)
     internal val compositeCache = CompositeCache()
     internal val readPolicy: RetryPolicy = options.resilience.readRetryPolicy()
     internal val writePolicy: RetryPolicy = options.resilience.writeRetryPolicy()
@@ -300,9 +304,13 @@ class EventStoreStatistics(
 }
 
 /** Marten's `store.Advanced`. */
-class AdvancedOperations internal constructor(private val database: MartenDatabase, private val documents: () -> DocumentStorageRegistry) {
+class AdvancedOperations internal constructor(
+    private val database: MartenDatabase,
+    rowsRemoved: () -> Unit,
+    private val documents: () -> DocumentStorageRegistry,
+) {
     /** Deleting data and schema objects. Marten's `store.Advanced.Clean`. */
-    val clean: StoreCleaner = StoreCleaner(database, documents)
+    val clean: StoreCleaner = StoreCleaner(database, rowsRemoved, documents)
 
     /**
      * Event, stream and sequence numbers in one round trip: Marten's `FetchEventStoreStatistics`. All zero when the
@@ -357,7 +365,12 @@ class AdvancedOperations internal constructor(private val database: MartenDataba
  * Marten's `IDocumentCleaner`: deleting documents, events and schema objects. For tests and for resetting a
  * development database; nothing here is for a running application.
  */
-class StoreCleaner internal constructor(private val database: MartenDatabase, private val documents: () -> DocumentStorageRegistry) {
+class StoreCleaner internal constructor(
+    private val database: MartenDatabase,
+    /** Told after each deletion that has committed: the store forgets the aggregates it cached. */
+    private val rowsRemoved: () -> Unit,
+    private val documents: () -> DocumentStorageRegistry,
+) {
     private val options: StoreOptions get() = database.options
 
     /**
@@ -607,6 +620,7 @@ class StoreCleaner internal constructor(private val database: MartenDatabase, pr
                 conn.autoCommit = autoCommit
             }
         }
+        rowsRemoved()
     }
 
     private companion object {

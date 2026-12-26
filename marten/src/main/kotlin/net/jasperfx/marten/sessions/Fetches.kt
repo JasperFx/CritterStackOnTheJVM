@@ -8,12 +8,14 @@ import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamLockedException
 import net.jasperfx.events.daemon.AggregationScope
+import net.jasperfx.events.fetching.AggregateWriteBaseline
 import net.jasperfx.marten.events.EventStorage
 import net.jasperfx.marten.events.InvalidStreamOperationException
 import net.jasperfx.marten.storage.DocumentStorage
 import net.jasperfx.marten.storage.NpgsqlMoments
 import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.weasel.BatchedQuery
+import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.SessionTransactionUnusableException
 import net.jasperfx.weasel.SqlStates
 import org.postgresql.util.PSQLException
@@ -45,6 +47,12 @@ internal class Fetches(private val session: SessionImpl, private val events: Ses
     fun remember(type: Class<*>, identity: Any, handle: SessionEventStream<*>) {
         (handles ?: HashMap<HandleKey, SessionEventStream<*>>().also { handles = it })[HandleKey(type, identity)] = handle
     }
+
+    /** The handle's aggregate is in the write cache now, where another session may take it: read the stream from here on. */
+    fun forget(type: Class<*>, identity: Any) { handles?.remove(HandleKey(type, identity)) }
+
+    /** The instance fetched for writing is about to hold events its version does not count: it is not for the write cache. */
+    private fun changing(type: Class<*>, identity: Any) { core.aggregateWrites?.discard(type, session, identity) }
 
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> remembered(type: Class<T>, identity: Any): SessionEventStream<T>? =
@@ -122,6 +130,7 @@ internal class Fetches(private val session: SessionImpl, private val events: Ses
             if (handle != null) {
                 val starting = handle.aggregate()
                 val appended = handle.action.events()
+                if (appended.isNotEmpty()) changing(type, fetch.identity)
                 val aggregate = storage.aggregate(type, fetch.identity, appended, session.projectionSession, starting)
                 if (starting != null && appended.isNotEmpty()) handles?.remove(HandleKey(type, fetch.identity))
                 return aggregate
@@ -151,6 +160,7 @@ internal class Fetches(private val session: SessionImpl, private val events: Ses
         val inline = isInline(core, type)
         // the read above has already applied the handle's own events
         if (!inline && handle != null && handle.action === pending && core.store.options.events.useIdentityMapForAggregates) return latest
+        changing(type, identity)
         val projected = storage.aggregate(type, identity, pending.events(), session.projectionSession, latest)
         if (inline) {
             val documents = core.store.documents.storageFor(type)
@@ -238,6 +248,12 @@ internal class Fetches(private val session: SessionImpl, private val events: Ses
  *   type from here on, lightweight or not, and holds the document: the save's inline projection applies the
  *   new events to that instance and reads nothing.
  *
+ * A type that opted in to the aggregate write cache (`events.cacheAggregatesForWriting`) goes on from the aggregate the
+ * cache held, when it held one: a live one reads the events after the cached version only, an inline one is not loaded
+ * while its stream is at the cached version. The stream's version is read from the database all the same, and whether
+ * the cached aggregate can be used is decided there too, so a fetch is one round trip whatever the cache held (Marten
+ * 10.7.0 takes a second one for a single stream whose entry turns out to be of no use).
+ *
  * An [expected] version other than the stream's fails in [complete], with Marten's message. A stream that is not
  * stored gives a handle at version 0 with no aggregate, which starts the stream when it is saved.
  */
@@ -259,6 +275,8 @@ internal class WritingFetch<T : Any>(
     private var version: Capture<Long>? = null
     private var replayed: Capture<List<Event<*>>>? = null
     private var snapshot: SnapshotRead<T>? = null
+    private var after: Capture<EventsAfter>? = null
+    private var baseline: AggregateWriteBaseline<T> = AggregateWriteBaseline.uncached()
 
     init {
         session.assertWritable()
@@ -277,10 +295,24 @@ internal class WritingFetch<T : Any>(
         val inline = if (Fetches.isInline(core, type)) SnapshotRead(session, type, identity) else null
         snapshot = inline
         batch.enlist(Capture(storage.streamVersion(id, key, session.tenantId, exclusive)).also { version = it })
-        if (inline != null) inline.enlist(batch)
-        else batch.enlist(Capture(storage.streamEvents(id, key, session.tenantId)).also { replayed = it })
+        val cached = takeBaseline(inline)
+        when {
+            inline != null -> inline.enlist(batch, cached)
+            cached.hasAggregate() ->
+                batch.enlist(Capture(EventsAfterCached(storage, identity, session.tenantId, cached.version())).also { after = it })
+            else -> batch.enlist(Capture(storage.streamEvents(id, key, session.tenantId)).also { replayed = it })
+        }
         // Marten's BeginTransactionAsync: the lock the first statement takes has to last until the save
         if (exclusive) core.lifetime.holdTransaction()
+    }
+
+    /** What the write cache holds for the stream. An instance this session holds already is the one it goes on with. */
+    private fun takeBaseline(inline: SnapshotRead<T>?): AggregateWriteBaseline<T> {
+        val cache = core.store.aggregateWriteCaching.cacheFor(type)
+        baseline = if (cache == null || inline?.isHeld == true) AggregateWriteBaseline.uncached()
+        else (core.aggregateWrites ?: AggregateWrites(core.store.aggregateWriteCaching).also { core.aggregateWrites = it })
+            .take(type, cache, session, identity)
+        return baseline
     }
 
     /**
@@ -296,14 +328,20 @@ internal class WritingFetch<T : Any>(
         val aggregate: T?
         val starting: Long
         if (inline != null) {
-            aggregate = inline.complete()
+            // an instance held by now was not loaded by this fetch, and how current it is nobody has checked
+            if (inline.isHeld) baseline = AggregateWriteBaseline.uncached()
+            aggregate = inline.complete(if (baseline.version() == stored) baseline.aggregate() else null)
             starting = stored
+            core.aggregateWrites?.register(baseline, aggregate, stored, type, session, identity, inline.documentId)
         } else {
-            val read = replayed!!.value ?: emptyList()
-            aggregate = storage.aggregate(type, identity, read, session.projectionSession)
+            val delta = after?.value
+            val read = delta?.events ?: replayed?.value ?: emptyList()
+            val from = if (delta != null && delta.floor == baseline.version()) baseline.aggregate() else null
+            aggregate = storage.aggregate(type, identity, read, session.projectionSession, from)
             // Marten's completeStream: an append that committed between the two statements is in the events
             val reached = if (read.isEmpty()) stored else maxOf(stored, read[read.size - 1].version())
             starting = if (expected == null) reached else stored
+            core.aggregateWrites?.register(baseline, aggregate, reached, type, session, identity, null)
         }
         val action: StreamAction = events.actionForWriting(identity, starting)
         action.aggregateType(type)
@@ -348,10 +386,10 @@ internal class LatestFetch<T : Any>(private val session: SessionImpl, private va
 }
 
 /** The load by id of the snapshot an inline projection keeps for a stream, through the session's identity map. */
-private class SnapshotRead<T : Any>(private val session: SessionImpl, private val type: Class<T>, identity: Any) {
+private class SnapshotRead<T : Any>(private val session: SessionImpl, private val type: Class<T>, private val streamId: Any) {
     private val core: SessionCore = session.core
     private val documents: DocumentStorage<T> = core.store.documents.storageFor(type)
-    private val documentId: Any = documents.streamIdentityKey(identity)
+    val documentId: Any = documents.streamIdentityKey(streamId)
     private val mapped: Boolean = core.store.options.events.useIdentityMapForAggregates && !session.isReadOnly
     private var load: Capture<T>? = null
 
@@ -362,14 +400,24 @@ private class SnapshotRead<T : Any>(private val session: SessionImpl, private va
     /** The document this session holds, which answers a read with no round trip while the aggregate identity map is on. */
     fun heldAggregate(): T? = if (mapped) held() else null
 
+    /** True when the session holds the document, by an earlier fetch, load or store. */
+    val isHeld: Boolean get() = held() != null
+
     // as a load by id in a session that tracks the type: the instance the session holds is the document
     private fun held(): T? = session.trackedDocumentsFor(type)?.get(documentId)?.takeIf(type::isInstance)?.let(type::cast)
 
-    fun enlist(batch: BatchedQuery) = batch.enlist(Capture(documents.loadHandler(documentId, session)).also { load = it })
+    /** The load, which leaves the document out while the stream is at the version of the aggregate in [cached]. */
+    fun enlist(batch: BatchedQuery, cached: AggregateWriteBaseline<T>? = null) {
+        val handler: QueryHandler<T> =
+            if (cached == null || !cached.hasAggregate()) documents.loadHandler(documentId, session)
+            else SnapshotUnlessCached(documents, documentId, session, core.store.events, streamId, cached.version())
+        batch.enlist(Capture(handler).also { load = it })
+    }
 
-    fun complete(): T? {
+    /** The document: the one this session holds, or [cached], or the one that was loaded. */
+    fun complete(cached: T? = null): T? {
         held()?.let { return it }
-        val loaded = load?.value ?: return null
+        val loaded = cached ?: load?.value ?: return null
         session.trackedDocumentsFor(type)?.put(documentId, loaded)
         if (core.listeners.isNotEmpty()) core.documentLoaded(documentId, loaded)
         return loaded

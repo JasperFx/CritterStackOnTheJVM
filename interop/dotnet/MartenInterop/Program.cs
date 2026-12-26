@@ -155,6 +155,7 @@ public static partial class Program
             options.AutoCreateSchemaObjects = autoCreate;
             Shapes.Baseline(options);
             shape.Configure(options);
+            if (o.GetValueOrDefault("cache") == "true") CacheScriptAggregates(options);
         });
     }
 

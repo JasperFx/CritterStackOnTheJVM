@@ -20,7 +20,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-append-complete` | 99 | 62 | 0 | 0 | 0 | 62 |
 | `event-reads` | 76 | 55 | 0 | 0 | 0 | 55 |
 | `aggregation-live-inline` | 48 | 51 | 0 | 0 | 1 | 52 |
-| `fetch-for-writing` | 70 | 68 | 0 | 14 | 0 | 82 |
+| `fetch-for-writing` | 70 | 79 | 0 | 0 | 0 | 79 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 67 | 0 | 1 | 0 | 68 |
@@ -32,7 +32,7 @@ row then says what), so a node's count below is what it really has to port.
 | `document-indexes-search` | 10 | 0 | 0 | 10 | 0 | 10 |
 | `patching` ([#39](https://github.com/JasperFx/CritterStackOnTheJVM/issues/39)) | 63 | 51 | 0 | 0 | 0 | 51 |
 | `inline-projections` | 43 | 18 | 0 | 9 | 0 | 27 |
-| `daemon-core` | 93 | 1 | 0 | 112 | 0 | 113 |
+| `daemon-core` | 93 | 1 | 0 | 115 | 0 | 116 |
 | `daemon-errors` | 58 | 0 | 0 | 55 | 0 | 55 |
 | `rebuilds` | 54 | 0 | 0 | 63 | 0 | 63 |
 | `subscriptions-side-effects` | 28 | 0 | 0 | 31 | 0 | 31 |
@@ -46,13 +46,14 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 414 | 0 | 1222 | 2 | 1638 |
+| **Total** | 1638 | 425 | 0 | 1211 | 2 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
 | Suite | Plan's node | Facts | Where the ledger puts them |
 |---|---|---|---|
 | `AggregateStreamStatsCompliance` | `diagnostics-explorer` | 13 | `diagnostics-explorer` 12, `stream-lifecycle` 1 |
+| `AggregateWriteCacheCompliance` | `fetch-for-writing` | 14 | `fetch-for-writing` 11, `daemon-core` 3 |
 | `AsyncDaemonCompliance` | `daemon-core` | 7 | `daemon-core` 6, `rebuilds` 1 |
 | `AutoDiscoveredAggregateCompliance` | `aggregation-live-inline` | 2 | out of scope 1, `aggregation-live-inline` 1 |
 | `ConjoinedEventTenancyCompliance` | `event-conjoined-tenancy` | 26 | `event-conjoined-tenancy` 14, `event-linq-queries` 5, `stream-lifecycle` 2, `rebuilds` 2, `daemon-core` 1, `subscriptions-side-effects` 1, `inline-projections` 1 |
@@ -183,20 +184,20 @@ Node: `fetch-for-writing`. Its shared configuration also registers the async dae
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `the_cache_is_actually_consulted_when_a_type_opts_in` | deferred | `fetch-for-writing` |  |
-| `a_type_that_did_not_opt_in_is_never_cached` | deferred | `fetch-for-writing` |  |
-| `the_stored_key_identifies_the_aggregate_it_came_from` | deferred | `fetch-for-writing` |  |
-| `two_streams_of_the_same_type_get_their_own_entries` | deferred | `fetch-for-writing` |  |
-| `a_cache_hit_returns_the_state_a_cold_fetch_would_have` | deferred | `fetch-for-writing` |  |
-| `a_cached_baseline_still_sees_events_appended_by_someone_else` | deferred | `fetch-for-writing` |  |
-| `a_cached_baseline_ahead_of_the_stream_heals_itself` | deferred | `fetch-for-writing` |  |
-| `an_evicted_entry_falls_back_to_a_correct_uncached_fetch` | deferred | `fetch-for-writing` |  |
-| `a_cached_baseline_cannot_suppress_a_concurrency_exception` | deferred | `fetch-for-writing` |  |
-| `a_stale_expected_version_still_fails_against_a_warm_cache` | deferred | `fetch-for-writing` |  |
-| `a_failed_commit_leaves_no_poisoned_entry_behind` | deferred | `fetch-for-writing` |  |
-| `an_async_snapshotted_aggregate_is_cached_too` | deferred | `fetch-for-writing` |  |
-| `an_async_cached_baseline_folds_the_delta_after_it` | deferred | `fetch-for-writing` |  |
-| `an_async_cached_baseline_cannot_suppress_a_concurrency_exception` | deferred | `fetch-for-writing` |  |
+| `the_cache_is_actually_consulted_when_a_type_opts_in` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `a_type_that_did_not_opt_in_is_never_cached` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `the_stored_key_identifies_the_aggregate_it_came_from` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `two_streams_of_the_same_type_get_their_own_entries` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `a_cache_hit_returns_the_state_a_cold_fetch_would_have` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `a_cached_baseline_still_sees_events_appended_by_someone_else` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `a_cached_baseline_ahead_of_the_stream_heals_itself` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `an_evicted_entry_falls_back_to_a_correct_uncached_fetch` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `a_cached_baseline_cannot_suppress_a_concurrency_exception` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `a_stale_expected_version_still_fails_against_a_warm_cache` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `a_failed_commit_leaves_no_poisoned_entry_behind` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregateWriteCacheCompliance.kt |  |
+| `an_async_snapshotted_aggregate_is_cached_too` | deferred | `daemon-core` | Set by hand (#48). About an aggregate kept by an asynchronous snapshot (a type kept by an asynchronous snapshot is cached): the lifecycle comes with the daemon. No stand-in; `CachingLiveAggregatesForWritingTests` and `CachingInlineAggregatesForWritingTests` cover the same for the two lifecycles there are |
+| `an_async_cached_baseline_folds_the_delta_after_it` | deferred | `daemon-core` | Set by hand (#48). About an aggregate kept by an asynchronous snapshot (the events behind an asynchronous snapshot are folded onto the cached aggregate): the lifecycle comes with the daemon. No stand-in; `CachingLiveAggregatesForWritingTests` and `CachingInlineAggregatesForWritingTests` cover the same for the two lifecycles there are |
+| `an_async_cached_baseline_cannot_suppress_a_concurrency_exception` | deferred | `daemon-core` | Set by hand (#48). About an aggregate kept by an asynchronous snapshot (the version check of a fetch of an asynchronous snapshot): the lifecycle comes with the daemon. No stand-in; `CachingLiveAggregatesForWritingTests` and `CachingInlineAggregatesForWritingTests` cover the same for the two lifecycles there are |
 
 ## AggregationConventionCompliance
 

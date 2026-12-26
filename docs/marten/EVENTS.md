@@ -1398,6 +1398,57 @@ server stamps each event. With no pending events it is `fetchLatest`. **A later 
 version** (a second fetch, `tryFastForwardVersion`) would make the versions it gave out wrong, so the save is refused
 with `InvalidStreamOperationException`, Marten's; call it again after the last change.
 
+### Keeping aggregates between sessions
+
+A fetch of a live aggregate reads its whole stream, and one of an inline aggregate loads its snapshot. A type that
+opts in is kept in this process between sessions instead (#48; Marten's `CacheAggregatesForWriting<T>()`), so the
+next fetch for writing goes on from the last one:
+
+```java
+StoreOptions.builder(dataSource)
+    .events(events -> events
+        .cacheAggregatesForWriting(Trip.class)            // off for every type that is not named
+        .cacheAggregatesForWriting(Invoice.class, 5_000)) // at most 5,000 aggregates in all; 1,000 unless set
+```
+
+**The database still decides.** A fetch asks the stream's version every time, and the save checks it, so what is in
+the cache never changes what a fetch answers or what a save refuses:
+
+| The cache held | A live aggregate | An inline aggregate |
+|---|---|---|
+| the aggregate at the stream's version | no event is read | the snapshot's document is not sent |
+| one that is behind | only the events after it are read and folded on | the snapshot is loaded |
+| one ahead of the stream (deleted, restored) or of an archived stream | the stream is read | the snapshot is loaded |
+| nothing | the stream is read | the snapshot is loaded |
+
+Every row is **one round trip**: the condition is in the statement, as in Marten's batched fetches. Marten's fetch of
+a single stream takes a second one for an inline entry that is behind (measured; counted here by
+`a_fetch_is_one_round_trip_whatever_the_cache_held`). It works on every path of a fetch for writing: with an expected
+version, exclusively, several streams at once, in a batch, and through `writeToAggregate`. `fetchLatest` neither reads
+the cache nor fills it.
+
+**An aggregate is in the cache or with a session, never both.** A fetch takes the entry out; the save puts the
+aggregate back once its transaction has committed. So two sessions never share an instance, and a save that failed, a
+session closed without saving and a rollback leave nothing behind. A live aggregate goes back at the version it was
+fetched at, and its save's own events are read by the next fetch; an inline one goes back as the save left it.
+
+**The rule for an application:** the aggregate a fetch returned belongs to the cache once its session has saved. Do
+not keep it past the save, and change it nowhere but in its `evolve` or `apply` methods, unless the type is immutable.
+
+- **What is not cached:** a stream that is not stored; an aggregate the session held before the fetch, whose age nobody
+  checked; an inline aggregate whose document the application stored itself in the same save; anything saved in a
+  transaction the store does not commit (the caller's, or a Spring-started or joined one), because the store does not
+  learn whether it committed.
+- **What the cache does not see:** a snapshot changed other than by its stream's events (a patch, a bulk insert, SQL)
+  while its stream stands still, as in Marten.
+- **A tenant, a database and a type each have entries of their own.** Cleaning the store (`store.advanced.clean`)
+  forgets every entry.
+- **Two processes** each have their own cache and stay correct: each reads what the other appended.
+- `aggregateWriteCache(cache)` replaces the store's cache with the application's `AggregateWriteCache`
+  (`net.jasperfx.events.fetching`, pure Java: `take`, `store`, `evict`, and a `storeIfNewer` that a cache used by
+  several threads overrides to be atomic). The default is `RecentlyUsedAggregateWriteCache`, which drops the entry stored
+  longest ago when it is full. No library is used, where Marten's default is `Microsoft.Extensions.Caching.Memory`.
+
 ### Testing a handler with no store
 
 `StubEventStream<T>` (`net.jasperfx.events`, pure Java; JasperFx's) is an `EventStream<T>` with an aggregate and no
@@ -1416,6 +1467,18 @@ database: hand it to the code under test and read `eventsAppended()`.
 6. **A lock that cannot be had names every stream the round trip locked,** because the server does not say which.
 7. **A save that was refused may be retried on the same session** after a new fetch; Marten 10.7.0 refuses it again.
 8. **`StubEventStream` gives 0 for a version nobody set,** where JasperFx's is null: the handle's versions are `long`s.
+
+And of the write cache:
+
+9. **A session lets go of an aggregate once its save has cached it,** where Marten's keeps the instance and can answer
+   with events counted twice ([above](#where-the-jvm-differs-from-marten-1070)). The owner's decision on #48; reported as
+    [JasperFx/marten#6467](https://github.com/JasperFx/marten/issues/6467).
+10. **A fetch is one round trip whatever the cache held;** Marten's fetch of one stream takes a second one for an entry
+    of no use.
+11. **An aggregate the session already held is neither taken from the cache nor put into it.**
+12. **Two stores handed one cache never share an entry,** because each store's keys carry an identifier made when it is
+    built, and cleaning a store changes it.
+13. **`cacheAggregatesForWriting(type)` leaves a size limit given before it alone;** Marten's sets it back to 1,000.
 
 ### The command pipeline
 
@@ -1660,6 +1723,12 @@ What both runtimes need, for one stream to be shared:
 - **A handler's lambda has one form** (#48), where Marten has one for an `Action` and one for a `Func<…, Task>`.
 - **A second waiter for a locked stream in a mixed batch on PostgreSQL 15** gets the driver's `SQLException` over 57014
   and not `StreamLockedException` (#48, [above](#several-streams-and-a-batch)).
+- **A session lets go of an aggregate its save put in the write cache** (#48). Marten 10.7.0's session goes on with the
+  instance that is in the cache. Measured on a live aggregate, for both stream identities: after `WriteToAggregate`
+  and `FetchLatest`, a second `WriteToAggregate` in that session is given the three events of version 3 counted as
+  four, where the same session with no cache counts three. The JVM counts three, for one round trip more: the
+  session's `fetchLatest` after the save reads (`FetchScriptInteropTests`). The owner's decision: the bug is not
+  recreated. It is reported as [JasperFx/marten#6467](https://github.com/JasperFx/marten/issues/6467).
 - **A save that was refused can be retried on the same session once its stream is fetched again** (#48, and before
   it). Marten 10.7.0 keeps the refused save's event statements in the session's unit of work and sends them again, so
   its retry is refused too (measured for `fetchForWriting` and `projectLatestForCommit`, `FetchScriptInteropTests`).
@@ -1963,7 +2032,7 @@ the wire counts are `FetchForWritingRoundTripTests`, in `events_fetch_round_trip
 | Marten (`src/EventSourcingTests/FetchForWriting`) | Ported | Not ported, and where it goes |
 |---|---|---|
 | `fetching_live_aggregates_for_writing.cs` | 20 of 33 with #8, 12 with #48 (the ten `_in_batch`, `BatchedFetchForWritingTests.kt`; `using_a_custom_projection_fetch_latest` and its string twin) | `warn_if_trying_to_fetch_multi_stream_projection`: the node that registers a multi-stream projection |
-| `fetching_inline_aggregates_for_writing.cs` | 22 of 33 with #8, the eight `_in_batch` with #48 | `fetch_for_writing_cache`: the write cache; the two `_multi_tenanted`: the event tenancy node |
+| `fetching_inline_aggregates_for_writing.cs` | 22 of 33 with #8, the eight `_in_batch` and `fetch_for_writing_cache` (`AggregateWriteCacheTests.kt`) with #48 | the two `_multi_tenanted`: the event tenancy node |
 | `always_enforce_consistency.cs` | 11 of 11, on both plans | - |
 | `always_enforce_consistency_conjoined_tenancy.cs` | 0 of 2 | the event tenancy node |
 
@@ -1979,7 +2048,9 @@ The rest of the fetch contract (#48), in `FetchLatestTests.kt`, `ProjectLatestTe
 | `Aggregation/write_to_aggregate.cs` | 12 of 12 names' cases: the synchronous and the asynchronous form of one case are one call here | - |
 | `FetchForWriting/try_fast_forward_version.cs`, `fetch_for_writing_and_projection_metadata_for_inline_projections.cs` | both, under both append modes | - |
 | `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs`, `Bug_6422_fold_after_the_event_reader_is_closed.cs`, `Bugs/Aggregation/Bug_6230_quick_append_inline_snapshot_version.cs`, `ValueTypeTests/Bugs/Bug_4214_identity_map_strong_typed_ids.cs`, `Bugs/Appending/Bug_2281…` | their facts for `Live` and `Inline` | the `Async` rows: `daemon-core` |
-| `FetchForWriting/Bug_6147_6148_fetch_plan_folds.cs` | the theories on `projectLatest` and `fetchLatest` | `reading_back_after_an_append_does_not_double_count_the_next_fetch_for_writing`: the write cache; the two on a natural key: `natural-keys` |
+| `FetchForWriting/Bug_6147_6148_fetch_plan_folds.cs` | the theories on `projectLatest` and `fetchLatest`, and `reading_back_after_an_append_does_not_double_count_the_next_fetch_for_writing` on the write cache | the two on a natural key: `natural-keys` |
+| `FetchForWriting/caching_live_aggregates_for_writing.cs`, `caching_inline_aggregates_for_writing.cs`, `caching_aggregates_on_every_fetch_for_writing_path.cs`, `inline_cache_hit_query_counts.cs`, `aggregate_write_cache_session.cs` | in `AggregateWriteCacheTests.kt`, the `Live` and `Inline` rows on every path; `a_cache_hit_never_reads_the_snapshot_at_all` asserts here that the load is in the fetch's one round trip and answers no row | the `Async` rows: `daemon-core`; global streams and natural keys: their own nodes |
+| `JasperFx.Events`' `AggregateWriteCacheTests`, `AggregateWriteCacheSessionTests`, the options' tests | in `:jasperfx:test`, by name; the options in `AggregateWriteCacheOptionsTests` | the null cache: a type that did not opt in asks none |
 | `FetchForWriting/Bug_5611_fetch_must_not_commit_a_caller_owned_transaction.cs` | the session in a transaction of the caller's | the ambient `TransactionScope`: .NET's |
 | `FetchForWriting/batched_exclusive_fetch_holds_the_stream_lock.cs`, `…_reports_a_locked_stream.cs`, `…_followups.cs`, `native_batch_reads.cs` | their facts for `Live` and `Inline` | the async snapshots: `daemon-core`; cancellation: the JVM has no token |
 | `marking_events_as_skipped_as_Guid_identified.cs` and its string twin | `applies_to_fetch_latest_as_live` and `…fetch_for_writing_as_live`, as one test each way | the daemon's |
