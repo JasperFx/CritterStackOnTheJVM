@@ -119,7 +119,7 @@ each. The writes are in the composite that appends the events, behind them.
 3.38.1 drops an event from a slice that already holds one of the same id. After a fan-out before the grouping, or a
 second fan-out, that loses children: of the children 1, 1, 2 of one event Marten stores `[1]` and the JVM `[1, 1, 2]`
 (measured, `ProjectionInteropTests`; `a_fan_out_keeps_every_child_where_JasperFx_can_lose_some` pins the JVM's). The
-rule is in one place, `EventSlice` in `jasperfx`. **The owner has not confirmed this difference.**
+rule is in one place, `EventSlice` in `jasperfx`. The owner's decision (2026-12-26): "Keep every child".
 
 ## Event projections
 
@@ -274,7 +274,7 @@ is the eighteenth.
 ## Where the JVM differs from Marten 10.7.0
 
 1. **Appending from an inline projection is refused**, where Marten loses the event.
-2. **Fan-out keeps every child** (jasperfx#1521).
+2. **Fan-out keeps every child** (jasperfx#1521), by the owner's decision.
 3. **No conventional methods on a multi-stream projection or an event projection:** `evolve`, `apply` or handlers.
 4. **A projection is registered on the builder**, and a built store's graph is fixed.
 5. **Snapshots registered next to one another share one read.**

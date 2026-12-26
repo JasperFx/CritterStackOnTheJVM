@@ -690,8 +690,8 @@ let's keep a separate test run for the migrations and low level database executi
   composite is built,** so what an event projection's `enrichEvents` changed in an event's data is stored, as in Marten
   (measured). `enrichEvents` of a multi-stream projection does not run inline, on Marten either. **Appending events from
   an inline projection is refused,** where Marten 10.7.0 saves and loses the event (measured). **A fan-out keeps every
-  child** where JasperFx 3.38.1 loses some (jasperfx#1521), in `EventSlice` alone, and not confirmed by the owner. An
-  `EventProjection`'s `schemaObjects` are part of the event store's schema, after `mt_quick_append_events` as in
+  child** where JasperFx 3.38.1 loses some (jasperfx#1521), in `EventSlice` alone (the owner, 2026-12-26: "Keep every
+  child"). An `EventProjection`'s `schemaObjects` are part of the event store's schema, after `mt_quick_append_events` as in
   Marten. A message an inline side effect publishes goes nowhere until there is an outbox. The asynchronous lifecycle is
   refused until the daemon.
 - **Inline flat tables (#50, second push, `docs/marten/PROJECTIONS.md`):** a `FlatTableProjection` registered inline has
