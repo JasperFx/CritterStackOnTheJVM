@@ -1,9 +1,11 @@
 package net.jasperfx.interop
 
 import com.zaxxer.hikari.HikariDataSource
+import net.jasperfx.events.DcbConcurrencyException
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventQuery
 import net.jasperfx.events.EventTag
+import net.jasperfx.events.tags.EventBoundary
 import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.events.tags.EventTagQueryCondition
 import net.jasperfx.marten.DocumentSession
@@ -14,6 +16,7 @@ import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.testing.Results
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
@@ -41,6 +44,11 @@ class TagScriptInteropTests {
     private companion object {
         val runs = AtomicInteger()
 
+        val SEQUENCE = Regex("seq(?:uence)? (\\d+)")
+        // a record's text on .NET, a data class's on the JVM
+        val TAG_IN_MESSAGE = Regex("Tag(\\w+)(?: \\{ Value = |\\(value=)(.+?)(?: \\}|\\))")
+        val DAY_IN_MESSAGE = Regex("TagDay=")
+
         const val RED = "red"
         const val BLUE = "blue"
 
@@ -67,7 +75,21 @@ class TagScriptInteropTests {
             return streams[n]
         }
 
-        fun anonymous(text: String): String = names.entries.fold(text) { t, (value, name) -> t.replace(value, name) }
+        fun anonymous(text: String): String = names.entries.fold(text) { t, (key, name) -> t.replace(key, name) }
+
+        /** The answers with the names of the tag values, each sequence number as its place among the script's, and a tag in a message as both write it. */
+        fun anonymous(answers: List<Answer>): List<Answer> {
+            val sequences = answers.flatMap { a -> a.result.flatMap { r -> SEQUENCE.findAll(r ?: "").map { it.groupValues[1].toLong() } } }.filter { it > 0 }.toSortedSet().toList()
+            return answers.map { a ->
+                a.copy(result = a.result.map { text ->
+                    text?.let(::anonymous)
+                        ?.replace(SEQUENCE) { "seq " + (sequences.indexOf(it.groupValues[1].toLong()) + 1) }
+                        ?.replace(DAY_IN_MESSAGE, "day:")
+                        ?.replace(TAG_IN_MESSAGE) { m -> m.groupValues[1].lowercase() + ":" + m.groupValues[2] }
+                        ?.let { t -> names.entries.fold(t) { all, (key, name) -> all.replace(key, name) } }
+                })
+            }
+        }
         fun tags(type: String): List<Pair<String, String>> = names.entries.filter { it.key.startsWith("$type:") }.map { it.key.substringAfter(':') to it.value }
     }
 
@@ -163,6 +185,85 @@ class TagScriptInteropTests {
         },
     )
 
+    private val eject = Call("eject")
+    private fun fetch(vararg where: Where) = Call("fetch", where = where.asList())
+    private fun decide(vararg events: Event) = Call("decide", events = events.asList())
+    private fun Call.by(session: String) = copy(session = session)
+
+    /** Decisions on a boundary, and what they lose to: session `b` is the other one. */
+    private val boundaryScripts: List<Pair<String, (Values) -> List<Call>>> = listOf(
+        "a boundary nobody else moves" to { v ->
+            listOf(append(v.stream(0), taken("ann", v.course(0), v.student(0))), save, fetch(*by(v.course(0))), decide(dropped("ann", v.course(0), v.student(0))), save,
+                // the same handle again, after its save, and a boundary nothing was appended through
+                decide(taken("bob", v.course(0))), save, fetch(*by(v.course(0), v.student(1))), save) + reads(Where(v.course(0)))
+        },
+        "a boundary that lost and is given up" to { v ->
+            listOf(append(v.stream(0), taken("ann", v.course(0))), save, fetch(*by(v.course(0), v.student(0))),
+                append(v.stream(1), taken("bob", v.course(0)), dropped("bob", v.course(0), v.student(9))).by("b"), save.by("b"),
+                decide(taken("cal", v.course(0), v.student(0))), save, eject, save,
+                fetch(*by(v.course(0), v.student(0))), decide(taken("cal", v.course(0), v.student(0))), save) + reads(Where(v.course(0)))
+        },
+        "an empty boundary that lost" to { v ->
+            listOf(fetch(*by(v.course(0), v.student(0), v.term(0))), append(v.stream(0), taken("ann", v.student(0), v.term(0))).by("b"), save.by("b"),
+                decide(taken("bob", v.course(1))), save)
+        },
+        "an event of a type the condition does not name" to { v ->
+            listOf(append(v.stream(0), taken("ann", v.course(0)), dropped("ann", v.course(0))), save, fetch(Where(v.course(0), "taken")),
+                append(v.stream(1), dropped("bob", v.course(0))).by("b"), save.by("b"), decide(taken("cal", v.course(0))), save) + reads(Where(v.course(0)))
+        },
+        "an event of a type the condition names" to { v ->
+            listOf(fetch(Where(v.course(0), "taken"), Where(v.course(0), "moved"), Where(v.student(1), "dropped")),
+                append(v.stream(1), moved("bob", v.student(0), v.course(0)), dropped("bob", v.student(1))).by("b"), save.by("b"), decide(taken("cal", v.course(0))), save)
+        },
+        "the same boundary fetched twice" to { v ->
+            listOf(fetch(*by(v.course(0))), fetch(*by(v.course(0), v.student(0))), decide(taken("ann", v.course(0))), save,
+                fetch(*by(v.course(0))), append(v.stream(1), taken("bob", v.course(0))).by("b"), save.by("b"), fetch(*by(v.course(0))), decide(taken("cal", v.course(0))), save)
+        },
+        "a save of nothing, and pending changes given up" to { v ->
+            listOf(fetch(*by(v.course(0))), save, append(v.stream(1), taken("bob", v.course(0))).by("b"), save.by("b"), decide(taken("ann", v.course(0))), save,
+                fetch(*by(v.course(1))), eject, append(v.stream(1), taken("bob", v.course(1))).by("b"), save.by("b"), decide(taken("ann", v.course(1))), save)
+        },
+        "an append beside the boundary, not through it" to { v ->
+            listOf(fetch(*by(v.course(0))), append(v.stream(1), taken("bob", v.course(0))).by("b"), save.by("b"), append(v.stream(0), taken("ann")), save, save)
+        },
+        "crossed boundaries" to { v ->
+            listOf(fetch(*by(v.course(0))), fetch(*by(v.student(0))).by("b"), decide(taken("ann", v.student(0))), decide(taken("bob", v.course(0))).by("b"), save, save.by("b"))
+        },
+        "boundaries that read one tag and append under others" to { v ->
+            listOf(fetch(*by(v.course(0))), fetch(*by(v.course(0))).by("b"), decide(taken("ann", v.student(0))), decide(taken("bob", v.student(1))).by("b"), save, save.by("b"))
+        },
+        "a boundary over a stream that is deleted" to { v ->
+            listOf(append(v.stream(0), taken("ann", v.course(0))), save, fetch(*by(v.course(0))), Call("delete", stream = v.stream(0)), decide(taken("bob", v.course(0))), save)
+        },
+        "every kind of tag value moved" to { v ->
+            val tags = arrayOf(v.student(0), v.course(0), v.term(0), v.ledger(0), v.room(0), v.day(0))
+            listOf(fetch(*by(*tags)), append(v.stream(1), taken("bob", *tags)).by("b"), save.by("b"), decide(taken("ann", *tags)), save)
+        },
+        "several tags of one type through a boundary" to { v ->
+            listOf(fetch(*by(v.student(0), v.student(1))), decide(taken("ann", v.student(0), v.student(1), v.student(2))), save, fetch(*by(v.student(2))).by("b"),
+                fetch(*by(v.student(1))), decide(dropped("ann", v.student(1), v.student(2))), save, decide(taken("bob", v.student(3))).by("b"), save.by("b"))
+        },
+        "tags of members and of a rule through a boundary" to { v ->
+            listOf(fetch(*by(v.course(0))), decide(noted("ann", v.course(0)), moved("ann", v.student(0), v.course(0))), save, fetch(*by(v.course(0))),
+                append(v.stream(1), noted("bob", v.course(0))).by("b"), save.by("b"), decide(noted("cal", v.course(0))), save) + reads(Where(v.course(0)))
+        },
+        "an event no tag can be inferred for" to { v ->
+            listOf(fetch(*by(v.course(0))), decide(Event("taken", "ann", null)), save)
+        },
+    )
+
+    /** Boundaries of a session of each tenant over one tag value. */
+    private val tenantBoundaryScripts: List<Pair<String, (Values) -> List<Call>>> = listOf(
+        "another tenant's append" to { v ->
+            listOf(open(RED), open(BLUE, "b"), append(v.stream(0), taken("ann", v.course(0))), save, fetch(*by(v.course(0))),
+                append(v.stream(0), taken("bea", v.course(0))).by("b"), save.by("b"), decide(dropped("ann", v.course(0))), save)
+        },
+        "the same tenant's append" to { v ->
+            listOf(open(RED), open(RED, "b"), append(v.stream(0), taken("ann", v.course(0))), save, fetch(*by(v.course(0))),
+                append(v.stream(1), taken("bea", v.course(0))).by("b"), save.by("b"), decide(dropped("ann", v.course(0))), save)
+        },
+    )
+
     /** What a session of each tenant leaves and reads: one tag value under two tenants. */
     private val tenantScripts: List<Pair<String, (Values) -> List<Call>>> = listOf(
         "one tag value of two tenants" to { v ->
@@ -200,6 +301,7 @@ class TagScriptInteropTests {
 
         fun run(calls: List<Call>): List<Answer> {
             val sessions = HashMap<String, DocumentSession>()
+            val boundaries = HashMap<String, EventBoundary<SeatRoster>>()
             fun opened(tenant: String?) = if (tenant == null) store.lightweightSession() else store.lightweightSession(tenant)
             return calls.map { call ->
                 val result = ArrayList<String?>()
@@ -215,8 +317,13 @@ class TagScriptInteropTests {
                         } else {
                             val session = sessions.getOrPut(call.session) { opened(null) }
                             val scope = if (call.tenant == null) session else session.forTenant(call.tenant)
-                            made(call, scope, result)
+                            made(call, scope, boundaries, result)
                         }
+                    } catch (e: DcbConcurrencyException) {
+                        error = "DcbConcurrencyException"
+                        val found = e.conflictingSequence?.let { "seq $it" } ?: "no event"
+                        result.add("after seq ${e.lastSeenSequence}: $found ${e.conflictingEventType ?: "of no type"} ${text(e.conflictingTags)}")
+                        result.add(e.message)
                     } catch (e: Exception) {
                         error = e.javaClass.simpleName.replace("IllegalArgumentException", "ArgumentException").replace("IllegalStateException", "InvalidOperationException")
                     }
@@ -225,12 +332,21 @@ class TagScriptInteropTests {
             }.also { sessions.values.forEach { it.close() } }
         }
 
-        private fun made(call: Call, session: DocumentSession, result: ArrayList<String?>) {
+        private fun made(call: Call, session: DocumentSession, boundaries: MutableMap<String, EventBoundary<SeatRoster>>, result: ArrayList<String?>) {
             val events = session.events
             when (call.call) {
                 "start" -> if (keyed) events.startStream(call.stream!!, *data(call, events)) else events.startStream(UUID.fromString(call.stream), *data(call, events))
                 "append" -> if (keyed) events.append(call.stream!!, *data(call, events)) else events.append(UUID.fromString(call.stream), *data(call, events))
                 "save" -> session.saveChanges()
+                "eject" -> session.ejectAllPendingChanges()
+                "fetch" -> {
+                    val boundary = events.fetchForWritingByTags(SeatRoster::class.java, where(call))
+                    boundaries[call.session] = boundary
+                    result.add(text(boundary.aggregate()))
+                    result.add("seq ${boundary.lastSeenSequence()}")
+                    boundary.events().mapTo(result, ::text)
+                }
+                "decide" -> boundaries.getValue(call.session).appendMany(*data(call, events))
                 "query" -> (if (call.tags == true) events.queryByTags(where(call), true) else events.queryByTags(where(call))).mapTo(result, ::text)
                 "exists" -> result.add(yes(events.eventsExist(where(call))))
                 "aggregate" -> result.add(text(events.aggregateByTags(SeatRoster::class.java, where(call))))
@@ -298,6 +414,7 @@ class TagScriptInteropTests {
         }.toTypedArray()
     }
 
+    private val LEAVE_NOTHING = setOf("an event no tag can be inferred for", "a boundary over a stream that is deleted")
     private val UNCOUNTED = setOf("open", "delete")
 
     private fun tagOf(tag: Tag): Any = when (tag.type) {
@@ -338,7 +455,8 @@ class TagScriptInteropTests {
         val call = answer["call"].asString()
         val error = answer["error"].takeUnless { it.isNull }?.asString()?.replace("MartenCommandException", "CommandException")
         val commands = answer["commands"].asInt()
-        Answer(call, answer["result"].items().map { if (it.isNull) null else it.asString() }, error,
+        // JasperFx ends a message with a link to its documentation
+        Answer(call, answer["result"].items().map { if (it.isNull) null else it.asString().substringBefore("\nSee https://") }, error,
             (if (call == "save" && commands > 0) commands + 1 else commands).takeIf { error == null && call !in UNCOUNTED })
     }
 
@@ -363,17 +481,23 @@ class TagScriptInteropTests {
     @MethodSource("shapes")
     fun tagged_events_answer_the_same_and_leave_the_same_rows_on_both_runtimes(shape: String) {
         val side = sides.single { it.shape == shape }
-        val scripts = if (side.conjoined) this.scripts + tenantScripts else this.scripts
+        // the scripts with a save that fails are last: see `settled`
+        val scripts = if (side.conjoined) this.scripts + tenantScripts + boundaryScripts + tenantBoundaryScripts else this.scripts + boundaryScripts
         val theirs = scripts.map { side.values() }
         val mine = scripts.map { side.values() }
         val differences = ArrayList<String>()
         val measured = TreeMap<String, Int>()
+        // A failed save writes its tombstones in the background, on both runtimes, and either counter counts them with
+        // whatever call comes next. So a cost is compared until the first failed save of a run.
+        var settled = true
 
         fun compare(what: String, values: Values, expected: List<Answer>, otherValues: Values, actual: List<Answer>) {
-            for ((n, answer) in expected.withIndex()) {
-                val marten = answer.copy(result = answer.result.map { it?.let(values::anonymous) })
-                val jvm = actual[n].copy(result = actual[n].result.map { it?.let(otherValues::anonymous) })
-                measured.merge("${answer.call}: Marten ${answer.error ?: answer.cost}, the JVM ${jvm.error ?: jvm.cost}", 1, Int::plus)
+            val named = otherValues.anonymous(actual)
+            for ((n, answer) in values.anonymous(expected).withIndex()) {
+                if (answer.call == "save" && answer.error != null) settled = false
+                val marten = if (settled) answer else answer.copy(cost = null)
+                val jvm = if (settled) named[n] else named[n].copy(cost = null)
+                measured.merge("${marten.call}: Marten ${marten.error ?: marten.cost}, the JVM ${jvm.error ?: jvm.cost}", 1, Int::plus)
                 val fewer = marten.cost != null && (jvm.cost ?: Int.MAX_VALUE) <= marten.cost
                 if (marten != (if (fewer) jvm.copy(cost = marten.cost) else jvm)) differences.add("$what, call ${n + 1}:\n  Marten $marten\n  JVM    $jvm")
             }
@@ -384,13 +508,14 @@ class TagScriptInteropTests {
             compare(script.first, theirs[i], written[i], mine[i], side.run(script.second(mine[i])))
             val rowsOfDotnet = side.rows(theirs[i])
             val rowsOfJvm = side.rows(mine[i])
-            assertTrue(rowsOfDotnet.isNotEmpty(), script.first)
+            assertTrue(rowsOfDotnet.isNotEmpty() || script.first in LEAVE_NOTHING, script.first)
             if (rowsOfDotnet != rowsOfJvm) differences.add("${script.first}, rows:\n  Marten $rowsOfDotnet\n  JVM    $rowsOfJvm")
         }
 
         // and each reads what the other wrote
         fun reading(values: List<Values>) = scripts.mapIndexed { i, (_, calls) -> calls(values[i]).filter { it.reads || it.call == "open" } }
         val readByDotnet = dotnet(side, reading(mine))
+        settled = true
         for ((i, script) in scripts.withIndex())
             compare("${script.first}, read by the other", mine[i], readByDotnet[i], theirs[i], side.run(reading(theirs)[i]))
 
@@ -404,8 +529,7 @@ class TagScriptInteropTests {
         val side = sides.single { it.shape == shape }
         val theirs = side.values()
         val mine = side.values()
-        fun List<Answer>.anonymous(v: Values) = map { a -> a.copy(result = a.result.map { it?.let(v::anonymous) }) }
-        return dotnet(side, listOf(script(theirs))).single().anonymous(theirs) to side.run(script(mine)).anonymous(mine)
+        return theirs.anonymous(dotnet(side, listOf(script(theirs))).single()) to mine.anonymous(side.run(script(mine)))
     }
 
     /** Marten joins the table of every tag type in the query, so an event with one of the tags is not found. */
@@ -453,5 +577,91 @@ class TagScriptInteropTests {
         assertEquals(emptyList<String>(), marten[5].result)
         assertEquals(listOf("seat_taken ann of red v1 tags [course 0, course 1]"), jvm[4].result)
         assertEquals(jvm[4].result, jvm[5].result)
+    }
+
+    /**
+     * Marten writes the version rows of a save, and checks those of a boundary, for the tenant of the *session* that is
+     * saved, whatever tenant its `ForTenant` sessions wrote for. An append of `red` made that way moves no version a
+     * boundary of `red` checks, and the boundary commits over it. The JVM's rows are the events' own tenant's.
+     */
+    @Test
+    fun an_append_through_a_nested_tenant_does_not_conflict_on_marten() {
+        val (marten, jvm) = both(TagShapes.CONJOINED) { v ->
+            listOf(open(RED), open(null, "b"), fetch(*by(v.course(0))), append(v.stream(0), taken("bea", v.course(0))).copy(session = "b", tenant = RED),
+                save.by("b"), decide(taken("ann", v.course(0))), save, Call("query", where = by(v.course(0)).asList()))
+        }
+
+        assertNull(marten[6].error)
+        assertEquals(2, marten[7].result.size, "both events are stored")
+        assertEquals("DcbConcurrencyException", jvm[6].error)
+        assertEquals("after seq 0: seq 1 seat_taken [course 0]", jvm[6].result[0]!!.replace("course:", ""))
+        assertEquals(1, jvm[7].result.size)
+    }
+
+    /** Two decisions on one boundary of `red`, each through `ForTenant`: Marten commits both, and the JVM one. */
+    @Test
+    fun two_boundaries_of_nested_tenants_both_commit_on_marten() {
+        val (marten, jvm) = both(TagShapes.CONJOINED) { v ->
+            fun Call.ofRed(session: String) = copy(session = session, tenant = RED)
+            listOf(open(null), open(null, "b"), fetch(*by(v.course(0))).ofRed("a"), fetch(*by(v.course(0))).ofRed("b"),
+                decide(taken("ann", v.course(0))).ofRed("a"), decide(taken("bea", v.course(0))).ofRed("b"), save, save.by("b"))
+        }
+
+        assertEquals(listOf(null, null), marten.takeLast(2).map { it.error })
+        assertEquals(listOf(null, "DcbConcurrencyException"), jvm.takeLast(2).map { it.error })
+    }
+
+    /**
+     * With single tenancy a tag's events are everybody's, and the version rows are still the session's tenant's: two
+     * sessions that name different tenants both commit on one boundary. The JVM does what Marten does here; the rows
+     * would differ otherwise.
+     */
+    @Test
+    fun sessions_that_name_two_tenants_of_a_single_tenancy_store_both_commit() {
+        val (marten, jvm) = both(TagShapes.GUIDS) { v ->
+            listOf(open(RED), open(BLUE, "b"), fetch(*by(v.course(0))), fetch(*by(v.course(0))).by("b"), decide(taken("ann", v.course(0))),
+                decide(taken("bea", v.course(0))).by("b"), save, save.by("b"))
+        }
+
+        assertEquals(listOf(null, null), marten.takeLast(2).map { it.error })
+        assertEquals(marten.map { it.result to it.error }, jvm.map { it.result to it.error })
+    }
+
+    /**
+     * A save that failed and is made again on the same session: Marten sends the event operations of the first attempt
+     * once more beside the new ones. A stream that was to be started collides with itself, whatever the first failure
+     * was, and an appended event is stored twice. The JVM makes the same save again.
+     */
+    @Test
+    fun a_failed_save_made_again_sends_its_events_twice_on_marten() {
+        val (marten, jvm) = both(TagShapes.GUIDS) { v ->
+            listOf(fetch(*by(v.course(0))), append(v.stream(1), taken("bob", v.course(0))).by("b"), save.by("b"), decide(taken("cal", v.course(0))), save, save)
+        }
+        assertEquals(listOf("DcbConcurrencyException", "ExistingStreamIdCollisionException"), marten.takeLast(2).map { it.error })
+        assertEquals(listOf("DcbConcurrencyException", "DcbConcurrencyException"), jvm.takeLast(2).map { it.error })
+
+        val ds = sides.single { it.shape == TagShapes.GUIDS }.ds
+        ds.connection.use { c ->
+            c.createStatement().use {
+                // Marten inserts the tag three times, at its failed save and twice at the next, and then the JVM twice
+                it.execute("create sequence attempts")
+                it.execute(
+                    "create function fail_the_first_attempt() returns trigger language plpgsql set search_path from current as \$\$ begin " +
+                        "if new.value like '%/77' and nextval('attempts') in (1, 4) then raise exception 'the first attempt' using errcode = '23514'; end if; return new; end \$\$",
+                )
+                it.execute("create trigger fail_the_first_attempt before insert on mt_event_tag_course for each row execute function fail_the_first_attempt()")
+            }
+        }
+        try {
+            val (twice, once) = both(TagShapes.GUIDS) { v ->
+                listOf(append(v.stream(0), taken("ann", v.course(77))), save, save, Call("query", where = by(v.course(77)).asList()))
+            }
+            assertEquals(listOf("CommandException", null), twice.subList(1, 3).map { it.error })
+            assertEquals(listOf("seat_taken ann of *DEFAULT* v1 tags unread", "seat_taken ann of *DEFAULT* v2 tags unread"), twice.last().result)
+            assertEquals(listOf("CommandException", null), once.subList(1, 3).map { it.error })
+            assertEquals(listOf("seat_taken ann of *DEFAULT* v1 tags unread"), once.last().result)
+        } finally {
+            ds.connection.use { c -> c.createStatement().use { it.execute("drop function fail_the_first_attempt() cascade; drop sequence attempts") } }
+        }
     }
 }

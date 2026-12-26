@@ -52,7 +52,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -1168,7 +1170,10 @@ class PlainJavaEventTests {
                 assertEquals(2L, page.totalCount());
                 assertEquals(Arrays.asList(3, 4),
                     page.events().stream().map(e -> ((RideExtended) e.data()).kilometres).collect(Collectors.toList()));
-                assertEquals(EventQueryFilter.all().size() - 1, everything.specifiedFilters().size());
+                Set<EventQueryFilter> notHere = new HashSet<>(EventQueryFilter.all());
+                notHere.removeAll(everything.specifiedFilters());
+                // PlainJavaTagTests has the two of the tags
+                assertEquals(Set.of(EventQueryFilter.CAUSATION_ID, EventQueryFilter.TAG_CONDITIONS, EventQueryFilter.TAG_VALUES), notHere);
                 assertEquals(List.of("ride_requested", "ride_extended", "ride_cancelled"), everything.combinedEventTypeNames());
 
                 // the names as a collection, and paging through a copy of a query

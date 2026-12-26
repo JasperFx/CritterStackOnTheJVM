@@ -1,5 +1,6 @@
 package net.jasperfx.marten.events
 
+import net.jasperfx.events.DcbConcurrencyException
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventQuery
@@ -8,14 +9,24 @@ import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.test.OneOffConfigurationsContext
+import net.jasperfx.projections.Aggregate
 import net.jasperfx.projections.ProjectionLifecycle
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.util.UUID
+
+/** What a boundary folds the matches to. */
+@Aggregate
+class MatchTally {
+    var count: Int = 0
+
+    @Suppress("UNUSED_PARAMETER") fun apply(e: MatchNoted) { count++ }
+}
 
 /**
  * Issue #1 for the event store (#43): a stream key, a tenant id, an event type name, a header's name and every
@@ -168,7 +179,8 @@ class EventInjectionRegressionTests : OneOffConfigurationsContext("events_inject
 
     /**
      * A tag's value (#51), on each path it takes: the append function's parameter, the insert of a second tag of one
-     * type, the version rows, every read by tags, the tag filter of an event query and the deletion of the stream.
+     * type, the version rows, every read by tags, the tag filter of an event query, a boundary's fetch, its check and
+     * the read of what moved it, and the deletion of the stream.
      * The tenant and the event's type name go with it into the same statements.
      */
     @ParameterizedTest
@@ -197,12 +209,29 @@ class EventInjectionRegressionTests : OneOffConfigurationsContext("events_inject
                     assertEquals(1, q.events.queryEvents(EventQuery.builder().tagConditions(query).build()).totalCount())
                 }
             }
+            val decision = EventTagQuery().or(MatchNoted::class.java, SeasonCode(text)).or(SeasonCode("again $text"))
+            store.lightweightSession(text).use { s ->
+                val boundary = s.events.fetchForWritingByTags(MatchTally::class.java, decision)
+                assertEquals(1, boundary.aggregate()!!.count)
+                store.lightweightSession(text).use { other ->
+                    other.events.append(streamId, other.events.buildEvent(MatchNoted("other")).withTags(tags))
+                    other.saveChanges()
+                }
+                boundary.appendOne(s.events.buildEvent(MatchNoted("lost")).withTags(tags))
+                val lost = assertThrows(DcbConcurrencyException::class.java) { s.saveChanges() }
+                assertEquals(hostile[0], lost.conflictingEventType)
+                assertEquals(tags, lost.conflictingTags.map { it.value() }.toSet())
+            }
+            store.lightweightSession(text).use { s ->
+                s.events.fetchForWritingByTags(MatchTally::class.java, decision).appendOne(s.events.buildEvent(MatchNoted("won")).withTags(tags))
+                s.saveChanges()
+            }
             assertEquals(
                 setOf(listOf<Any?>("season", text), listOf<Any?>("season", "again $text"), listOf<Any?>("season:${hostile[0]}", text), listOf<Any?>("season:${hostile[0]}", "again $text")),
                 rows.select("tag_table, tag_value", "mt_dcb_tag_version", "where tenant_id = ?", text).toSet(),
             )
         }
-        assertEquals(hostile.size * 2L, rows.count("mt_event_tag_season"))
+        assertEquals(hostile.size * 6L, rows.count("mt_event_tag_season"))
         assertEquals(hostile.size * 4L, rows.count("mt_dcb_tag_version"))
 
         val streams = rows.select("id, tenant_id", "mt_streams", "where true")

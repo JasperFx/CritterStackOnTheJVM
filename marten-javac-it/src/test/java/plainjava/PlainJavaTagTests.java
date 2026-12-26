@@ -1,10 +1,12 @@
 package plainjava;
 
+import net.jasperfx.events.DcbConcurrencyException;
 import net.jasperfx.events.DcbTag;
 import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.events.EventQuery;
 import net.jasperfx.events.EventTag;
 import net.jasperfx.events.PagedEvents;
+import net.jasperfx.events.tags.EventBoundary;
 import net.jasperfx.events.tags.EventTagQuery;
 import net.jasperfx.marten.BatchResult;
 import net.jasperfx.marten.DocumentSession;
@@ -36,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * #51, the Java path: plain Java (javac, no Kotlin compiler and no annotation processor) declares tag types as records,
  * tags events by hand, by an annotated component and by a rule, and reads by tags, alone, in a batch and through an
- * {@link EventQuery}. What is folded from tagged events is an explicit {@code evolve}.
+ * {@link EventQuery}, and decides on what it read through {@code fetchForWritingByTags}. What is folded from tagged events is an explicit {@code evolve}.
  */
 class PlainJavaTagTests {
     public record StudentId(UUID value) {}
@@ -145,6 +147,46 @@ class PlainJavaTagTests {
             PagedEvents page = session.getEvents().queryEvents(EventQuery.builder().tagValue("course", course.value()).includeTags(true).build());
             assertEquals(3, page.totalCount());
             assertEquals(2, session.getEvents().queryEvents(EventQuery.builder().tagConditions(byStudent).build()).totalCount());
+        }
+    }
+
+    @Test
+    void a_decision_on_the_events_of_a_tag_is_saved_or_loses_to_another() {
+        StudentId student = new StudentId(UUID.randomUUID());
+        CourseCode course = new CourseCode("ART-" + UUID.randomUUID());
+        EventTagQuery seats = EventTagQuery.forTag(course).andEventsOfType(Enrolled.class, Dropped.class);
+        try (DocumentSession session = store.lightweightSession()) {
+            EventBoundary<Enrollment> boundary = session.getEvents().fetchForWritingByTags(Enrollment.class, seats);
+            assertNull(boundary.aggregate());
+            assertEquals(0, boundary.lastSeenSequence());
+            boundary.appendMany(session.getEvents().buildEvent(new Enrolled("Ann")).withTags(List.of(student, course)),
+                session.getEvents().buildEvent(new Enrolled("Bea")).withTag(course));
+            session.saveChanges();
+        }
+
+        try (DocumentSession session = store.lightweightSession(); DocumentSession other = store.lightweightSession()) {
+            QueryBatch batch = session.createBatchQuery();
+            BatchResult<EventBoundary<Enrollment>> fetched = batch.getEvents().fetchForWritingByTags(Enrollment.class, seats);
+            BatchResult<Boolean> known = batch.getEvents().eventsExist(EventTagQuery.forTag(student));
+            batch.execute();
+            EventBoundary<Enrollment> boundary = fetched.get();
+            assertEquals(2, boundary.aggregate().enrolled);
+            assertEquals(2, boundary.events().size());
+            assertTrue(known.get());
+
+            other.getEvents().append(UUID.randomUUID(), other.getEvents().buildEvent(new Dropped("moved away")).withTag(course));
+            other.saveChanges();
+
+            boundary.appendOne(session.getEvents().buildEvent(new Enrolled("Cal")).withTag(course));
+            DcbConcurrencyException lost = assertThrows(DcbConcurrencyException.class, session::saveChanges);
+            assertEquals(boundary.lastSeenSequence(), lost.getLastSeenSequence());
+            assertEquals(List.of(course), lost.getConflictingTags().stream().map(EventTag::value).toList());
+            assertEquals("dropped", lost.getConflictingEventType());
+            assertTrue(lost.getConflictingSequence() > lost.getLastSeenSequence());
+        }
+
+        try (QuerySession session = store.querySession()) {
+            assertEquals(3, session.getEvents().queryByTags(EventTagQuery.forTag(course)).size());
         }
     }
 
