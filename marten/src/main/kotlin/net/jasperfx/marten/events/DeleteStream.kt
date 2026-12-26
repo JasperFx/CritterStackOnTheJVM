@@ -60,7 +60,9 @@ internal class DeleteStream(
         builder.append(" for update), stream_tags as (")
         for (i in types.indices) {
             if (i > 0) builder.append(" union all ")
-            appendKeys(builder, types[i], tenantId)
+            // The key and the text alone: the values of two tag types have no common type
+            appendKeys(builder.append("select y.k, y.v from ("), types[i], tenantId)
+            builder.append(") y")
         }
         builder.append("), locked as (select r.tag_table, r.tag_value, r.tenant_id from ").appendIdentifier(versions)
             .append(" r where exists (select 1 from stream_row)")
