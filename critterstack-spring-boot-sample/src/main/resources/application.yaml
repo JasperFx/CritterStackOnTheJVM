@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: orders
+
+critterstack:
+  database-schema-name: orders
+  # owned (the default), spring-started or joined: the tests run the application in each
+  transactions:
+    mode: owned
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,critterstack

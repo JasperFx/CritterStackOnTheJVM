@@ -1,7 +1,118 @@
 # The store in a Spring application
 
-The integration is `critterstack-spring` (Spring Framework only). This page covers mode C's `DocumentSession` (#11).
-The transaction modes themselves are spike 2's: `docs/spikes/02-transaction-ownership/FINDINGS.md`.
+Two layers: `critterstack-spring-boot-starter` for a Spring Boot 4 application (#12), and under it `critterstack-spring`,
+which needs only the Spring Framework and has mode C's `DocumentSession` (#11). The transaction modes themselves are
+spike 2's: `docs/spikes/02-transaction-ownership/FINDINGS.md`.
+
+## The Spring Boot starter
+
+One dependency, `net.jasperfx:critterstack-spring-boot-starter`, and a `DataSource` as any Boot application has one. The
+application says what the store holds in code, and what differs between deployments in properties:
+
+```java
+@Bean
+StoreOptionsCustomizer orders() {
+    return options -> options
+        .registerDocumentType(Order.class)
+        .events(events -> events.addEventType(OrderPlaced.class));
+}
+```
+
+`critterstack-spring-boot-sample` is a small application on it, whose tests run it in all three transaction modes on a
+PostgreSQL that Testcontainers starts (`@ServiceConnection`).
+
+### The beans
+
+| Bean | When | |
+|---|---|---|
+| `DocumentStore` | there is one `DataSource` (or a primary one), or a `critterstack.datasource.url`; and no `DocumentStore` of the application's | takes the application's `StoreObserver` and `CorrelationSource` beans, where there is one of each. Closed with the context, before the pool |
+| `CommandPipeline` | there is one store, whoever built it; no `CommandPipeline` of the application's | runs in the configured transaction mode, with the application's `CommandPipeline.EventSink` bean if there is one |
+| `DocumentSession` | the mode is `joined`, and the application has none | the session of the current transaction, below |
+| `CritterStackSchemaInitializer` | there is one store | applies the schema at startup, below |
+| the health contributor `critterstack` | Actuator's health is on the classpath; off with `management.health.critterstack.enabled=false` | one round trip: the server answers. It does not look at the schema |
+| the endpoint `critterstack` | Actuator is on the classpath and the endpoint is exposed | how the store is configured. Read-only; it sends nothing to the database, and never shows the connection's URL or user |
+
+`StoreOptionsCustomizer` beans are called in their `@Order`, after the properties, so a customizer wins over a property.
+
+**There is no session to inject** in the modes `owned` and `spring-started`: a session belongs to one unit of work and one
+thread. Inject the `DocumentStore` and open one, or let the `CommandPipeline` hand one to a handler. An application that
+injects one anyway is told so when it starts.
+
+**A second store** is a bean of the application's that is no default candidate, as Boot does it for a second
+`DataSource`. The starter leaves it alone, its schema included:
+
+```java
+@Bean(defaultCandidate = false)
+@Qualifier("reporting")
+DocumentStore reporting(DataSource dataSource) { … }
+```
+
+### The properties
+
+| Property | Default | |
+|---|---|---|
+| `critterstack.store-name` | `Marten` | in log messages and metrics, and for the advisory lock of the migrations |
+| `critterstack.database-schema-name` | `public` | the store's schema |
+| `critterstack.command-timeout` | `5s` | |
+| `critterstack.write-retry-rules` | `beyond-marten` | or `marten-parity`. The default needs a session timeout, below |
+| `critterstack.schema.auto-create` | `create-or-update` | or `all`, `create-only`, `none`: what the store may do at first use |
+| `critterstack.schema.on-startup` | `apply`; `none` when `auto-create` is `none` | or `assert`, which changes nothing and fails the startup over a difference, or `none` |
+| `critterstack.transactions.mode` | `owned` | or `spring-started`, `joined` |
+| `critterstack.transactions.transaction-manager` | the only one | a bean name, required in the opt-in modes when there are several |
+| `critterstack.datasource.url`, `.username`, `.password`, `.hikari.*` | not set | a connection pool of the store's own, beside the application's `DataSource`. Only in the mode `owned`: no Spring transaction can include work on it |
+
+Stream identity, tenancy, JSON names, mappings and projections are not properties. They decide how the code reads the
+data, so they are set in a customizer.
+
+### The transaction modes
+
+| `critterstack.transactions.mode` | Who has the transaction | Choose it when |
+|---|---|---|
+| `owned` (mode A) | the store starts, commits and retries its own | nothing else writes in the same transaction. A command inside a Spring transaction on the same `DataSource` is refused, and the message names this property |
+| `spring-started` (mode B) | the pipeline starts a Spring transaction for each command, and retries it | a handler also writes with `JdbcTemplate` or an `EntityManager`, or events go to Spring Modulith |
+| `joined` (mode C) | the calling `@Transactional` method, and nothing is retried | the application already has its transactions |
+
+The property sets the mode of the `CommandPipeline` bean. An explicit session from the store owns its transaction in every
+mode. For one pipeline in another mode, build it: `CommandPipeline.builder(store).transactionStrategy(…)`.
+
+The startup fails, with what to change, when
+
+- the mode is opt-in and there is no transaction manager, several with none named, or one of another `DataSource`;
+- the mode is opt-in and the store has a connection pool of its own;
+- the mode is `owned` and there is a Spring Modulith event sink, whose publications would not be part of the store's
+  transaction (spike 2 Q4).
+
+A transaction manager that does not say which `DataSource` it manages passes the startup, and is checked at each command.
+
+**In a JPA application** Boot's transaction manager is a `JpaTransactionManager`, and both opt-in modes work with it. In a web
+application set `spring.jpa.open-in-view=false` with `spring-started`: with it on, a connection that dies is not replaced, and
+the retries all meet the dead one (`docs/spikes/02-transaction-ownership/JPA_FINDINGS.md`). **Open:** whether
+`spring-started` is offered to JPA applications is the owner's decision and has not been made. Until it is, the starter
+accepts it, and may later refuse it or warn about `open-in-view`.
+
+### The schema at startup
+
+Every table and function is created and changed by the store's own migration, under its advisory lock. It is one of Boot's
+database initializers: it runs after Flyway, Liquibase and the SQL scripts, and before the beans that depend on database
+initialization (the pipeline, the session, `JdbcTemplate`, JPA). A bean that uses the `DocumentStore` while it is being
+created asks for that order itself, with `@DependsOnDatabaseInitialization`.
+
+In production, with the schema applied by a deployment step, set `auto-create=none` and `on-startup=assert`.
+
+### The session timeout
+
+The default retry rules need `idle_in_transaction_session_timeout` on the store's connections, and a startup without it
+fails. Set it for the database role, or on the pool:
+
+```properties
+spring.datasource.hikari.data-source-properties.options=-c idle_in_transaction_session_timeout=30s
+```
+
+### Not there yet
+
+- Spring Modulith's own starter (#13) and named stores (#21).
+- Lifecycle components. The store has nothing to start today; `close()` stops its background work. The daemon will be a
+  `SmartLifecycle` in a phase below the web server's.
 
 ## One `DocumentSession` for the current transaction (mode C)
 

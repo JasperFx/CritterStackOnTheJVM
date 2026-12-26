@@ -1,0 +1,10 @@
+org.springframework.boot.sql.init.dependency.DatabaseInitializerDetector=\
+net.jasperfx.critterstack.spring.boot.CritterStackDatabaseInitializerDetector
+
+org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitializationDetector=\
+net.jasperfx.critterstack.spring.boot.CritterStackDependsOnDatabaseInitializationDetector
+
+org.springframework.boot.diagnostics.FailureAnalyzer=\
+net.jasperfx.critterstack.spring.boot.CritterStackConfigurationFailureAnalyzer,\
+net.jasperfx.critterstack.spring.boot.NoDocumentSessionFailureAnalyzer,\
+net.jasperfx.critterstack.spring.boot.SessionTimeoutFailureAnalyzer
