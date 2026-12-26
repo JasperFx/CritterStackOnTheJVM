@@ -3,8 +3,9 @@
 Issue [#29](https://github.com/JasperFx/CritterStackOnTheJVM/issues/29). The `jasperfx` module holds the
 database-free model of projections and of the asynchronous daemon: the names, settings, contracts and rules that
 JasperFx.Events gives Marten on .NET. The source is JasperFx `v3.38.1`; where this page says "JasperFx" it means
-that tag. The flat table model is Marten's, from `V10.7.0`. Nothing here opens a connection or starts a thread. A type that owns a task, a channel or a timer on .NET
-is here as its data and its contract, and the part that runs belongs to the daemon nodes.
+that tag. The flat table model is Marten's, from `V10.7.0`. Nothing here opens a connection or starts a thread.
+A type that owns a task, a channel or a timer on .NET is here as its data and its contract, and the part that
+runs belongs to the daemon nodes.
 
 This page maps each .NET type to its JVM type, says how the JVM form works where .NET leans on something the JVM
 does not have, and says what the later nodes find ready.
@@ -107,7 +108,7 @@ that names the classes does.
 | `Daemon/DeadLetterShardCount` | `DeadLetterShardCount` |
 | `Daemon/EventRangeCount` | `EventRangeCount` |
 | `Daemon/EventRequest` | `EventRequest`, without the running handles |
-| `Daemon/ParkedIdentity` | `ParkedIdentity` and its key, query and request records, `ParkedIdentityText`, `ParkedLimitReachedException` (with the identity wrap and unwrap of push 2); `UnreadableEvent` is in push 1 with `EventPage` |
+| `Daemon/ParkedIdentity` | `ParkedIdentity` and its key, query and request records, `ParkedIdentityText`, `ParkedLimitReachedException`; `UnreadableEvent` is with `EventPage` |
 | `Daemon/IProjectionDistributor` | `ProjectionLockIds.compute` only, bit for bit (a JVM and a .NET node must take the same advisory lock); the distributor itself is `daemon-core` |
 | `Daemon/ISubscriptionController` | `SubscriptionController` |
 | `Daemon/ISubscriptionAgent` | `SubscriptionAgent`: the data members and the calls the model makes; start, stop, drain and replay are the daemon's |
@@ -611,8 +612,8 @@ public final class OrderTotals extends FlatTableProjection {
 
 ## What was not translated
 
-The plan on issue #29 lists every file of JasperFx.Events with its line count in three lists: already here,
-translated in this node, and not translated with the reason (needs a database, needs threads, excluded by the
+The delivery comment on issue #29 lists every file of JasperFx.Events with its line count in three lists: already
+here, translated in this node, and not translated with the reason (needs a database, needs threads, excluded by the
 owner, or the build-plan node it belongs to). The owner's exclusions: the discovery of generated evolvers at
 startup, the fetch planners, and the obsolete `UseOptimizedProjectionRebuilds`. No shard distribution across
 nodes: solo and hot-cold only.
