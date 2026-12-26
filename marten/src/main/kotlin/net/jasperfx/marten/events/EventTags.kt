@@ -27,7 +27,7 @@ internal class EventTagType(@JvmField val registration: TagTypeRegistration, sch
 
     /** `t.value` as the text [TagValueCodec] gives it: Marten's `EventTagTable.ValueAsText`. A date never depends on the server's `DateStyle`. */
     fun appendValueAsText(builder: CommandBuilder): CommandBuilder =
-        builder.append(if (registration.simpleType() == LocalDate::class.java) "to_char(t.value, 'YYYY-MM-DD')" else "t.value::text")
+        if (registration.simpleType() == LocalDate::class.java) builder.append("to_char(t.value, 'YYYY-MM-DD')") else builder.append("t.value::text")
 }
 
 /**
@@ -117,9 +117,11 @@ internal class InsertEventTags(private val storage: EventStorage, private val st
     fun add(value: String, eventId: UUID) { values.add(value); ids.add(eventId) }
 
     override fun configureCommand(builder: CommandBuilder) {
-        builder.append("insert into ").appendIdentifier(type.table).append(if (storage.conjoined) " (value, tenant_id, seq_id)" else " (value, seq_id)")
-            .append(" select t.value::").append(type.columnType) // sql-gate: one of the store's six column types, never a value
-            .append(if (storage.conjoined) ", e.tenant_id" else "").append(", e.seq_id from unnest(").appendParameter(values.toTypedArray<String?>())
+        builder.append("insert into ").appendIdentifier(type.table)
+        if (storage.conjoined) builder.append(" (value, tenant_id, seq_id)") else builder.append(" (value, seq_id)")
+        builder.append(" select t.value::").append(type.columnType) // sql-gate: one of the store's six column types, never a value
+        if (storage.conjoined) builder.append(", e.tenant_id")
+        builder.append(", e.seq_id from unnest(").appendParameter(values.toTypedArray<String?>())
             .append("::varchar[], ").appendParameter(Array<String?>(ids.size) { ids[it].toString() })
             .append("::uuid[]) as t(value, id) inner join ").appendIdentifier(storage.eventsTable).append(" e on e.id = t.id where e.stream_id = ")
         if (storage.isGuid) builder.appendParameter(stream.id()) else builder.appendParameter(stream.key())

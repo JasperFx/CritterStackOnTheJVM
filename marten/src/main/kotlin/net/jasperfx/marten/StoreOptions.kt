@@ -1006,3 +1006,14 @@ class ResilienceOptions private constructor(b: Builder) {
         }
     }
 }
+
+/** `events.registerTagType<StudentId>("student")`. */
+inline fun <reified TAG : Any> EventStoreOptions.Builder.registerTagType(tableSuffix: String): EventStoreOptions.Builder =
+    registerTagType(TAG::class.java, tableSuffix)
+
+/** `events.registerTagType<StudentId>()`, with the table named for the class. */
+inline fun <reified TAG : Any> EventStoreOptions.Builder.registerTagType(): EventStoreOptions.Builder = registerTagType(TAG::class.java)
+
+/** `events.tagWith<InvoiceEvent, InvoiceId> { InvoiceId(it.invoice) }`. */
+inline fun <reified E : Any, reified TAG : Any> EventStoreOptions.Builder.tagWith(noinline rule: (E) -> TAG?): EventStoreOptions.Builder =
+    tagWith(E::class.java, TAG::class.java, rule)
