@@ -156,15 +156,18 @@ class FlatTableInteropTests {
 
     /**
      * JasperFx/marten#6468, measured: two event types of one simple name in one flat table, each with a mapping of its
-     * own. Marten 10.7.0 has one function name for both, so the second function replaces the first, and a save of the first event type
-     * writes what the second one's mapping says, with no error.
+     * own. Marten 10.7.0 has one function name for both, so one function replaces the other, and both event types are
+     * written with the one mapping that is left, with no error. Which one is left differs from process to process, since
+     * Marten creates the functions in the order of a map keyed by the event's `Type`: of 100 processes, 95 kept the
+     * second and 5 the first. So the test asserts that it is one of them, and the same for both events.
      */
     @Test
     fun `two event types of one simple name on Marten`() {
         DotnetHarness.assumeAvailable()
         val (answer, rows) = probe(FlatTableShapes.SAME_NAMES, "_probe", "flat_same", true, "First.FlatSame" to """{"number": 1}""", "Second.FlatSame" to """{"number": 2}""")
         assertTrue(answer["saves"].items().all { it["ok"].asBoolean() }, "$answer")
-        assertEquals(setOf("""{"came": "second", "number": 1}""", """{"came": "second", "number": 2}"""), rows.toSet())
+        val left = listOf("first", "second").map { came -> setOf("""{"came": "$came", "number": 1}""", """{"came": "$came", "number": 2}""") }
+        assertTrue(rows.toSet() in left, "$rows")
     }
 
     /**

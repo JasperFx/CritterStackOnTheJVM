@@ -1142,8 +1142,10 @@ fixes it:
   of a count without quotes: 42704, `constraint "pkey_flatnotes_account" for table "FlatNotes" does not exist`, for an
   event that maps every column, and 42P01 for one that counts. The JVM quotes both, so its function's text is another
   one and each migration replaces the other's.
-- **Two event types of one simple name share one function.** The second replaces the first, and an event of the first is
-  written with the second one's mapping, with no error. The JVM refuses the pair when the store is built.
+- **Two event types of one simple name share one function.** One function replaces the other, and both event types are
+  written with the mapping that is left, with no error. Which one is left differs from process to process: Marten
+  creates the functions in the order of a map keyed by the event's `Type`, not in the order declared. Of 100 processes
+  that created the schema, 95 kept the second mapping and 5 the first. The JVM refuses the pair when the store is built.
 - **Under `AutoCreate.None` a flat table takes no event until something lists the schema objects**, since Marten builds
   the statements only then: `InvalidOperationException` for an upsert and `IndexOutOfRangeException` for a delete, on a
   complete schema. The console therefore lists them first.
