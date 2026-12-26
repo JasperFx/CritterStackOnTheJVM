@@ -489,6 +489,10 @@ public final class OrderTotals extends FlatTableProjection {
   it builds the schema objects: it moves the table to the schema its `SchemaNameSource` names, fixes the primary
   key of a row that is its stream, and registers the table to be emptied by a rebuild.
 - An event class is matched exactly, as in Marten, and the last declaration for a class counts.
+- **Two things Marten 10.7.0 fails on, measured:** a primary key named by a nested member
+  (`project(Placed.class, map -> …, "customer.id")`), which the declaration takes by following the path, and a
+  `setValue` text with a quote in it, which Marten writes into the function's body unescaped (42601 at the
+  migration). The declaration keeps the text as given; the store writes it as an escaped literal.
 
 ## What works differently from .NET
 

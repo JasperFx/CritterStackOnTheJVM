@@ -56,6 +56,8 @@ class FlatTableNamesTests {
         assertEquals("mt_upsert_string_values_valuesadded", FlatTableNames.upsertFunctionName("String_Values", ValuesAdded.class));
     }
 
+    // measured on Marten 10.7.0: the event Outer.Inner.Shipped on the table orders_four has the function
+    // mt_upsert_orders_four_outer_inner_shipped
     @Test
     void a_nested_event_class_is_named_with_the_classes_around_it() {
         assertEquals("FlatTableNamesTests.Outer.Inner.Innermost", FlatTableNames.nameInCode(Outer.Inner.Innermost.class));

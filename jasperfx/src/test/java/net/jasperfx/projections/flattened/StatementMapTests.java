@@ -177,6 +177,21 @@ class StatementMapTests {
             byPath.parameterValues(Event.of(set).streamId(UUID.randomUUID()), StreamIdentity.AS_GUID));
     }
 
+    // Marten 10.7.0 fails on a key named by a nested member when the store builds the projection (measured:
+    // ArgumentException from FlatTableProjection.BuildPrimaryKeySetter); the JVM follows the path
+    @Test
+    void the_primary_key_can_be_a_nested_member_of_the_event() {
+        var map = new StatementMap<>(projection, Shipped.class, "address.floor");
+        map.map("express");
+
+        assertEquals(
+            Arrays.asList(4, true),
+            map.parameterValues(Event.of(new Shipped(UUID.randomUUID(), new Address("Tulsa", 4), true)), StreamIdentity.AS_GUID));
+        assertEquals(
+            Arrays.asList(null, false),
+            map.parameterValues(Event.of(new Shipped(UUID.randomUUID(), null, false)), StreamIdentity.AS_GUID));
+    }
+
     @Test
     void the_function_is_named_for_the_table_and_the_event_type() {
         assertEquals("mt_upsert_foo_valuesset", new StatementMap<>(projection, ValuesSet.class).functionName());
