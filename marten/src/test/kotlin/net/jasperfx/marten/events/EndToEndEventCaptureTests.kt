@@ -32,8 +32,8 @@ class KeyedQuest {
  *
  * Marten's theories run each test for three append modes, two tenancy styles and several tenants. These are the
  * rows the JVM has now: the default append mode, a single tenant, with the events in the store's schema and in
- * another (Marten's `…_in_another_database_schema`), each under the default append mode and under `Quick`. Conjoined
- * tenancy for events is its own node, and the JVM has no `Rich` mode. Left for their nodes: the tests that read
+ * another (Marten's `…_in_another_database_schema`), each under the default append mode and under `Quick`. The
+ * rows that name tenants are in [ConjoinedEventTenancyTests] (#49), and the JVM has no `Rich` mode. Left for their nodes: the tests that read
  * with LINQ (`…_async_with_linq`, `query_before_saving`), and the two that compare with an inline snapshot
  * (`live_aggregate_equals_inlined_aggregate_without_hidden_contracts`,
  * `open_persisted_stream_in_new_store_with_same_settings`), whose inline half the snapshot tests cover.

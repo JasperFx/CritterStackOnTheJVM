@@ -1,4 +1,5 @@
 using JasperFx.Events;
+using JasperFx.Events.Projections;
 using JasperFx.MultiTenancy;
 using Marten;
 using Marten.Events;
@@ -85,6 +86,20 @@ public static class EventOptionShapes
                     ConfigureMetadata(o, k, 0);
                     o.Events.TenancyStyle = TenancyStyle.Conjoined;
                 });
+            // #49, conjoined events with inline snapshots of both runtimes, under both append modes
+            foreach (var mode in new[] { EventAppendMode.QuickWithServerTimestamps, EventAppendMode.Quick })
+            {
+                var m = mode;
+                yield return new Shape($"event-tenants-{(mode == EventAppendMode.Quick ? "quick-" : "")}{identity}",
+                    $"{(keyed ? "String-keyed" : "Guid")} streams of several tenants with an inline snapshot, Events.TenancyStyle = Conjoined and Events.AppendMode = {mode}.", o =>
+                    {
+                        ConfigureMetadata(o, k, 0);
+                        o.Events.TenancyStyle = TenancyStyle.Conjoined;
+                        o.Events.AppendMode = m;
+                        if (k) o.Projections.Snapshot<InteropKeyedTrip>(SnapshotLifecycle.Inline).MultiTenanted();
+                        else o.Projections.Snapshot<InteropTrip>(SnapshotLifecycle.Inline).MultiTenanted();
+                    });
+            }
             yield return new Shape($"event-quick-exclusive-lock-{identity}",
                 $"{(keyed ? "String-keyed" : "Guid")} streams with Events.AppendMode = Quick and Events.UseExclusiveLockOnConcurrentAppends.", o =>
                 {

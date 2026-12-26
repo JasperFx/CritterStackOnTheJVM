@@ -45,7 +45,8 @@ aggregate](#live-aggregation), aggregates whose id is a
 [strong-typed id](#an-aggregate-with-a-strong-typed-id), [the handlers of an
 aggregation](#handlers-the-wrapper-the-session-and-asynchronous-code), [which method an event
 reaches](#which-method-an-event-reaches) and [what an ending event does](#an-ending-event). The nodes after them own
-the rest: conjoined tenancy for events, archiving, async projections, natural keys, DCB. The
+the rest: archiving, async projections, natural keys, DCB. What a [tenant](#conjoined-tenancy) of a session changes
+is one section (#49). The
 fetches (#48): [for writing](#fetch-for-writing), [several streams at once and in a
 batch](#several-streams-and-a-batch), [with a lambda](#with-a-lambda), and [the latest
 aggregate](#the-latest-aggregate) with and without what the session has pending. Inline projections beyond a single
@@ -1541,6 +1542,82 @@ until document storage takes that over (`snapshot-documents`); the operations on
 Where the order of two writers matters the test makes it: the runtime that must be second waits for a sign of the
 first in the database (a stream the first starts once it holds its handle, or a backend waiting on the lock).
 
+## Conjoined tenancy
+
+With `events.tenancyStyle(TenancyStyle.CONJOINED)` a stream is a tenant's (#49): `tenant_id` leads the key of
+`mt_streams` and is part of `mt_events`', so **one stream id used by two tenants is two streams**, each with its own
+versions, aggregate and snapshot. The schema is Marten 10.7.0's (`SchemaParityTests`).
+
+```java
+DocumentStore store = StoreOptions.builder(dataSource)
+    .events(events -> events.tenancyStyle(TenancyStyle.CONJOINED))
+    .allDocumentsAreMultiTenanted()
+    .buildStore();
+try (DocumentSession session = store.lightweightSession("acme")) {
+    session.getEvents().startStream(id, new OrderPlaced("A-1"));                      // acme's stream
+    session.forTenant("globex").getEvents().startStream(id, new OrderPlaced("B-7"));  // globex's, under the same id
+    session.saveChanges();                                                            // both, in one composite
+}
+```
+
+### What a session of a tenant does
+
+| Call | Under a session's tenant |
+|---|---|
+| `startStream`, `append`, `appendExpectingVersion`, `appendOptimistic`, `appendExclusive`, under both append modes | the stream of the session's tenant. A version is checked against that tenant's stream, and a lock is on its row alone |
+| `fetchStream`, `fetchStreamState`, `load(eventId)`, the stream plans, the same in a batch | the session's tenant's rows. Another tenant's stream or event is an empty list or null |
+| `queryEvents` | the session's tenant, or the one the query names |
+| `aggregateStream`, `aggregateStreamToLastKnown` | the events of the session's tenant |
+| `fetchForWriting`, `fetchForExclusiveWriting`, `fetchManyForWriting`, `writeToAggregate`, `fetchLatest`, `projectLatest`, `projectLatestForCommit` | the same, and `alwaysEnforceConsistency` checks that tenant's stream |
+| An inline snapshot, a multi-stream projection's document | the document of the tenant of the events it is made of, whichever session saved them. A projection over every tenant's events (`TenancyGrouping.ACROSS_TENANTS`, `rollUpByTenant()`) writes one document for all of them: the default tenant's, or nobody's when its type has no tenant |
+| The aggregate write cache | an entry per tenant |
+| The tombstones of a failed save | the tenant of the session that saved, whatever tenants the lost events had, as in Marten |
+
+- **`session.forTenant(tenant)` is a session of that tenant in the same unit of work:** its appends, fetches and handles
+  are saved by the session it came from, in the one composite, with that session's metadata. An exclusive append or
+  fetch through it locks in the save's own transaction.
+- **A session opened with no tenant is the default tenant's** (`*DEFAULT*`), a tenant like any other: it sees none of
+  the others' streams. With `defaultTenantUsageEnabled(false)` such a session is refused
+  (`DefaultTenantUsageDisabledException`) unless its options say `allowAnyTenant`.
+- **A store with single tenancy refuses no tenant.** The tenant is written to `tenant_id` and names nothing: the same
+  id under two tenants is one stream, which every session reads, as in Marten.
+- **A tenant costs no round trip:** each call takes what it takes with single tenancy, and a save for several tenants is
+  one composite and its commit (`a_tenant_costs_no_round_trip`).
+- **A save refused for one of several tenants names the kind of the refusal and the stream.** A second start is
+  `ExistingStreamIdCollisionException` and a version that moved `EventStreamUnexpectedMaxEventIdException`, also when
+  the save has the same id for another tenant. Nothing of the save is stored.
+
+### What the sessions of one unit of work share
+
+A document of a conjoined type is its tenant's, so each session made with `forTenant` keeps its own. **A document of a
+type with no tenant is one document for all of them** (marten#4947): one instance in the identity map and one known
+version, whichever tenant's session loaded or stored it.
+
+### With a .NET store
+
+Both runtimes keep the same rows and give the same answers. `TenantScriptInteropTests` runs 34 sessions, 896 calls, on
+each of four conjoined stores (Guid ids and string keys, both append modes), and 32 of them on two stores with single
+tenancy: every call is compared by its answer, its refusal and its cost, and the streams, events and snapshots by
+their rows, over streams either runtime started. The load of one event is the call that differs
+([below](#where-the-jvm-differs-from-marten-1070)).
+
+### Conjoined tenancy: the choices the owner can overrule
+
+1. **A start or an append refused beside another tenant's of the same id names the stream id and not the tenant** when
+   the server's message leaves the tenant out. The kind of the exception is certain.
+2. **An exclusive append or fetch through `forTenant` can be saved,** where Marten's save waits for its own nested
+   session's lock.
+3. **A failed save drops the aggregates its projections changed in a nested session too,** so the next fetch reads,
+   where Marten's nested session goes on with them.
+
+### Conjoined tenancy: what is not here, and whose it is
+
+- Partitioning by tenant, and a database per tenant: `partitioning-tenancy`.
+- Rebuilds and the daemon for one tenant: `daemon-core` and `rebuilds`.
+- Tags under conjoined tenancy: `dcb-core`. Natural keys: `natural-keys`.
+- Streams of a projection that is global within a conjoined store (Marten's `AddGlobalProjection`), archiving and
+  compacting one tenant's stream, parked identities, and `DeleteAllTenantData`: the nodes that build those features.
+
 ## With a .NET store on the same schema
 
 `EventSliceInteropTests` runs against released Marten 10.7.0, on one schema that Marten created, for Guid ids and
@@ -1901,6 +1978,17 @@ What both runtimes need, for one stream to be shared:
   Marten's `Snapshot<T>(lifecycle, configureProjection)` hands over the projection to call `DeleteEvent<T>()` on too,
   and here the type carries `@DeleteOn`.
 
+- **An exclusive append or fetch through `forTenant` can be saved** (#49). Marten 10.7.0's nested session takes the lock
+  on a connection of its own, and the root session's `SaveChangesAsync()` writes on another: the save waits for the
+  lock its own session holds and fails with `MartenCommandException` when the command times out (measured; a session
+  opened for the tenant works). Here the nested session shares the connection and the transaction.
+- **After a refused save the sessions nested in the one that saved have let go of the aggregates it changed too** (#49),
+  so the next fetch reads them. Marten's nested session still holds them: its `FetchLatest` sends nothing and answers
+  with the aggregate of the events that were refused, at version 0 for a stream that was never stored (measured).
+- **Two nested tenants that fetch one stream for writing under single tenancy** (#49), a use in which the tenant names
+  nothing: after the save of both, the JVM's `fetchLatest` through the second answers the stream as it is stored, and
+  Marten's the aggregate as it was before the save (measured, asserted by name in `TenantScriptInteropTests`).
+
 ### Aggregation: the choices the owner can overrule
 
 Each of these was made on #46 where Marten's answer could not be taken as it is, and is one decision to change.
@@ -1940,8 +2028,6 @@ The differences they make are in the list above.
 ### Aggregation: what is not here, and whose it is
 
 - The Async rows of the shared theories, and every asynchronous lifecycle: `daemon-core`.
-- Aggregation under conjoined tenancy for events (Marten's `inline_snapshot_reads_when_starting_streams` on a
-  conjoined store with string keys): the event tenancy node.
 - Multi-stream and event projections are [`PROJECTIONS.md`](PROJECTIONS.md)'s (#50), and so are flat tables.
 - `ActionType.StoreThenSoftDelete` and `UnDeleteAndStore` (Marten's `StartAndStopProjection`): nothing in `evolve`
   says them; a node that needs them adds the answer type.
@@ -1959,7 +2045,7 @@ the wire counts are `EventRoundTripTests`, in `events_round_trips`):
 | `QuickAppend/quick_append_function_writes_one_stream_tuple_on_start.cs` | 4 | - |
 | `QuickAppend/quick_append_with_server_timestamps_end_to_end.cs` | 2 | - |
 | `cannot_start_a_stream_with_zero_events.cs` | 3 | - |
-| `start_stream_should_enforce_that_it_is_a_new_stream.cs` | 1 | the conjoined rows are the event tenancy node's |
+| `start_stream_should_enforce_that_it_is_a_new_stream.cs` | 1 | the conjoined rows moved to the shared suites, on Marten too: `EventAppendCompliance` and `ConjoinedEventTenancyCompliance` (#49) |
 | `capturing_event_versions_on_existing_streams_after_append.cs` | 1 | `running_synchronously` is the same test on the JVM, which has one way to save |
 
 A test that reads a stream's state (`FetchStreamStateAsync`) reads `mt_streams` here: these tests were ported
@@ -1985,12 +2071,12 @@ the schema, and the concurrency classes have leaves with the exclusive lock (`_l
 | `Bugs/Bug_5914_batch_exception_attribution.cs` | 4 of 5, under both modes | the theory over the session lifetimes (above) |
 | `Bugs/Appending/concurrent_start_stream_collision.cs` | 1, under both modes | `Rich`: not in scope |
 | `CoreTests/Exceptions/stream_lifecycle_exception_messages.cs` | 2 of 2, in `jasperfx` | - |
-| `Bugs/AppendConcurrency/Bug_6083_multi_stream_appends_lock_streams_in_a_stable_order.cs` | the first theory, 4 rows (Guid and string, with and without expected versions), under both modes and each with the exclusive lock; the second was ported in #8 (`EventAppendTests`) | - |
+| `Bugs/AppendConcurrency/Bug_6083_multi_stream_appends_lock_streams_in_a_stable_order.cs` | the first theory, 4 rows (Guid and string, with and without expected versions), under both modes and each with the exclusive lock; the second was ported in #8 (`EventAppendTests`); its conjoined rows, for one tenant and for one id under two, with #49 | - |
 | `Bugs/AppendConcurrency/Bug_6066_appends_and_exclusive_fetches_queue_on_the_stream_row.cs` | 2 of 2: the theory under both modes, each with and without the exclusive lock (Marten's rows, and one more), and `an_existing_database_gets_the_function_that_locks_the_stream_row_first` (a function without the lock is read as changed and migrated) on each mode's function | - |
 | `Bugs/AppendConcurrency/Bug_5539_quick_append_with_zero_events.cs` | 2 of 2, on each mode's function (Marten's store is in `Quick`) | - |
 | `Bugs/Bug_4765_quick_occ_no_sequence_gap.cs` | 4 (`occ_loser_leaves_no_sequence_gap`, `quick_append_function_is_idempotent_with_expected_version`, `quick_with_server_timestamps_uses_client_timestamp_on_optimistic_path`, `quick_mode_uses_server_timestamp_on_optimistic_path`), under both modes and under `Quick` with the exclusive lock; each of the last two runs under its own mode | `async_daemon_recovers_after_occ_loss`: the daemon's; `concurrent_occ_appends_to_same_stream_leave_no_sequence_gap`: this node's tombstone push |
 | `ScenarioAggregateAndRepository.cs` | 3 of 4 | `CanStoreAndHydrateAggregatePreviousVersion` aggregates at a version: the reads node |
-| `end_to_end_event_capture_and_fetching_the_stream.cs`, `…_with_string_identifiers.cs` | 10 names of 14, for each identity and under both modes (the four `…_in_another_database_schema` among them, with the events in a schema apart from the store's) | `…_async`: the same call on the JVM; `…_async_with_linq`, `query_before_saving`: `event-linq-queries`; `live_aggregate_equals_inlined_aggregate_without_hidden_contracts`, `open_persisted_stream_in_new_store_with_same_settings`: they aggregate at a version and a time, `aggregation-live-inline` |
+| `end_to_end_event_capture_and_fetching_the_stream.cs`, `…_with_string_identifiers.cs` | 10 names of 14, for each identity and under both modes (the four `…_in_another_database_schema` among them, with the events in a schema apart from the store's); the rows that name tenants with #49 (`ConjoinedEventTenancyTests`) | `…_async`: the same call on the JVM; `…_async_with_linq`, `query_before_saving`: `event-linq-queries`; `live_aggregate_equals_inlined_aggregate_without_hidden_contracts`, `open_persisted_stream_in_new_store_with_same_settings`: they aggregate at a version and a time, `aggregation-live-inline` |
 
 The guards, the mandatory stream type and the read failures (#43's second push), in
 `StreamGuardsAndReadFailureTests.kt` and `MandatoryStreamTypeBehaviorTests.kt` (schemas `events_stream_guards`,
@@ -1998,6 +2084,12 @@ The guards, the mandatory stream type and the read failures (#43's second push),
 
 | Marten (`src/EventSourcingTests` unless said) | Ported | Not ported, and where it goes |
 |---|---|---|
+| `multi_tenancy_and_event_capture.cs` | 10 of 11, under both modes (#49, `ConjoinedEventTenancyTests`, schemas `events_tenancy` and `events_tenancy_quick`; the two `_async` are the same call on the JVM, and `tenanted_session_should_not_see_other_tenants_events` asks `queryEvents` where Marten uses LINQ) | `delete_all_tenant_data_catches_event_data`: `DeleteAllTenantData`, which the JVM does not have |
+| `Bugs/Tenancy/Bug_3995_start_stream_with_for_tenant_and_aggregate_type_mapper.cs`, `Bug_6031_two_tenants_appending_to_one_stream_id.cs` | 1 of 2, 2 of 2 (#49, the same class) | the daemon's session: `daemon-core` |
+| `Bugs/Tenancy/Bug_2296_tenant_session_in_grouper.cs`, `Bug_3946_tenancy_with_for_tenant_and_projection_issues.cs`, `Projections/MultiTenants/ConjoinedTenancyProjectionsTests.cs`, `Projections/MultiStreamProjections/rolling_up_by_tenant.cs` | 1, 1, 2 and 2, inline (#49, `ConjoinedTenancyProjectionsTests`, schema `projections_tenancy`) | the rebuild of `Bug_3946`: `rebuilds` |
+| `Bugs/Tenancy/Bug_4085_async_projection_with_mixed_tenant_ids.cs`, `Bug_5307_global_aggregate_slicing_under_conjoined_tenancy.cs`, `Bugs/Bug_4270_…`, `Aggregation/global_tenanted_streams_within_conjoined_tenancy.cs` | - | the daemon, and a projection that is global in a conjoined store (`AddGlobalProjection`) |
+| `reading_the_event_store_with_the_default_tenant_disabled.cs` | 2 of 8 (#49, `ConjoinedEventTenancyTests`) | queries over stream states: `event-linq-queries`; compacting: `stream-lifecycle` |
+| `DocumentDbTests/Bugs/Tenancy/Bug_4947_for_tenant_tenantless_documents.cs` | 6 of 6 (#49, `TenantlessDocumentTests`, schema `sessions_tenantless`) | - |
 | `CoreTests/Exceptions/stream_identity_mismatch_message.cs` | 2 of 2 | - |
 | `marking_stream_as_isnew_on_capture.cs` | 3 of 3 | - |
 | `DocumentDbTests/SessionMechanics/ejecting_all_pending_changes.cs` | `will_clear_all_event_operations` | `will_clear_all_document_changes` is the session node's, ported there |
@@ -2009,7 +2101,7 @@ The guards, the mandatory stream type and the read failures (#43's second push),
 | (the JVM's own) | `WrappedStreamIdTests`, schema `events_wrapped_stream_ids`: declared stream id types | Marten's own are on aggregates whose id member is the wrapper: `Aggregation/using_guid_based_strong_typed_id_for_aggregate_identity.cs` and its string twin are ported with #46 (`StrongTypedAggregateIdTests`), and `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs` with #48 |
 | (the JVM's own) | `WrappedStreamIdReadTests`, schema `events_wrapped_stream_id_reads` (#44): the reads by a declared stream id type, alone, in a batch and as a plan | Marten's own strong-typed stream ids are on aggregates whose id member is the wrapper (#46, `StrongTypedAggregateIdTests`); `FetchStreamAsync` takes a `Guid` or a `string` only |
 | `determining_the_event_store_identity.cs` | 0 | it tells an ancillary store from the main one in a container; the JVM has no ancillary stores |
-| `Bugs/Bug_4611_mandatory_stream_type_under_partitioning.cs` | 0 | tenant partitioning: the event tenancy node |
+| `Bugs/Bug_4611_mandatory_stream_type_under_partitioning.cs` | 0 | tenant partitioning: `partitioning-tenancy` |
 
 The inline snapshots, in `InlineSnapshotTests.kt` (schema `events_inline_snapshots`; the wire counts are
 `InlineSnapshotRoundTripTests`, in `events_snapshot_round_trips`):
@@ -2031,9 +2123,9 @@ the wire counts are `FetchForWritingRoundTripTests`, in `events_fetch_round_trip
 | Marten (`src/EventSourcingTests/FetchForWriting`) | Ported | Not ported, and where it goes |
 |---|---|---|
 | `fetching_live_aggregates_for_writing.cs` | 20 of 33 with #8, 12 with #48 (the ten `_in_batch`, `BatchedFetchForWritingTests.kt`; `using_a_custom_projection_fetch_latest` and its string twin) | `warn_if_trying_to_fetch_multi_stream_projection`: the node that registers a multi-stream projection |
-| `fetching_inline_aggregates_for_writing.cs` | 22 of 33 with #8, the eight `_in_batch` and `fetch_for_writing_cache` (`AggregateWriteCacheTests.kt`) with #48 | the two `_multi_tenanted`: the event tenancy node |
+| `fetching_inline_aggregates_for_writing.cs` | 22 of 33 with #8, the eight `_in_batch` and `fetch_for_writing_cache` (`AggregateWriteCacheTests.kt`) with #48, the two `_multi_tenanted` with #49 (`ConjoinedEventTenancyTests`) | - |
 | `always_enforce_consistency.cs` | 11 of 11, on both plans | - |
-| `always_enforce_consistency_conjoined_tenancy.cs` | 0 of 2 | the event tenancy node |
+| `always_enforce_consistency_conjoined_tenancy.cs` | 2 of 2, under both modes (#49, `ConjoinedEventTenancyTests`) | - |
 
 The rest of the fetch contract (#48), in `FetchLatestTests.kt`, `ProjectLatestTests.kt`, `FetchHandleTests.kt` and
 `BatchedFetchForWritingTests.kt`. What Marten runs once per append mode runs under both modes here:
@@ -2043,7 +2135,7 @@ The rest of the fetch contract (#48), in `FetchLatestTests.kt`, `ProjectLatestTe
 | `FetchForWriting/fetch_latest_live_aggregate.cs`, `fetch_latest_inline_aggregate.cs`, `fetch_latest_append_mode_matrix.cs` | each case alone and in a batch, with the aggregates' identity map on and off, under both append modes | `fetch_latest_async_aggregate.cs`: `daemon-core`; the `Rich` rows: there is no rich append |
 | `FetchForWriting/reading_after_fetch_for_writing_in_the_same_session.cs` | the `Live` and `Inline` rows, for an aggregate changed in place and one replaced | the `Async` rows: `daemon-core` |
 | `Projections/project_latest_tests.cs` | all but one | `async_projection_snapshot_matches_…`: `daemon-core` |
-| `Projections/project_latest_for_commit_tests.cs` | the `Live` and `Inline` rows, and every refusal | the async snapshot: `daemon-core`; `for_tenant_session_on_a_conjoined_store`: the event tenancy node; the natural key: `natural-keys`; the global aggregate: its own node |
+| `Projections/project_latest_for_commit_tests.cs` | the `Live` and `Inline` rows, every refusal, and `for_tenant_session_on_a_conjoined_store` (#49) | the async snapshot: `daemon-core`; the natural key: `natural-keys`; the global aggregate: its own node |
 | `Aggregation/write_to_aggregate.cs` | 12 of 12 names' cases: the synchronous and the asynchronous form of one case are one call here | - |
 | `FetchForWriting/try_fast_forward_version.cs`, `fetch_for_writing_and_projection_metadata_for_inline_projections.cs` | both, under both append modes | - |
 | `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs`, `Bug_6422_fold_after_the_event_reader_is_closed.cs`, `Bugs/Aggregation/Bug_6230_quick_append_inline_snapshot_version.cs`, `ValueTypeTests/Bugs/Bug_4214_identity_map_strong_typed_ids.cs`, `Bugs/Appending/Bug_2281…` | their facts for `Live` and `Inline` | the `Async` rows: `daemon-core` |
@@ -2083,9 +2175,9 @@ Metadata, event type names and the indexes on the event tables (#43's third push
 | `Bugs/EventTypes/Bug_4680_upcaster_shadowed_by_typed_append.cs` | `alt_mapping_swap_still_works_when_no_upcaster_registered` | the upcasters: the event versioning node |
 | `Bugs/EventTypes/Bug_1069_using_generic_event_types_because_why_not.cs` | 2 of 2, with a class of its own for each type argument | - |
 | `Bugs/EventTypes/Bug_2465_make_event_serialization_strategy_be_lazy.cs` | 1 of 1 | - |
-| `appending_events_workflow_specs.cs` | `can_establish_the_tombstone_stream_from_scratch`, `can_re_run_the_tombstone_stream` and `exercise_tombstone_workflow_async`, each for Guid ids and string keys (`EventTombstoneTests`, schema `events_tombstones`) | `can_fetch_stream_async`: the reads node (a stream's state); `can_insert_a_new_stream` and the two on `UpdateStreamVersion`: operations of the rich append, which the JVM does not have; the profiles other than the store's one mode: `Quick` with its push, conjoined tenancy with the event tenancy node |
+| `appending_events_workflow_specs.cs` | `can_establish_the_tombstone_stream_from_scratch`, `can_re_run_the_tombstone_stream` and `exercise_tombstone_workflow_async`, each for Guid ids and string keys (`EventTombstoneTests`, schema `events_tombstones`) | `can_fetch_stream_async`: the reads node (a stream's state); `can_insert_a_new_stream` and the two on `UpdateStreamVersion`: operations of the rich append, which the JVM does not have; the profiles other than the store's one mode: `Quick` with its push, conjoined tenancy with #49 (the three tests again, for a session of a tenant) |
 | `Bugs/AppendConcurrency/Bug_5454_start_stream_sequence_gap.cs` | 3 of 3, under both modes (`EventTombstoneTests` and its `Quick` leaf; the collision that draws nothing also in `EventQuickAppendTests`) | - |
-| `Bugs/AppendConcurrency/Bug_5454_per_event_route_sequence_gap.cs` | 2 of 2, the `qwst` and the `quick` row of each theory | the other rows are configurations the JVM does not have (strict identity, archived-stream partitioning, conjoined tenancy) |
+| `Bugs/AppendConcurrency/Bug_5454_per_event_route_sequence_gap.cs` | 2 of 2, the `qwst` and the `quick` row of each theory | the other rows are configurations the JVM does not have (strict identity, archived-stream partitioning, the conjoined one among them) |
 | `Bugs/Appending/Bug_2260_tombstone_events_violate_streamid_version_uniqueness.cs` | 1 of 1, for both identities | - |
 | `Bugs/Appending/Bug_2289_tombstone_events_violate_seq_id_uniqueness.cs` | 1 of 1; where the C# reads the first raw event by LINQ, the rows are read | - |
 | `Bugs/EventTypes/Bug_3874_able_to_read_archived_and_tombstone_from_older_names.cs` | `write_then_read_tombstone`, also by a store that never wrote one | `write_then_read_archived`: the archiving node; `reproduction`: the daemon's |
@@ -2174,21 +2266,21 @@ The life of a snapshot and of a live aggregate (#46, third push), in `SnapshotLi
 
 | Marten (`src/EventSourcingTests`) | Ported | Not ported, and where it goes |
 |---|---|---|
-| `Projections/inline_snapshot_reads_when_starting_streams.cs` | 4 of 5, each for both values of `useIdentityMapForAggregates`: the reads of the snapshot's table are counted in the composites the store sent, as Marten counts Npgsql's commands | `starting_string_keyed_streams_in_several_tenants_does_not_look_for_snapshots`: conjoined tenancy for events (`event-tenancy`) |
+| `Projections/inline_snapshot_reads_when_starting_streams.cs` | 5 of 5 (the string-keyed streams of several tenants with #49), each for both values of `useIdentityMapForAggregates`: the reads of the snapshot's table are counted in the composites the store sent, as Marten counts Npgsql's commands | - |
 | `Projections/stream_aggregation.cs` | 5 of 5 that Marten runs: `create_with_static_create_method` (a `suspend` `create` that reads through the session), `create_with_private_constructor`, `create_with_event_constructor`, `use_immutable_apply`, `stream_id_is_set` | `stream_id_is_set_as_string` is skipped in Marten |
 | `Projections/inline_aggregation_with_private_constructor.cs` | `run_inline_aggregation_with_private_constructor` (its seven views; `[JsonConstructor]` is Jackson's `@JsonCreator`), `an_aggregate_with_a_private_parameterless_constructor_runs_it_and_its_initializers`, `an_aggregate_with_a_protected_parameterless_constructor_runs_it_and_its_initializers` | the four that pin an aggregate built with no constructor run (`…_is_built_without_its_initializers`): the JVM never builds one, and `ConstructionTests` in `jasperfx-ksp` holds what it does instead |
 | `Projections/inline_aggregation_with_non_public_setter.cs` | `run_inline_aggregation_with_protected_id_setter` | `run_inline_aggregation_with_private_id_setter`: a Kotlin `private set` declares no setter, so the id is a read-only member (`a_snapshot_with_a_read_only_id_is_stored_under_the_id_its_projection_gave_it`) |
 | `Projections/inline_aggregation_with_base_view_class.cs` | `run_inline_aggregation_with_base_view_class`, `run_inline_aggregation_with_base_class_and_id_overloaded` | `…_and_id_overloaded_with_new`: the same declaration in C#; Kotlin has the override alone |
 | `Projections/inline_aggregation_with_custom_projection_configuration.cs` | `does_delete_document_upon_deleted_event`, with `@DeleteOn` on the type | `does_call_custom_projection_configuration`: [`PROJECTIONS.md`](PROJECTIONS.md#martens-tests) |
 | `Projections/using_non_concrete_types_in_projections.cs` | 2 of 2: an `apply` for an interface beside one for a class, live and inline | - |
-| `Aggregation/using_event_filtering_within_inline_aggregations.cs`, `Projections/inline_aggregation_by_stream_with_multiples.cs` | in `SnapshotLifecycleCompliance` and `AggregationConventionCompliance` since #8 | the `Conjoined` row of `run_multiple_aggregates_sync`: `event-tenancy` |
+| `Aggregation/using_event_filtering_within_inline_aggregations.cs`, `Projections/inline_aggregation_by_stream_with_multiples.cs` | in `SnapshotLifecycleCompliance` and `AggregationConventionCompliance` since #8 | - (the `Conjoined` row of `run_multiple_aggregates_sync` with #49, `ConjoinedEventTenancyTests`) |
 | (the JVM's own) | an ending event in the middle of a stream and of a save, live and inline; a soft-deleted conventional snapshot marked by an ending event and brought back by a later one with what it held. Each is Marten's answer, measured (`AggregationEdgeInteropTests`) | - |
 
 Which method an event reaches is in `jasperfx-ksp`: `JvmConventionTests` (four tests of the two paths, of a class
 ahead of an interface and of `Any` last).
 
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 7 of 7 (four with #46),
-`EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 20 of 21 (6, 5, the four that
+`EventAppendCompliance` 11 of 11 (4 with #8, 6 with #43, the conjoined one with #49), `ConjoinedEventTenancyCompliance` 15 of 26 (#49; five are `event-linq-queries`'s, two `stream-lifecycle`'s, two `rebuilds`', one `daemon-core`'s and one `subscriptions-side-effects`'), `StringStreamIdentityCompliance` 20 of 21 (6, 5, the four that
 read a stream's state or a bounded stream with #44, the aggregate at an earlier version with #46, and the four on the fetches with #48; the last archives a stream), `StreamReadCompliance` 11 of 11, `StreamQueryPlanCompliance` 7 of 7
 (each theory alone and in a batch), `EventQueryCompliance` 33 of 53 (every fact that uses no tag; the other twenty
 are `dcb-core`'s; `filters_by_causation_id` sets the session's causation id where the C# fact starts an `Activity`)
@@ -2262,6 +2354,13 @@ each theory; four are `daemon-core`'s), `FetchLatestCompliance` 12 of 17 (#48; f
   each tenant has a stream of (`build/spike-results/event-read-tenancy-interop.md`). The loads of one event are
   the read that differs (#47): Marten answers 30 of 30 loads and 12 of 12 by type whatever the session's tenant,
   the JVM the 10 of the session's own tenant, alone and in a batch.
+- `:interop:test --tests '*TenantScript*'` (#49): sessions of two and three tenants run call by call by Marten 10.7.0 and
+  by the JVM, on streams either wrote, for Guid ids and string keys: 34 scripts and 896 calls on each of the four
+  conjoined shapes, 32 and 837 on each of two with single tenancy; the tombstones of a save that failed for two
+  tenants; Marten's calls by cost (`build/spike-results/tenant-script-interop.md`).
+- `:marten:test --tests '*ConjoinedEventTenancyTests*'` (#49): each read and fetch of a tenant is one round trip, the
+  save of two tenants' handles the composite and its commit, and one more to read both their snapshots after plain
+  appends, for both stream identities and under both append modes.
 - `:marten:test --tests '*EventReadTenancyRoundTrip*'` (#47): under conjoined tenancy a load is one round trip
   whether the event is the session's tenant's, another tenant's or nobody's, with or without its type, and a
   batch of three loads is one, for Guid ids and string keys, over one connection.

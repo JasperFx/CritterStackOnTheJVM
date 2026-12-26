@@ -18,6 +18,7 @@ public static partial class Program
     ///   { "op": "append", "stream", "events": [event] }
     ///   { "op": "fetch", "stream", "aggregate", "expected"?, "exclusive"?, "fetched"?, "waitForVersion"?, "holdMs"?, "events": [event] }
     ///   { "op": "script", "stream", "aggregate", "calls": [call] } (Program.FetchScript.cs)
+    ///   { "op": "tenant-script", "stream", "calls": [call] } (Program.TenantScript.cs)
     ///   { "op": "append-then-fail", "stream", "events": [event] }
     ///   { "op": "start-then-fail", "stream", "then": "sql" | "start", "second"?, "events": [event] }
     ///   { "op": "read", "stream", "snapshots": ["trip", ...] }
@@ -83,6 +84,7 @@ public static partial class Program
                     "start-then-fail" => await StartThenFailStep(store, keyed, stream, step),
                     "fetch" => await FetchStep(store, keyed, stream, step),
                     "script" => await ScriptStep(store, keyed, stream, step),
+                    "tenant-script" => await TenantScriptStep(store, keyed, stream, step),
                     "read" => await ReadStep(store, keyed, stream, step),
                     "reads" => await ReadsStep(store, keyed, stream, step),
                     "query" => await QueryStep(store, stream, step),

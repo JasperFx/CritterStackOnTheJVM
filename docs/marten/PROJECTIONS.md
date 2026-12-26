@@ -323,7 +323,7 @@ database) and `InlineFlatTableProjectionTests` (`projections_flat_stream_id`, `p
 | `…/date_only_projection_identity.cs` | 2, the Inline rows | the Async rows: `daemon-core` |
 | `…/range_events_fan_out.cs` | `nights_created_earlier_in_the_same_batch_are_folded_with_the_rest`, inline | `one_booking_reaches_every_night_and_is_enriched_on_each`: `daemon-core`, since no inline pass enriches |
 | `…/global_document_projection.cs`, `CustomGroupers/Bug_4261_multistream_sample_coverage.cs`, `grouping_examples_for_unknown_ids.cs` | - | `daemon-core`: every one runs the daemon |
-| `…/rolling_up_by_tenant.cs`, `Projections/MultiTenants/ConjoinedTenancyProjectionsTests.cs`, `Bugs/Tenancy/Bug_3946…` | - | `event-conjoined-tenancy` (#49) |
+| `…/rolling_up_by_tenant.cs`, `Projections/MultiTenants/ConjoinedTenancyProjectionsTests.cs`, `Bugs/Tenancy/Bug_3946…`, `Bug_2296…` | 2, 2, 1 and 1, inline (#49, `ConjoinedTenancyProjectionsTests`, schema `projections_tenancy`) | the rebuild: `rebuilds` |
 | `Projections/custom_transformation_of_events.cs`, with `Bug_3661_await_custom_projection_slicing` | 2 of 2 | - |
 | `Bugs/MultiStream/inline_and_async_multi_stream_projections_fold_one_save_in_the_same_order.cs` | the inline half, under both append modes | the Async half: `daemon-core` |
 | `Bugs/MultiStream/Bug_2883_…`, `Bugs/EventTypes/codegen_issue_with_IEvent.cs` | 1 of 1, 2 of 2 | - |
@@ -355,6 +355,6 @@ database) and `InlineFlatTableProjectionTests` (`projections_flat_stream_id`, `p
 **The facts this node leaves.** `EventProjectionRegistrationCompliance`'s four `usage_reports_…` facts ask the store to
 describe itself, which `diagnostics-explorer` builds; what they would report, each projection's published types in a
 stable order, is asserted in `ProjectionRegistrationTests`. `ConjoinedEventTenancyCompliance`'s
-`an_inline_multi_stream_projection_writes_each_tenants_document_into_that_tenant` waits for `event-conjoined-tenancy`
-(#49). `FlatTableProjectionCompliance`'s `an_async_projection_produces_the_same_row_as_an_inline_one` is `daemon-core`'s
+`an_inline_multi_stream_projection_writes_each_tenants_document_into_that_tenant` came with #49
+([conjoined tenancy](EVENTS.md#conjoined-tenancy)). `FlatTableProjectionCompliance`'s `an_async_projection_produces_the_same_row_as_an_inline_one` is `daemon-core`'s
 and `a_rebuild_empties_the_table_before_replaying_it` `stream-lifecycle`'s.

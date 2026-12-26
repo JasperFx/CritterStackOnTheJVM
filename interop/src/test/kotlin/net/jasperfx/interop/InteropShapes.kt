@@ -168,7 +168,7 @@ object InteropShapes {
         listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
             INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS + search + EVENT_SLICE_LIVE + EVENT_SLICE_LIVE_STRING +
             EVENT_SLICE + EVENT_SLICE_STRING + EventOptionShapes.INDEXES + AGGREGATION_EDGES + AggregationInteropShapes.names +
-            ProjectionInteropShapes.names + FlatTableShapes.names
+            ProjectionInteropShapes.names + FlatTableShapes.names + EventOptionShapes.TENANTS
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix

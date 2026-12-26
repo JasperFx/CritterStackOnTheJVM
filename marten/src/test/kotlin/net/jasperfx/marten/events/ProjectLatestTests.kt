@@ -5,7 +5,9 @@ import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.events.ExistingStreamIdCollisionException
+import net.jasperfx.events.StorageConstants
 import net.jasperfx.events.StreamIdentity
+import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
@@ -208,7 +210,7 @@ internal class SteppingClock(@Volatile private var now: Instant) : Clock() {
 /**
  * Marten's `project_latest_for_commit_tests` (#48), by name, under the mode of the two JVM ones that takes the call.
  * The `Async` rows wait for `daemon-core`, the natural key for `natural-keys`, the global projection for the node
- * that builds one; the test of a nested tenant session is with the event tenancy's.
+ * that builds one.
  */
 class ProjectLatestForCommitTests : OneOffConfigurationsContext("events_project_latest_commit") {
     // Ticks below a microsecond, so a timestamp the call did not bring to PostgreSQL's precision differs from the stored one
@@ -241,11 +243,35 @@ class ProjectLatestForCommitTests : OneOffConfigurationsContext("events_project_
         }
     }
 
-    private inline fun <reified T : Any> shouldMatchTheCommit(returned: T?, id: UUID) = store.lightweightSession().use { session ->
+    private inline fun <reified T : Any> shouldMatchTheCommit(returned: T?, id: UUID) = shouldMatchTheCommit(returned, id, StorageConstants.DEFAULT_TENANT_ID)
+
+    private inline fun <reified T : Any> shouldMatchTheCommit(returned: T?, id: UUID, tenant: String) = store.lightweightSession(tenant).use { session ->
         val fromStoredEvents = session.events.aggregateStream<T>(id)
         assertNotNull(returned)
         assertEquals(fromStoredEvents, returned)
         assertEquals(fromStoredEvents, session.events.fetchLatest<T>(id))
+    }
+
+    @Test
+    fun for_tenant_session_on_a_conjoined_store() {
+        configure { options ->
+            options.events { it.tenancyStyle(TenancyStyle.CONJOINED) }.allDocumentsAreMultiTenanted()
+            options.register(Shipment::class.java, ProjectionLifecycle.INLINE)
+        }
+        val id = UUID.randomUUID()
+        store.lightweightSession("red").use { session ->
+            stamp(session, "root")
+            val blue = session.forTenant("blue")
+            blue.events.startStream(Shipment::class.java, id, ShipmentStarted("York"), ShipmentScanned("Leeds"))
+            val returned = blue.events.projectLatestForCommit<Shipment>(id)
+            clock.advance(Duration.ofSeconds(5))
+            session.saveChanges()
+
+            // the root session saves, so the events carry its metadata
+            assertEquals("blue", returned!!.tenantId)
+            assertEquals("user-root", returned.lastModifiedBy)
+            shouldMatchTheCommit(returned, id, "blue")
+        }
     }
 
     enum class PendingShape { FETCH_FOR_WRITING, START_STREAM, APPEND_WITH_EXPECTED_VERSION }

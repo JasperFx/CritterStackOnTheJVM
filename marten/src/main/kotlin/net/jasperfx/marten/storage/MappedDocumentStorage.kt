@@ -163,7 +163,7 @@ internal class MappedDocumentStorage<T : Any>(
     private val duplicated: List<DuplicatedField> =
         if (mapping.indexDeclarations.isEmpty()) emptyList() else DuplicatedFields.resolve(mapping, members ?: StoredMembers(serializer, storeSchema))
     private val identity = mapping.identity
-    private val conjoined = mapping.tenancyStyle == TenancyStyle.CONJOINED
+    override val conjoined = mapping.tenancyStyle == TenancyStyle.CONJOINED
     private val mode: ConcurrencyMode = when {
         mapping.useNumericRevisions -> ConcurrencyMode.NUMERIC
         mapping.useOptimisticConcurrency -> ConcurrencyMode.OPTIMISTIC
@@ -1052,8 +1052,9 @@ internal class MappedDocumentStorage<T : Any>(
 
         override fun couldHaveRaised(sem: ServerErrorMessage): Boolean = sem.table == mapping.tableName.name.value
 
+        /** By its id, in an error on its own table: a snapshot has the id of its stream, whose key an error on `mt_streams` names too (#49). */
         override fun identifies(sem: ServerErrorMessage): Boolean =
-            sem.detail?.contains(identity.columnValue(identity.idOf(document)).toString()) == true
+            couldHaveRaised(sem) && sem.detail?.contains(identity.columnValue(identity.idOf(document)).toString()) == true
 
         /**
          * Marten's `ClosedShapeOperationExceptionTransform`: a unique violation on the type's table is a

@@ -1,5 +1,11 @@
 package net.jasperfx.marten.compliance.fixture
 
+import net.jasperfx.marten.compliance.ComplianceDepartmentProjection
+import net.jasperfx.marten.compliance.ConsignmentDelivered
+import net.jasperfx.marten.compliance.ConsignmentScanned
+import net.jasperfx.marten.compliance.ConsignmentBooked
+import net.jasperfx.marten.compliance.ComplianceConsignment
+import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
@@ -21,6 +27,8 @@ import net.jasperfx.marten.compliance.ConventionQuestParty
 import net.jasperfx.marten.compliance.ConventionSomething
 import net.jasperfx.marten.compliance.ConventionTaggedThing
 import net.jasperfx.marten.compliance.ConventionVersioned
+import net.jasperfx.marten.compliance.EmployeeDeparted
+import net.jasperfx.marten.compliance.EmployeeHired
 import net.jasperfx.marten.compliance.ExpeditionFinished
 import net.jasperfx.marten.compliance.ExpeditionPlanned
 import net.jasperfx.marten.compliance.ExpeditionStarted
@@ -574,5 +582,56 @@ class ComplianceAggregateCacheFixture : StoreFixture("compliance_aggregate_cache
         options.events {
             it.aggregateWriteCache(cache).cacheAggregatesForWriting(CachedLedger::class.java).cacheAggregatesForWriting(CachedJournal::class.java)
         }
+    }
+}
+
+/**
+ * `ConjoinedEventTenancyCompliance`'s configuration, in the schema `compliance_conjoined`: conjoined events, and the
+ * inline snapshot of its consignment, a document of each tenant as C#'s fixture makes every document of a conjoined
+ * store. Its asynchronous snapshot waits for the daemon, and is no projection here.
+ */
+class ComplianceConjoinedFixture : StoreFixture("compliance_conjoined") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.tenancyStyle(TenancyStyle.CONJOINED)
+                .addEventTypes(listOf(ConsignmentBooked::class.java, ConsignmentScanned::class.java, ConsignmentDelivered::class.java))
+        }
+        options.allDocumentsAreMultiTenanted()
+        options.projections { it.snapshot(ComplianceConsignment::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/**
+ * `ConjoinedEventTenancyCompliance`'s multi-stream configuration, in the schema `compliance_conjoined_multi_stream`:
+ * the department projection of `MultiStreamProjectionCompliance`, inline over conjoined events.
+ */
+class ComplianceConjoinedMultiStreamFixture : StoreFixture("compliance_conjoined_multi_stream") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.tenancyStyle(TenancyStyle.CONJOINED)
+                .addEventTypes(listOf(EmployeeHired::class.java, EmployeeDeparted::class.java))
+        }
+        options.allDocumentsAreMultiTenanted()
+        options.projections { it.add(ComplianceDepartmentProjection(), ProjectionLifecycle.INLINE) }
+    }
+}
+
+/** `EventAppendCompliance`'s conjoined configuration, in the schema `compliance_event_append_conjoined`. */
+open class ComplianceEventAppendConjoinedFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_event_append_conjoined")
+
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.tenancyStyle(TenancyStyle.CONJOINED)
+                .addEventTypes(listOf(AppendLedgerOpened::class.java, AppendLedgerCredited::class.java, AppendLedgerNoted::class.java))
+        }
+    }
+}
+
+/** The same under the `Quick` append mode, in `compliance_event_append_conjoined_quick`. */
+class ComplianceEventAppendConjoinedQuickFixture : ComplianceEventAppendConjoinedFixture("compliance_event_append_conjoined_quick") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.appendMode(EventAppendMode.QUICK) }
     }
 }

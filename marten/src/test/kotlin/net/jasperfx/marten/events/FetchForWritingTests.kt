@@ -414,7 +414,7 @@ abstract class FetchingAggregatesForWritingTests(schema: String, private val inl
     }
 
     // =========== Marten: EventSourcingTests/FetchForWriting/always_enforce_consistency.cs (11 of 11; the two of
-    // always_enforce_consistency_conjoined_tenancy.cs wait for conjoined event tenancy)
+    // always_enforce_consistency_conjoined_tenancy.cs are in ConjoinedEventTenancyTests.kt)
 
     @Test
     fun default_value_is_false_Guid_identifier() {

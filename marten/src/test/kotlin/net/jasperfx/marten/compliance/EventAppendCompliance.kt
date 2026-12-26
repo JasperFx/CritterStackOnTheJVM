@@ -4,6 +4,8 @@ import net.jasperfx.ConcurrencyException
 import net.jasperfx.events.EmptyEventStreamException
 import net.jasperfx.events.ExistingStreamIdCollisionException
 import net.jasperfx.events.NonExistentStreamException
+import net.jasperfx.marten.compliance.fixture.ComplianceEventAppendConjoinedFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceEventAppendConjoinedQuickFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceGuidFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceGuidQuickFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceStringFixture
@@ -41,8 +43,8 @@ class AppendLedger {
  * because the refusal is thrown before anything reaches the store.
  *
  * The C# configurations name the schemas `compliance_event_append` and `compliance_event_append_string` and register
- * the event types, so the facts run on the default store of their stream identity. The fact on conjoined tenancy waits for its
- * node.
+ * the event types, so the facts run on the default store of their stream identity. The fact on conjoined tenancy has the
+ * store of its own configuration ([ComplianceEventAppendConjoinedFixture]).
  */
 abstract class EventAppendComplianceBase<F : StoreFixture>(fixtureType: Class<F>) : EventStoreComplianceSuite<F>(fixtureType) {
     private fun newKey(): String = "ledger-" + UUID.randomUUID().toString().replace("-", "")
@@ -103,6 +105,25 @@ abstract class EventAppendComplianceBase<F : StoreFixture>(fixtureType: Class<F>
 
         assertThrows(EmptyEventStreamException::class.java) { session.events.startStream(newKey()) }
         assertThrows(EmptyEventStreamException::class.java) { session.events.startStream(AppendLedger::class.java, newKey()) }
+    }
+
+    // Marten: start_stream_should_enforce_that_it_is_a_new_stream
+    //   .does_not_throw_exception_if_start_stream_is_called_on_existing_stream_with_the_same_tenant_and_tenancy_style_conjoined
+    // (which, despite its name, asserts the collision)
+    @Test
+    fun under_conjoined_tenancy_starting_an_existing_stream_in_its_own_tenant_is_refused(conjoinedConfiguration: ComplianceEventAppendConjoinedFixture) {
+        use(conjoinedConfiguration)
+        val streamId = UUID.randomUUID()
+
+        resources.add(store.lightweightSession("acme")).use { session ->
+            session.events.startStream(streamId, AppendLedgerOpened("Ada"))
+            session.saveChanges()
+        }
+
+        resources.add(store.lightweightSession("acme")).use { session ->
+            session.events.startStream(streamId, AppendLedgerOpened("Ada"))
+            assertThrows(ExistingStreamIdCollisionException::class.java) { session.saveChanges() }
+        }
     }
 
     // ---- appendOptimistic / appendExclusive against a stream that does not exist ----
@@ -241,9 +262,17 @@ class EventAppendCompliance : EventAppendComplianceBase<ComplianceGuidFixture>(C
  */
 class QuickAppendEventAppendCompliance : EventAppendComplianceBase<ComplianceGuidQuickFixture>(ComplianceGuidQuickFixture::class.java) {
     private lateinit var stringKeyed: StoreFixture
+    private lateinit var conjoined: StoreFixture
 
     @BeforeEach
-    fun theQuickAxis(stringKeyed: ComplianceStringQuickFixture) { this.stringKeyed = stringKeyed }
+    fun theQuickAxis(stringKeyed: ComplianceStringQuickFixture, conjoined: ComplianceEventAppendConjoinedQuickFixture) {
+        this.stringKeyed = stringKeyed
+        this.conjoined = conjoined
+    }
 
-    override fun onAxis(configuration: StoreFixture): StoreFixture = if (configuration is ComplianceStringFixture) stringKeyed else configuration
+    override fun onAxis(configuration: StoreFixture): StoreFixture = when (configuration) {
+        is ComplianceStringFixture -> stringKeyed
+        is ComplianceEventAppendConjoinedFixture -> conjoined
+        else -> configuration
+    }
 }
