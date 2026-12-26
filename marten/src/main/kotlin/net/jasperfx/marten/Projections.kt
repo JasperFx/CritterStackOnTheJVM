@@ -3,6 +3,7 @@ package net.jasperfx.marten
 import java.util.function.Consumer
 import net.jasperfx.events.EventRegistry
 import net.jasperfx.events.daemon.ProjectionErrorAction
+import net.jasperfx.marten.events.FlatTables
 import net.jasperfx.marten.events.MultiStreamValidation
 import net.jasperfx.marten.events.ProjectionSchemaSource
 import net.jasperfx.marten.events.SingleStreamSource
@@ -17,6 +18,7 @@ import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.projections.ProjectionSource
 import net.jasperfx.projections.SingleStreamProjection
 import net.jasperfx.projections.SnapshotLifecycle
+import net.jasperfx.projections.flattened.FlatTableProjection
 import net.jasperfx.weasel.schema.SchemaObject
 
 /**
@@ -31,6 +33,7 @@ import net.jasperfx.weasel.schema.SchemaObject
  * - **a multi-stream projection** (`net.jasperfx.projections.MultiStreamProjection`): one document from the events of
  *   many streams;
  * - **an event projection** ([net.jasperfx.marten.events.EventProjection]): whatever each event asks for;
+ * - **a flat table projection** ([FlatTableProjection]): the values of events in the columns of a table;
  * - **a bare projection** ([JasperFxProjection]), which may be a lambda: handed the events of a save and the session.
  *
  * **Inline** ([ProjectionLifecycle.INLINE], [SnapshotLifecycle.INLINE]): applied in the commit that appends the events,
@@ -61,7 +64,13 @@ class ProjectionOptions private constructor(b: Builder) : ProjectionGraph(EventR
     val inline: List<ProjectionSource> = java.util.List.copyOf(all().filter { it.lifecycle() == ProjectionLifecycle.INLINE })
 
     /** What the projections bring to the event store's schema, in the order they were registered. */
-    internal fun schemaObjects(): List<SchemaObject> = all().flatMap { (it as? ProjectionSchemaSource)?.createSchemaObjects() ?: emptyList() }
+    internal fun schemaObjects(flatTables: FlatTables): List<SchemaObject> = all().flatMap { source ->
+        when (source) {
+            is FlatTableProjection -> flatTables.schemaObjects(source)
+            is ProjectionSchemaSource -> source.createSchemaObjects()
+            else -> emptyList()
+        }
+    }
 
     // Marten's TryFindAggregate takes the first projection of a type; asked by every fetch and aggregation
     private val byAggregate: Map<Class<*>, AggregateProjection> =
@@ -130,7 +139,7 @@ class ProjectionOptions private constructor(b: Builder) : ProjectionGraph(EventR
 
         /**
          * Register a projection that describes itself with [lifecycle]: a multi-stream projection, an event
-         * projection. Marten's `Projections.Add(projection, lifecycle)`.
+         * projection, a flat table projection. Marten's `Projections.Add(projection, lifecycle)`.
          */
         fun add(projection: ProjectionSource, lifecycle: ProjectionLifecycle): Builder = add(projection, lifecycle) {}
 

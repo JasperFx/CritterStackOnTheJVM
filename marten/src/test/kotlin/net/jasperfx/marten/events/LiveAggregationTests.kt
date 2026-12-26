@@ -310,8 +310,7 @@ class LongVersioned(val id: UUID? = null) {
  *   the stream. Its facts on a projection class with conventional methods are the conventions' and the session's.
  * - `EventSourcingTests/Aggregation/time_travelling_samples.cs`
  * - `EventSourcingTests/Aggregation/aggregate_stream_into_samples.cs`
- * - `EventSourcingTests/Aggregation/live_aggregation_without_an_aggregate_identifier.cs`, less `FetchLatest`
- *   (`fetch-for-writing`'s).
+ * - `EventSourcingTests/Aggregation/live_aggregation_without_an_aggregate_identifier.cs`
  * - `EventSourcingTests/Bugs/EventTypes/Bug_4178_nested_versioned_events_dispatch_to_wrong_projection_apply_overload.cs`:
  *   the facts that aggregate.
  * - `EventSourcingTests/schema_object_management.cs`: `should_not_create_tables_for_live_aggregations_when_registered_directly`.
@@ -621,6 +620,7 @@ abstract class LiveAggregationTestsBase(schema: String, mode: EventAppendMode) :
 
         assertLetters(session.events.aggregateStream<CountOfLetters>(streamId))
         assertLetters(session.events.fetchForWriting(CountOfLetters::class.java, streamId).aggregate())
+        assertLetters(session.events.fetchLatest<CountOfLetters>(streamId))
         assertLetters(session.events.aggregateStreamToLastKnown<CountOfLetters>(streamId))
     }
 
@@ -633,6 +633,7 @@ abstract class LiveAggregationTestsBase(schema: String, mode: EventAppendMode) :
 
         assertLetters(session.events.aggregateStream<CountOfLetters>(streamId))
         assertLetters(session.events.fetchForWriting(CountOfLetters::class.java, streamId).aggregate())
+        assertLetters(session.events.fetchLatest<CountOfLetters>(streamId))
         assertLetters(session.events.aggregateStreamToLastKnown<CountOfLetters>(streamId))
     }
 

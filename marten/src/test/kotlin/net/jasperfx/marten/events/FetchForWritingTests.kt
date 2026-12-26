@@ -96,8 +96,8 @@ class SomeOtherProjection {
  * The tests Marten's live and inline fetch-for-writing suites share, by name: each suite runs them on its own
  * configuration, an aggregate built from the stream's events or one an inline projection keeps as a document.
  *
- * Marten's `_in_batch` twins wait for the batched fetch, and its fetch-latest, natural-key, write-cache and
- * multi-tenanted tests for their nodes.
+ * Marten's `_in_batch` twins are `BatchedFetchForWritingTests`' and its fetch-latest tests `FetchLatestTests`' (#48);
+ * the natural-key and the multi-tenanted ones wait for their nodes.
  */
 abstract class FetchingAggregatesForWritingTests(schema: String, private val inline: Boolean) : OneOffConfigurationsContext(schema) {
     /** The schema's rows, read apart from this file: see [TestRows]. */
@@ -414,7 +414,7 @@ abstract class FetchingAggregatesForWritingTests(schema: String, private val inl
     }
 
     // =========== Marten: EventSourcingTests/FetchForWriting/always_enforce_consistency.cs (11 of 11; the two of
-    // always_enforce_consistency_conjoined_tenancy.cs wait for conjoined event tenancy)
+    // always_enforce_consistency_conjoined_tenancy.cs are in ConjoinedEventTenancyTests.kt)
 
     @Test
     fun default_value_is_false_Guid_identifier() {
@@ -937,7 +937,7 @@ class FetchingLiveAggregatesForWritingTests : FetchingAggregatesForWritingTests(
  *
  * Ported from Marten 10.7.0's `EventSourcingTests/FetchForWriting/fetching_inline_aggregates_for_writing.cs` by
  * name, 22 of its 33 (the base class holds the 14 the live suite shares). Where Marten's test sets
- * `AppendMode.Quick`, this runs on the one mode the JVM has; where it reads `FetchLatest`, this loads the document.
+ * `AppendMode.Quick`, this runs on the default mode.
  */
 class FetchingInlineAggregatesForWritingTests : FetchingAggregatesForWritingTests("events_fetch_inline", inline = true) {
     private fun newStreamOfSix(type: Class<*>, streamId: UUID) {
@@ -1003,8 +1003,7 @@ class FetchingInlineAggregatesForWritingTests : FetchingAggregatesForWritingTest
         stream.appendOne(EEvent())
         session.saveChanges()
 
-        // Marten reads FetchLatest here, which is another node's: the document is what it would return
-        val latest = store.querySession().use { it.load(SimpleAggregate::class.java, streamId)!! }
+        val latest = store.lightweightSession().use { it.events.fetchLatest<SimpleAggregate>(streamId)!! }
         assertEquals(7, latest.version)
         assertEquals(1, latest.eCount)
     }

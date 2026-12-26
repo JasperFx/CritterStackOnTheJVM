@@ -19,7 +19,7 @@ import javax.sql.DataSource
 /**
  * Issue #14: spike 2 Q2's nine faults through mode B under `JpaTransactionManager`, beside mode A on the same pool, on
  * the same harness ([FaultMatrix]); then the failures only JPA adds, those of Hibernate's flush, which
- * `JpaTransactionManager` runs inside `doCommit`. Each fault fires on attempt 1 only.
+ * mode B runs right before its commit (#11). Each fault fires on attempt 1 only.
  */
 @Tag("disruptive") // every scenario injects Toxiproxy toxics, shared across lanes
 @TestMethodOrder(MethodOrderer.MethodName::class)
@@ -29,7 +29,6 @@ class JpaFaultMatrixTests {
         lateinit var tiny: ConfigurableApplicationContext // pool of 1 for exhaustion
         lateinit var lazy: ConfigurableApplicationContext // pool auto-commit off: Hibernate takes its connection late
         lateinit var lazyTiny: ConfigurableApplicationContext
-        lateinit var flushFirst: ConfigurableApplicationContext
         lateinit var direct: DataSource
         val entries = Entries()
 
@@ -39,16 +38,15 @@ class JpaFaultMatrixTests {
             tiny = JpaCtx.start(maxPool = 1, connectionTimeoutMs = 300)
             lazy = JpaCtx.start(poolAutoCommit = false)
             lazyTiny = JpaCtx.start(maxPool = 1, connectionTimeoutMs = 300, poolAutoCommit = false)
-            flushFirst = JpaCtx.start(flushFirst = true)
             direct = Db.dataSource(maxPool = 4)
             // A store's first command checks its event storage on a connection of its own: spend that before the faults,
             // or an exhausted pool is met by the check and not by the transaction.
-            for (ctx in listOf(jpa, tiny, lazy, lazyTiny, flushFirst)) FaultMatrix(ctx, ctx, direct).runOne(FaultMatrix.Fault("warm-up"), "A", withModulith = false)
+            for (ctx in listOf(jpa, tiny, lazy, lazyTiny)) FaultMatrix(ctx, ctx, direct).runOne(FaultMatrix.Fault("warm-up"), "A", withModulith = false)
         }
 
         @JvmStatic @AfterAll fun stop() {
             Toxi.clear()
-            listOf(jpa, tiny, lazy, lazyTiny, flushFirst).forEach { it.close() }
+            listOf(jpa, tiny, lazy, lazyTiny).forEach { it.close() }
             (direct as AutoCloseable).close()
         }
     }
@@ -123,16 +121,11 @@ class JpaFaultMatrixTests {
             }
 
             check("B, JPA", plain.run(fault, "B"))
-            // With an entity to flush, the last fault's toxic is there before the flush: the response it loses is the
-            // flush's, and nothing is committed. The lost COMMIT itself is in the flush table.
-            check("B, JPA, the handler persists an entity", writing.run(writing.faults[i], "B", withEntity = true)) {
-                if (fault.name.startsWith("commit response lost")) it.copy(committed = 0) else it
-            }
-            // Hibernate takes no connection at begin when the pool's auto-commit is off: an exhausted pool is met by
-            // the first statement, in the Execute phase.
-            check("B, JPA, pool auto-commit off", late.run(late.faults[i], "B")) {
-                if (fault.name == "pool exhaustion") it.copy(outcome = "DiedUncommitted") else it
-            }
+            // The entity is flushed before the commit phase (#11), so the last fault loses the COMMIT's own response here too.
+            check("B, JPA, the handler persists an entity", writing.run(writing.faults[i], "B", withEntity = true))
+            // Hibernate takes no connection at begin when the pool's auto-commit is off. Mode B's check of the
+            // transaction's DataSource (#11) takes it, still in the Acquire phase, so an exhausted pool is NotStarted.
+            check("B, JPA, pool auto-commit off", late.run(late.faults[i], "B"))
             // The request's EntityManager keeps its connection, dead or not, until it is closed: every re-run gets the
             // dead one, up to the pipeline's maxAttempts.
             val open = JpaCtx.withOpenEntityManager(if (fault.tinyPool) tiny else jpa) { plain.run(fault, "B") }
@@ -146,7 +139,7 @@ class JpaFaultMatrixTests {
     }
 
     /** One failure of the flush, and what the handler writes to cause it. */
-    private class FlushFault(val fault: FaultMatrix.Fault, val expected: Expected, val remedied: Expected = expected, val write: (EntityManager, UUID) -> Unit)
+    private class FlushFault(val fault: FaultMatrix.Fault, val expected: Expected, val write: (EntityManager, UUID) -> Unit)
 
     /** What attempt 1 is classified as, how many attempts were made, and how many commands were committed. */
     private data class Expected(val outcome: String, val attempts: Int, val committed: Long) {
@@ -157,11 +150,10 @@ class JpaFaultMatrixTests {
         }
     }
 
-    /** Where the flush runs. The last two are the remedies the findings compare. */
+    /** Where the flush runs. Before #11 mode B left it to `doCommit`, where a dead connection was `Unknown` (#14 measured it). */
     private enum class FlushAt(val text: String) {
-        Commit("as shipped: in `doCommit`"),
+        BeforeCommit("mode B's `status.flush()`, right before the commit"),
         Handler("the handler calls `em.flush()`"),
-        BeforeCommit("`status.flush()` right before the commit"),
     }
 
     private fun flushFaults(at: FlushAt): List<FlushFault> {
@@ -191,8 +183,7 @@ class JpaFaultMatrixTests {
             override fun onAcquire(attempt: Int) { if (attempt == 2) Toxi.clear() }
             override fun after() { AppEntry.beforeUpdate.set(null); AppEntry.afterUpdate.set(null); super.after() }
         }
-        val died = Expected("Unknown", 1, 0) // nothing was committed, but the phase says Commit
-        val diedBefore = Expected("DiedUncommitted", 2, 1) // the same failure while the phase says Execute
+        val died = Expected("DiedUncommitted", 2, 1) // the phase still says Execute, so it is run again
         return listOf(
             FlushFault(FaultMatrix.Fault("none"), Expected("–", 1, 1)) { em, stream -> insert(em, stream); flush(em) },
             FlushFault(Seeded("unique violation in the flush (23505)"), Expected("Deterministic", 1, 0), write = insertSameCode),
@@ -207,14 +198,14 @@ class JpaFaultMatrixTests {
                 Expected("Conflict", 2, 1), write = update { _, stream -> touchFromOutside(stream) }),
             FlushFault(Seeded("stale `@Version` in the flush, at ReadCommitted (0 rows updated)"),
                 Expected("Deterministic", 1, 0), write = update { _, stream -> touchFromOutside(stream) }),
-            FlushFault(Seeded("connection cut in the flush (reset_peer)"), died, diedBefore, update { _, _ ->
+            FlushFault(Seeded("connection cut in the flush (reset_peer)"), died, update { _, _ ->
                 AppEntry.beforeUpdate.set { Toxi.proxy.toxics().resetPeer("reset", ToxicDirection.UPSTREAM, 0) }
             }),
-            FlushFault(Seeded("backend killed in the flush (57P01)"), died, diedBefore, update { em, _ ->
+            FlushFault(Seeded("backend killed in the flush (57P01)"), died, update { em, _ ->
                 val pid = (em.createNativeQuery("select pg_backend_pid()").singleResult as Number).toInt()
                 AppEntry.beforeUpdate.set { Db.exec("select pg_terminate_backend(?)", pid); Thread.sleep(100) }
             }),
-            FlushFault(Seeded("flush response lost (timeout toxic)"), died, diedBefore, update { _, _ ->
+            FlushFault(Seeded("flush response lost (timeout toxic)"), died, update { _, _ ->
                 AppEntry.beforeUpdate.set { Toxi.timeout(ToxicDirection.DOWNSTREAM) }
             }),
             // The toxic goes in once the flush is answered. When the handler flushed, the append is still to come, so
@@ -228,20 +219,18 @@ class JpaFaultMatrixTests {
     }
 
     @Test
-    fun q2_flush_failures_as_shipped_and_with_the_flush_moved_before_the_commit_phase() {
+    fun q2_a_failure_of_the_flush_is_classified_before_the_commit_phase() {
         val name = "s2-jpa-flush"
         header(name, "where the flush runs")
         val failures = ArrayList<Executable>()
         for (at in FlushAt.entries) {
-            val ctx = if (at == FlushAt.BeforeCommit) flushFirst else jpa
-            val matrix = FaultMatrix(ctx, ctx, direct, entries)
+            val matrix = FaultMatrix(jpa, jpa, direct, entries)
             for (f in flushFaults(at)) {
                 entries.write = f.write
                 val row = matrix.runOne(f.fault, "B", withModulith = true)
                 val r = row.copy(attempts = maxOf(row.attempts, entries.attempts)) // the harness counts a failed command as one attempt
                 line(name, at.text, r)
-                val expected = if (at == FlushAt.Commit) f.expected else f.remedied
-                failures.add { expected.assertMatches(r, at.text) }
+                failures.add { f.expected.assertMatches(r, at.text) }
                 failures.add { assertEquals(r.deposits, r.publications, "events and entity disagree: ${at.text}: $r") }
             }
         }

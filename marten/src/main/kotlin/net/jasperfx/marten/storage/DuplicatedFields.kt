@@ -219,19 +219,12 @@ internal class DuplicatedField(
     /** True for a collection kept as its JSON, in a `jsonb` column. */
     private val isJson: Boolean = member.kind == StoredMemberKind.VALUE_COLLECTION && !isArray
 
-    /** What the column holds for each constant of an enum member, or of an enum element; empty for any other member. */
-    private val enumValues: Map<Enum<*>, Any> =
-        enumValuesOf(if (member.kind == StoredMemberKind.VALUE_COLLECTION) members.elementOf(member.type) else member.type)
+    private val held = ColumnValue(
+        "$described is duplicated into", pgType, normalizedType, isJson, serializer, enumStorage,
+        if (member.kind == StoredMemberKind.VALUE_COLLECTION) members.elementOf(member.type).rawClass else member.type.rawClass)
 
-    /**
-     * What stands for the value in an `insert` or an `update`: a parameter the server takes as the column's type, or
-     * a cast of one where the value travels as text (an array, an interval, JSON, a type this store has no writer for).
-     */
-    val placeholder: String = when {
-        isJson || isArray || columnType == null || columnType == DuplicatedColumnType.INTERVAL || columnType == DuplicatedColumnType.JSONB ->
-            SqlText().append("CAST(? as ").appendFragment(pgType).append(")").toString()
-        else -> "?"
-    }
+    /** What stands for the value in an `insert` or an `update`: [ColumnValue.placeholder]. */
+    val placeholder: String get() = held.placeholder
 
     /** Marten's `UpdateSqlFragment()`: `"column" = <the member read out of the stored document as the column's type>`. */
     val updateFragment: String = SqlText().appendQuotedIdentifier(column).append(" = ").appendFragment(selector()).toString()
@@ -301,31 +294,11 @@ internal class DuplicatedField(
     /** `CASE <text> WHEN '<stored form>' THEN <what the column holds> … END` over the constants of [enumType]. */
     private fun enumCase(text: String, enumType: Class<*>): String {
         val sql = SqlText().append("CASE ").appendFragment(text)
-        for ((constant, held) in enumValuesOf(enumType)) {
+        for ((constant, held) in ColumnValue.enumValues(serializer, enumStorage, enumType)) {
             sql.append(" WHEN ").appendEscapedLiteral(serializer.storedEnumValue(constant).toString()).append(" THEN ")
             if (held is Int) sql.appendNumber(held.toLong()) else sql.appendEscapedLiteral(held as String)
         }
         return sql.append(" END").toString()
-    }
-
-    /**
-     * What the column holds for each constant of [type] when it is an enum: Marten's binder, `ToString()` or
-     * `Convert.ToInt32`. Where the duplicated storage is the serializer's, that is the stored form itself.
-     */
-    private fun enumValuesOf(type: tools.jackson.databind.JavaType): Map<Enum<*>, Any> =
-        if (type.isEnumType) enumValuesOf(type.rawClass) else emptyMap()
-
-    private fun enumValuesOf(enumType: Class<*>): Map<Enum<*>, Any> {
-        val out = LinkedHashMap<Enum<*>, Any>()
-        for (constant in enumType.enumConstants) {
-            constant as Enum<*>
-            out[constant] = when {
-                enumStorage == serializer.enumStorage -> serializer.storedEnumValue(constant)
-                enumStorage == EnumStorage.AS_STRING -> constant.name
-                else -> constant.ordinal
-            }
-        }
-        return out
     }
 
     /** The member's value in [document] as the serializer reads it, unwrapped; null when it has none. */
@@ -337,141 +310,11 @@ internal class DuplicatedField(
         return at
     }
 
-    /** One scalar as the column takes it: an enum as the column holds it, the rest in the Java type of the column. */
-    private fun scalar(value: Any): Any {
-        val plain: Any = when (value) {
-            is Enum<*> -> enumValues[value] ?: enumValuesOf(value.declaringJavaClass).getValue(value)
-            is Char -> value.toString()
-            is BigInteger -> BigDecimal(value)
-            is ZonedDateTime -> value.toOffsetDateTime()
-            else -> value
-        }
-        if (plain is Instant && !NpgsqlMoments.inRange(plain)) throw outOfRange()
-        val type = columnType
-        // a type with no writer here takes the value in its natural form, through the cast in the placeholder
-        if (type == null) return if (plain is Instant) LocalDateTime.ofInstant(plain, ZoneOffset.UTC) else plain
-        val held = type.convert(plain) ?: throw IllegalArgumentException(
-            "$described is duplicated into a column of type $pgType, which cannot hold a ${value.javaClass.name}. Give the duplicated field " + // sql-gate: an exception's message, not SQL
-                "a column type its values fit, or leave the type to the store")
-        // as Npgsql sends it, so that the column holds what a .NET store's write leaves for the same document
-        return when (held) {
-            is LocalDate -> NpgsqlMoments.date(held) ?: throw outOfRange()
-            is LocalDateTime -> NpgsqlMoments.timestamp(held) ?: throw outOfRange()
-            is OffsetDateTime -> NpgsqlMoments.timestampTz(held) ?: throw outOfRange()
-            is LocalTime -> NpgsqlMoments.time(held)
-            else -> held
-        }
-    }
-
-    /** Never the value: a document's value is in no message. */
-    private fun outOfRange() = IllegalArgumentException(
-        "$described holds a date or a time outside what a PostgreSQL column of type $pgType holds (4713 BC to 294276 AD for a time, to 5874897 AD " + // sql-gate: an exception's message, not SQL
-            "for a date). Java's own extremes, such as LocalDate.MIN and Instant.MAX, are among them")
-
-    /** The elements of an array or a collection member's value, in order. */
-    private fun elementsOf(value: Any): List<Any?> = when (value) {
-        is Collection<*> -> value.toList()
-        is Array<*> -> value.asList()
-        is IntArray -> value.asList()
-        is LongArray -> value.asList()
-        is ShortArray -> value.asList()
-        is DoubleArray -> value.asList()
-        is FloatArray -> value.asList()
-        is BooleanArray -> value.asList()
-        else -> throw IllegalArgumentException("$described is duplicated into an array column, and a ${value.javaClass.name} is not a list or an array")
-    }
-
     /** Bind the value [document] has for this field, as the next parameter: the value of [placeholder]. */
-    fun bind(builder: CommandBuilder, document: Any) {
-        val value = read(document)
-        if (value == null) {
-            builder.bindNull(Types.NULL)
-            return
-        }
-        if (isJson) {
-            builder.bindString(serializer.toJson(value))
-            return
-        }
-        if (isArray) {
-            builder.bindString(arrayLiteral(elementsOf(value)))
-            return
-        }
-        when (val held = scalar(value)) {
-            is String -> builder.bindString(held)
-            is Boolean -> builder.bindBoolean(held)
-            is Int -> builder.bindInt(held)
-            is Long -> builder.bindLong(held)
-            is UUID -> builder.bindUuid(held)
-            is Duration -> builder.bindString(intervalLiteral(held))
-            // a Short, a Float, a Double, a BigDecimal, a date or a time: pgJDBC binds each as its own type
-            else -> builder.bindObject(held)
-        }
-    }
+    fun bind(builder: CommandBuilder, document: Any) = held.bind(builder, read(document))
 
     /** Write the value [document] has for this field as the next field of a binary copy's row. */
-    fun copy(copy: BinaryCopy, document: Any) {
-        val type = columnType ?: throw IllegalArgumentException(
-            "$described is duplicated into a column of type $pgType, which a bulk insert cannot write: a binary COPY converts nothing, and " + // sql-gate: an exception's message, not SQL
-                "this store has no writer for that type. Store such documents through a session")
-        val value = read(document)
-        if (value == null) {
-            copy.writeNull()
-            return
-        }
-        if (isJson) {
-            copy.writeJsonb(serializer.toJson(value).toByteArray(Charsets.UTF_8))
-            return
-        }
-        if (!isArray) {
-            type.copy(copy, scalar(value))
-            return
-        }
-        val elements = elementsOf(value)
-        val mark = copy.beginArray(type.oid, elements.size, elements.any { serializer.unwrapped(it) == null })
-        for (element in elements) {
-            val unwrapped = serializer.unwrapped(element)
-            if (unwrapped == null) copy.writeNull() else type.copy(copy, scalar(unwrapped))
-        }
-        copy.endArray(mark)
-    }
-
-    /** A PostgreSQL array literal: every element but a number and a boolean in double quotes, with `"` and `\` escaped. */
-    private fun arrayLiteral(elements: List<Any?>): String {
-        val out = StringBuilder(2 + elements.size * 8).append('{')
-        for ((i, element) in elements.withIndex()) {
-            if (i > 0) out.append(',')
-            val unwrapped = serializer.unwrapped(element)
-            if (unwrapped == null) {
-                out.append("NULL")
-                continue
-            }
-            when (val held = scalar(unwrapped)) {
-                is BigDecimal -> out.append(held.toPlainString())
-                is Number, is Boolean -> out.append(held)
-                else -> {
-                    val text = NpgsqlMoments.infinityText(held) ?: when (held) {
-                        is LocalDateTime -> DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(held)
-                        is OffsetDateTime -> DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(held)
-                        is LocalTime -> DateTimeFormatter.ISO_LOCAL_TIME.format(held)
-                        is Duration -> intervalLiteral(held)
-                        else -> held.toString()
-                    }
-                    out.append('"')
-                    for (c in text) {
-                        if (c == '"' || c == '\\') out.append('\\')
-                        out.append(c)
-                    }
-                    out.append('"')
-                }
-            }
-        }
-        return out.append('}').toString()
-    }
-
-    /** An interval as the server reads it: whole days and what is left in microseconds, the parts Npgsql sends for a `TimeSpan`. */
-    private fun intervalLiteral(duration: Duration): String {
-        return "${DuplicatedColumnType.daysOf(duration)} days ${DuplicatedColumnType.microsOf(duration)} microseconds"
-    }
+    fun copy(copy: BinaryCopy, document: Any) = held.copy(copy, read(document))
 
     /** The column of the table: Marten's `DuplicatedFieldColumn`. */
     fun toColumn(): TableColumn = DuplicatedFieldColumn(this)

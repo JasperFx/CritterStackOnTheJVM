@@ -583,13 +583,16 @@ public final class OrderTotals extends FlatTableProjection {
   ship as the store's `EventProjection` with its session type and `storeEntity`, `ProjectionWrapper`, and
   `ProjectionSource.buildForInline()` for the save. The store's single-stream registrations
   (`projections.add(projection, lifecycle)`, `projections.snapshot(...)`) are sources of the same graph.
-- **Flat tables in the store** (`inline-projections`): `FlatTableProjection` whole. The store calls
+- **Flat tables in the store** (built by #50, [`PROJECTIONS.md`](../marten/PROJECTIONS.md#flat-table-projections)):
+  `FlatTableProjection` whole. The store calls
   `configureForStore`, builds the table from `table()` (the columns in order, the key, the nulls, a database
   type per value type) and one function per `StatementMap` under `functionName()` from its `columnMaps()` and
   `isPartialMapping()`, and implements `FlatTableOperations` on its session to queue an `Upsert` as a call of the
   function and a `Delete` as a delete by the key, in the unit of work's composite. A text or a number of a
   `setValue` goes into the function's body as an escaped literal. What a store adds for its own tables
-  (indexes, foreign keys, a column's database type by hand) is the store's API over the same declaration.
+  (indexes, foreign keys, a column's database type by hand) is the store's API over the same declaration, `marten`'s
+  `ConfiguresFlatTable`. `FlatTableOperations.queueFlatTableStatement` names the event class beside the statement
+  (#50): two event classes can have one function name, and the store finds its SQL by the class.
 - **Composite projections** (`daemon-core`): `CompositeProjection` with its stages and member shard names,
   `ExecutionStage.memberRange` and `propagate`, `CompositeProjectionSource.processRange`, `membersToTearDown`,
   and under them `EventRange.upstream`, `AggregateCacheSource`, `SliceGroup.upstream`, `Updated<T>` and
@@ -634,7 +637,7 @@ Of the files that were translated, these parts were left to the node that runs t
 | the conventional `Project` / `Create` / `Transform` methods of an event projection | not ported | handlers registered by event class are the JVM form |
 | the container-scoped wrappers (`ContainerScoped/`) and the parts of the teardown plan that read through them | a framework integration | they resolve a projection from a service container |
 | `CompositeExecution`, `CompositeReplayExecutor`, the once-only logging of a composite's warnings | `daemon-core`, `rebuilds` | threads, a database |
-| Marten's `FlatTableUpsertFunction` text, `ParameterSetter`, `RelayParameterSetter`, `IParameterSetter`, `EventForwarder`, and the enum and value-type storage of a flat table's parameters | `inline-projections` | SQL and parameter binding, which read the store's options |
+| Marten's `FlatTableUpsertFunction` text, `ParameterSetter`, `RelayParameterSetter`, `IParameterSetter`, `EventForwarder`, and the enum and value-type storage of a flat table's parameters | `inline-projections`, which built them in `marten` (#50) | SQL and parameter binding, which read the store's options |
 | Marten's `KebabConverter` | not ported | nothing in Marten 10.7.0 calls it |
 | `IRefersToAggregate` | not ported | a marker for attributes that JasperFx's source generator reads to find aggregates; the JVM form would be an annotation the KSP processor reads, and the owner excluded generated-evolver discovery |
 | the conventional steps of an aggregation (`CreateEvent`, `ProjectEvent`, `DeleteEvent` lambdas, method discovery) | not ported | `evolve` is the JVM form; conventional methods are the KSP processor's |

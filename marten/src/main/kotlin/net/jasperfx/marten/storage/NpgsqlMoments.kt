@@ -96,6 +96,13 @@ internal object NpgsqlMoments {
         else -> value.toInstant()
     }
 
+    /**
+     * [value] as a `timestamp with time zone` column gives it back once stored: cut to microseconds, .NET's last
+     * instant and any instant PostgreSQL does not hold as they are.
+     */
+    fun stored(value: Instant): Instant =
+        if (value == MAX_INSTANT || !inRange(value)) value else value.plusNanos(toMicrosecond(value.nano, value.isBefore(EPOCH_INSTANT)))
+
     /** What pgJDBC is given for a `time` column: Npgsql cuts the ticks of the day to microseconds. */
     fun time(value: LocalTime): LocalTime = value.minusNanos((value.nano % 1000).toLong())
 

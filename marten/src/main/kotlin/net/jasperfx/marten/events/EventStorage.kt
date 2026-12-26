@@ -221,6 +221,15 @@ internal class EventStorage(
      */
     fun readStreamIdOf(streamId: Any): Any = streamIdOf(streamId, reading = true)
 
+    /**
+     * [readStreamIdOf] where the aggregate is named beside the stream, as every fetch names it (#48): the
+     * aggregate's own id is taken too, declared or not, because an aggregate's id is its stream's. Marten's
+     * `FetchForWriting<T, TId>(TId)`.
+     */
+    fun aggregateStreamIdOf(type: Class<*>, streamId: Any): Any =
+        if (streamId is UUID || streamId is String) streamId
+        else identityOf(type)?.toStream(streamId) ?: streamIdOf(streamId, reading = true)
+
     private fun streamIdOf(streamId: Any, reading: Boolean): Any {
         if (streamId is UUID || streamId is String) return streamId
         val type = streamId.javaClass
@@ -298,6 +307,10 @@ internal class EventStorage(
     }
 
     fun identityOf(stream: StreamAction): Any = if (isGuid) stream.id() else stream.key()
+
+    /** Whether the detail of a refused key names the tenant of [stream], first among its values; always, where keys have no tenant. */
+    fun namesTenantOf(stream: StreamAction, sem: ServerErrorMessage): Boolean =
+        !conjoined || sem.detail?.contains("(${stream.tenantId()}, ") == true
 
     /**
      * Marten's `AssertStreamVersion`, for a stream handle that asked for its version to be checked and appended
@@ -409,10 +422,14 @@ internal class EventStorage(
 
     /** `select <the event columns> from mt_events as d`, the select every read of whole events starts with. */
     fun appendEventSelect(builder: CommandBuilder): CommandBuilder =
+        appendEventColumns(builder.append("select ")).append(" from ").appendIdentifier(eventsTable).append(" as d")
+
+    /** The [EVENT_COLUMN_COUNT] columns [readEvent] reads, from `mt_events as d`. */
+    fun appendEventColumns(builder: CommandBuilder): CommandBuilder =
         builder.append(
-            "select d.id, d.type, d.version, d.data, d.seq_id, d.stream_id, d.timestamp, d.tenant_id, d.mt_dotnet_type, " +
-                "d.correlation_id, d.causation_id, d.headers, d.user_name, d.is_archived from ",
-        ).appendIdentifier(eventsTable).append(" as d")
+            "d.id, d.type, d.version, d.data, d.seq_id, d.stream_id, d.timestamp, d.tenant_id, d.mt_dotnet_type, " +
+                "d.correlation_id, d.causation_id, d.headers, d.user_name, d.is_archived",
+        )
 
     /** One row of the streams table as a state: Marten's `ISelector<StreamState>.Resolve`. */
     fun readStreamState(rs: ResultSet): StreamState {
@@ -589,14 +606,17 @@ internal class EventStorage(
         return identity
     }
 
-    private companion object {
-        val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
-        val NO_MEMBER = DocumentMember("", Void.TYPE, { null }, null)
-        val NO_IDENTITY = Any()
+    companion object {
+        /** How many columns [appendEventColumns] writes: what a statement adds comes after them. */
+        const val EVENT_COLUMN_COUNT = 14
+
+        private val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
+        private val NO_MEMBER = DocumentMember("", Void.TYPE, { null }, null)
+        private val NO_IDENTITY = Any()
 
         /** 0001-01-01T00:00:00Z and 10000-01-01T00:00:00Z in seconds of the epoch: the years a `DateTimeOffset` holds lie between them. */
-        const val FIRST_SECOND_OF_YEAR_1 = -62_135_596_800L
-        const val FIRST_SECOND_OF_YEAR_10000 = 253_402_300_800L
+        private const val FIRST_SECOND_OF_YEAR_1 = -62_135_596_800L
+        private const val FIRST_SECOND_OF_YEAR_10000 = 253_402_300_800L
     }
 }
 
@@ -745,6 +765,8 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
         if (!couldHaveRaised(sem)) return false
         val identity = storage.identityOf(stream).toString()
         if (sem.message?.contains(identity) != true && sem.detail?.contains(identity) != true) return false
+        // the same stream id under two tenants is two streams: the detail of a key names the tenant, the function's messages do not
+        if (sem.sqlState == SqlStates.UNIQUE_VIOLATION && !storage.namesTenantOf(stream, sem)) return false
         // One save can hold two operations on one stream (an append to it and a start of it), and the driver does
         // not say which statement failed. The function's version check names the version it was given, and only
         // the operation that sent that version can have raised it: Marten, which is told the statement, gives
@@ -754,6 +776,18 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
             if (expected >= 0) return stream.expectedVersionOnServer() == expected
         }
         return true
+    }
+
+    /**
+     * A refusal by the function when the save has the same stream id for several tenants (#49), all at the version the
+     * message names: it does not say the tenant, and what it says of the id is true of each of them. A start answers
+     * before an append that expects no stream. Marten, which is told the statement, answers for that one.
+     */
+    override fun transformShared(e: PSQLException): Throwable? {
+        val sem = e.serverErrorMessage ?: return null
+        if (!identifies(sem)) return null
+        if (sem.sqlState == VERSION_MISMATCH && stream.actionType() != StreamActionType.START && stream.expectedVersionOnServer() == 0L) return null
+        return transform(e)
     }
 
     override fun toString(): String = "Append ${stream.events().joinToString { it.eventTypeName() }} to event stream ${storage.identityOf(stream)}"
@@ -813,7 +847,7 @@ internal class InsertStream(private val storage: EventStorage, val stream: Strea
         isStreams(sem.table) && sem.where?.contains(EventFunctions.QUICK_APPEND) != true
 
     override fun identifies(sem: ServerErrorMessage): Boolean =
-        couldHaveRaised(sem) && sem.detail?.contains(storage.identityOf(stream).toString()) == true
+        couldHaveRaised(sem) && sem.detail?.contains(storage.identityOf(stream).toString()) == true && storage.namesTenantOf(stream, sem)
 
     private fun isStreams(table: String?): Boolean = table == EventTables.STREAMS || table?.startsWith(EventTables.STREAMS + "_") == true
 

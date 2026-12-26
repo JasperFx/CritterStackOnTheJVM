@@ -35,6 +35,18 @@ internal interface SessionLifetime {
     fun afterCommit(action: Runnable)
 
     /**
+     * Run [action], which puts the versions a save wrote onto its documents and into the session. Once the save is
+     * committed; a lifetime that saves more than once in one transaction runs it sooner ([JoinedLifetime]).
+     */
+    fun afterWrite(action: Runnable) = afterCommit(action)
+
+    /**
+     * True while a transaction is open that outlives the call: one this lifetime holds from an earlier read, or a
+     * caller's. Marten's `HasSurvivingTransaction`. False right after a [commit] this lifetime ended itself.
+     */
+    val transactionIsOpen: Boolean
+
+    /**
      * Send the one statement in [builder] and read its rows through a server cursor, a page at a time (#41). What
      * the read took is given back when the cursor is closed.
      */
@@ -130,6 +142,8 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
     }
 
     override fun afterCommit(action: Runnable) = action.run()
+
+    override val transactionIsOpen: Boolean get() = held?.transactionIsOpen == true
 
     /**
      * On a connection of its own, with autocommit off for as long as the cursor is open: the driver reads a result
@@ -237,6 +251,8 @@ internal class HeldTransactionLifetime(
 
     override fun afterCommit(action: Runnable) = action.run()
 
+    override val transactionIsOpen: Boolean get() = connection != null
+
     /** The cursors open in the held transaction: they end with it. */
     private var cursors: ArrayList<SessionCursor>? = null
 
@@ -316,9 +332,86 @@ internal class BoundLifetime(
 
     override fun afterCommit(action: Runnable) = strategy.afterCommit(context, action)
 
+    override val transactionIsOpen: Boolean get() = true
+
     /** On the attempt's connection, in its transaction. */
     override fun openCursor(builder: CommandBuilder): SessionCursor =
         SessionCursor(RowCursor.open(connection, builder, CURSOR_FETCH_SIZE, timeoutMillis, context.observer, store.sqlLogger), null)
+
+    override fun close() {}
+}
+
+/**
+ * A session in a transaction a framework manages, for as long as that transaction lasts ([JoinedSession]): every read
+ * and every save goes through the [strategy], which finds the transaction's connection. It never commits, rolls back
+ * or re-runs, and a save is attempted once.
+ */
+internal class JoinedLifetime(
+    private val store: DocumentStore,
+    private val strategy: TransactionStrategy,
+    private val timeoutMillis: Long,
+) : SessionLifetime {
+    private val context = AttemptContext().also { it.reset(ownsTransaction = false) }
+
+    /** How many saves the transaction has taken: a rollback to a savepoint asks whether one was sent since. */
+    var saves = 0
+        private set
+
+    /** Why the transaction must not commit: the first save that failed in it. */
+    var failure: Throwable? = null
+
+    /** True for the save made at the end of the transaction, after which nothing is stored again. */
+    var finalSave = false
+
+    private var executor: BatchExecutor? = null
+
+    override fun newBatch(): BatchedQuery {
+        val batch = BatchedQuery(strategy, store.readPolicy, store.compositeCache)
+        batch.commandTimeoutMillis = timeoutMillis
+        batch.sqlLogger = store.sqlLogger
+        batch.observer = store.options.observer
+        return batch
+    }
+
+    /** The caller's transaction is the one held. */
+    override fun holdTransaction() {}
+
+    override fun executeRead(batch: BatchedQuery) = batch.execute()
+
+    override fun commit(unitOfWork: UnitOfWork) {
+        val ex = executor ?: BatchExecutor(strategy, store.writePolicy).also {
+            it.observer = store.options.observer
+            it.commandTimeoutMillis = timeoutMillis
+            it.sqlLogger = store.sqlLogger
+            executor = it
+        }
+        try {
+            ex.execute(unitOfWork)
+        } catch (e: Throwable) {
+            if (failure == null) failure = e
+            throw e
+        }
+        saves++
+    }
+
+    override fun afterCommit(action: Runnable) = strategy.afterCommit(context, action)
+
+    /** The framework ends it. */
+    override val transactionIsOpen: Boolean get() = true
+
+    /**
+     * At once for a save in the middle of the transaction: the row holds the new version from here on, for this
+     * transaction, and the next save of the same document has to name it. The last save waits for the commit.
+     */
+    override fun afterWrite(action: Runnable) = if (finalSave) afterCommit(action) else action.run()
+
+    /** In the transaction, on its connection. The cursor ends with the transaction. */
+    override fun openCursor(builder: CommandBuilder): SessionCursor {
+        val cursor = strategy.read(1) { connection ->
+            RowCursor.open(connection, builder, CURSOR_FETCH_SIZE, timeoutMillis, store.options.observer, store.sqlLogger)
+        }
+        return SessionCursor(cursor, null)
+    }
 
     override fun close() {}
 }

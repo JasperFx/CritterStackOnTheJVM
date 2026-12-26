@@ -3,8 +3,11 @@ package net.jasperfx.marten.events
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
 import net.jasperfx.events.ExistingStreamIdCollisionException
+import net.jasperfx.events.StreamIdentity
+import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.DocumentAlias
 import net.jasperfx.marten.SoftDeleted
+import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.projections.DeleteOn
 import net.jasperfx.projections.ProjectionLifecycle
@@ -316,9 +319,8 @@ class SoftEndingTrip {
  * declared, when a save reads the stored snapshot, and what an ending event does to the document. Marten's tests,
  * under their names:
  *
- * - `Projections/inline_snapshot_reads_when_starting_streams.cs` (four of five, each for both values of
- *   `useIdentityMapForAggregates`; the fifth starts string-keyed streams in several tenants, which waits for
- *   conjoined tenancy for events);
+ * - `Projections/inline_snapshot_reads_when_starting_streams.cs` (five, each for both values of
+ *   `useIdentityMapForAggregates`);
  * - `Projections/stream_aggregation.cs` (five; the sixth is skipped in Marten);
  * - `Projections/inline_aggregation_with_private_constructor.cs` (three of seven, the first over Marten's seven
  *   views: the four that pin an aggregate
@@ -334,8 +336,9 @@ class SnapshotLifecycleTests : OneOffConfigurationsContext("events_snapshot_life
     private val slayed1 = MonsterSlayed("Troll")
     private val slayed2 = MonsterSlayed("Dragon")
 
-    private fun snapshots(vararg types: Class<*>, useIdentityMapForAggregates: Boolean = true) {
+    private fun snapshots(vararg types: Class<*>, useIdentityMapForAggregates: Boolean = true, more: (StoreOptions.Builder) -> Unit = {}) {
         storeOptions { options ->
+            more(options)
             options.events { it.useIdentityMapForAggregates(useIdentityMapForAggregates) }
             options.projections { p -> for (type in types) p.snapshot(type, SnapshotLifecycle.INLINE) }
         }
@@ -403,6 +406,31 @@ class SnapshotLifecycleTests : OneOffConfigurationsContext("events_snapshot_life
             assertEquals(1, aggregate.aCount)
             assertEquals(1, aggregate.bCount)
             assertEquals(2, aggregate.version)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun starting_string_keyed_streams_in_several_tenants_does_not_look_for_snapshots(useIdentityMapForAggregates: Boolean) {
+        snapshots(SimpleAggregateAsString::class.java, useIdentityMapForAggregates = useIdentityMapForAggregates) { options ->
+            options.events { it.streamIdentity(StreamIdentity.AS_STRING).tenancyStyle(TenancyStyle.CONJOINED) }.allDocumentsAreMultiTenanted()
+        }
+        store.storage.applyAllConfiguredChangesToDatabase()
+        val streamKey = UUID.randomUUID().toString()
+
+        sql.clear()
+        store.lightweightSession().use { session ->
+            session.forTenant("one").events.startStream(SimpleAggregateAsString::class.java, streamKey, AEvent())
+            session.forTenant("two").events.startStream(SimpleAggregateAsString::class.java, streamKey, AEvent(), BEvent())
+            session.saveChanges()
+        }
+        assertEquals(0, readsOf("mt_doc_simpleaggregateasstring"), sql.executedSql())
+
+        for ((tenant, bCount, version) in listOf(Triple("one", 0, 1), Triple("two", 1, 2))) store.querySession(tenant).use { query ->
+            val aggregate = query.load(SimpleAggregateAsString::class.java, streamKey)!!
+            assertEquals(1, aggregate.aCount)
+            assertEquals(bCount, aggregate.bCount)
+            assertEquals(version, aggregate.version)
         }
     }
 

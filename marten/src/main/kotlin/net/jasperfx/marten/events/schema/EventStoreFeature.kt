@@ -3,7 +3,6 @@ package net.jasperfx.marten.events.schema
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.EventStoreOptions
-import net.jasperfx.marten.ProjectionOptions
 import net.jasperfx.marten.storage.DeadLetterEventFeature
 import net.jasperfx.marten.storage.SqlHoles
 import net.jasperfx.marten.storage.SqlResources
@@ -117,7 +116,7 @@ internal object EventFunctions {
  * `OWNED BY mt_events.seq_id`, which a store on the JVM never did.
  */
 internal class EventStoreFeature(
-    schema: Identifier, events: EventStoreOptions, projections: ProjectionOptions, migrator: Migrator,
+    schema: Identifier, events: EventStoreOptions, projections: List<SchemaObject>, migrator: Migrator,
 ) : FeatureSchemaBase("eventstore", migrator) {
     private val all: List<SchemaObject> = listOf(
         ignoring(events, EventTables.streams(schema, events)),
@@ -134,7 +133,7 @@ internal class EventStoreFeature(
         EventFunctions.archiveStream(schema, events, unarchive = false),
         EventFunctions.archiveStream(schema, events, unarchive = true),
         EventFunctions.quickAppend(schema, events),
-    ) + projections.schemaObjects() + listOf(
+    ) + projections + listOf(
         EventTables.highWaterSkips(schema),
         EventTables.lateEvents(schema),
         SystemFunction.of(schema, EventFunctions.MARK_PROGRESSION_WITH_SKIP, "varchar, bigint, bigint"),

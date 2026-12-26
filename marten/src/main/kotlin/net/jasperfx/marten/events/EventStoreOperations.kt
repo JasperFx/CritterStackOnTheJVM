@@ -9,6 +9,7 @@ import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamState
 import java.time.Instant
 import java.util.UUID
+import java.util.function.Consumer
 
 /**
  * The event store as a session reads it: Marten's `IQueryEventStore`, the part the first event slice has (#8).
@@ -394,6 +395,16 @@ interface EventStoreOperations : QueryEventStore {
     fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String, expectedVersion: Long): EventStream<T>
 
     /**
+     * [fetchForWriting] with the stream named by the aggregate's own strong-typed id, or by a value of a declared
+     * stream id type (`events.streamIdType`): Marten's `FetchForWriting<T, TId>(TId)`. An aggregate's id is its
+     * stream's, so the type of the aggregate's id member needs no declaration here. A `UUID` or a `String` held in
+     * a variable of a wider type is taken too; any other argument is refused (`IllegalArgumentException`, naming
+     * its type and never its value) before anything is sent. Every fetch below takes the same.
+     */
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any): EventStream<T>
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any, expectedVersion: Long): EventStream<T>
+
+    /**
      * [fetchForWriting] with the stream's row locked (`for update`) until the session is saved or closed: Marten's
      * `FetchForExclusiveWriting<T>(Guid)`. Another exclusive fetch of the stream, and any append to it, waits for
      * this session; a fetch that waits longer than the command timeout fails with `StreamLockedException`.
@@ -404,6 +415,76 @@ interface EventStoreOperations : QueryEventStore {
      */
     fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, id: UUID): EventStream<T>
     fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamKey: String): EventStream<T>
+    fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamId: Any): EventStream<T>
+
+    /**
+     * [fetchForWriting] for several streams of one aggregate type, a handle for each in the order of [streamIds]:
+     * Marten's `FetchManyForWriting<T>`. **One round trip, not one for each stream,** for up to 127 streams
+     * (a round trip carries at most 255 statements, and a stream takes two); none for no streams, which gives no
+     * handles. The save writes the events of every handle and checks each stream at its own
+     * version: one stream that moved fails the save, and nothing is written.
+     *
+     * [streamIds] holds what [fetchForWriting] takes: `UUID`s, string keys, or the aggregate's strong-typed ids. A
+     * null and a stream named twice are refused with `IllegalArgumentException`.
+     */
+    fun <T : Any> fetchManyForWriting(aggregateType: Class<T>, streamIds: Collection<*>): List<EventStream<T>>
+
+    /**
+     * The aggregate of the stream [id] as its committed events leave it, or null for a stream that is not stored:
+     * Marten's `FetchLatest<T>(Guid)`, a read only. An aggregate an inline projection keeps is loaded as the
+     * document it is; any other is built from the stream's events. One round trip.
+     *
+     * With `events.useIdentityMapForAggregates` (the default) a session that has fetched the stream for writing
+     * reads nothing: it answers from what it holds. **A live aggregate then has the events appended through the
+     * handle, saved or not;** an inline one has them once they are saved. It does not see what other sessions
+     * wrote since the fetch.
+     */
+    fun <T : Any> fetchLatest(aggregateType: Class<T>, id: UUID): T?
+    fun <T : Any> fetchLatest(aggregateType: Class<T>, streamKey: String): T?
+    fun <T : Any> fetchLatest(aggregateType: Class<T>, streamId: Any): T?
+
+    /**
+     * [fetchLatest] with the events this session has pending for the stream applied: Marten's `ProjectLatest<T>`.
+     * Nothing is saved or kept by the call, and the next save writes what it would have written without it. A
+     * pending event has no version, no timestamp and none of the session's metadata yet; [projectLatestForCommit]
+     * is for an aggregate that reads them.
+     */
+    fun <T : Any> projectLatest(aggregateType: Class<T>, id: UUID): T?
+    fun <T : Any> projectLatest(aggregateType: Class<T>, streamKey: String): T?
+    fun <T : Any> projectLatest(aggregateType: Class<T>, streamId: Any): T?
+
+    /**
+     * The aggregate exactly as the next save leaves it: Marten's `ProjectLatestForCommit<T>`. The stream's pending
+     * events are given their versions, timestamps and session metadata now, and the save keeps them, so an
+     * aggregate that copies an event's metadata has the values that are stored.
+     *
+     * - A stream that moved since fails the save as usual. **One whose expected version this session changes after
+     *   this call fails it with [InvalidStreamOperationException]:** call this again after the last change.
+     * - A plain `append`, whose versions are not known before the save, is refused (`IllegalStateException`), and
+     *   so is any call under `EventAppendMode.QUICK`, where the server stamps each event. A refusal changes nothing.
+     */
+    fun <T : Any> projectLatestForCommit(aggregateType: Class<T>, id: UUID): T?
+    fun <T : Any> projectLatestForCommit(aggregateType: Class<T>, streamKey: String): T?
+    fun <T : Any> projectLatestForCommit(aggregateType: Class<T>, streamId: Any): T?
+
+    /**
+     * Fetch the stream [id] for writing, hand it to [writing] to append to, and save: Marten's
+     * `WriteToAggregate<T>`. **The save is the session's,** with whatever else it has pending. What [writing] throws
+     * comes out as it is, and nothing is saved.
+     */
+    fun <T : Any> writeToAggregate(aggregateType: Class<T>, id: UUID, writing: Consumer<EventStream<T>>)
+    fun <T : Any> writeToAggregate(aggregateType: Class<T>, streamKey: String, writing: Consumer<EventStream<T>>)
+    fun <T : Any> writeToAggregate(aggregateType: Class<T>, streamId: Any, writing: Consumer<EventStream<T>>)
+
+    /** [writeToAggregate] of a stream that must be at [expectedVersion], or the call fails with a `ConcurrencyException`. */
+    fun <T : Any> writeToAggregate(aggregateType: Class<T>, id: UUID, expectedVersion: Long, writing: Consumer<EventStream<T>>)
+    fun <T : Any> writeToAggregate(aggregateType: Class<T>, streamKey: String, expectedVersion: Long, writing: Consumer<EventStream<T>>)
+    fun <T : Any> writeToAggregate(aggregateType: Class<T>, streamId: Any, expectedVersion: Long, writing: Consumer<EventStream<T>>)
+
+    /** [writeToAggregate] with the stream locked from the fetch to the save, as [fetchForExclusiveWriting] locks it. */
+    fun <T : Any> writeExclusivelyToAggregate(aggregateType: Class<T>, id: UUID, writing: Consumer<EventStream<T>>)
+    fun <T : Any> writeExclusivelyToAggregate(aggregateType: Class<T>, streamKey: String, writing: Consumer<EventStream<T>>)
+    fun <T : Any> writeExclusivelyToAggregate(aggregateType: Class<T>, streamId: Any, writing: Consumer<EventStream<T>>)
 }
 
 /** `session.events.aggregateStream<Trip>(id)`, and with Marten's bounds by name: `aggregateStream<Trip>(id, version = 3)`. */
@@ -464,3 +545,39 @@ inline fun <reified T : Any> EventStoreOperations.fetchForExclusiveWriting(id: U
 /** `session.events.fetchForExclusiveWriting<Trip>(key)`. */
 inline fun <reified T : Any> EventStoreOperations.fetchForExclusiveWriting(streamKey: String): EventStream<T> =
     fetchForExclusiveWriting(T::class.java, streamKey)
+
+/** `session.events.fetchForWriting<Payment>(paymentId)`, by the aggregate's strong-typed id. */
+inline fun <reified T : Any> EventStoreOperations.fetchForWriting(streamId: Any): EventStream<T> = fetchForWriting(T::class.java, streamId)
+
+/** `session.events.fetchForWriting<Payment>(paymentId, 3)`. */
+inline fun <reified T : Any> EventStoreOperations.fetchForWriting(streamId: Any, expectedVersion: Long): EventStream<T> =
+    fetchForWriting(T::class.java, streamId, expectedVersion)
+
+/** `session.events.fetchForExclusiveWriting<Payment>(paymentId)`. */
+inline fun <reified T : Any> EventStoreOperations.fetchForExclusiveWriting(streamId: Any): EventStream<T> =
+    fetchForExclusiveWriting(T::class.java, streamId)
+
+/** `session.events.fetchManyForWriting<Trip>(listOf(first, second))`. */
+inline fun <reified T : Any> EventStoreOperations.fetchManyForWriting(streamIds: Collection<*>): List<EventStream<T>> =
+    fetchManyForWriting(T::class.java, streamIds)
+
+/** `session.events.fetchLatest<Trip>(id)`, by a `UUID`, a string key or the aggregate's strong-typed id. */
+inline fun <reified T : Any> EventStoreOperations.fetchLatest(streamId: Any): T? = fetchLatest(T::class.java, streamId)
+
+/** `session.events.projectLatest<Trip>(id)`. */
+inline fun <reified T : Any> EventStoreOperations.projectLatest(streamId: Any): T? = projectLatest(T::class.java, streamId)
+
+/** `session.events.projectLatestForCommit<Trip>(id)`. */
+inline fun <reified T : Any> EventStoreOperations.projectLatestForCommit(streamId: Any): T? = projectLatestForCommit(T::class.java, streamId)
+
+/** `session.events.writeToAggregate<Trip>(id) { it.appendOne(ended) }`. */
+inline fun <reified T : Any> EventStoreOperations.writeToAggregate(streamId: Any, writing: Consumer<EventStream<T>>) =
+    writeToAggregate(T::class.java, streamId, writing)
+
+/** `session.events.writeToAggregate<Trip>(id, 3) { it.appendOne(ended) }`. */
+inline fun <reified T : Any> EventStoreOperations.writeToAggregate(streamId: Any, expectedVersion: Long, writing: Consumer<EventStream<T>>) =
+    writeToAggregate(T::class.java, streamId, expectedVersion, writing)
+
+/** `session.events.writeExclusivelyToAggregate<Trip>(id) { it.appendOne(ended) }`. */
+inline fun <reified T : Any> EventStoreOperations.writeExclusivelyToAggregate(streamId: Any, writing: Consumer<EventStream<T>>) =
+    writeExclusivelyToAggregate(T::class.java, streamId, writing)

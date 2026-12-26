@@ -1,0 +1,210 @@
+# The store in a Spring application
+
+Two layers: `critterstack-spring-boot-starter` for a Spring Boot 4 application (#12), and under it `critterstack-spring`,
+which needs only the Spring Framework and has mode C's `DocumentSession` (#11). The transaction modes themselves are
+spike 2's: `docs/spikes/02-transaction-ownership/FINDINGS.md`.
+
+## The Spring Boot starter
+
+One dependency, `net.jasperfx:critterstack-spring-boot-starter`, and a `DataSource` as any Boot application has one. The
+application says what the store holds in code, and what differs between deployments in properties:
+
+```java
+@Bean
+StoreOptionsCustomizer orders() {
+    return options -> options
+        .registerDocumentType(Order.class)
+        .events(events -> events.addEventType(OrderPlaced.class));
+}
+```
+
+`critterstack-spring-boot-sample` is a small application on it, whose tests run it in all three transaction modes on a
+PostgreSQL that Testcontainers starts (`@ServiceConnection`).
+
+### The beans
+
+| Bean | When | |
+|---|---|---|
+| `DocumentStore` | there is one `DataSource` (or a primary one), or a `critterstack.datasource.url`; and no `DocumentStore` of the application's | takes the application's `StoreObserver` and `CorrelationSource` beans, where there is one of each. Closed with the context, before the pool |
+| `CommandPipeline` | there is one store, whoever built it; no `CommandPipeline` of the application's | runs in the configured transaction mode, with the application's `CommandPipeline.EventSink` bean if there is one |
+| `DocumentSession` | the mode is `joined`, and the application has none | the session of the current transaction, below |
+| `CritterStackSchemaInitializer` | there is one store | applies the schema at startup, below |
+| the health contributor `critterstack` | Actuator's health is on the classpath; off with `management.health.critterstack.enabled=false` | one round trip: the server answers. It does not look at the schema |
+| the endpoint `critterstack` | Actuator is on the classpath and the endpoint is exposed | how the store is configured. Read-only; it sends nothing to the database, and never shows the connection's URL or user |
+
+`StoreOptionsCustomizer` beans are called in their `@Order`, after the properties, so a customizer wins over a property.
+
+**There is no session to inject** in the modes `owned` and `spring-started`: a session belongs to one unit of work and one
+thread. Inject the `DocumentStore` and open one, or let the `CommandPipeline` hand one to a handler. An application that
+injects one anyway is told so when it starts.
+
+**A second store** is a bean of the application's that is no default candidate, as Boot does it for a second
+`DataSource`. The starter leaves it alone, its schema included:
+
+```java
+@Bean(defaultCandidate = false)
+@Qualifier("reporting")
+DocumentStore reporting(DataSource dataSource) { … }
+```
+
+### The properties
+
+| Property | Default | |
+|---|---|---|
+| `critterstack.store-name` | `Marten` | in log messages and metrics, and for the advisory lock of the migrations |
+| `critterstack.database-schema-name` | `public` | the store's schema |
+| `critterstack.command-timeout` | `5s` | |
+| `critterstack.write-retry-rules` | `beyond-marten` | or `marten-parity`. The default needs a session timeout, below |
+| `critterstack.schema.auto-create` | `create-or-update` | or `all`, `create-only`, `none`: what the store may do at first use |
+| `critterstack.schema.on-startup` | `apply`; `none` when `auto-create` is `none` | or `assert`, which changes nothing and fails the startup over a difference, or `none` |
+| `critterstack.transactions.mode` | `owned` | or `spring-started`, `joined` |
+| `critterstack.transactions.transaction-manager` | the only one | a bean name, required in the opt-in modes when there are several |
+| `critterstack.datasource.url`, `.username`, `.password`, `.hikari.*` | not set | a connection pool of the store's own, beside the application's `DataSource`. Only in the mode `owned`: no Spring transaction can include work on it |
+
+Stream identity, tenancy, JSON names, mappings and projections are not properties. They decide how the code reads the
+data, so they are set in a customizer.
+
+### The transaction modes
+
+| `critterstack.transactions.mode` | Who has the transaction | Choose it when |
+|---|---|---|
+| `owned` (mode A) | the store starts, commits and retries its own | nothing else writes in the same transaction. A command inside a Spring transaction on the same `DataSource` is refused, and the message names this property |
+| `spring-started` (mode B) | the pipeline starts a Spring transaction for each command, and retries it | a handler also writes with `JdbcTemplate` or an `EntityManager`, or events go to Spring Modulith |
+| `joined` (mode C) | the calling `@Transactional` method, and nothing is retried | the application already has its transactions |
+
+The property sets the mode of the `CommandPipeline` bean. An explicit session from the store owns its transaction in every
+mode. For one pipeline in another mode, build it: `CommandPipeline.builder(store).transactionStrategy(…)`.
+
+The startup fails, with what to change, when
+
+- the mode is opt-in and there is no transaction manager, several with none named, or one of another `DataSource`;
+- the mode is opt-in and the store has a connection pool of its own;
+- the mode is `owned` and there is a Spring Modulith event sink, whose publications would not be part of the store's
+  transaction (spike 2 Q4).
+
+A transaction manager that does not say which `DataSource` it manages passes the startup, and is checked at each command.
+
+**In a JPA application** Boot's transaction manager is a `JpaTransactionManager`, and both opt-in modes work with it. In a web
+application set `spring.jpa.open-in-view=false` with `spring-started`: with it on, a connection that dies is not replaced, and
+the retries all meet the dead one (`docs/spikes/02-transaction-ownership/JPA_FINDINGS.md`). **Open:** whether
+`spring-started` is offered to JPA applications is the owner's decision and has not been made. Until it is, the starter
+accepts it, and may later refuse it or warn about `open-in-view`.
+
+### The schema at startup
+
+Every table and function is created and changed by the store's own migration, under its advisory lock. It is one of Boot's
+database initializers: it runs after Flyway, Liquibase and the SQL scripts, and before the beans that depend on database
+initialization (the pipeline, the session, `JdbcTemplate`, JPA). A bean that uses the `DocumentStore` while it is being
+created asks for that order itself, with `@DependsOnDatabaseInitialization`.
+
+In production, with the schema applied by a deployment step, set `auto-create=none` and `on-startup=assert`.
+
+### The session timeout
+
+The default retry rules need `idle_in_transaction_session_timeout` on the store's connections, and a startup without it
+fails. Set it for the database role, or on the pool:
+
+```properties
+spring.datasource.hikari.data-source-properties.options=-c idle_in_transaction_session_timeout=30s
+```
+
+### Not there yet
+
+- Spring Modulith's own starter (#13) and named stores (#21).
+- Lifecycle components. The store has nothing to start today; `close()` stops its background work. The daemon will be a
+  `SmartLifecycle` in a phase below the web server's.
+
+## One `DocumentSession` for the current transaction (mode C)
+
+`TransactionBoundSession` is a `DocumentSession` to inject into singletons. It hands every call to the session of the
+current Spring transaction, as Spring's shared `EntityManager` does for JPA.
+
+```java
+@Bean DocumentSession documentSession(DocumentStore store) { return new TransactionBoundSession(store); }
+
+@Transactional
+public void place(Order order) {
+    session.store(order);                                       // queued
+    jdbc.update("insert into audit values (?)", order.id());    // same transaction, same connection
+}                                                               // one round trip for the session, then the commit
+```
+
+The rules, each a test of `TransactionBoundSessionTests`; those that depend on the transaction manager run under
+`JpaTransactionManager` too, in `JpaBoundSessionTests`:
+
+| Rule | |
+|---|---|
+| One session per transaction | opened at the first call, bound with `TransactionSynchronizationManager.bindSynchronizedResource`, closed with the transaction. `REQUIRES_NEW` has its own, and the outer one is back afterwards |
+| One flush | in `beforeCommit`: one round trip for everything queued. A method that queues documents and events costs 2 round trips, the flush and the commit; one that only reads is not flushed; a rolled back one sends nothing for its queued work |
+| A failed flush fails the commit | the transaction rolls back and the caller gets the session's exception (`ConcurrencyException`), or a `SessionFlushException` around one Spring would not roll back for |
+| No flush before a query | a read sees what the transaction has written, not what is queued |
+| `saveChanges()` flushes in the middle | one round trip, no commit. The documents carry their new versions at once, so they can be stored again. A save that fails dooms the transaction, also when its caller swallows the exception |
+| Outside a transaction every call throws | `IllegalTransactionStateException`, reads included; `store`, `serializer`, `close()` and `toString()` work |
+| The transaction must be the store's `DataSource`'s | one of another `DataSource` is refused: the store's work would run in autocommit |
+| The aggregate write cache is read and never filled | a fetch for writing takes the aggregate a session of the store's own put there (`events.cacheAggregatesForWriting`), and nothing goes back, because the commit is Spring's and comes after the save (#48) |
+| Listeners hear of the real commit | `afterCommit` runs after Spring's commit, never after a rollback |
+
+`new TransactionBoundSession(store, options)` takes a `SessionOptions` (tenant, tracking, timeout, listeners). An
+isolation level in them is refused, because `@Transactional(isolation = …)` sets it. The options' timeout is the
+session's; `@Transactional(timeout = …)` is not read by it.
+
+### Nested transactions
+
+A `PROPAGATION_NESTED` method shares the outer session. When it is rolled back, what it queued is dropped and what the
+outer transaction had queued stays. Two cases cannot be undone in the session, and then the outer commit fails with
+the reason instead of storing half of the work:
+
+- the nested method called `saveChanges()`, and that save carried work queued before it. Call `saveChanges()` before
+  starting such a method;
+- the nested method added events to a stream the outer transaction was already appending to.
+
+An aggregate the nested method fetched for writing goes with it too: the next `fetchLatest` reads the stream again, and
+none of the events that were rolled back are in it (#48).
+
+### Other callbacks of the transaction
+
+The flush runs at Spring's lowest precedence, which is also the default of a `@TransactionalEventListener(phase =
+BEFORE_COMMIT)`.
+
+- A listener that runs after the flush finds a session that takes no more writes, and its exception fails the commit.
+  Give it an `@Order`.
+- A listener that is the first to use the session has no flush left behind it. It has to call `saveChanges()`. If it
+  does not, the transaction is rolled back, the reason is logged, and the commit throws `UnexpectedRollbackException`.
+  **Under `JpaTransactionManager` the last part is missing:** everything is rolled back and the reason is logged as an
+  error, but the caller's commit reports success (measured).
+- After the commit, write in a new transaction (`REQUIRES_NEW`).
+
+Two facts behind this, both measured (Spring Framework 7.1.1, pgJDBC 42.7.15):
+
+- Spring rolls back when a `beforeCommit` callback throws an unchecked exception, **except a `TransactionException`**:
+  it takes that for a failed `COMMIT`, does not roll back, and what the transaction wrote is committed when the
+  connection is given back. The session never lets one out of its flush.
+- pgJDBC's `commit()` **returns normally when the server answers `ROLLBACK`**, as it does after a failed statement. A
+  failed statement alone is therefore no failed commit; Spring's rollback-only mark is needed beside it.
+
+### What it does not do
+
+- **Tombstones.** The sequence numbers of a save that succeeded are not filled when the transaction rolls back later
+  for another reason. The session never hears why the transaction ended.
+- **Schema.** Creating a missing table at the first use of a type runs on a connection of its own, outside the
+  transaction, while the transaction holds its own. Apply the schema at startup.
+
+## Rules of both joined modes
+
+- **A failure the caller swallows still fails the commit (mode C).** Once a write of the store's was sent and failed,
+  the transaction cannot commit. The commit throws `UnexpectedRollbackException` under `JdbcTransactionManager`, and
+  `SessionFlushException` around the first failure under `JpaTransactionManager`, which does not read Spring's mark on
+  the connection. In a `NESTED` method only that scope is rolled back. Not covered: under `JpaTransactionManager`, a
+  command that fails inside another `beforeCommit` callback which swallows the failure *(inferred)*.
+- **The transaction manager must be the one of the store's `DataSource` (modes B and C)**, the same object. Another
+  one is refused with `IllegalTransactionStateException` before the store sends anything.
+- **Mode B sends an `EntityManager`'s changes before it commits**, with `status.flush()`. A connection that dies on them
+  has committed nothing, and the command is run again. It costs no round trip of its own.
+- **Mode B under JPA** is measured in `docs/spikes/02-transaction-ownership/JPA_FINDINGS.md` (#14).
+
+## How it is built
+
+`JoinedSession` (`net.jasperfx.marten.sessions`) is the store's side: a session on a `TransactionStrategy` that does
+not own its transactions, with the flush, the savepoints and the reason a commit must be refused. It is meant for
+framework integrations. An application's own session still joins no transaction (#19). `SessionOfTransaction` is the
+Spring side.

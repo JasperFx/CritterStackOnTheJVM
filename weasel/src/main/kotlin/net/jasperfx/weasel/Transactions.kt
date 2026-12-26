@@ -163,7 +163,8 @@ class AmbientTransactionException : IllegalStateException(
         "second connection, independently of the caller's transaction. Opt in to one of: join the caller's transaction " +
         "(mode C, JoinedTransactions), or let the pipeline start the Spring transaction (mode B), or set " +
         "PipelineOptions.allowAmbientTransaction = true (AmbientTransactionDetector.NONE for an OwnedTransactions) " +
-        "to run independently on purpose.")
+        "to run independently on purpose. With the Spring Boot starter, set critterstack.transactions.mode to joined (mode C) or " +
+        "spring-started (mode B).")
 
 /**
  * The Spring [AmbientTransactionDetector], WITHOUT a compile-time dependency on Spring: two MethodHandles resolved

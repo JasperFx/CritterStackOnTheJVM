@@ -113,10 +113,9 @@ internal class TombstoneWriter(private val store: DocumentStore) {
             else -> return null
         }
         val storage = store.events
-        for (stream in streams) {
-            if (stream.actionType() == type && stream.events().isNotEmpty() && storage.identityOf(stream) == identity) return stream
-        }
-        return null
+        // the last of them: the same id under several tenants (#49) is several streams, the failure does not name the
+        // tenant, and the numbers of a stream ahead of the refused one may have been drawn
+        return streams.lastOrNull { it.actionType() == type && it.events().isNotEmpty() && storage.identityOf(it) == identity }
     }
 
     private fun sqlErrorOf(failure: Throwable): SQLException? {

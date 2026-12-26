@@ -6,6 +6,9 @@ import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
 import net.jasperfx.marten.events.aggregateStream
 import net.jasperfx.marten.events.fetchForExclusiveWriting
 import net.jasperfx.marten.events.fetchForWriting
+import net.jasperfx.marten.events.fetchLatest
+import net.jasperfx.marten.events.fetchManyForWriting
+import net.jasperfx.marten.events.writeToAggregate
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -53,7 +56,7 @@ class StringLedger {
  * analogy. No capability gates: a store that declares string identity owes the same contract on the same methods as
  * it does for Guids; the only thing that changes is which column carries the identity.
  *
- * The facts on `writeToAggregate`, `fetchLatest` and `fetchManyForWriting` and on archiving wait for their nodes.
+ * The fact on archiving waits for its node.
  */
 class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStringStreamsFixture>(ComplianceStringStreamsFixture::class.java) {
     /**
@@ -288,5 +291,62 @@ class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStrin
         val query = openSession()
         val ledger = query.events.aggregateStream<StringLedger>(key)
         assertEquals(0, BigDecimal(22).compareTo(ledger!!.balance))
+    }
+
+    @Test
+    fun write_to_aggregate_by_string_key() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(100)))
+
+        openSession().use { session ->
+            session.events.writeToAggregate<StringLedger>(key) { stream ->
+                assertEquals(0, BigDecimal(100).compareTo(shouldNotBeNull(stream.aggregate()).balance))
+                stream.appendOne(StringLedgerEntryPosted(BigDecimal(-40)))
+            }
+        }
+
+        val query = openSession()
+        assertEquals(0, BigDecimal(60).compareTo(query.events.aggregateStream<StringLedger>(key)!!.balance))
+    }
+
+    @Test
+    fun fetch_latest_by_string_key() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(11)), StringLedgerEntryPosted(BigDecimal(31)))
+
+        val session = openSession()
+        val ledger = shouldNotBeNull(session.events.fetchLatest<StringLedger>(key))
+
+        assertEquals(0, BigDecimal(42).compareTo(ledger.balance))
+    }
+
+    @Test
+    fun fetch_many_for_writing_by_key_returns_one_handle_per_key_in_order() {
+        val existing = aLedger(StringLedgerEntryPosted(BigDecimal(25)))
+        val missing = streamKey()
+
+        openSession().use { session ->
+            val streams = session.events.fetchManyForWriting<StringLedger>(listOf(missing, existing))
+
+            assertEquals(listOf(missing, existing), streams.map { it.key() })
+            assertNull(streams[0].aggregate())
+            assertEquals(0L, streams[0].startingVersion())
+            shouldNotBeNull(streams[1].aggregate())
+            assertEquals(2L, streams[1].startingVersion())
+
+            streams[0].appendOne(StringLedgerOpened("Gunnar"))
+            streams[1].appendOne(StringLedgerEntryPosted(BigDecimal(5)))
+            session.saveChanges()
+        }
+
+        val query = openSession()
+        assertEquals(1, query.events.fetchStream(missing).size)
+        assertEquals(3, query.events.fetchStream(existing).size)
+    }
+
+    @Test
+    fun fetch_many_for_writing_by_key_rejects_a_repeated_key() {
+        val key = aLedger()
+
+        val session = openSession()
+        assertThrows(IllegalArgumentException::class.java) { session.events.fetchManyForWriting<StringLedger>(listOf(key, key)) }
     }
 }

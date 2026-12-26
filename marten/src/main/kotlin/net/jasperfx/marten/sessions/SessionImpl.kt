@@ -4,6 +4,8 @@ import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.documents.PatchExpression
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventStream
+import net.jasperfx.events.StreamLockedException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamState
 import net.jasperfx.marten.events.BatchEvents
@@ -137,6 +139,7 @@ internal class IdentityMap {
     fun of(type: Class<*>): HashMap<Any, Any> = byType.getOrPut(type) { HashMap() }
     fun find(type: Class<*>): HashMap<Any, Any>? = byType[type]
     fun remove(type: Class<*>) { byType.remove(type) }
+    fun clear() = byType.clear()
 }
 
 /** What a session and the sessions it opened for other tenants share: Marten's `NestedTenantSessionState` and its parent. */
@@ -187,6 +190,9 @@ internal class SessionCore(
     }
 
     var closed = false
+
+    /** Why the session takes no more writes, or null: set once a [JoinedSession]'s last save is sent. */
+    var sealedBecause: String? = null
     var correlationId: String? = store.options.correlationSource.correlationId()
     var causationId: String? = store.options.correlationSource.causationId()
     var lastModifiedBy: String? = null
@@ -234,7 +240,19 @@ internal class SessionCore(
 
     fun pendingOperations(): List<StorageOperation> = unitOfWorkField?.operations ?: emptyList()
 
-    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear(); projected = null }
+    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear(); projected = null; aggregateWrites?.discard() }
+
+    /** What this session owes the aggregate write cache (#48); null while no type it fetched for writing opted in. */
+    var aggregateWrites: AggregateWrites? = null
+
+    /**
+     * A save that had nothing to write, or whose write has committed: what was fetched goes to the cache. Inside a
+     * transaction that is still open nobody can say that yet, and it is dropped: Marten's `publishAggregateWrites`.
+     */
+    fun publishAggregateWrites() {
+        val writes = aggregateWrites ?: return
+        if (lifetime.transactionIsOpen) writes.discard() else writes.flush()
+    }
 
     fun assertOpen() = check(!closed) { "This session is closed" }
 
@@ -298,7 +316,16 @@ internal open class SessionImpl(
     val root: SessionImpl get() = parent ?: this
 
     /** The Guid versions this session loaded and wrote for its tenant: Marten's `Versions`. */
-    final override val versions: VersionTracker = VersionTracker()
+    final override val versions: VersionTracker =
+        if (parent == null) VersionTracker() else VersionTracker(parent.versions) { !core.store.documents.belongsToTenant(it) }
+
+    /**
+     * The identity map that holds [owner]'s documents, or its aggregates. A conjoined document belongs to its tenant
+     * (marten#4801). One of a type with no tenant is the same document whichever tenant asks for it, so the sessions
+     * a session opened with `forTenant` share the map of the session itself (marten#4947).
+     */
+    private fun identities(owner: Class<*>): IdentityMap =
+        if (parent == null || core.store.documents.belongsToTenant(owner)) identityMap else parent.identityMap
 
     /**
      * What a projection's handler that asks for a session reads through (#46): this session, for its tenant, as
@@ -369,7 +396,7 @@ internal open class SessionImpl(
         if (core.tracking != DocumentTracking.IDENTITY_ONLY && core.identityTypes == null) return null
         val owner = core.store.documents.identityTypeOf(type)
         val kept = core.tracking == DocumentTracking.IDENTITY_ONLY || core.identityTypes!!.let { owner in it || type in it }
-        return if (kept) identityMap.of(owner) else null
+        return if (kept) identities(owner).of(owner) else null
     }
 
     final override fun <T : Any> load(type: Class<T>, id: Any): T? {
@@ -511,17 +538,17 @@ internal open class SessionImpl(
      */
     fun <T : Any> tryGetAggregateFromIdentityMap(type: Class<T>, id: Any): T? {
         if (!core.store.options.events.useIdentityMapForAggregates) return null
-        return identityMap.find(type)?.get(id)?.let(type::cast)
+        return identities(type).find(type)?.get(id)?.let(type::cast)
     }
 
     /** Remember [aggregate] for the rest of the session: Marten's `StoreDocumentInItemMap`. */
     fun storeAggregateInIdentityMap(type: Class<*>, id: Any, aggregate: Any) {
-        if (core.store.options.events.useIdentityMapForAggregates) identityMap.of(type)[id] = aggregate
+        if (core.store.options.events.useIdentityMapForAggregates) identities(type).of(type)[id] = aggregate
     }
 
     /** Forget the aggregate of [type] with [id]: Marten's `EjectAggregateFromIdentityMap`. */
     fun ejectAggregateFromIdentityMap(type: Class<*>, id: Any) {
-        identityMap.find(type)?.remove(id)
+        identities(type).find(type)?.remove(id)
     }
 
     // ---- the snapshots of inline projections ----
@@ -553,7 +580,8 @@ internal open class SessionImpl(
      * was handed, so that the next save applies its events to the stored snapshot and not to one that already has them.
      */
     fun forgetProjected(type: Class<*>, id: Any) {
-        identityMap.find(core.store.documents.identityTypeOf(type))?.remove(id)
+        val owner = core.store.documents.identityTypeOf(type)
+        identities(owner).find(owner)?.remove(id)
     }
 
     /**
@@ -586,6 +614,7 @@ internal open class SessionImpl(
 
     internal fun assertWritable() {
         core.assertOpen()
+        core.sealedBecause?.let { throw IllegalStateException(it) }
         check(!isReadOnly) { "This is a query session: it cannot write" }
     }
 
@@ -733,9 +762,26 @@ internal open class SessionImpl(
     /** Drop the identity map's document and the version this session knows for [id]. */
     private fun forget(storage: DocumentStorage<*>, id: Any) {
         val owner = storage.identityType
-        identityMap.find(owner)?.remove(id)
+        identities(owner).find(owner)?.remove(id)
         versions.clear(owner, id)
     }
+
+    // ---- a savepoint rolled back (a session in a framework's transaction) ----
+
+    /** The write [operation] queued is dropped: forget the document it entered into the identity map, and its version. */
+    fun forgetWrite(operation: DocumentOperation) {
+        val id = operation.id ?: return
+        forget(core.store.documents.storageFor(operation.documentType), id)
+    }
+
+    /** Rows this session read or wrote are not what they were: forget every document and version it knows. */
+    fun forgetEverything() {
+        identityMap.clear()
+        versions.clear()
+    }
+
+    /** The events of some streams went with a savepoint: no read is answered from their handles any more (#48). */
+    fun forgetRolledBackEvents() = (events as SessionEvents).fetches.forgetRolledBack()
 
     final override fun <T : Any> patch(type: Class<T>, id: Any): PatchExpression<T> {
         assertWritable()
@@ -774,7 +820,7 @@ internal open class SessionImpl(
         val documents = core.store.documents
         val owner = documents.identityTypeOf(type)
         if (owner == type) {
-            identityMap.remove(type)
+            identities(type).remove(type)
             versions.clearAll(type)
             // the pending writes of the type, and of the classes stored in its table
             if (core.hasPendingWork) core.unitOfWork.removeIf {
@@ -782,7 +828,7 @@ internal open class SessionImpl(
             }
         } else {
             // a sub-class of a hierarchy: its documents share the hierarchy's map
-            identityMap.find(owner)?.values?.removeIf { type.isInstance(it) }
+            identities(owner).find(owner)?.values?.removeIf { type.isInstance(it) }
             if (core.hasPendingWork) core.unitOfWork.removeIf { it is DocumentOperation && it.documentType == type }
         }
     }
@@ -810,10 +856,24 @@ internal open class SessionImpl(
      * events are prepared by then. Marten 10.7.0 writes such an event unprepared when its stream is one of the save
      * (a timestamp of `-infinity`, no session metadata) and loses a stream the listener starts (measured,
      * `docs/marten/EVENTS.md`).
+     *
+     * The aggregates fetched for writing whose types opted in to the write cache go to it once the save has committed,
+     * or had nothing to write, before the after-commit listeners; a save that failed drops them (#48).
      */
     final override fun saveChanges() {
         assertWritable()
-        if (!core.hasPendingWork) return
+        if (!core.hasPendingWork) return core.publishAggregateWrites()
+        val writes = core.aggregateWrites
+        if (writes == null) return save()
+        try {
+            save()
+        } catch (e: Throwable) {
+            writes.discard() // a no-op when the save committed and a listener failed behind it
+            throw e
+        }
+    }
+
+    private fun save() {
         val session = root
         val listeners = core.listeners
         val unitOfWork = core.unitOfWork
@@ -836,7 +896,7 @@ internal open class SessionImpl(
         }
         // a patch nobody added an action to has no statement to write: it is left out, and the rest is saved (marten#6361)
         unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }
-        if (!core.hasPendingWork) return
+        if (!core.hasPendingWork) return core.publishAggregateWrites()
         unitOfWork.build()
         core.requestCount += unitOfWork.pageCount
         try {
@@ -854,14 +914,19 @@ internal open class SessionImpl(
             throw e
         }
         val streams = if (events) core.pendingStreams() else emptyList()
+        val writes = core.aggregateWrites
+        val written = if (writes != null && events) ArrayList(core.streams!!) else emptyList()
         core.streams?.clear()
         core.forgetProjected()
         if (core.hasAfterCommitWork) {
             core.hasAfterCommitWork = false
             // the versions a write put reach the documents and the session only now that they are stored
-            val written = ArrayList<AfterCommit>()
-            for (operation in unitOfWork.operations) ((operation as? DocumentOperation)?.inner as? AfterCommit)?.let(written::add)
-            core.lifetime.afterCommit { for (i in written.indices) written[i].committed() }
+            val versioned = ArrayList<AfterCommit>()
+            for (operation in unitOfWork.operations) ((operation as? DocumentOperation)?.inner as? AfterCommit)?.let(versioned::add)
+            core.lifetime.afterWrite { for (i in versioned.indices) versioned[i].committed() }
+        }
+        if (writes != null) {
+            if (core.lifetime.transactionIsOpen) writes.discard() else writes.committed(written, unitOfWork.operations)
         }
         if (listeners.isEmpty()) {
             unitOfWork.reset()
@@ -983,6 +1048,8 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
         abstract fun enlist(batch: BatchedQuery)
         /** After the round trip: complete the item's result. */
         abstract fun complete()
+        /** The stream an exclusive fetch for writing locks, null for any other item. */
+        open val lockedStream: Any? get() = null
     }
 
     override fun <T : Any> load(type: Class<T>, id: Any): BatchResult<T?> {
@@ -1165,6 +1232,64 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
             else -> fetchStream(id as String, version, timestamp, fromVersion)
         }
 
+    // ---- the fetches (#48), each answered where the session's own call is: see Fetches ----
+
+    private val fetches: Fetches get() = (session.events as SessionEvents).fetches
+
+    private fun <T : Any> writing(type: Class<T>, streamId: Any, expected: Long?, exclusive: Boolean): BatchResult<EventStream<T>> {
+        assertPending()
+        val fetch = fetches.writing(type, streamId, expected, exclusive)
+        val result = BatchResult<EventStream<T>>()
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) = fetch.enlist(batch)
+            override fun complete() = result.complete(fetch.complete())
+            override val lockedStream: Any? get() = if (exclusive) fetch.identity else null
+        })
+        return result
+    }
+
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID): BatchResult<EventStream<T>> = writing(aggregateType, id, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamKey, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any): BatchResult<EventStream<T>> = writing(aggregateType, streamId, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID, expectedVersion: Long): BatchResult<EventStream<T>> =
+        writing(aggregateType, id, expectedVersion, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String, expectedVersion: Long): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamKey, expectedVersion, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any, expectedVersion: Long): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamId, expectedVersion, false)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, id: UUID): BatchResult<EventStream<T>> = writing(aggregateType, id, null, true)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamKey: String): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamKey, null, true)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamId: Any): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamId, null, true)
+
+    override fun <T : Any> fetchLatest(aggregateType: Class<T>, id: UUID): BatchResult<T?> = fetchLatest(aggregateType, id as Any)
+    override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamKey: String): BatchResult<T?> = fetchLatest(aggregateType, streamKey as Any)
+    override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamId: Any): BatchResult<T?> {
+        assertPending()
+        val fetch = fetches.latest(aggregateType, streamId)
+        val result = BatchResult<T?>()
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) = fetch.enlist(batch)
+            override fun complete() = result.complete(fetch.complete())
+        })
+        return result
+    }
+
+    /**
+     * Marten's `asStreamLocked`: a batch that timed out waiting for a stream one of its exclusive fetches locks.
+     * The driver does not say which statement was cancelled. When every item is an exclusive fetch it was one of
+     * theirs; beside other items the server's own words decide ([StreamLocks.waitedForARow]), so a slow query in
+     * the same batch keeps its own error.
+     */
+    private fun asStreamLocked(e: Throwable): StreamLockedException? {
+        val streams = items.mapNotNull { it.lockedStream }
+        if (streams.isEmpty() || !StreamLocks.maybeLocked(e)) return null
+        if (streams.size < items.size && !StreamLocks.waitedForARow(e)) return null
+        return StreamLockedException(if (streams.size == 1) streams[0] else streams, e)
+    }
+
     override fun execute() {
         assertPending()
         session.core.assertOpen()
@@ -1177,6 +1302,8 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
                 core.requestCount++
                 core.lifetime.executeRead(batch)
             }
+        } catch (e: Throwable) {
+            throw asStreamLocked(e) ?: e
         } finally {
             batch.reset()
         }

@@ -116,7 +116,7 @@ public static partial class Program
                 "event-calls" => await EventCalls(options),
                 "aggregation-calls" => await AggregationCalls(options),
                 "projection-calls" => await ProjectionCalls(options),
-                "linq-calls" => await LinqCalls(options),
+                "flat-table-calls" => await FlatTableCalls(options),
                 "snapshot-before-events" => await SnapshotBeforeEvents(options),
                 "listener-metadata" => await ListenerMetadata(options),
                 "serialize-matrix" => SerializeMatrix(options),
@@ -124,6 +124,7 @@ public static partial class Program
                 "deserialize-matrix" => await DeserializeMatrix(options),
                 "write-matrix" => await WriteMatrix(options),
                 "read-matrix" => await ReadMatrix(options),
+                "linq-calls" => await LinqCalls(options),
                 _ => throw new ArgumentException($"Unknown command '{command}'")
             };
 
@@ -156,6 +157,7 @@ public static partial class Program
             options.AutoCreateSchemaObjects = autoCreate;
             Shapes.Baseline(options);
             shape.Configure(options);
+            if (o.GetValueOrDefault("cache") == "true") CacheScriptAggregates(options);
         });
     }
 

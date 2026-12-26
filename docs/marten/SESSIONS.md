@@ -23,7 +23,9 @@ try (DocumentSession session = store.lightweightSession()) {
   the singleton; a session is cheap to open and is closed by its caller (`AutoCloseable`).
 - **Opening a session opens no connection.** A connection is taken when the session first needs one.
 - **A session exposes no connection and joins none** (#19, #20). There is no `session.connection` and no
-  `forTransaction`.
+  `forTransaction`. In a Spring application, `critterstack-spring`'s `TransactionBoundSession` is a session of the
+  current `@Transactional` transaction (`docs/spring/README.md`); it is built on `JoinedSession`, which is for
+  framework integrations.
 - **No automatic dirty checking.** A document is written because it was stored, never because it changed.
 - **`DocumentOperations` is a session without its save** (#50): every read and every call that queues work, Marten's
   `IDocumentOperations`. `DocumentSession` extends it, and a projection is handed one
@@ -212,12 +214,12 @@ transaction.
 | `ejectAllPendingChanges()` | discards the pending work and keeps the map |
 | The map outlives `saveChanges()` | it lives as long as the session |
 | A batched `load` reads from and fills the map | two reads of one id in one batch give one instance |
-| A session for another tenant has its own map | below |
+| A session for another tenant has its own map of conjoined documents, and shares the map of the others | below |
 
 **The aggregate identity map.** `StoreOptions.events.useIdentityMapForAggregates` (on by default, as Marten's
 `Events.UseIdentityMapForAggregates`) keeps the aggregate a session fetched for writing in that session, in a
 lightweight session too. It is the session's identity map, so an identity session's `load` returns the same instance.
-Fetch-for-writing uses it when it lands; today the session side exists and is tested.
+The [fetches](EVENTS.md#the-latest-aggregate) answer from it: a later fetch of the stream in the session reads less, or nothing.
 
 ## Tenants
 
@@ -225,7 +227,10 @@ Fetch-for-writing uses it when it lands; today the session side exists and is te
 
 - It **shares the unit of work, the transaction and the listeners** of the session it came from: one
   `saveChanges()`, on either, writes the work of both in one composite.
-- It has **an identity map of its own**, because a conjoined document belongs to its tenant (marten#4801).
+- It has **an identity map and known versions of its own** for conjoined types, because a conjoined document belongs to
+  its tenant (marten#4801). **A document of a type with no tenant is one document for all of them** (marten#4947): the
+  sessions of one unit of work share its instance and its version.
+- Its events are its tenant's: [conjoined tenancy](EVENTS.md#conjoined-tenancy).
   `forTenant` with the session's own tenant returns the session itself.
 - One session per tenant is created and kept. **Closing it does nothing**; close the session it came from.
 
@@ -366,7 +371,7 @@ events prepared as a save prepares them.
 
 | Piece | Where | |
 |---|---|---|
-| The lifetimes | `marten/.../sessions/SessionLifetimes.kt` | `AutoClosingLifetime` (read committed), `HeldTransactionLifetime` (repeatable read, serializable), `BoundLifetime` (inside one attempt of a transaction someone else runs: the command pipeline's) |
+| The lifetimes | `marten/.../sessions/SessionLifetimes.kt` | `AutoClosingLifetime` (read committed), `HeldTransactionLifetime` (repeatable read, serializable), `BoundLifetime` (inside one attempt of a transaction someone else runs: the command pipeline's), `JoinedLifetime` (in a framework's transaction, for as long as it lasts: `JoinedSession`'s) |
 | The session | `marten/.../sessions/SessionImpl.kt` | one class for both kinds; a tenant session shares its parent's `SessionCore` |
 | The unit of work | `weasel`'s `UnitOfWork` | `removeIf` (eject) and `rewind` (a failed save keeps its work) were added for sessions |
 | The storage seam | `marten/.../storage/DocumentStorage.kt` | what a session needs from the storage of one document type |

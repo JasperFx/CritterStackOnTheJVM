@@ -296,6 +296,8 @@ class BatchExecutor(
         val uow = currentUow!!
         val failures = uow.failures
         failures.clear()
+        // a strategy that joined someone's transaction marks it rollback-only when the work fails from here on
+        ctx.sentWrites = true
         for (i in 0 until uow.pageCount) {
             val page = uow.page(i)
             if (page.containsTransactionControl) ctx.sqlMayCommit = true

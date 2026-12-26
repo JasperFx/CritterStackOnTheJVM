@@ -8,6 +8,7 @@ import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.SessionOptions
 import net.jasperfx.marten.compliance.fixture.ComplianceFailuresFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
@@ -23,7 +24,7 @@ import java.util.UUID
  * The non-existent stream facts run on every store; the locked-stream facts need a lock a second session can run
  * into, which this store takes (`SupportsStreamLocking`). The two facts on reading an event that cannot be read
  * change the row underneath the store, as the C# fixture does (`SupportsUnknownEventTypes`,
- * `SupportsUnreadableEvents`). The exclusive fetch against a held stream is the fetch-for-writing node's.
+ * `SupportsUnreadableEvents`).
  */
 class EventFailureCategoryCompliance : EventStoreComplianceSuite<ComplianceFailuresFixture>(ComplianceFailuresFixture::class.java) {
     private fun anAccount(): UUID {
@@ -91,5 +92,17 @@ class EventFailureCategoryCompliance : EventStoreComplianceSuite<ComplianceFailu
             other.events.appendExclusive(id, MoneyWithdrawn(BigDecimal(1)))
             other.saveChanges()
         }
+    }
+
+    @Test
+    fun an_exclusive_fetch_of_a_stream_another_session_holds_fails_as_stream_locked() {
+        val id = anAccount()
+
+        val holder = openSession()
+        val held = holder.events.fetchForExclusiveWriting(ComplianceAccount::class.java, id)
+        assertEquals(0, BigDecimal(10).compareTo(shouldNotBeNull(held.aggregate()).balance))
+
+        val other = openSessionThatGivesUpOnLocksQuickly()
+        assertThrows(StreamLockedException::class.java) { other.events.fetchForExclusiveWriting(ComplianceAccount::class.java, id) }
     }
 }

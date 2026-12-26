@@ -6,6 +6,7 @@ import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.events.ExistingStreamIdCollisionException
 import net.jasperfx.events.StorageConstants
 import net.jasperfx.events.StreamIdentity
+import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.Tombstone
 import net.jasperfx.marten.CommandPipeline
 import net.jasperfx.marten.DocumentSession
@@ -32,14 +33,18 @@ import java.util.UUID
  * Marten waits for its tombstones (`WaitForPendingTombstonesAsync`) these wait for the store's.
  *
  * Marten runs its theories once per append mode, stream identity and tenancy; here each runs under the default
- * mode and under `Quick` (a leaf class each), for Guid ids and string keys. The conjoined rows come with conjoined
- * tenancy for events. A Marten test that reads a stream's state (`FetchStreamStateAsync`, the reads node's) reads
- * `mt_streams` here.
+ * mode and under `Quick` (a leaf class each), for Guid ids and string keys, and the three of the workflow specs
+ * under conjoined tenancy too, where the tombstones are the failing session's tenant's (#49). A Marten test that
+ * reads a stream's state (`FetchStreamStateAsync`, the reads node's) reads `mt_streams` here.
  */
 abstract class EventTombstoneTestsBase(schema: String, mode: EventAppendMode) : AppendModeContext(schema, mode) {
     private val rows = TestRows({ dataSource() }, { schemaName })
 
-    private fun configure(identity: StreamIdentity): DocumentStore = storeOptions { options -> options.events { it.streamIdentity(identity) } }
+    private fun configure(identity: StreamIdentity, tenancy: TenancyStyle = TenancyStyle.SINGLE): DocumentStore =
+        storeOptions { options -> options.events { it.streamIdentity(identity).tenancyStyle(tenancy) } }
+
+    /** Marten's specs open a session of one tenant on a conjoined store, and of the default tenant on any other. */
+    private fun tenantOf(tenancy: TenancyStyle): String = if (tenancy == TenancyStyle.CONJOINED) "green" else StorageConstants.DEFAULT_TENANT_ID
 
     private fun newStream(identity: StreamIdentity): Any = if (identity == StreamIdentity.AS_GUID) UUID.randomUUID() else UUID.randomUUID().toString()
 
@@ -50,7 +55,7 @@ abstract class EventTombstoneTestsBase(schema: String, mode: EventAppendMode) : 
     /** The id or key of [store]'s tombstone stream. */
     private fun tombstoneStream(store: DocumentStore): Any = if (store.events.isGuid) store.events.tombstoneStreamId else Tombstone.STREAM_KEY
 
-    private fun tombstones(store: DocumentStore) = store.querySession().use { session ->
+    private fun tombstones(store: DocumentStore, tenant: String = StorageConstants.DEFAULT_TENANT_ID) = store.querySession(tenant).use { session ->
         val stream = tombstoneStream(store)
         if (stream is UUID) session.events.fetchStream(stream) else session.events.fetchStream(stream as String)
     }
@@ -75,30 +80,36 @@ abstract class EventTombstoneTestsBase(schema: String, mode: EventAppendMode) : 
 
     // =========== Marten: EventSourcingTests/appending_events_workflow_specs.cs
 
-    private fun can_establish_the_tombstone_stream_from_scratch(identity: StreamIdentity) {
-        val store = configure(identity)
+    private fun can_establish_the_tombstone_stream_from_scratch(identity: StreamIdentity, tenancy: TenancyStyle = TenancyStyle.SINGLE) {
+        val store = configure(identity, tenancy)
         store.storage.ensureEventStorageExists()
 
-        store.lightweightSession().use { session ->
-            session.queueOperation(EstablishTombstoneStream(store.events, StorageConstants.DEFAULT_TENANT_ID))
+        store.lightweightSession(tenantOf(tenancy)).use { session ->
+            session.queueOperation(EstablishTombstoneStream(store.events, tenantOf(tenancy)))
             session.saveChanges()
         }
 
         // the stream's row, at version 0 and with no type: Marten's FetchStreamStateAsync finds it
-        assertEquals(listOf<Any?>(0L, null, StorageConstants.DEFAULT_TENANT_ID), rows.streamRow(tombstoneStream(store)))
+        assertEquals(listOf<Any?>(0L, null, tenantOf(tenancy)), rows.streamRow(tombstoneStream(store)))
     }
 
     @Test fun can_establish_the_tombstone_stream_from_scratch_for_guid_ids() = can_establish_the_tombstone_stream_from_scratch(StreamIdentity.AS_GUID)
 
     @Test fun can_establish_the_tombstone_stream_from_scratch_for_string_keys() = can_establish_the_tombstone_stream_from_scratch(StreamIdentity.AS_STRING)
 
-    private fun can_re_run_the_tombstone_stream(identity: StreamIdentity) {
-        val store = configure(identity)
+    @Test fun can_establish_the_tombstone_stream_from_scratch_for_guid_ids_conjoined() =
+        can_establish_the_tombstone_stream_from_scratch(StreamIdentity.AS_GUID, TenancyStyle.CONJOINED)
+
+    @Test fun can_establish_the_tombstone_stream_from_scratch_for_string_keys_conjoined() =
+        can_establish_the_tombstone_stream_from_scratch(StreamIdentity.AS_STRING, TenancyStyle.CONJOINED)
+
+    private fun can_re_run_the_tombstone_stream(identity: StreamIdentity, tenancy: TenancyStyle = TenancyStyle.SINGLE) {
+        val store = configure(identity, tenancy)
         store.storage.ensureEventStorageExists()
 
         repeat(2) {
-            store.lightweightSession().use { session ->
-                session.queueOperation(EstablishTombstoneStream(store.events, StorageConstants.DEFAULT_TENANT_ID))
+            store.lightweightSession(tenantOf(tenancy)).use { session ->
+                session.queueOperation(EstablishTombstoneStream(store.events, tenantOf(tenancy)))
                 session.saveChanges()
             }
         }
@@ -111,10 +122,16 @@ abstract class EventTombstoneTestsBase(schema: String, mode: EventAppendMode) : 
 
     @Test fun can_re_run_the_tombstone_stream_for_string_keys() = can_re_run_the_tombstone_stream(StreamIdentity.AS_STRING)
 
-    private fun exercise_tombstone_workflow_async(identity: StreamIdentity) {
-        val store = configure(identity)
+    @Test fun can_re_run_the_tombstone_stream_for_guid_ids_conjoined() =
+        can_re_run_the_tombstone_stream(StreamIdentity.AS_GUID, TenancyStyle.CONJOINED)
 
-        store.lightweightSession().use { session ->
+    @Test fun can_re_run_the_tombstone_stream_for_string_keys_conjoined() =
+        can_re_run_the_tombstone_stream(StreamIdentity.AS_STRING, TenancyStyle.CONJOINED)
+
+    private fun exercise_tombstone_workflow_async(identity: StreamIdentity, tenancy: TenancyStyle = TenancyStyle.SINGLE) {
+        val store = configure(identity, tenancy)
+
+        store.lightweightSession(tenantOf(tenancy)).use { session ->
             appendTo(session, newStream(identity), AEvent(), BEvent(), CEvent())
             session.queueOperation(FailingOperation())
             assertThrows(ArithmeticException::class.java) { session.saveChanges() }
@@ -124,7 +141,7 @@ abstract class EventTombstoneTestsBase(schema: String, mode: EventAppendMode) : 
         assertTrue(store.tombstones.awaitPending())
 
         assertNotNull(rows.streamRow(tombstoneStream(store)))
-        val events = tombstones(store)
+        val events = tombstones(store, tenantOf(tenancy))
         assertEquals(3, events.size)
         for (event in events) assertInstanceOf(Tombstone::class.java, event.data())
     }
@@ -132,6 +149,12 @@ abstract class EventTombstoneTestsBase(schema: String, mode: EventAppendMode) : 
     @Test fun exercise_tombstone_workflow_async_for_guid_ids() = exercise_tombstone_workflow_async(StreamIdentity.AS_GUID)
 
     @Test fun exercise_tombstone_workflow_async_for_string_keys() = exercise_tombstone_workflow_async(StreamIdentity.AS_STRING)
+
+    @Test fun exercise_tombstone_workflow_async_for_guid_ids_conjoined() =
+        exercise_tombstone_workflow_async(StreamIdentity.AS_GUID, TenancyStyle.CONJOINED)
+
+    @Test fun exercise_tombstone_workflow_async_for_string_keys_conjoined() =
+        exercise_tombstone_workflow_async(StreamIdentity.AS_STRING, TenancyStyle.CONJOINED)
 
     // =========== Marten: EventSourcingTests/Bugs/AppendConcurrency/Bug_5454_start_stream_sequence_gap.cs
 

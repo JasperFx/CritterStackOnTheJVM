@@ -9,6 +9,8 @@ import net.jasperfx.marten.QuickAppendSignature
 import net.jasperfx.marten.StartupCheckMessages
 import net.jasperfx.marten.StartupChecks
 import net.jasperfx.marten.StoreOptions
+import net.jasperfx.marten.StoreSerializer
+import net.jasperfx.marten.events.FlatTables
 import net.jasperfx.marten.events.schema.EventStoreFeature
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
@@ -36,7 +38,7 @@ import java.time.Duration
  *
  * The data source is the application's: [close] leaves it open.
  */
-internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
+internal class MartenDatabase(val options: StoreOptions, serializer: StoreSerializer) : PostgresqlDatabase(
     options.migrationLogger,
     options.autoCreate,
     PostgresqlMigrator().also { it.nameDataLength = options.nameDataLength },
@@ -46,7 +48,10 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
 ) {
     val systemFunctions = SystemFunctionsFeature(Identifier.of(options.databaseSchemaName), migrator)
     val deadLetterEvents = DeadLetterEventFeature(Identifier.of(options.events.databaseSchemaName), migrator)
-    val eventStore = EventStoreFeature(Identifier.of(options.events.databaseSchemaName), options.events, options.projections, migrator)
+
+    /** The tables of the store's flat table projections (#50), with their functions. */
+    val flatTables = FlatTables(options, serializer)
+    val eventStore = EventStoreFeature(Identifier.of(options.events.databaseSchemaName), options.events, options.projections.schemaObjects(flatTables), migrator)
     private val extended = ExtendedObjectsFeature(options.extendedSchemaObjects, migrator)
     private val hilo = HiloFeature(Identifier.of(options.databaseSchemaName), migrator)
 

@@ -3,8 +3,8 @@
 A projection registered with `ProjectionLifecycle.INLINE` runs in the `saveChanges()` that appends its events, and what
 it writes commits with them or not at all. The inline snapshots of single streams are in
 [`EVENTS.md`](EVENTS.md#inline-snapshots); this page is the rest: **multi-stream projections** (one document from the
-events of many streams), **event projections** (whatever each event asks for) and **bare projections** (a function over
-the events of a save). Flat table projections are the issue's next push.
+events of many streams), **event projections** (whatever each event asks for), **flat table projections** (a row of a
+table of columns, written by a function in the database) and **bare projections** (a function over the events of a save).
 
 The reference is Marten 10.7.0 with JasperFx 3.38.1 (`ProjectionOptions.cs`, `MultiStreamProjection.cs`,
 `EventProjection.cs`, `ProjectionStorage.cs`, `DocumentSessionBase.SaveChanges.cs`, `EventGraph.Processing.cs`; and
@@ -18,13 +18,14 @@ StoreOptions options = StoreOptions.builder(dataSource)
         p.snapshot(Trip.class, SnapshotLifecycle.INLINE);                            // one stream, one document
         p.add(new CustomerSalesProjection(), ProjectionLifecycle.INLINE);            // many streams, one document
         p.add(new ReceiptProjection(), ProjectionLifecycle.INLINE);                  // each event, whatever it asks for
+        p.add(new OrderTotals(), ProjectionLifecycle.INLINE);                        // each event, a row of a table
         p.addProjection((operations, events) -> { … }, ProjectionLifecycle.INLINE, "Audit");
     })
     .build();
 ```
 
 Every call on this page is used from plain Java, with no Kotlin and no annotation processor, in
-`marten-javac-it`'s `PlainJavaInlineProjectionTests`.
+`marten-javac-it`'s `PlainJavaInlineProjectionTests` and `PlainJavaFlatTableTests`.
 
 ## Registering
 
@@ -58,6 +59,8 @@ Marten's are: every projection is a source with a name, a version, a lifecycle a
 | two projections of one name | when the options are built (`DuplicateSubscriptionNamesException`) |
 | a multi-stream document whose id type is not the projection's | when the options are built, Marten's message |
 | a multi-stream document whose tenancy is not the events', unless the projection groups across tenants | when the options are built, Marten's message |
+| a flat table with no event type, with no key or with a key of two columns | when the options are built, Marten's messages |
+| a flat table whose `configureTable` leaves it another key, a column whose type has no column type, two event types that would share one function | when the store is built |
 | what a projection's own `ValidatedProjection.validateConfiguration` returns, a bare projection's too | when the options are built |
 
 **A projected type is a document type of the store.** Every type a projection publishes is mapped when the options are
@@ -144,6 +147,86 @@ class ReceiptProjection extends EventProjection {
   creates and migrates it. The projection writes to it with `operations.queueSqlCommand(sql, values…)`, whose values
   are parameters.
 
+## Flat table projections
+
+`net.jasperfx.projections.flattened.FlatTableProjection` keeps a table of columns, for reports and for SQL written by
+hand. The declaration is `jasperfx`'s ([`PROJECTION_MODEL.md`](../jasperfx/PROJECTION_MODEL.md#a-flat-table-projection):
+the names, the member paths, the keys).
+
+```java
+class OrderTotals extends FlatTableProjection implements ConfiguresFlatTable {
+    OrderTotals() {
+        super("order_totals", SchemaNameSource.DOCUMENT_SCHEMA);
+        table().addColumn("id", UUID.class).asPrimaryKey();
+        project(OrderPlaced.class, map -> {
+            map.map("customer.name");
+            map.map("amount");
+            map.setValue("status", "open");
+            map.setValue("lines", 0);
+        }, "orderId");
+        project(LineAdded.class, map -> map.increment("lines"), LineAdded::orderId);
+        delete(OrderCancelled.class, OrderCancelled::orderId);
+    }
+
+    @Override
+    public void configureTable(Table table) { table.addIndex("ix_order_totals_status", "status"); }
+}
+```
+
+**The table and its functions are part of the event store's schema:** weasel creates and migrates them, on an apply and
+at the first use of the event storage, whatever the lifecycle. Behind `mt_quick_append_events`, in registration order,
+each projection has its table and then one function per projected event type, named as Marten names it
+(`mt_upsert_<table>_<event type>`), with Marten 10.7.0's text. So both runtimes migrate one schema without seeing a
+change in it.
+
+**What an event does:**
+
+- **An event type that maps every column** but the key makes the row, or updates the one there is.
+- **An event type that maps only some of them only updates.** With no row there, it does nothing (marten#4255): it
+  could otherwise make a row that breaks a not-null column. So a table needs one event type that maps every column, a
+  column that only `configureTable` adds included, or it stays empty. Marten's own `FlatImportProjection` sample has
+  none.
+- `increment` starts a new row at 1 and `decrement` at 0; `incrementBy` and `decrementBy` start it at the value and at
+  the value negated. All as in Marten.
+- A deleted event type removes the row.
+- An event class is matched exactly, never by a supertype.
+
+**The statement joins the save's composite**, a call of the function or a delete by the key, behind the statement that
+appends the events, in their order. It adds no round trip. A row the table refuses fails the save, and nothing is
+written.
+
+**Every value is a bound parameter**, a stream key among them. A `setValue` is part of the function, written as an
+escaped literal; Marten writes a text between quotes as it is (JasperFx/marten#6466), so `it's open` breaks its
+function. For a text with no quote and no backslash the two functions are the same.
+
+**A column's type** is the one Marten gives the .NET twin of the value's type, and the value is bound as a duplicated
+field binds it ([`INDEXES.md`](INDEXES.md)): .NET's two extreme dates are the infinities, a time is cut to
+microseconds, an enum is held as `duplicatedFieldEnumStorage` says. A type wrapping one value is held as that value,
+with nothing to register, where Marten asks for `RegisterValueType` and for the types of both columns. A list, a map
+or an object is `jsonb`, the type Weasel gives it (the rows of such a column are not compared with Marten's).
+
+**`ConfiguresFlatTable`** is the store's addition to the declaration: `configureTable(table)` is handed the weasel table
+once the declared columns are on it, for an index, a default, a foreign key or another column type. Marten's projection
+holds the weasel table itself.
+
+- **A name is quoted where PostgreSQL needs it.** Marten writes the key's constraint, and the table of a count, without
+  quotes, so every save of a table with an upper-case letter in its name fails there (42704, 42P01; measured,
+  JasperFx/marten#6468). The JVM's function for such a table therefore has another text than Marten's, and each
+  runtime's migration replaces the other's: share a table under a lower-case name.
+- **Two event types that would share a function are refused** when the store is built. The function's name has the event
+  type's simple name, so `sales.OrderPlaced` and `web.OrderPlaced` in one table collide. Marten 10.7.0 replaces the
+  first function with the second and writes the first event with the second one's mapping, with no error (measured,
+  [JasperFx/marten#6468](https://github.com/JasperFx/marten/issues/6468)). The owner's decision (2026-12-26): "do not recreate the Marten bug". The refusal
+  names both types and the function; give one class another name, or a table of its own.
+- **The statements are built with the store.** Marten builds them while it lists its schema objects: under
+  `AutoCreate.None`, in a process where nothing has listed them, every save with an event of the projection fails
+  (measured, JasperFx/marten#6468).
+- **One projection instance may serve two stores.** Each has its own table and its own SQL.
+- The cleaners leave a flat table's rows alone, as Marten's do.
+
+An `EventProjection` with a table in its `schemaObjects` and `queueSqlCommand` is the form for SQL of the application's
+own.
+
 ## The session of a projection
 
 A handler is given a `ProjectionOperations`: every read and every queued write of a `DocumentSession`, without
@@ -168,6 +251,7 @@ Marten's counts, and the JVM's, asserted on the wire by `InlineProjectionRoundTr
 |---|---|
 | multi-stream, with an event of the save | 1: every document of the save at once. 0 when the session's identity map holds them all, and 0 when nothing it takes is in the save |
 | multi-stream, whose grouper queries | the grouper's own reads besides |
+| flat table | 0 |
 | event projection, bare projection | 0, and one for each read its handlers or its enrichment make |
 | inline snapshot | 0 for a stream that is started, 1 for the streams appended to ([`EVENTS.md`](EVENTS.md#what-a-save-does)) |
 
@@ -182,6 +266,11 @@ by the JVM alone and by both in turn, each way, leave the same rows after every 
 JSON. So each goes on from the documents the other projected. The schema parity checks run on both shapes. The one
 difference is the fan-out above. The finding is [`interop/README.md`](../../interop/README.md)'s seventeenth.
 
+`FlatTableInteropTests` does the same for flat tables, on three parity shapes (Guid stream ids, string keys, and enums
+held as names): a row per stream with a column for each kind of value, and a row per member of the event. The same
+seven saves leave the same rows whoever makes them, and the table and the functions are the same both ways. The finding
+is the eighteenth.
+
 ## Where the JVM differs from Marten 10.7.0
 
 1. **Appending from an inline projection is refused**, where Marten loses the event.
@@ -192,6 +281,10 @@ difference is the fan-out above. The finding is [`interop/README.md`](../../inte
 6. **A type that is only aggregated live is not validated as a document**, where Marten checks its id: the JVM makes no
    table for it and its id is optional (#46).
 7. **An `EventProjection` handles one event class once.** A second handler for a class is refused.
+8. **A flat table's `setValue` is escaped** (marten#6466), **its names are quoted where they need it, and its statements
+   are built with the store** (marten#6468).
+9. **Two event types that would share a flat table's function are refused**
+   ([JasperFx/marten#6468](https://github.com/JasperFx/marten/issues/6468)), by the owner's decision.
 
 `fetchForWriting` of an inline multi-stream document is no difference, and worth knowing: Marten does not refuse it
 (*inferred* from `FetchInlinedPlan`'s source), so the JVM does not. The stream with that id is fetched with the document of
@@ -210,13 +303,18 @@ that id, which has a meaning only where the two ids are one.
 7. A message published by an inline side effect goes nowhere until an outbox exists.
 8. The refusal of an append from an inline projection.
 9. The fan-out.
+10. `ConfiguresFlatTable`, a second interface on the projection, since `jasperfx` knows no weasel table.
+11. An enum's or a wrapped value's column type in a flat table is the store's own, with nothing to register.
+12. The quoted names of a flat table, and its statements built with the store.
 
 ## Marten's tests
 
 Ported by name, in `marten/src/test/kotlin/net/jasperfx/marten/projections`: `InlineMultiStreamProjectionTests` (schema
-`projections_multi_stream`), `InlineEventProjectionTests` (`projections_event`) and `ProjectionRegistrationTests` (no
-database); and the shared suites `MultiStreamProjectionCompliance` (10 facts), `EventProjectionEnrichmentCompliance`
-(3), `EventProjectionRegistrationCompliance` (3) and `ProjectionValidationCompliance` (2).
+`projections_multi_stream`), `InlineEventProjectionTests` (`projections_event`), `ProjectionRegistrationTests` (no
+database) and `InlineFlatTableProjectionTests` (`projections_flat_stream_id`, `projections_flat_stream_key`,
+`projections_flat_member`, `projections_flat_regressions`); and the shared suites `MultiStreamProjectionCompliance` (10 facts), `EventProjectionEnrichmentCompliance`
+(3), `EventProjectionRegistrationCompliance` (3), `ProjectionValidationCompliance` (2) and
+`FlatTableProjectionCompliance` (8).
 
 | Marten (`src/EventSourcingTests` unless said) | Ported | Not ported, and where it goes |
 |---|---|---|
@@ -225,7 +323,7 @@ database); and the shared suites `MultiStreamProjectionCompliance` (10 facts), `
 | `…/date_only_projection_identity.cs` | 2, the Inline rows | the Async rows: `daemon-core` |
 | `…/range_events_fan_out.cs` | `nights_created_earlier_in_the_same_batch_are_folded_with_the_rest`, inline | `one_booking_reaches_every_night_and_is_enriched_on_each`: `daemon-core`, since no inline pass enriches |
 | `…/global_document_projection.cs`, `CustomGroupers/Bug_4261_multistream_sample_coverage.cs`, `grouping_examples_for_unknown_ids.cs` | - | `daemon-core`: every one runs the daemon |
-| `…/rolling_up_by_tenant.cs`, `Projections/MultiTenants/ConjoinedTenancyProjectionsTests.cs`, `Bugs/Tenancy/Bug_3946…` | - | `event-conjoined-tenancy` (#49) |
+| `…/rolling_up_by_tenant.cs`, `Projections/MultiTenants/ConjoinedTenancyProjectionsTests.cs`, `Bugs/Tenancy/Bug_3946…`, `Bug_2296…` | 2, 2, 1 and 1, inline (#49, `ConjoinedTenancyProjectionsTests`, schema `projections_tenancy`) | the rebuild: `rebuilds` |
 | `Projections/custom_transformation_of_events.cs`, with `Bug_3661_await_custom_projection_slicing` | 2 of 2 | - |
 | `Bugs/MultiStream/inline_and_async_multi_stream_projections_fold_one_save_in_the_same_order.cs` | the inline half, under both append modes | the Async half: `daemon-core` |
 | `Bugs/MultiStream/Bug_2883_…`, `Bugs/EventTypes/codegen_issue_with_IEvent.cs` | 1 of 1, 2 of 2 | - |
@@ -245,10 +343,18 @@ database); and the shared suites `MultiStreamProjectionCompliance` (10 facts), `
 | `Projections/refusing_subscribe_from_prior_version_mark.cs` | the shared facts in `ProjectionValidationCompliance` | an Async option: `daemon-core` |
 | `DaemonTests/Bugs/Bug_deletewhere_should_remove_inserted_item.cs` | - | `query-where-order` (`DeleteWhere`) and `rebuilds` |
 | `DaemonTests/Aggregations/multi_stream_projections.cs` | - | `events_applied_in_sequence_across_streams` needs Rich append, which is out of scope; the other is the daemon's |
+| `Projections/Flattened/flat_table_projection_with_stream_id_identifier_end_to_end.cs`, `…_stream_key_…`, `…_event_member_…` | 3 of 3, 6 of 6, 6 of 6 | - |
+| `Projections/Flattened/Bug_3643_…`, `Bug_4255_…`, `Bug_4290_4291_…` | 1 of 1, 3 of 3, 7 of 7 | - |
+| `Projections/Flattened/FlatTableProjectionTests.cs`, `StatementMapTests.cs` | 8 of 8, 1 of 1, in `jasperfx` (#29) | - |
+| `Bugs/Bug_2865_configuration_assertion_with_flat_table_projections.cs` (its `[Fact]` is commented out in Marten) | 1, registered Inline | the Async registration: `daemon-core` |
+| `CoreTests/Bugs/Indexes/Bug_4224_unique_index_on_mixed_case_table.cs`, `CoreTests/culture_invariant_ddl_identifiers.cs` | 1 of 1, and the one about a flat table | - |
+| `DaemonTests/FlatTableProjections/end_to_end_with_flat_table_projections.cs` | - | `daemon-core` |
+| `TenantPartitionedEventsTests/Projections/flat_table_projection_per_tenant.cs` | - | the node of tenant-partitioned events |
 | `ContainerScopedProjectionTests` | - | projections resolved from a container: the Spring modules |
 
-**The facts this push leaves.** `EventProjectionRegistrationCompliance`'s four `usage_reports_…` facts ask the store to
+**The facts this node leaves.** `EventProjectionRegistrationCompliance`'s four `usage_reports_…` facts ask the store to
 describe itself, which `diagnostics-explorer` builds; what they would report, each projection's published types in a
 stable order, is asserted in `ProjectionRegistrationTests`. `ConjoinedEventTenancyCompliance`'s
-`an_inline_multi_stream_projection_writes_each_tenants_document_into_that_tenant` waits for `event-conjoined-tenancy`
-(#49). `FlatTableProjectionCompliance` (8) is the next push.
+`an_inline_multi_stream_projection_writes_each_tenants_document_into_that_tenant` came with #49
+([conjoined tenancy](EVENTS.md#conjoined-tenancy)). `FlatTableProjectionCompliance`'s `an_async_projection_produces_the_same_row_as_an_inline_one` is `daemon-core`'s
+and `a_rebuild_empties_the_table_before_replaying_it` `stream-lifecycle`'s.

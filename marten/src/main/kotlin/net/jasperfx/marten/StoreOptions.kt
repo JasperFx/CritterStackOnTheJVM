@@ -7,6 +7,8 @@ import net.jasperfx.events.EventTypeNames
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.TenantIdStyle
+import net.jasperfx.events.fetching.AggregateWriteCache
+import net.jasperfx.events.fetching.RecentlyUsedAggregateWriteCache
 import net.jasperfx.weasel.Extension
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.RetryPolicy
@@ -520,6 +522,15 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
      */
     val useIdentityMapForAggregates: Boolean = b.useIdentityMapForAggregates
 
+    /** The aggregate types `fetchForWriting` keeps between sessions: Marten's `Events.CacheAggregatesForWriting<T>()`. None unless set. */
+    val cachedAggregateTypes: Set<Class<*>> = java.util.Collections.unmodifiableSet(LinkedHashSet(b.cachedAggregateTypes))
+
+    /** How many aggregates the store's own write cache keeps at most, of every type together. */
+    val aggregateWriteCacheSizeLimit: Int = b.aggregateWriteCacheSizeLimit
+
+    /** The application's own cache for [cachedAggregateTypes], or null for the store's: Marten's `Events.AggregateWriteCaching.Cache`. */
+    val aggregateWriteCache: AggregateWriteCache? = b.aggregateWriteCache
+
     /**
      * Ask every new stream for its stream type: Marten's `Events.UseMandatoryStreamTypeDeclaration`. Off by default,
      * as in Marten. With it on, a `startStream` that names no aggregate type is refused at the call
@@ -600,12 +611,14 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         builder.eventTypeAliases.putAll(eventTypeAliases)
         builder.streamIdTypes.addAll(streamIdTypes)
         builder.ignoredIndexes.addAll(ignoredIndexes)
+        builder.cachedAggregateTypes.addAll(cachedAggregateTypes)
+        builder.aggregateWriteCacheSizeLimit = aggregateWriteCacheSizeLimit
         builder.namingStyle(namingStyle)
         builder
             .correlationIdEnabled(metadata.correlationIdEnabled).causationIdEnabled(metadata.causationIdEnabled)
             .headersEnabled(metadata.headersEnabled).userNameEnabled(metadata.userNameEnabled)
             .enableUniqueIndexOnEventId(enableUniqueIndexOnEventId).enableEventTypeIndex(enableEventTypeIndex)
-            .useIdentityMapForAggregates(useIdentityMapForAggregates)
+            .useIdentityMapForAggregates(useIdentityMapForAggregates).aggregateWriteCache(aggregateWriteCache)
             .useMandatoryStreamTypeDeclaration(useMandatoryStreamTypeDeclaration)
             .appendMode(appendMode).useExclusiveLockOnConcurrentAppends(useExclusiveLockOnConcurrentAppends)
         builder.databaseSchemaName = explicitSchema
@@ -627,6 +640,9 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         internal var enableUniqueIndexOnEventId: Boolean = false
         internal var enableEventTypeIndex: Boolean = false
         internal var useIdentityMapForAggregates: Boolean = true
+        internal val cachedAggregateTypes: LinkedHashSet<Class<*>> = LinkedHashSet()
+        internal var aggregateWriteCacheSizeLimit: Int = RecentlyUsedAggregateWriteCache.DEFAULT_SIZE_LIMIT
+        internal var aggregateWriteCache: AggregateWriteCache? = null
         internal var useMandatoryStreamTypeDeclaration: Boolean = false
         internal var appendMode: EventAppendMode = EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS
         internal var useExclusiveLockOnConcurrentAppends: Boolean = false
@@ -655,6 +671,32 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         fun enableUniqueIndexOnEventId(value: Boolean): Builder { enableUniqueIndexOnEventId = value; return this }
         fun enableEventTypeIndex(value: Boolean): Builder { enableEventTypeIndex = value; return this }
         fun useIdentityMapForAggregates(value: Boolean): Builder { useIdentityMapForAggregates = value; return this }
+
+        /**
+         * Keep aggregates of [aggregateType] in this process between sessions, so that a `fetchForWriting` goes on from
+         * the last one instead of loading it or reading its whole stream: Marten's `CacheAggregatesForWriting<T>()`. Off
+         * for every type that is not named here. The stream's version and its newer events are read from the database at
+         * every fetch, and the save still checks the version, so an entry that is behind costs a longer read and never
+         * a wrong aggregate.
+         *
+         * **The aggregate a fetch returned belongs to the cache once its session has saved.** Neither change it outside
+         * its `evolve` or `apply` methods nor keep it past the save, unless the type is immutable.
+         */
+        fun cacheAggregatesForWriting(aggregateType: Class<*>): Builder { cachedAggregateTypes.add(aggregateType); return this }
+
+        /**
+         * [cacheAggregatesForWriting], with at most [sizeLimit] aggregates kept (1,000 unless set). There is one cache for
+         * every type that opted in, so the limit is of all of them together, and the last one given holds. It is not
+         * used with a cache of the application's own.
+         */
+        fun cacheAggregatesForWriting(aggregateType: Class<*>, sizeLimit: Int): Builder {
+            require(sizeLimit > 0) { "The size limit of the aggregate write cache must be at least 1, and it is $sizeLimit" }
+            aggregateWriteCacheSizeLimit = sizeLimit
+            return cacheAggregatesForWriting(aggregateType)
+        }
+
+        /** Keep the aggregates of the types that opted in in [value] and not in a cache the store builds. Null for the store's own. */
+        fun aggregateWriteCache(value: AggregateWriteCache?): Builder { aggregateWriteCache = value; return this }
         /** Marten's `Events.UseMandatoryStreamTypeDeclaration`: every new stream names its stream type. Off by default. */
         fun useMandatoryStreamTypeDeclaration(value: Boolean): Builder { useMandatoryStreamTypeDeclaration = value; return this }
 

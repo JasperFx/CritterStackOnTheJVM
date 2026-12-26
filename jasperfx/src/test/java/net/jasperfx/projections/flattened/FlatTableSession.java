@@ -14,7 +14,7 @@ public final class FlatTableSession implements StorageOperations, FlatTableOpera
     public final List<Queued> queued = new ArrayList<>();
 
     @Override
-    public void queueFlatTableStatement(FlatTable table, FlatTableStatement statement) {
+    public void queueFlatTableStatement(FlatTable table, Class<?> eventType, FlatTableStatement statement) {
         queued.add(new Queued(table.qualifiedName(), statement));
     }
 

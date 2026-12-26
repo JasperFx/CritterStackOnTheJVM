@@ -17,6 +17,8 @@ public static partial class Program
     ///   { "op": "start", "stream", "aggregate": "trip" | "total" | "meter" | "flag" | "log" | "none", "events": [event] }
     ///   { "op": "append", "stream", "events": [event] }
     ///   { "op": "fetch", "stream", "aggregate", "expected"?, "exclusive"?, "fetched"?, "waitForVersion"?, "holdMs"?, "events": [event] }
+    ///   { "op": "script", "stream", "aggregate", "calls": [call] } (Program.FetchScript.cs)
+    ///   { "op": "tenant-script", "stream", "calls": [call] } (Program.TenantScript.cs)
     ///   { "op": "append-then-fail", "stream", "events": [event] }
     ///   { "op": "start-then-fail", "stream", "then": "sql" | "start", "second"?, "events": [event] }
     ///   { "op": "read", "stream", "snapshots": ["trip", ...] }
@@ -60,6 +62,9 @@ public static partial class Program
             };
         }
 
+        // the aggregate write cache (#48), for every aggregate a script fetches
+        if (request["cache"]?.GetValue<bool>() ?? false) o["cache"] = "true";
+
         await using var store = OpenStore(o);
         var keyed = store.Options.Events.StreamIdentity == StreamIdentity.AsString;
 
@@ -78,6 +83,8 @@ public static partial class Program
                     "append-then-refused-sql" => await AppendThenRefusedSqlStep(store, keyed, stream, step),
                     "start-then-fail" => await StartThenFailStep(store, keyed, stream, step),
                     "fetch" => await FetchStep(store, keyed, stream, step),
+                    "script" => await ScriptStep(store, keyed, stream, step),
+                    "tenant-script" => await TenantScriptStep(store, keyed, stream, step),
                     "read" => await ReadStep(store, keyed, stream, step),
                     "reads" => await ReadsStep(store, keyed, stream, step),
                     "query" => await QueryStep(store, stream, step),

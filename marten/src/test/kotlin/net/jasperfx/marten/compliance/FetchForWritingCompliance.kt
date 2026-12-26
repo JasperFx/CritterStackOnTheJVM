@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.math.BigDecimal
 import java.util.UUID
 
@@ -78,9 +80,7 @@ class StringComplianceAccount : ComplianceAccountState {
  * `Suites/FetchForWritingCompliance.cs` (`FetchForWritingComplianceBase`) at JasperFx 3.35.0.
  *
  * The matrix (jasperfx#1466) is four leaves here: inline and live, Guid-keyed and string-keyed. The asynchronous
- * leaves wait for the daemon. Each fetch fact is C#'s `Direct` row; the `Batched` row waits for the batched fetch.
- * The facts on `fetchManyForWriting`, `writeToAggregate` and the version-checked and exclusive appends are their
- * own nodes'.
+ * leaves wait for the daemon. Each fetch fact runs by itself and in a batch ([FetchStyle]).
  *
  * The concurrency assertions wrap the whole fetch-append-save sequence and assert the shared
  * [ConcurrencyException] rather than the exact derived type or the call that throws, as in C#.
@@ -107,16 +107,42 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
         return streamId
     }
 
-    private fun fetchForWriting(session: DocumentSession, streamId: Any): EventStream<A> =
-        if (keyed) session.events.fetchForWriting(accountType, streamId as String) else session.events.fetchForWriting(accountType, streamId as UUID)
+    private fun fetchForWriting(session: DocumentSession, streamId: Any, style: FetchStyle = FetchStyle.DIRECT): EventStream<A> = when (style) {
+        FetchStyle.DIRECT ->
+            if (keyed) session.events.fetchForWriting(accountType, streamId as String) else session.events.fetchForWriting(accountType, streamId as UUID)
+        FetchStyle.BATCHED -> session.batched {
+            if (keyed) it.fetchForWriting(accountType, streamId as String) else it.fetchForWriting(accountType, streamId as UUID)
+        }
+    }
 
-    private fun fetchForWriting(session: DocumentSession, streamId: Any, expectedVersion: Long): EventStream<A> =
-        if (keyed) session.events.fetchForWriting(accountType, streamId as String, expectedVersion)
-        else session.events.fetchForWriting(accountType, streamId as UUID, expectedVersion)
+    private fun fetchForWriting(session: DocumentSession, streamId: Any, expectedVersion: Long, style: FetchStyle): EventStream<A> = when (style) {
+        FetchStyle.DIRECT ->
+            if (keyed) session.events.fetchForWriting(accountType, streamId as String, expectedVersion)
+            else session.events.fetchForWriting(accountType, streamId as UUID, expectedVersion)
+        FetchStyle.BATCHED -> session.batched {
+            if (keyed) it.fetchForWriting(accountType, streamId as String, expectedVersion)
+            else it.fetchForWriting(accountType, streamId as UUID, expectedVersion)
+        }
+    }
 
-    private fun fetchForExclusiveWriting(session: DocumentSession, streamId: Any): EventStream<A> =
-        if (keyed) session.events.fetchForExclusiveWriting(accountType, streamId as String)
-        else session.events.fetchForExclusiveWriting(accountType, streamId as UUID)
+    private fun fetchForExclusiveWriting(session: DocumentSession, streamId: Any, style: FetchStyle): EventStream<A> = when (style) {
+        FetchStyle.DIRECT ->
+            if (keyed) session.events.fetchForExclusiveWriting(accountType, streamId as String)
+            else session.events.fetchForExclusiveWriting(accountType, streamId as UUID)
+        FetchStyle.BATCHED -> session.batched {
+            if (keyed) it.fetchForExclusiveWriting(accountType, streamId as String) else it.fetchForExclusiveWriting(accountType, streamId as UUID)
+        }
+    }
+
+    private fun writeToAggregate(session: DocumentSession, streamId: Any, writing: (EventStream<A>) -> Unit) {
+        if (keyed) session.events.writeToAggregate(accountType, streamId as String) { writing(it) }
+        else session.events.writeToAggregate(accountType, streamId as UUID) { writing(it) }
+    }
+
+    private fun appendExpectingVersion(session: DocumentSession, streamId: Any, expectedVersion: Long, vararg events: Any) {
+        if (keyed) session.events.appendExpectingVersion(streamId as String, expectedVersion, *events)
+        else session.events.appendExpectingVersion(streamId as UUID, expectedVersion, *events)
+    }
 
     private fun append(session: DocumentSession, streamId: Any, vararg events: Any) {
         if (keyed) session.events.append(streamId as String, *events) else session.events.append(streamId as UUID, *events)
@@ -137,12 +163,13 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
 
     private fun shouldBe(expected: Int, actual: BigDecimal) = assertEquals(0, BigDecimal(expected).compareTo(actual), "expected $expected but was $actual")
 
-    @Test
-    fun fetch_for_writing_a_stream_that_does_not_exist_yet() {
+    @ParameterizedTest
+    @EnumSource
+    fun fetch_for_writing_a_stream_that_does_not_exist_yet(style: FetchStyle) {
         val streamId = newStreamId()
 
         val session = openSession()
-        val stream = fetchForWriting(session, streamId)
+        val stream = fetchForWriting(session, streamId, style)
 
         assertNull(stream.aggregate())
         assertEquals(streamId, identityOf(stream))
@@ -158,12 +185,13 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
         assertEquals("Hilda", account.owner)
     }
 
-    @Test
-    fun fetch_for_writing_an_existing_stream_returns_current_state_and_version() {
+    @ParameterizedTest
+    @EnumSource
+    fun fetch_for_writing_an_existing_stream_returns_current_state_and_version(style: FetchStyle) {
         val streamId = anOpenAccount(MoneyDeposited(100), MoneyDeposited(50))
 
         val session = openSession()
-        val stream = fetchForWriting(session, streamId)
+        val stream = fetchForWriting(session, streamId, style)
 
         val aggregate = shouldNotBeNull(stream.aggregate())
         shouldBe(150, aggregate.balance)
@@ -171,12 +199,13 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
         assertEquals(3L, stream.currentVersion())
     }
 
-    @Test
-    fun appending_to_the_handle_advances_current_version_but_not_starting_version() {
+    @ParameterizedTest
+    @EnumSource
+    fun appending_to_the_handle_advances_current_version_but_not_starting_version(style: FetchStyle) {
         val streamId = anOpenAccount(MoneyDeposited(100))
 
         val session = openSession()
-        val stream = fetchForWriting(session, streamId)
+        val stream = fetchForWriting(session, streamId, style)
 
         stream.appendOne(MoneyDeposited(25))
         stream.appendMany(MoneyWithdrawn(5), MoneyWithdrawn(10))
@@ -190,12 +219,13 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
         assertEquals(5L, streamVersion(session, streamId))
     }
 
-    @Test
-    fun fetch_for_writing_with_a_matching_expected_version_commits() {
+    @ParameterizedTest
+    @EnumSource
+    fun fetch_for_writing_with_a_matching_expected_version_commits(style: FetchStyle) {
         val streamId = anOpenAccount(MoneyDeposited(100))
 
         val session = openSession()
-        val stream = fetchForWriting(session, streamId, 2)
+        val stream = fetchForWriting(session, streamId, 2, style)
 
         val aggregate = shouldNotBeNull(stream.aggregate())
         shouldBe(100, aggregate.balance)
@@ -207,27 +237,29 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
         shouldBe(101, account.balance)
     }
 
-    @Test
-    fun fetch_for_writing_with_a_stale_expected_version_fails() {
+    @ParameterizedTest
+    @EnumSource
+    fun fetch_for_writing_with_a_stale_expected_version_fails(style: FetchStyle) {
         val streamId = anOpenAccount(MoneyDeposited(100), MoneyDeposited(50))
 
         assertThrows(ConcurrencyException::class.java) {
             openSession().use { session ->
                 // The stream is at version 3, so 2 is a stale read. Whether the store rejects this at fetch time
                 // or at commit time is deliberately not pinned.
-                val stream = fetchForWriting(session, streamId, 2)
+                val stream = fetchForWriting(session, streamId, 2, style)
                 stream.appendOne(MoneyDeposited(1))
                 session.saveChanges()
             }
         }
     }
 
-    @Test
-    fun starting_a_stream_a_write_handle_already_created_collides() {
+    @ParameterizedTest
+    @EnumSource
+    fun starting_a_stream_a_write_handle_already_created_collides(style: FetchStyle) {
         val streamId = newStreamId()
 
         val session = openSession()
-        val stream = fetchForWriting(session, streamId)
+        val stream = fetchForWriting(session, streamId, style)
         stream.appendOne(AccountOpened("Hilda"))
         stream.appendMany(MoneyDeposited(100), MoneyWithdrawn(30))
         session.saveChanges()
@@ -269,15 +301,16 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
         shouldBe(15, account.balance)
     }
 
-    @Test
-    fun two_writers_racing_on_the_same_starting_version_lose_the_second_write() {
+    @ParameterizedTest
+    @EnumSource
+    fun two_writers_racing_on_the_same_starting_version_lose_the_second_write(style: FetchStyle) {
         val streamId = anOpenAccount(MoneyDeposited(100))
 
         val first = openSession()
         val second = openSession()
 
-        val firstStream = fetchForWriting(first, streamId, 2)
-        val secondStream = fetchForWriting(second, streamId, 2)
+        val firstStream = fetchForWriting(first, streamId, 2, style)
+        val secondStream = fetchForWriting(second, streamId, 2, style)
 
         firstStream.appendOne(MoneyDeposited(10))
         first.saveChanges()
@@ -291,12 +324,13 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
         shouldBe(110, account.balance)
     }
 
-    @Test
-    fun a_write_committed_behind_a_handle_fails_its_save() {
+    @ParameterizedTest
+    @EnumSource
+    fun a_write_committed_behind_a_handle_fails_its_save(style: FetchStyle) {
         val streamId = anOpenAccount(MoneyDeposited(100))
 
         val session = openSession()
-        val stream = fetchForWriting(session, streamId)
+        val stream = fetchForWriting(session, streamId, style)
         stream.appendOne(MoneyWithdrawn(40))
 
         openSession().use { other ->
@@ -310,12 +344,13 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
         shouldBe(101, committedAccount(reader, streamId)!!.balance)
     }
 
-    @Test
-    fun fetch_for_exclusive_writing_returns_the_same_state_and_commits() {
+    @ParameterizedTest
+    @EnumSource
+    fun fetch_for_exclusive_writing_returns_the_same_state_and_commits(style: FetchStyle) {
         val streamId = anOpenAccount(MoneyDeposited(100))
 
         val session = openSession()
-        val stream = fetchForExclusiveWriting(session, streamId)
+        val stream = fetchForExclusiveWriting(session, streamId, style)
 
         val aggregate = shouldNotBeNull(stream.aggregate())
         shouldBe(100, aggregate.balance)
@@ -326,6 +361,192 @@ abstract class FetchForWritingComplianceBase<F : StoreFixture, A : ComplianceAcc
 
         val account = shouldNotBeNull(committedAccount(session, streamId))
         shouldBe(105, account.balance)
+    }
+
+    @Test
+    fun appending_with_a_stale_expected_version_fails() {
+        val streamId = anOpenAccount(MoneyDeposited(100))
+
+        assertThrows(ConcurrencyException::class.java) {
+            openSession().use { session ->
+                appendExpectingVersion(session, streamId, 99, MoneyDeposited(1))
+                session.saveChanges()
+            }
+        }
+    }
+
+    @Test
+    fun fetch_many_for_writing_returns_one_handle_per_id_in_order() {
+        val rich = anOpenAccount(MoneyDeposited(100), MoneyDeposited(50))
+        val missing = newStreamId()
+        val poor = anOpenAccount(MoneyWithdrawn(5))
+
+        val session = openSession()
+        val streams = session.events.fetchManyForWriting(accountType, listOf(rich, missing, poor))
+
+        // In the order asked for, so a caller can zip the result against its ids (jasperfx#930).
+        assertEquals(listOf(rich, missing, poor), streams.map { identityOf(it) })
+
+        shouldBe(150, shouldNotBeNull(streams[0].aggregate()).balance)
+        assertEquals(3L, streams[0].startingVersion())
+
+        // A stream that does not exist yet is a handle at version 0, exactly as fetchForWriting has it.
+        assertNull(streams[1].aggregate())
+        assertEquals(0L, streams[1].startingVersion())
+
+        shouldBe(-5, shouldNotBeNull(streams[2].aggregate()).balance)
+        assertEquals(2L, streams[2].startingVersion())
+    }
+
+    @Test
+    fun fetch_many_for_writing_commits_appends_to_every_handle() {
+        val first = anOpenAccount(MoneyDeposited(10))
+        val brandNew = newStreamId()
+
+        openSession().use { session ->
+            val streams = session.events.fetchManyForWriting(accountType, listOf(first, brandNew))
+
+            streams[0].appendOne(MoneyDeposited(1))
+            streams[1].appendOne(AccountOpened("Gunnar"))
+            session.saveChanges()
+        }
+
+        val reader = openSession()
+        shouldBe(11, committedAccount(reader, first)!!.balance)
+        assertEquals("Gunnar", committedAccount(reader, brandNew)!!.owner)
+    }
+
+    @Test
+    fun fetch_many_for_writing_guards_each_stream_on_its_own_version() {
+        val untouched = anOpenAccount(MoneyDeposited(100))
+        val contended = anOpenAccount(MoneyDeposited(100))
+
+        val session = openSession()
+        val streams = session.events.fetchManyForWriting(accountType, listOf(untouched, contended))
+
+        openSession().use { rival ->
+            val stream = fetchForWriting(rival, contended)
+            stream.appendOne(MoneyDeposited(10))
+            rival.saveChanges()
+        }
+
+        streams[0].appendOne(MoneyDeposited(1))
+        streams[1].appendOne(MoneyDeposited(20))
+        assertThrows(ConcurrencyException::class.java) { session.saveChanges() }
+
+        val reader = openSession()
+        shouldBe(110, committedAccount(reader, contended)!!.balance)
+    }
+
+    @Test
+    fun fetch_many_for_writing_rejects_a_repeated_id() {
+        val streamId = anOpenAccount()
+
+        val session = openSession()
+        assertThrows(IllegalArgumentException::class.java) { session.events.fetchManyForWriting(accountType, listOf(streamId, streamId)) }
+    }
+
+    @Test
+    fun fetch_many_for_writing_with_no_ids_returns_no_handles() {
+        val session = openSession()
+        assertEquals(emptyList<EventStream<A>>(), session.events.fetchManyForWriting(accountType, emptyList<Any>()))
+    }
+
+    @Test
+    fun write_to_aggregate_with_the_action_overload() {
+        val streamId = anOpenAccount(MoneyDeposited(100))
+
+        val session = openSession()
+        writeToAggregate(session, streamId) { stream ->
+            shouldBe(100, shouldNotBeNull(stream.aggregate()).balance)
+            stream.appendOne(MoneyWithdrawn(40))
+        }
+
+        val reader = openSession()
+        shouldBe(60, shouldNotBeNull(committedAccount(reader, streamId)).balance)
+    }
+
+    /** C#'s asynchronous lambda is the one lambda here: code that waits, waits on the calling thread. */
+    @Test
+    fun write_to_aggregate_with_the_async_overload() {
+        val streamId = anOpenAccount(MoneyDeposited(100))
+
+        val session = openSession()
+        writeToAggregate(session, streamId) { stream ->
+            Thread.yield()
+            stream.appendOne(MoneyDeposited(11))
+        }
+
+        val reader = openSession()
+        shouldBe(111, shouldNotBeNull(committedAccount(reader, streamId)).balance)
+    }
+
+    @Test
+    fun write_to_aggregate_with_a_stale_expected_version_fails() {
+        val streamId = anOpenAccount(MoneyDeposited(100))
+
+        assertThrows(ConcurrencyException::class.java) {
+            openSession().use { session ->
+                if (keyed) session.events.writeToAggregate(accountType, streamId as String, 99) { it.appendOne(MoneyDeposited(1)) }
+                else session.events.writeToAggregate(accountType, streamId as UUID, 99) { it.appendOne(MoneyDeposited(1)) }
+            }
+        }
+    }
+
+    // jasperfx#1047: the version the stream is to be at after the append, not before
+    @Test
+    fun an_appends_expected_version_is_the_version_after_the_append() {
+        val streamId = anOpenAccount()
+
+        val session = openSession()
+        appendExpectingVersion(session, streamId, 3, MoneyDeposited(1), MoneyDeposited(2))
+        session.saveChanges()
+
+        assertEquals(3L, streamVersion(session, streamId))
+    }
+
+    @Test
+    fun an_append_is_refused_when_the_stream_is_already_at_the_expected_version() {
+        val streamId = anOpenAccount(MoneyDeposited(100))
+
+        val session = openSession()
+        appendExpectingVersion(session, streamId, 2, MoneyDeposited(1))
+
+        assertThrows(ConcurrencyException::class.java) { session.saveChanges() }
+    }
+
+    @Test
+    fun an_append_refuses_an_expected_version_below_its_own_event_count() {
+        val streamId = anOpenAccount()
+
+        val session = openSession()
+        assertThrows(IllegalArgumentException::class.java) {
+            appendExpectingVersion(session, streamId, 1, MoneyDeposited(1), MoneyDeposited(2))
+        }
+    }
+
+    @Test
+    fun append_optimistic_against_an_existing_stream() {
+        val streamId = anOpenAccount(MoneyDeposited(100))
+
+        val session = openSession()
+        if (keyed) session.events.appendOptimistic(streamId as String, MoneyDeposited(7))
+        else session.events.appendOptimistic(streamId as UUID, MoneyDeposited(7))
+        session.saveChanges()
+
+        assertEquals(3L, streamVersion(session, streamId))
+    }
+
+    @Test
+    fun append_exclusive_against_an_existing_stream() {
+        val streamId = anOpenAccount(MoneyDeposited(100))
+
+        val session = openSession()
+        if (keyed) session.events.appendExclusive(streamId as String, MoneyDeposited(3))
+        else session.events.appendExclusive(streamId as UUID, MoneyDeposited(3))
+        session.saveChanges()
+
+        assertEquals(3L, streamVersion(session, streamId))
     }
 }
 
