@@ -22,7 +22,7 @@ row then says what), so a node's count below is what it really has to port.
 | `aggregation-live-inline` | 48 | 51 | 0 | 0 | 1 | 52 |
 | `fetch-for-writing` | 70 | 79 | 0 | 0 | 0 | 79 |
 | `event-conjoined-tenancy` | 26 | 15 | 0 | 0 | 0 | 15 |
-| `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
+| `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | 151 | 69 | 0 | 96 | 0 | 165 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 67 | 0 | 1 | 0 | 68 |
 | `documents-versioning-metadata` | 68 | 37 | 0 | 0 | 0 | 37 |
 | `query-where-order` | 100 | 0 | 0 | 155 | 0 | 155 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 449 | 0 | 1187 | 2 | 1638 |
+| **Total** | 1638 | 518 | 0 | 1118 | 2 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -381,56 +381,56 @@ Node: `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/i
 
 ## DcbAppendConditionCompliance
 
-Node: `dcb-core`.
+Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `two_boundaries_whose_appends_carry_no_tag_the_other_reads_both_commit` | deferred | `dcb-core` | theory, 2 rows |
-| `an_append_matching_the_query_still_conflicts` | deferred | `dcb-core` | theory, 2 rows |
-| `a_plain_append_matching_the_query_conflicts_with_a_boundary_appending_elsewhere` | deferred | `dcb-core` |  |
-| `concurrent_boundaries_whose_appends_the_others_do_not_read_all_commit` | deferred | `dcb-core` | theory, 2 rows |
-| `crossed_boundaries_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-core` |  |
-| `a_boundary_appending_events_its_own_query_matches_commits_them_all` | deferred | `dcb-core` |  |
-| `a_rejected_append_writes_nothing` | deferred | `dcb-core` |  |
-| `an_event_of_a_selected_type_with_another_tag_value_does_not_conflict` | deferred | `dcb-core` |  |
-| `an_event_of_a_type_the_condition_does_not_name_does_not_conflict` | deferred | `dcb-core` |  |
-| `an_event_of_a_type_the_condition_names_conflicts` | deferred | `dcb-core` |  |
-| `a_condition_naming_no_event_type_conflicts_with_any_type` | deferred | `dcb-core` |  |
-| `a_condition_naming_several_types_conflicts_with_each_of_them_only` | deferred | `dcb-core` |  |
-| `the_boundary_reads_exactly_the_events_its_condition_selects` | deferred | `dcb-core` |  |
-| `an_event_in_flight_below_what_the_decision_read_still_conflicts` | deferred | `dcb-core` | gated by `SupportsHoldingAnAppendOpen` |
-| `the_same_boundary_fetched_twice_can_still_append` | deferred | `dcb-core` |  |
-| `two_boundaries_overlapping_on_one_tag_can_still_append` | deferred | `dcb-core` |  |
-| `a_twice_fetched_boundary_is_still_checked_against_a_concurrent_append` | deferred | `dcb-core` |  |
-| `the_oldest_read_of_a_boundary_is_the_one_enforced` | deferred | `dcb-core` |  |
-| `appending_through_both_of_two_boundaries_over_one_tag` | deferred | `dcb-core` |  |
-| `two_disjoint_boundaries_in_one_session_can_append` | deferred | `dcb-core` |  |
-| `a_boundary_re_fetched_after_a_committed_save_is_still_enforced` | deferred | `dcb-core` |  |
-| `two_sessions_that_append_nothing_do_not_conflict` | deferred | `dcb-core` |  |
-| `a_session_that_appends_nothing_does_not_invalidate_a_concurrent_append` | deferred | `dcb-core` |  |
-| `a_session_that_appends_nothing_does_not_throw_when_the_boundary_moved` | deferred | `dcb-core` |  |
-| `a_boundary_re_fetched_after_a_no_op_save_can_append` | deferred | `dcb-core` |  |
-| `disjoint_boundaries_in_parallel_never_conflict` | deferred | `dcb-core` |  |
-| `concurrent_decisions_appending_types_the_others_do_not_select_all_commit` | deferred | `dcb-core` |  |
-| `concurrent_decisions_appending_the_type_they_select_elect_one_winner` | deferred | `dcb-core` |  |
-| `decisions_crossed_by_event_type_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-core` |  |
-| `a_raced_username_is_claimed_exactly_once` | deferred | `dcb-core` |  |
-| `concurrently_allocated_invoice_numbers_are_gapless_and_unique` | deferred | `dcb-core` |  |
-| `raced_course_subscriptions_respect_both_limits` | deferred | `dcb-core` |  |
+| `two_boundaries_whose_appends_carry_no_tag_the_other_reads_both_commit` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | theory, 2 rows |
+| `an_append_matching_the_query_still_conflicts` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | theory, 2 rows |
+| `a_plain_append_matching_the_query_conflicts_with_a_boundary_appending_elsewhere` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `concurrent_boundaries_whose_appends_the_others_do_not_read_all_commit` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | theory, 2 rows |
+| `crossed_boundaries_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_boundary_appending_events_its_own_query_matches_commits_them_all` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_rejected_append_writes_nothing` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `an_event_of_a_selected_type_with_another_tag_value_does_not_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `an_event_of_a_type_the_condition_does_not_name_does_not_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `an_event_of_a_type_the_condition_names_conflicts` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_condition_naming_no_event_type_conflicts_with_any_type` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_condition_naming_several_types_conflicts_with_each_of_them_only` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `the_boundary_reads_exactly_the_events_its_condition_selects` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `an_event_in_flight_below_what_the_decision_read_still_conflicts` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsHoldingAnAppendOpen` |
+| `the_same_boundary_fetched_twice_can_still_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `two_boundaries_overlapping_on_one_tag_can_still_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_twice_fetched_boundary_is_still_checked_against_a_concurrent_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `the_oldest_read_of_a_boundary_is_the_one_enforced` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `appending_through_both_of_two_boundaries_over_one_tag` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `two_disjoint_boundaries_in_one_session_can_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_boundary_re_fetched_after_a_committed_save_is_still_enforced` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `two_sessions_that_append_nothing_do_not_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_session_that_appends_nothing_does_not_invalidate_a_concurrent_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_session_that_appends_nothing_does_not_throw_when_the_boundary_moved` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_boundary_re_fetched_after_a_no_op_save_can_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `disjoint_boundaries_in_parallel_never_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `concurrent_decisions_appending_types_the_others_do_not_select_all_commit` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `concurrent_decisions_appending_the_type_they_select_elect_one_winner` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `decisions_crossed_by_event_type_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_raced_username_is_claimed_exactly_once` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `concurrently_allocated_invoice_numbers_are_gapless_and_unique` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `raced_course_subscriptions_respect_both_limits` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
 
 ## DcbConjoinedTenancyCompliance
 
-Node: `dcb-core`.
+Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `tag_queries_are_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
-| `events_exist_is_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
-| `aggregate_by_tags_is_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
-| `batched_tag_queries_are_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsBatchedTagQueries`, `SupportsConjoinedEventTenancy` |
-| `fetch_for_writing_by_tags_is_isolated_by_tenant` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
-| `another_tenants_append_under_the_same_tag_is_not_a_conflict` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
-| `the_same_tenants_append_under_the_tag_is_a_conflict` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy` |
+| `tag_queries_are_isolated_by_tenant` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsConjoinedEventTenancy` |
+| `events_exist_is_isolated_by_tenant` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsConjoinedEventTenancy` |
+| `aggregate_by_tags_is_isolated_by_tenant` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsConjoinedEventTenancy` |
+| `batched_tag_queries_are_isolated_by_tenant` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsBatchedTagQueries`, `SupportsConjoinedEventTenancy` |
+| `fetch_for_writing_by_tags_is_isolated_by_tenant` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsConjoinedEventTenancy` |
+| `another_tenants_append_under_the_same_tag_is_not_a_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsConjoinedEventTenancy` |
+| `the_same_tenants_append_under_the_tag_is_a_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsConjoinedEventTenancy` |
 | `a_tombstone_erases_a_tag_from_its_own_tenant_only` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsTombstoneStream`; uses stream tombstoning |
 | `archiving_one_tenants_stream_conflicts_with_that_tenants_boundary_only` | deferred | `stream-lifecycle` | gated by `SupportsConjoinedEventTenancy`, `SupportsStreamArchiving`; uses stream archiving |
 | `assign_tag_where_tags_only_the_session_tenants_events` | deferred | `dcb-queries-projections` | gated by `SupportsConjoinedEventTenancy`; uses the has-tag operator or assignTagWhere |
@@ -438,16 +438,16 @@ Node: `dcb-core`.
 
 ## DcbDateOnlyTagCompliance
 
-Node: `dcb-core`.
+Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_date_tag_written_under_one_culture_is_found_under_another` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags`, `SupportsReadingEventTags` |
-| `a_date_tag_is_read_back_as_the_tag_type` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags` |
-| `the_dcb_check_sees_a_conflict_written_under_another_culture` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags` |
-| `an_unrelated_day_is_not_a_conflict` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags` |
+| `a_date_tag_written_under_one_culture_is_found_under_another` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDateOnlyTags`, `SupportsReadingEventTags` |
+| `a_date_tag_is_read_back_as_the_tag_type` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDateOnlyTags` |
+| `the_dcb_check_sees_a_conflict_written_under_another_culture` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDateOnlyTags` |
+| `an_unrelated_day_is_not_a_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDateOnlyTags` |
 | `a_projection_keyed_by_the_raw_day_folds_each_days_events` | deferred | `dcb-queries-projections` | gated by `SupportsDateOnlyTags`, `SupportsSingleTagProjections`; uses a tag-identified projection |
-| `the_tag_value_listing_shows_the_canonical_text_in_date_order` | deferred | `dcb-core` | gated by `SupportsDateOnlyTags`, `SupportsTagValueListing` |
+| `the_tag_value_listing_shows_the_canonical_text_in_date_order` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDateOnlyTags`, `SupportsTagValueListing` |
 
 ## DcbHasTagLinqCompliance
 
@@ -477,42 +477,42 @@ Node: `dcb-queries-projections`.
 
 ## DcbStreamIdentityTagCompliance
 
-Node: `dcb-core`.
+Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_boundary_appends_a_voyages_events_to_the_voyages_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `the_document_over_the_tag_can_be_a_plain_single_stream_snapshot` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `a_plain_tag_beside_it_does_not_change_the_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `a_stream_identity_tag_routes_before_a_for_aggregate_tag_written_ahead_of_it` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `an_event_with_no_stream_identity_tag_routes_by_for_aggregate_as_before` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `without_the_declaration_each_event_gets_a_stream_of_its_own` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `a_string_stream_identity_keys_a_string_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `two_stream_identity_values_and_no_primary_are_refused_and_nothing_is_written` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `the_same_value_tagged_twice_is_one_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `the_primary_stream_identity_names_the_stream` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `two_decisions_over_one_voyage_conflict_on_the_dcb_check` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `a_writer_holding_the_stream_still_has_its_version_checked` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
-| `a_string_stream_identity_on_a_guid_store_is_refused` | deferred | `dcb-core` | gated by `SupportsStreamIdentityTags` |
+| `a_boundary_appends_a_voyages_events_to_the_voyages_stream` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `the_document_over_the_tag_can_be_a_plain_single_stream_snapshot` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `a_plain_tag_beside_it_does_not_change_the_stream` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `a_stream_identity_tag_routes_before_a_for_aggregate_tag_written_ahead_of_it` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `an_event_with_no_stream_identity_tag_routes_by_for_aggregate_as_before` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `without_the_declaration_each_event_gets_a_stream_of_its_own` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `a_string_stream_identity_keys_a_string_stream` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `two_stream_identity_values_and_no_primary_are_refused_and_nothing_is_written` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `the_same_value_tagged_twice_is_one_stream` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `the_primary_stream_identity_names_the_stream` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `two_decisions_over_one_voyage_conflict_on_the_dcb_check` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `a_writer_holding_the_stream_still_has_its_version_checked` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
+| `a_string_stream_identity_on_a_guid_store_is_refused` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsStreamIdentityTags` |
 
 ## DcbTagAttributeCompliance
 
-Node: `dcb-core`.
+Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `dcb_tag_members_tag_an_ordinary_append` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `an_envelope_built_first_carries_the_tags` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `a_null_member_adds_no_tag` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `an_explicit_tag_wins_over_the_member` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `a_member_declared_on_a_base_type_tags_the_derived_event` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `a_field_can_carry_the_tag` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `a_dcb_tag_member_type_is_discovered_without_registering_it` | deferred | `dcb-core` | gated by `SupportsDcbTagMemberDiscovery`, `SupportsSharedTagSources` |
-| `a_member_of_an_unregistered_tag_type_is_refused` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `an_explicit_tag_of_an_unregistered_tag_type_is_refused` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `a_boundary_appends_by_the_declared_tags` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `a_declared_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-core` | gated by `SupportsSharedTagSources` |
-| `declared_tags_compose_with_tag_rules` | deferred | `dcb-core` | gated by `SupportsSharedTagSources`, `SupportsTagRules` |
+| `dcb_tag_members_tag_an_ordinary_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
+| `an_envelope_built_first_carries_the_tags` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
+| `a_null_member_adds_no_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
+| `an_explicit_tag_wins_over_the_member` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
+| `a_member_declared_on_a_base_type_tags_the_derived_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
+| `a_field_can_carry_the_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
+| `a_dcb_tag_member_type_is_discovered_without_registering_it` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsDcbTagMemberDiscovery`, `SupportsSharedTagSources`; waits for `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)): its last step appends through a boundary (`fetchForWritingByTags`), which this node's next push builds |
+| `a_member_of_an_unregistered_tag_type_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
+| `an_explicit_tag_of_an_unregistered_tag_type_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
+| `a_boundary_appends_by_the_declared_tags` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsSharedTagSources` |
+| `a_declared_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsSharedTagSources` |
+| `declared_tags_compose_with_tag_rules` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources`, `SupportsTagRules` |
 
 ## DcbTagLifecycleCompliance
 
@@ -551,68 +551,68 @@ Node: `stream-lifecycle`. 23 of its 28 facts tombstone, archive or compact a str
 
 ## DcbTagQueryAndConsistencyCompliance
 
-Node: `dcb-core`. Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. The two tag-type discovery facts register an inline snapshot (`aggregation-live-inline`, upstream).
+Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)). Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. The two tag-type discovery facts register an inline snapshot (`aggregation-live-inline`, upstream).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `can_query_events_by_single_tag` | deferred | `dcb-core` |  |
-| `can_query_events_by_multiple_tags_with_or` | deferred | `dcb-core` |  |
-| `can_query_events_across_distinct_tag_types_with_or` | deferred | `dcb-core` |  |
-| `can_query_events_by_tag_with_event_type_filter` | deferred | `dcb-core` |  |
-| `query_returns_empty_when_no_matching_tags` | deferred | `dcb-core` |  |
-| `can_aggregate_events_by_tags` | deferred | `dcb-core` |  |
-| `aggregate_by_tags_returns_null_when_no_events` | deferred | `dcb-core` |  |
-| `can_aggregate_by_tags_into_identity_less_boundary_aggregate` | deferred | `dcb-core` |  |
-| `can_fetch_for_writing_by_tags_with_identity_less_boundary_aggregate` | deferred | `dcb-core` |  |
-| `can_fetch_for_writing_by_tags_with_a_boundary_aggregate_inferred_from_its_use` | deferred | `dcb-core` | gated by `SupportsInferredBoundaryAggregates` |
-| `can_fetch_for_writing_by_tags_happy_path` | deferred | `dcb-core` |  |
-| `fetch_for_writing_appends_to_existing_tag_derived_stream_without_collision` | deferred | `dcb-core` |  |
-| `fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-core` |  |
-| `fetch_for_writing_by_tags_no_violation_when_unrelated_events_appended` | deferred | `dcb-core` |  |
-| `events_across_multiple_streams_can_be_queried_by_tag` | deferred | `dcb-core` |  |
-| `query_events_ordered_by_sequence` | deferred | `dcb-core` |  |
-| `fetch_for_writing_with_empty_result_still_enforces_consistency` | deferred | `dcb-core` |  |
-| `can_fetch_for_writing_by_tags_via_batch_query` | deferred | `dcb-core` | gated by `SupportsBatchedQueries` |
-| `batch_query_fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-core` | gated by `SupportsBatchedQueries` |
-| `events_exist_returns_true_when_matching_events_found` | deferred | `dcb-core` |  |
-| `events_exist_returns_false_when_no_matching_events` | deferred | `dcb-core` |  |
-| `events_exist_with_event_type_filter` | deferred | `dcb-core` |  |
-| `events_exist_via_batch_query_positive` | deferred | `dcb-core` | gated by `SupportsBatchedQueries` |
-| `events_exist_via_batch_query_negative` | deferred | `dcb-core` | gated by `SupportsBatchedQueries` |
-| `query_and_aggregate_by_tags_in_a_query_session_batch` | deferred | `dcb-core` | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
-| `a_batched_aggregate_by_tags_adds_no_boundary_check_to_the_save` | deferred | `dcb-core` | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
-| `a_batched_tag_query_needs_a_condition` | deferred | `dcb-core` | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
-| `fetch_for_writing_by_tags_throws_on_empty_query` | deferred | `dcb-core` |  |
-| `append_event_with_inferred_tags_from_properties` | deferred | `dcb-core` |  |
-| `append_event_with_no_tags_and_no_inferable_properties_throws` | deferred | `dcb-core` |  |
-| `append_already_wrapped_event_with_explicit_tags_works` | deferred | `dcb-core` |  |
-| `append_event_with_tag_having_no_aggregate_type_creates_new_stream` | deferred | `dcb-core` |  |
-| `a_concurrency_violation_names_the_conflicting_sequence_and_event_type` | deferred | `dcb-core` | gated by `SupportsDcbConflictDetails` |
-| `a_concurrency_violation_names_only_the_tags_that_moved` | deferred | `dcb-core` | gated by `SupportsDcbConflictDetails` |
-| `a_concurrency_violation_reports_the_first_conflicting_event_and_every_tag_that_moved` | deferred | `dcb-core` | gated by `SupportsDcbConflictDetails` |
-| `a_batched_boundary_violation_names_the_conflicting_sequence` | deferred | `dcb-core` | gated by `SupportsBatchedQueries`, `SupportsDcbConflictDetails` |
-| `a_violation_of_an_empty_boundary_names_the_event_that_appeared` | deferred | `dcb-core` | gated by `SupportsDcbConflictDetails` |
-| `a_projection_identity_can_be_queried_as_a_tag_without_registering_it` | deferred | `dcb-core` | gated by `SupportsTagTypeDiscovery` |
-| `a_discovered_tag_type_bounds_the_projected_aggregate` | deferred | `dcb-core` | gated by `SupportsTagTypeDiscovery` |
-| `tag_queries_answer_through_a_plain_query_session` | deferred | `dcb-core` | gated by `SupportsTagQueriesThroughQuerySession` |
-| `a_query_session_reads_tags_back_when_asked` | deferred | `dcb-core` | gated by `SupportsReadingEventTags`, `SupportsTagQueriesThroughQuerySession` |
+| `can_query_events_by_single_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `can_query_events_by_multiple_tags_with_or` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `can_query_events_across_distinct_tag_types_with_or` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `can_query_events_by_tag_with_event_type_filter` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `query_returns_empty_when_no_matching_tags` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `can_aggregate_events_by_tags` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `aggregate_by_tags_returns_null_when_no_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `can_aggregate_by_tags_into_identity_less_boundary_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `can_fetch_for_writing_by_tags_with_identity_less_boundary_aggregate` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `can_fetch_for_writing_by_tags_with_a_boundary_aggregate_inferred_from_its_use` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsInferredBoundaryAggregates` |
+| `can_fetch_for_writing_by_tags_happy_path` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `fetch_for_writing_appends_to_existing_tag_derived_stream_without_collision` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `fetch_for_writing_by_tags_no_violation_when_unrelated_events_appended` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `events_across_multiple_streams_can_be_queried_by_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `query_events_ordered_by_sequence` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `fetch_for_writing_with_empty_result_still_enforces_consistency` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `can_fetch_for_writing_by_tags_via_batch_query` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsBatchedQueries` |
+| `batch_query_fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsBatchedQueries` |
+| `events_exist_returns_true_when_matching_events_found` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `events_exist_returns_false_when_no_matching_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `events_exist_with_event_type_filter` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `events_exist_via_batch_query_positive` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries` |
+| `events_exist_via_batch_query_negative` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries` |
+| `query_and_aggregate_by_tags_in_a_query_session_batch` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
+| `a_batched_aggregate_by_tags_adds_no_boundary_check_to_the_save` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
+| `a_batched_tag_query_needs_a_condition` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
+| `fetch_for_writing_by_tags_throws_on_empty_query` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `append_event_with_inferred_tags_from_properties` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `append_event_with_no_tags_and_no_inferable_properties_throws` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `append_already_wrapped_event_with_explicit_tags_works` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `append_event_with_tag_having_no_aggregate_type_creates_new_stream` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `a_concurrency_violation_names_the_conflicting_sequence_and_event_type` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDcbConflictDetails` |
+| `a_concurrency_violation_names_only_the_tags_that_moved` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDcbConflictDetails` |
+| `a_concurrency_violation_reports_the_first_conflicting_event_and_every_tag_that_moved` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDcbConflictDetails` |
+| `a_batched_boundary_violation_names_the_conflicting_sequence` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsBatchedQueries`, `SupportsDcbConflictDetails` |
+| `a_violation_of_an_empty_boundary_names_the_event_that_appeared` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDcbConflictDetails` |
+| `a_projection_identity_can_be_queried_as_a_tag_without_registering_it` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsTagTypeDiscovery` |
+| `a_discovered_tag_type_bounds_the_projected_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsTagTypeDiscovery` |
+| `tag_queries_answer_through_a_plain_query_session` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsTagQueriesThroughQuerySession` |
+| `a_query_session_reads_tags_back_when_asked` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsReadingEventTags`, `SupportsTagQueriesThroughQuerySession` |
 
 ## DcbTagRuleCompliance
 
-Node: `dcb-core`.
+Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_rule_tags_an_ordinary_append` | deferred | `dcb-core` | gated by `SupportsTagRules` |
-| `an_event_no_rule_matches_is_left_alone` | deferred | `dcb-core` | gated by `SupportsTagRules` |
-| `a_rule_that_returns_null_leaves_the_event_untagged` | deferred | `dcb-core` | gated by `SupportsTagRules` |
-| `a_typed_rule_tags_exactly_like_an_untyped_one` | deferred | `dcb-core` | gated by `SupportsTagRules` |
-| `an_explicit_tag_wins_over_the_rule` | deferred | `dcb-core` | gated by `SupportsTagRules` |
-| `a_rule_and_an_explicit_tag_of_another_type_both_land` | deferred | `dcb-core` | gated by `SupportsTagRules` |
-| `one_store_wide_rule_can_carry_every_tag` | deferred | `dcb-core` | gated by `SupportsTagRules` |
-| `a_rule_producing_an_unregistered_tag_type_says_so` | deferred | `dcb-core` | gated by `SupportsTagRules` |
-| `a_rule_tags_what_a_boundary_appends` | deferred | `dcb-core` | gated by `SupportsTagRules` |
-| `a_rule_derived_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-core` | gated by `SupportsTagRules` |
+| `a_rule_tags_an_ordinary_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
+| `an_event_no_rule_matches_is_left_alone` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
+| `a_rule_that_returns_null_leaves_the_event_untagged` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
+| `a_typed_rule_tags_exactly_like_an_untyped_one` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
+| `an_explicit_tag_wins_over_the_rule` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
+| `a_rule_and_an_explicit_tag_of_another_type_both_land` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
+| `one_store_wide_rule_can_carry_every_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
+| `a_rule_producing_an_unregistered_tag_type_says_so` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
+| `a_rule_tags_what_a_boundary_appends` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagRules` |
+| `a_rule_derived_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagRules` |
 
 ## DeadLetterCompliance
 
@@ -1107,19 +1107,19 @@ Node: `event-reads`. Every fact queries through `QueryEventsAsync(EventQuery)`, 
 | `filters_by_user_name` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `timestamp_window_is_inclusive_and_filters` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `sequence_window_is_inclusive_and_filters` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
-| `filters_by_tag_conditions` | deferred | `dcb-core` | uses DCB tags |
-| `tag_conditions_combine_with_the_other_filters_as_and` | deferred | `dcb-core` | uses DCB tags |
+| `filters_by_tag_conditions` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `tag_conditions_combine_with_the_other_filters_as_and` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_event_type_and_stream_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_event_type_and_timestamp_window_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_event_type_and_sequence_window_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_stream_and_sequence_window_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_correlation_id_and_event_type_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_correlation_id_and_timestamp_window_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
-| `filters_by_tags_and_sequence_window_together` | deferred | `dcb-core` | uses DCB tags |
+| `filters_by_tags_and_sequence_window_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_user_name_and_event_type_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `filters_by_multiple_event_types_and_stream_together` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `type_and_both_windows_intersect_as_and` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
-| `a_kitchen_sink_query_isolates_exactly_one_event` | deferred | `dcb-core` | uses DCB tags |
+| `a_kitchen_sink_query_isolates_exactly_one_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `timestamp_from_alone_is_a_half_open_window` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `timestamp_to_alone_is_a_half_open_window` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `sequence_floor_alone_is_a_half_open_window` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
@@ -1133,22 +1133,22 @@ Node: `event-reads`. Every fact queries through `QueryEventsAsync(EventQuery)`, 
 | `an_unknown_event_type_name_unions_quietly_with_known_ones` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `duplicate_event_type_names_do_not_double_count` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `a_single_name_overlapping_the_list_dedupes` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
-| `overlapping_tag_conditions_do_not_duplicate_events` | deferred | `dcb-core` | uses DCB tags |
-| `a_tag_condition_scoped_to_an_event_type_narrows_the_unscoped_match` | deferred | `dcb-core` | uses DCB tags |
-| `tagged_events_across_streams_return_in_global_sequence_order` | deferred | `dcb-core` | uses DCB tags |
-| `filters_by_a_tag_name_and_value` | deferred | `dcb-core` | uses DCB tags |
-| `a_tag_name_is_either_the_table_suffix_or_the_clr_type_name` | deferred | `dcb-core` | uses DCB tags |
-| `tag_name_matching_is_case_insensitive` | deferred | `dcb-core` | uses DCB tags |
-| `a_tag_value_matches_regardless_of_its_casing` | deferred | `dcb-core` | uses DCB tags |
-| `multiple_tag_entries_are_combined_with_and` | deferred | `dcb-core` | uses DCB tags |
-| `tag_values_combine_with_the_other_filters_as_and` | deferred | `dcb-core` | uses DCB tags |
-| `the_lossy_tag_filter_keeps_paging_and_the_total_count` | deferred | `dcb-core` | uses DCB tags |
-| `a_tag_value_matching_nothing_is_an_empty_answer_not_an_error` | deferred | `dcb-core` | uses DCB tags |
-| `an_unregistered_tag_name_is_refused` | deferred | `dcb-core` | uses DCB tags |
-| `supplying_both_tag_spellings_is_refused` | deferred | `dcb-core` | uses DCB tags |
-| `the_event_query_commands_tags_flag_builds_a_filter_this_store_can_answer` | deferred | `dcb-core` | uses DCB tags |
-| `a_kitchen_sink_query_with_the_lossy_tag_filter_isolates_exactly_one_event` | deferred | `dcb-core` | uses DCB tags |
-| `every_filter_alone_returns_an_empty_answer_when_nothing_matches` | deferred | `dcb-core` | uses DCB tags |
+| `overlapping_tag_conditions_do_not_duplicate_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `a_tag_condition_scoped_to_an_event_type_narrows_the_unscoped_match` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `tagged_events_across_streams_return_in_global_sequence_order` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `filters_by_a_tag_name_and_value` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `a_tag_name_is_either_the_table_suffix_or_the_clr_type_name` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `tag_name_matching_is_case_insensitive` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `a_tag_value_matches_regardless_of_its_casing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `multiple_tag_entries_are_combined_with_and` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `tag_values_combine_with_the_other_filters_as_and` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `the_lossy_tag_filter_keeps_paging_and_the_total_count` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `a_tag_value_matching_nothing_is_an_empty_answer_not_an_error` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `an_unregistered_tag_name_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `supplying_both_tag_spellings_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `the_event_query_commands_tags_flag_builds_a_filter_this_store_can_answer` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | uses DCB tags |
+| `a_kitchen_sink_query_with_the_lossy_tag_filter_isolates_exactly_one_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
+| `every_filter_alone_returns_an_empty_answer_when_nothing_matches` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 
 ## EventRangeCountCompliance
 
@@ -1243,20 +1243,20 @@ Node: `diagnostics-explorer`.
 
 ## EventTagReadCompliance
 
-Node: `dcb-core`. Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. `EventQuery { IncludeTags }` is the criteria query of `event-reads`.
+Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)). Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon. `EventQuery { IncludeTags }` is the criteria query of `event-reads`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `an_event_query_including_tags_carries_every_tag_of_each_event` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
-| `an_untagged_event_read_with_its_tags_carries_an_empty_list` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
-| `including_tags_returns_the_same_events_and_total` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
-| `a_later_page_carries_its_own_events_tags` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
-| `a_tag_condition_query_including_tags_carries_the_tags_it_did_not_select_on` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
-| `a_tag_values_query_including_tags_carries_every_tag` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
-| `an_event_matching_several_conditions_carries_each_tag_once` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
-| `query_by_tags_including_tags_carries_every_tag` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
-| `query_by_tags_without_including_tags_answers_as_the_original_overload` | deferred | `dcb-core` | gated by `SupportsReadingEventTags` |
-| `a_tenant_query_reads_its_own_events_tags` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy`, `SupportsReadingEventTags` |
+| `an_event_query_including_tags_carries_every_tag_of_each_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsReadingEventTags` |
+| `an_untagged_event_read_with_its_tags_carries_an_empty_list` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsReadingEventTags` |
+| `including_tags_returns_the_same_events_and_total` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsReadingEventTags` |
+| `a_later_page_carries_its_own_events_tags` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsReadingEventTags` |
+| `a_tag_condition_query_including_tags_carries_the_tags_it_did_not_select_on` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsReadingEventTags` |
+| `a_tag_values_query_including_tags_carries_every_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsReadingEventTags` |
+| `an_event_matching_several_conditions_carries_each_tag_once` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsReadingEventTags` |
+| `query_by_tags_including_tags_carries_every_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsReadingEventTags` |
+| `query_by_tags_without_including_tags_answers_as_the_original_overload` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsReadingEventTags` |
+| `a_tenant_query_reads_its_own_events_tags` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTagReadCompliance.kt | gated by `SupportsConjoinedEventTenancy`, `SupportsReadingEventTags` |
 
 ## EventTypeMappingCompliance
 
@@ -2534,26 +2534,26 @@ Node: `subscriptions-side-effects`.
 
 ## TagValueListingCompliance
 
-Node: `dcb-core`. Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon; one needs stream archiving.
+Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)). Checked fact by fact (2026-12-22): no fact uses the document query model or the async daemon; one needs stream archiving.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `a_tag_no_event_carries_lists_no_values` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `each_value_is_listed_once_with_its_event_count_and_sequence_span` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `values_are_listed_in_order_whatever_order_they_were_appended_in` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `the_tag_is_named_by_its_clr_name_or_its_suffix_in_any_case` | deferred | `dcb-core` | theory, 4 rows; gated by `SupportsTagValueListing` |
-| `an_unknown_tag_name_is_refused_not_answered_empty` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `a_page_size_below_one_is_refused` | deferred | `dcb-core` | theory, 2 rows; gated by `SupportsTagValueListing` |
-| `only_the_named_tag_types_values_are_listed` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `an_event_carrying_two_tag_types_counts_for_each` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `a_guid_value_is_listed_in_its_canonical_form` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `paging_walks_every_value_once_and_ends_on_the_last_page` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `a_full_last_page_is_not_followed_by_an_empty_one` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `after_is_exclusive_and_need_not_be_a_listed_value` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `a_prefix_narrows_the_values_and_pages_with_after` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
-| `a_prefix_is_matched_case_insensitively` | deferred | `dcb-core` | gated by `SupportsTagValueListing` |
+| `a_tag_no_event_carries_lists_no_values` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `each_value_is_listed_once_with_its_event_count_and_sequence_span` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `values_are_listed_in_order_whatever_order_they_were_appended_in` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `the_tag_is_named_by_its_clr_name_or_its_suffix_in_any_case` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | theory, 4 rows; gated by `SupportsTagValueListing` |
+| `an_unknown_tag_name_is_refused_not_answered_empty` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `a_page_size_below_one_is_refused` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | theory, 2 rows; gated by `SupportsTagValueListing` |
+| `only_the_named_tag_types_values_are_listed` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `an_event_carrying_two_tag_types_counts_for_each` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `a_guid_value_is_listed_in_its_canonical_form` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `paging_walks_every_value_once_and_ends_on_the_last_page` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `a_full_last_page_is_not_followed_by_an_empty_one` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `after_is_exclusive_and_need_not_be_a_listed_value` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `a_prefix_narrows_the_values_and_pages_with_after` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
+| `a_prefix_is_matched_case_insensitively` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagValueListing` |
 | `archived_events_do_not_count` | deferred | `stream-lifecycle` | gated by `SupportsStreamArchiving`, `SupportsTagValueListing`; uses stream archiving |
-| `a_tenant_lists_only_its_own_values_and_counts` | deferred | `dcb-core` | gated by `SupportsConjoinedEventTenancy`, `SupportsTagValueListing` |
+| `a_tenant_lists_only_its_own_values_and_counts` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsConjoinedEventTenancy`, `SupportsTagValueListing` |
 
 ## TenantPartitionedEventsCompliance
 
