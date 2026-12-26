@@ -6,6 +6,7 @@ import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.events.EventStream;
 import net.jasperfx.events.StreamIdentity;
 import net.jasperfx.events.StubEventStream;
+import net.jasperfx.events.TenancyStyle;
 import net.jasperfx.events.fetching.AggregateCacheKey;
 import net.jasperfx.events.fetching.AggregateWriteCache;
 import net.jasperfx.events.fetching.CachedAggregate;
@@ -347,5 +348,62 @@ class PlainJavaFetchTests {
         StubEventStream<Ride> missing = new StubEventStream<>(null);
         extend(5, missing);
         assertTrue(missing.eventsAppended().get(0) instanceof RideRequested);
+    }
+
+    /**
+     * #49: one stream id used by two tenants, from the session of a tenant and from a session nested with
+     * {@code forTenant}: appended to, fetched for writing, exclusively too, read and aggregated, with one save.
+     */
+    @Test
+    void the_streams_of_two_tenants_under_one_id() throws SQLException {
+        String[] schemas = {"plain_java_tenants", "plain_java_tenants_keyed"};
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists plain_java_tenants cascade");
+            statement.execute("drop schema if exists plain_java_tenants_keyed cascade");
+        }
+        for (StreamIdentity identity : StreamIdentity.values()) {
+            boolean keyed = identity == StreamIdentity.AS_STRING;
+            Class<?> type = keyed ? KeyedRide.class : Ride.class;
+            Object id = keyed ? "ride-1" : UUID.randomUUID();
+            try (DocumentStore tenanted = StoreOptions.builder(dataSource())
+                .databaseSchemaName(schemas[identity.ordinal()])
+                .events(events -> events.streamIdentity(identity).tenancyStyle(TenancyStyle.CONJOINED))
+                .allDocumentsAreMultiTenanted()
+                .projections(projections -> {
+                    if (keyed) projections.add(KeyedRide.class, new KeyedRideProjection(), ProjectionLifecycle.INLINE);
+                    else projections.add(new RideProjection(), ProjectionLifecycle.INLINE);
+                })
+                .buildStore()) {
+
+                try (DocumentSession session = tenanted.lightweightSession("red")) {
+                    for (String tenant : List.of("red", "blue")) {
+                        DocumentSession nested = session.forTenant(tenant);
+                        if (keyed) nested.getEvents().startStream((String) id, new RideRequested(tenant));
+                        else nested.getEvents().startStream((UUID) id, new RideRequested(tenant));
+                    }
+                    session.saveChanges();
+
+                    session.getEvents().fetchForWriting(type, id).appendOne(new RideExtended(3));
+                    session.forTenant("blue").getEvents().fetchForExclusiveWriting(type, id).appendMany(new RideExtended(4), new RideExtended(5));
+                    session.saveChanges();
+                    assertEquals(3, kilometres(session.getEvents().fetchLatest(type, id)));
+                    assertEquals(9, kilometres(session.forTenant("blue").getEvents().fetchLatest(type, id)));
+                }
+
+                try (DocumentSession blue = tenanted.lightweightSession("blue"); DocumentSession nobody = tenanted.lightweightSession()) {
+                    assertEquals(3, blue.getEvents().fetchStream(id).size());
+                    assertEquals("blue", blue.getEvents().fetchStream(id).get(0).tenantId());
+                    assertEquals(3, blue.getEvents().fetchStreamState(id).version());
+                    assertEquals(9, kilometres(blue.getEvents().aggregateStream(type, id)));
+                    assertEquals(9, kilometres(blue.load(type, id)));
+                    assertNull(nobody.getEvents().fetchStreamState(id), "the default tenant has no such stream");
+                    assertNull(nobody.load(type, id));
+                }
+            }
+        }
+    }
+
+    private static int kilometres(Object ride) {
+        return ride instanceof KeyedRide keyed ? keyed.kilometres : ((Ride) ride).kilometres;
     }
 }

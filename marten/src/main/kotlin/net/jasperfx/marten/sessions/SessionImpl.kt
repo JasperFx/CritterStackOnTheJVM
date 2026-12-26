@@ -312,7 +312,16 @@ internal open class SessionImpl(
     val root: SessionImpl get() = parent ?: this
 
     /** The Guid versions this session loaded and wrote for its tenant: Marten's `Versions`. */
-    final override val versions: VersionTracker = VersionTracker()
+    final override val versions: VersionTracker =
+        if (parent == null) VersionTracker() else VersionTracker(parent.versions) { !core.store.documents.belongsToTenant(it) }
+
+    /**
+     * The identity map that holds [owner]'s documents, or its aggregates. A conjoined document belongs to its tenant
+     * (marten#4801). One of a type with no tenant is the same document whichever tenant asks for it, so the sessions
+     * a session opened with `forTenant` share the map of the session itself (marten#4947).
+     */
+    private fun identities(owner: Class<*>): IdentityMap =
+        if (parent == null || core.store.documents.belongsToTenant(owner)) identityMap else parent.identityMap
 
     /**
      * What a projection's handler that asks for a session reads through (#46): this session, for its tenant, as
@@ -383,7 +392,7 @@ internal open class SessionImpl(
         if (core.tracking != DocumentTracking.IDENTITY_ONLY && core.identityTypes == null) return null
         val owner = core.store.documents.identityTypeOf(type)
         val kept = core.tracking == DocumentTracking.IDENTITY_ONLY || core.identityTypes!!.let { owner in it || type in it }
-        return if (kept) identityMap.of(owner) else null
+        return if (kept) identities(owner).of(owner) else null
     }
 
     final override fun <T : Any> load(type: Class<T>, id: Any): T? {
@@ -525,17 +534,17 @@ internal open class SessionImpl(
      */
     fun <T : Any> tryGetAggregateFromIdentityMap(type: Class<T>, id: Any): T? {
         if (!core.store.options.events.useIdentityMapForAggregates) return null
-        return identityMap.find(type)?.get(id)?.let(type::cast)
+        return identities(type).find(type)?.get(id)?.let(type::cast)
     }
 
     /** Remember [aggregate] for the rest of the session: Marten's `StoreDocumentInItemMap`. */
     fun storeAggregateInIdentityMap(type: Class<*>, id: Any, aggregate: Any) {
-        if (core.store.options.events.useIdentityMapForAggregates) identityMap.of(type)[id] = aggregate
+        if (core.store.options.events.useIdentityMapForAggregates) identities(type).of(type)[id] = aggregate
     }
 
     /** Forget the aggregate of [type] with [id]: Marten's `EjectAggregateFromIdentityMap`. */
     fun ejectAggregateFromIdentityMap(type: Class<*>, id: Any) {
-        identityMap.find(type)?.remove(id)
+        identities(type).find(type)?.remove(id)
     }
 
     // ---- the snapshots of inline projections ----
@@ -567,7 +576,8 @@ internal open class SessionImpl(
      * was handed, so that the next save applies its events to the stored snapshot and not to one that already has them.
      */
     fun forgetProjected(type: Class<*>, id: Any) {
-        identityMap.find(core.store.documents.identityTypeOf(type))?.remove(id)
+        val owner = core.store.documents.identityTypeOf(type)
+        identities(owner).find(owner)?.remove(id)
     }
 
     /**
@@ -747,7 +757,7 @@ internal open class SessionImpl(
     /** Drop the identity map's document and the version this session knows for [id]. */
     private fun forget(storage: DocumentStorage<*>, id: Any) {
         val owner = storage.identityType
-        identityMap.find(owner)?.remove(id)
+        identities(owner).find(owner)?.remove(id)
         versions.clear(owner, id)
     }
 
@@ -788,7 +798,7 @@ internal open class SessionImpl(
         val documents = core.store.documents
         val owner = documents.identityTypeOf(type)
         if (owner == type) {
-            identityMap.remove(type)
+            identities(type).remove(type)
             versions.clearAll(type)
             // the pending writes of the type, and of the classes stored in its table
             if (core.hasPendingWork) core.unitOfWork.removeIf {
@@ -796,7 +806,7 @@ internal open class SessionImpl(
             }
         } else {
             // a sub-class of a hierarchy: its documents share the hierarchy's map
-            identityMap.find(owner)?.values?.removeIf { type.isInstance(it) }
+            identities(owner).find(owner)?.values?.removeIf { type.isInstance(it) }
             if (core.hasPendingWork) core.unitOfWork.removeIf { it is DocumentOperation && it.documentType == type }
         }
     }

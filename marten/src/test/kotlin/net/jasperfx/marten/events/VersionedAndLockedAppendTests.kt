@@ -6,10 +6,12 @@ import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStreamUnexpectedMaxEventIdException
 import net.jasperfx.events.ExistingStreamIdCollisionException
 import net.jasperfx.events.NonExistentStreamException
+import net.jasperfx.events.StorageConstants
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.StreamLockedException
+import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.SessionOptions
@@ -26,6 +28,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.postgresql.core.TransactionState
 import java.time.Clock
 import java.time.Duration
@@ -1068,12 +1072,13 @@ class KeyedWriteTallyProjection : SingleStreamProjection<KeyedWriteTally, String
 /**
  * Many writers on the same streams at once (#43), in the schema `events_append_concurrency`: Marten 10.7.0's
  * `event_append_concurrency_regressions`, by name, for the rows the JVM has: the default append mode and `Quick`,
- * each with and without the exclusive lock, a single tenant, both stream identities. Conjoined tenancy for events
- * is its own node, and the JVM has no `Rich` mode.
+ * each with and without the exclusive lock, both stream identities, and for `Bug_6083` two streams of one tenant and
+ * one stream id of two tenants (#49). The JVM has no `Rich` mode.
  */
 abstract class EventAppendConcurrencyRegressionsTestsBase(schema: String, mode: EventAppendMode, exclusiveLock: Boolean = false) : AppendModeContext(schema, mode, exclusiveLock) {
-    private fun tallyStore(identity: StreamIdentity): DocumentStore = storeOptions { options ->
-        options.events { it.streamIdentity(identity) }
+    private fun tallyStore(identity: StreamIdentity, tenancy: TenancyStyle = TenancyStyle.SINGLE): DocumentStore = storeOptions { options ->
+        options.events { it.streamIdentity(identity).tenancyStyle(tenancy) }
+        if (tenancy == TenancyStyle.CONJOINED) options.allDocumentsAreMultiTenanted()
         options.projections {
             if (identity == StreamIdentity.AS_GUID) it.add(WriteTallyProjection(), ProjectionLifecycle.LIVE)
             else it.add(KeyedWriteTallyProjection(), ProjectionLifecycle.LIVE)
@@ -1170,14 +1175,22 @@ abstract class EventAppendConcurrencyRegressionsTestsBase(schema: String, mode: 
 
     // =========== Marten: EventSourcingTests/Bugs/AppendConcurrency/Bug_6083_multi_stream_appends_lock_streams_in_a_stable_order.cs
 
-    private fun oppositeOrders(identity: StreamIdentity, expectedVersions: Boolean) {
+    /** Marten's `Tenancy`: two streams, two streams of one tenant, or one stream id of two tenants. */
+    enum class AppendedBy { SINGLE, CONJOINED, CONJOINED_ACROSS_TENANTS }
+
+    private fun oppositeOrders(identity: StreamIdentity, expectedVersions: Boolean, by: AppendedBy = AppendedBy.SINGLE) {
         val writersPerDirection = 3
         val savesPerWriter = 25
-        val store = tallyStore(identity)
+        val store = tallyStore(identity, if (by == AppendedBy.SINGLE) TenancyStyle.SINGLE else TenancyStyle.CONJOINED)
         fun newId(): Any = if (identity == StreamIdentity.AS_GUID) UUID.randomUUID() else "stream-" + UUID.randomUUID()
-        val targets = listOf(newId(), newId())
-        for (target in targets) {
-            store.lightweightSession().use {
+        val first = newId()
+        val targets: List<Pair<String, Any>> = when (by) {
+            AppendedBy.SINGLE -> listOf(StorageConstants.DEFAULT_TENANT_ID to first, StorageConstants.DEFAULT_TENANT_ID to newId())
+            AppendedBy.CONJOINED -> listOf("red" to first, "red" to newId())
+            AppendedBy.CONJOINED_ACROSS_TENANTS -> listOf("red" to first, "blue" to first)
+        }
+        for ((tenant, target) in targets) {
+            store.lightweightSession(tenant).use {
                 if (target is UUID) it.events.startStream(WriteTally::class.java, target, Written(-1))
                 else it.events.startStream(KeyedWriteTally::class.java, target as String, Written(-1))
                 it.saveChanges()
@@ -1203,8 +1216,8 @@ abstract class EventAppendConcurrencyRegressionsTestsBase(schema: String, mode: 
             while (done < savesPerWriter && attempt < savesPerWriter * 50) {
                 attempt++
                 try {
-                    store.lightweightSession().use { session ->
-                        for (target in order) append(session, target, Written(writer))
+                    store.lightweightSession(order[0].first).use { session ->
+                        for ((tenant, target) in order) append(session.forTenant(tenant), target, Written(writer))
                         session.saveChanges()
                     }
                     done++
@@ -1222,8 +1235,8 @@ abstract class EventAppendConcurrencyRegressionsTestsBase(schema: String, mode: 
         assertTrue(failures.isEmpty(), failures.joinToString("\n"))
         assertEquals(writersPerDirection * 2 * savesPerWriter, saved.get())
         val expected = (1L..1L + saved.get()).toList()
-        store.querySession().use { query ->
-            for (target in targets) {
+        for ((tenant, target) in targets) {
+            store.querySession(tenant).use { query ->
                 val events = if (target is UUID) query.events.fetchStream(target) else query.events.fetchStream(target as String)
                 assertEquals(expected, events.map { it.version() })
             }
@@ -1244,6 +1257,14 @@ abstract class EventAppendConcurrencyRegressionsTestsBase(schema: String, mode: 
     @Test
     fun sessions_appending_to_the_same_streams_in_opposite_orders_never_deadlock_with_string_identity_and_expected_versions() =
         oppositeOrders(StreamIdentity.AS_STRING, true)
+
+    @ParameterizedTest
+    @CsvSource(
+        "CONJOINED,AS_GUID,false", "CONJOINED,AS_GUID,true", "CONJOINED_ACROSS_TENANTS,AS_GUID,false", "CONJOINED_ACROSS_TENANTS,AS_GUID,true",
+        "CONJOINED_ACROSS_TENANTS,AS_STRING,false", "CONJOINED_ACROSS_TENANTS,AS_STRING,true",
+    )
+    fun sessions_appending_to_the_same_streams_in_opposite_orders_never_deadlock_under_conjoined_tenancy(by: AppendedBy, identity: StreamIdentity, expectedVersions: Boolean) =
+        oppositeOrders(identity, expectedVersions, by)
 }
 
 class EventAppendConcurrencyRegressionsTests : EventAppendConcurrencyRegressionsTestsBase("events_append_concurrency", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)

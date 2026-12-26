@@ -1,5 +1,6 @@
 package net.jasperfx.marten.storage
 
+import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.marten.DocumentMapping
@@ -17,18 +18,25 @@ import java.util.UUID
  * stored with optimistic concurrency puts its version here, a write that went through puts the new one, and the next
  * write of that id expects it. One per session and tenant, since the same id is another document in another tenant.
  */
-internal class VersionTracker {
+internal class VersionTracker(
+    private val shared: VersionTracker? = null,
+    /** The types whose versions are kept in [shared]: those with no tenant, for the tracker of a nested session. */
+    private val isShared: (Class<*>) -> Boolean = { false },
+) {
     private var byType: HashMap<Class<*>, HashMap<Any, UUID>>? = null
 
-    fun versionFor(type: Class<*>, id: Any): UUID? = byType?.get(type)?.get(id)
+    private fun of(type: Class<*>): VersionTracker = if (shared != null && isShared(type)) shared else this
+
+    fun versionFor(type: Class<*>, id: Any): UUID? = of(type).byType?.get(type)?.get(id)
 
     fun store(type: Class<*>, id: Any, version: UUID) {
-        (byType ?: HashMap<Class<*>, HashMap<Any, UUID>>().also { byType = it }).getOrPut(type) { HashMap() }[id] = version
+        val tracker = of(type)
+        (tracker.byType ?: HashMap<Class<*>, HashMap<Any, UUID>>().also { tracker.byType = it }).getOrPut(type) { HashMap() }[id] = version
     }
 
-    fun clear(type: Class<*>, id: Any) { byType?.get(type)?.remove(id) }
+    fun clear(type: Class<*>, id: Any) { of(type).byType?.get(type)?.remove(id) }
 
-    fun clearAll(type: Class<*>) { byType?.remove(type) }
+    fun clearAll(type: Class<*>) { of(type).byType?.remove(type) }
 }
 
 /**
@@ -105,6 +113,9 @@ internal interface DocumentStorage<T : Any> {
      * of a hierarchy, the hierarchy's own type, since an id names one row of the shared table whatever its class.
      */
     val identityType: Class<*> get() = documentType
+
+    /** Whether the table has a tenant in its key, so that one id is a document of each tenant. */
+    val conjoined: Boolean get() = false
 
     /** The document's id. */
     fun identity(document: T): Any
@@ -282,6 +293,7 @@ internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType
     override val featureType: Class<*>? get() = root.featureType
     override val readsEventTables: Boolean get() = root.readsEventTables
     override val identityType: Class<*> get() = root.identityType
+    override val conjoined: Boolean get() = root.conjoined
 
     override fun identity(document: T): Any = root.identity(document)
     override fun assignIdentity(document: T): Any = root.assignIdentity(document)
@@ -447,6 +459,15 @@ internal class DocumentStorageRegistry(private val database: MartenDatabase, pri
         val known = find(type)
         if (known == null && !DocumentIdentity.hasIdMember(type)) return null
         return storageFor(type)
+    }
+
+    /**
+     * Whether a document of [type] belongs to a tenant: its mapping is conjoined. A class no storage is made for yet
+     * is one of the store's aggregates, which belong to a tenant where the events do.
+     */
+    fun belongsToTenant(type: Class<*>): Boolean = when (val storage = find(type)) {
+        null -> database.options.events.tenancyStyle == TenancyStyle.CONJOINED
+        else -> storage.conjoined
     }
 
     /** The type whose identity map and versions hold documents of [type]: the hierarchy's own type for a sub-class. */

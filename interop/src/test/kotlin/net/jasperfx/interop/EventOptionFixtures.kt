@@ -5,6 +5,7 @@ import net.jasperfx.events.EventNamingStyle
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.StoreOptions
+import net.jasperfx.projections.SnapshotLifecycle
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.StatementResult
 import net.jasperfx.weasel.StorageOperation
@@ -72,7 +73,16 @@ object EventOptionShapes {
 
     private val conjoinedShapes: Map<String, Boolean> = listOf(false, true).associateBy { conjoined(it) }
 
-    val names: Set<String> = metadataShapes.keys + appendShapes.keys + conjoinedShapes.keys + setOf(INDEXES, IGNORED_INDEX, NAMES_MAPPED, NAMES_SMARTER, NAMES_FULL)
+    /** #49, several tenants: conjoined events with an inline snapshot, for one stream identity and one append mode. */
+    fun tenants(keyed: Boolean, quick: Boolean): String = "event-tenants-" + (if (quick) "quick-" else "") + (if (keyed) "string" else "guid")
+
+    private val tenantShapes: Map<String, Pair<Boolean, Boolean>> =
+        listOf(false, true).flatMap { keyed -> listOf(false, true).map { quick -> tenants(keyed, quick) to (keyed to quick) } }.toMap()
+
+    /** The four shapes of [tenants]. Parity shapes. */
+    val TENANTS: Set<String> = tenantShapes.keys
+
+    val names: Set<String> = metadataShapes.keys + appendShapes.keys + conjoinedShapes.keys + tenantShapes.keys + setOf(INDEXES, IGNORED_INDEX, NAMES_MAPPED, NAMES_SMARTER, NAMES_FULL)
 
     private val cargo: List<Class<*>> = listOf(
         CargoEvents.Loaded::class.java, CargoEvents.Unloaded::class.java, CargoWeighed::class.java, CargoSealed::class.java,
@@ -122,6 +132,16 @@ object EventOptionShapes {
         if (conjoined != null) {
             EventSliceShapes.configureLive(options, conjoined)
             options.events { it.tenancyStyle(TenancyStyle.CONJOINED) }
+            return
+        }
+        val tenants = tenantShapes[shape]
+        if (tenants != null) {
+            val (keyed, quick) = tenants
+            EventSliceShapes.configureLive(options, keyed)
+            options.events { it.tenancyStyle(TenancyStyle.CONJOINED).appendMode(if (quick) EventAppendMode.QUICK else EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS) }
+            val trip: Class<out Any> = if (keyed) InteropKeyedTrip::class.java else InteropTrip::class.java
+            options.projections { it.snapshot(trip, SnapshotLifecycle.INLINE) }
+            options.document(trip) { it.multiTenanted() }
             return
         }
         when (shape) {

@@ -212,7 +212,7 @@ transaction.
 | `ejectAllPendingChanges()` | discards the pending work and keeps the map |
 | The map outlives `saveChanges()` | it lives as long as the session |
 | A batched `load` reads from and fills the map | two reads of one id in one batch give one instance |
-| A session for another tenant has its own map | below |
+| A session for another tenant has its own map of conjoined documents, and shares the map of the others | below |
 
 **The aggregate identity map.** `StoreOptions.events.useIdentityMapForAggregates` (on by default, as Marten's
 `Events.UseIdentityMapForAggregates`) keeps the aggregate a session fetched for writing in that session, in a
@@ -225,7 +225,10 @@ The [fetches](EVENTS.md#the-latest-aggregate) answer from it: a later fetch of t
 
 - It **shares the unit of work, the transaction and the listeners** of the session it came from: one
   `saveChanges()`, on either, writes the work of both in one composite.
-- It has **an identity map of its own**, because a conjoined document belongs to its tenant (marten#4801).
+- It has **an identity map and known versions of its own** for conjoined types, because a conjoined document belongs to
+  its tenant (marten#4801). **A document of a type with no tenant is one document for all of them** (marten#4947): the
+  sessions of one unit of work share its instance and its version.
+- Its events are its tenant's: [conjoined tenancy](EVENTS.md#conjoined-tenancy).
   `forTenant` with the session's own tenant returns the session itself.
 - One session per tenant is created and kept. **Closing it does nothing**; close the session it came from.
 

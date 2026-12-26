@@ -21,7 +21,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-reads` | 76 | 55 | 0 | 0 | 0 | 55 |
 | `aggregation-live-inline` | 48 | 51 | 0 | 0 | 1 | 52 |
 | `fetch-for-writing` | 70 | 79 | 0 | 0 | 0 | 79 |
-| `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
+| `event-conjoined-tenancy` | 26 | 15 | 0 | 0 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 67 | 0 | 1 | 0 | 68 |
 | `documents-versioning-metadata` | 68 | 37 | 0 | 0 | 0 | 37 |
@@ -31,7 +31,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-linq-queries` | 40 | 0 | 0 | 40 | 0 | 40 |
 | `document-indexes-search` | 10 | 0 | 0 | 10 | 0 | 10 |
 | `patching` ([#39](https://github.com/JasperFx/CritterStackOnTheJVM/issues/39)) | 63 | 51 | 0 | 0 | 0 | 51 |
-| `inline-projections` | 43 | 18 | 0 | 9 | 0 | 27 |
+| `inline-projections` | 43 | 19 | 0 | 8 | 0 | 27 |
 | `daemon-core` | 93 | 1 | 0 | 115 | 0 | 116 |
 | `daemon-errors` | 58 | 0 | 0 | 55 | 0 | 55 |
 | `rebuilds` | 54 | 0 | 0 | 63 | 0 | 63 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 425 | 0 | 1211 | 2 | 1638 |
+| **Total** | 1638 | 441 | 0 | 1195 | 2 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -338,31 +338,31 @@ Node: `event-conjoined-tenancy`. Its shared configuration also registers the asy
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `events_appended_for_one_tenant_are_not_visible_to_another` | deferred | `event-conjoined-tenancy` |  |
-| `a_tenant_sees_its_own_events` | deferred | `event-conjoined-tenancy` |  |
-| `the_same_stream_id_lives_independently_in_two_tenants` | deferred | `event-conjoined-tenancy` |  |
-| `two_tenants_starting_one_stream_id_in_a_single_save_get_two_streams` | deferred | `event-conjoined-tenancy` | gated by `SupportsSessionTenantSwitching` |
-| `stream_state_is_scoped_to_the_tenant` | deferred | `event-conjoined-tenancy` |  |
-| `stream_state_is_null_for_a_tenant_that_has_no_such_stream` | deferred | `event-conjoined-tenancy` |  |
-| `every_event_is_stamped_with_its_tenant` | deferred | `event-conjoined-tenancy` |  |
-| `live_aggregation_is_scoped_to_the_tenant` | deferred | `event-conjoined-tenancy` |  |
-| `appending_to_one_tenant_does_not_move_another_tenants_version` | deferred | `event-conjoined-tenancy` |  |
-| `query_events_filtered_by_tenant_id` | deferred | `event-conjoined-tenancy` |  |
-| `query_events_composes_the_tenant_filter_with_other_filters` | deferred | `event-conjoined-tenancy` |  |
+| `events_appended_for_one_tenant_are_not_visible_to_another` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `a_tenant_sees_its_own_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `the_same_stream_id_lives_independently_in_two_tenants` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `two_tenants_starting_one_stream_id_in_a_single_save_get_two_streams` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt | gated by `SupportsSessionTenantSwitching` |
+| `stream_state_is_scoped_to_the_tenant` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `stream_state_is_null_for_a_tenant_that_has_no_such_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `every_event_is_stamped_with_its_tenant` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `live_aggregation_is_scoped_to_the_tenant` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `appending_to_one_tenant_does_not_move_another_tenants_version` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `query_events_filtered_by_tenant_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `query_events_composes_the_tenant_filter_with_other_filters` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
 | `query_stream_states_scoped_to_a_tenant` | deferred | `event-linq-queries` | uses an event queryable |
 | `every_tenants_streams_are_queryable_store_wide` | deferred | `event-linq-queries` | gated by `SupportsAllTenantStreamStates`; uses an event queryable |
 | `tenant_scoped_stream_states_carry_their_tenant` | deferred | `event-linq-queries` | gated by `SupportsAllTenantStreamStates`; uses an event queryable |
 | `with_the_default_tenant_disabled_streams_are_still_queryable_store_wide` | deferred | `event-linq-queries` | gated by `SupportsAllTenantStreamStates`, `SupportsDisablingDefaultTenant`; uses an event queryable |
-| `read_only_event_store_opened_for_a_tenant_scopes_the_tenant_less_reads` | deferred | `event-conjoined-tenancy` |  |
+| `read_only_event_store_opened_for_a_tenant_scopes_the_tenant_less_reads` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
 | `inline_and_async_snapshots_of_a_shared_stream_id_stay_isolated_per_tenant` | deferred | `daemon-core` | gated by `SupportsAsyncDaemon`; uses the async daemon |
 | `archiving_a_stream_in_one_tenant_leaves_the_same_stream_id_live_in_another` | deferred | `stream-lifecycle` | uses stream archiving |
 | `archiving_is_tenant_scoped_under_string_stream_identity` | deferred | `stream-lifecycle` | uses stream archiving |
 | `with_the_default_tenant_disabled_every_read_route_is_reachable_through_a_tenant_scope` | deferred | `event-linq-queries` | gated by `SupportsDisablingDefaultTenant`; uses an event queryable |
 | `projection_side_effect_messages_carry_the_event_tenant` | deferred | `subscriptions-side-effects` | gated by `SupportsAsyncDaemon`, `SupportsMessageOutbox`; uses a projection other than a single-stream snapshot, the async daemon, projection side effects |
 | `async_rebuild_across_many_tenants_produces_one_document_per_tenant_stream` | deferred | `rebuilds` | gated by `SupportsAsyncDaemon`; uses the async daemon, a projection rebuild |
-| `a_tenant_stream_started_for_an_aggregate_records_its_aggregate_type` | deferred | `event-conjoined-tenancy` |  |
-| `a_stream_started_through_a_session_switched_to_a_tenant_records_its_aggregate_type` | deferred | `event-conjoined-tenancy` | gated by `SupportsSessionTenantSwitching` |
-| `an_inline_multi_stream_projection_writes_each_tenants_document_into_that_tenant` | deferred | `inline-projections` | uses a projection other than a single-stream snapshot |
+| `a_tenant_stream_started_for_an_aggregate_records_its_aggregate_type` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
+| `a_stream_started_through_a_session_switched_to_a_tenant_records_its_aggregate_type` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt | gated by `SupportsSessionTenantSwitching` |
+| `an_inline_multi_stream_projection_writes_each_tenants_document_into_that_tenant` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ConjoinedEventTenancyCompliance.kt |  |
 | `a_rebuilt_multi_stream_projection_puts_each_document_back_into_its_tenant` | deferred | `rebuilds` | gated by `SupportsAsyncDaemon`; uses a projection other than a single-stream snapshot, the async daemon, a projection rebuild |
 
 ## DateOnlyIdDocumentCompliance
@@ -971,7 +971,7 @@ Node: `event-append-complete`.
 | `starting_the_same_stream_again_on_the_session_that_started_it_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
 | `a_stream_cannot_be_started_without_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
 | `a_string_keyed_stream_cannot_be_started_without_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
-| `under_conjoined_tenancy_starting_an_existing_stream_in_its_own_tenant_is_refused` | deferred | `event-conjoined-tenancy` | gated by `SupportsConjoinedEventTenancy`; uses conjoined event tenancy |
+| `under_conjoined_tenancy_starting_an_existing_stream_in_its_own_tenant_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt | gated by `SupportsConjoinedEventTenancy` |
 | `appending_optimistically_to_a_string_key_that_does_not_exist_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
 | `appending_exclusively_to_a_string_key_that_does_not_exist_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
 | `an_optimistic_append_fails_when_another_write_commits_first` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventAppendCompliance.kt |  |
