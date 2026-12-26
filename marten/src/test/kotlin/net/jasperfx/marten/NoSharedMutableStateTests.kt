@@ -162,6 +162,7 @@ class NoSharedMutableStateTests {
         // Adding a line here is a decision: the state must be the same whichever store asks, and bounded
         val expected = listOf(
             "jasperfx/src/main/java/net/jasperfx/events/EventIdentity.java SOURCES",
+            "jasperfx/src/main/java/net/jasperfx/events/tags/DcbTagMembers.java MEMBERS",
             "jasperfx/src/main/java/net/jasperfx/internal/ClassLookup.java EMPTY",
             "jasperfx/src/main/java/net/jasperfx/internal/KeyLookup.java EMPTY",
             "jasperfx/src/main/java/net/jasperfx/projections/Evolvers.java CACHE",

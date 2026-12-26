@@ -9,6 +9,10 @@ import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.TenantIdStyle
 import net.jasperfx.events.fetching.AggregateWriteCache
 import net.jasperfx.events.fetching.RecentlyUsedAggregateWriteCache
+import net.jasperfx.events.tags.EventTagRule
+import net.jasperfx.events.tags.TagTypeRegistration
+import net.jasperfx.marten.events.ConfiguredTagTypes
+import net.jasperfx.marten.events.DcbConflictScope
 import net.jasperfx.weasel.Extension
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.RetryPolicy
@@ -20,6 +24,7 @@ import net.jasperfx.weasel.schema.SchemaObject
 import java.time.Clock
 import java.time.Duration
 import java.util.function.Consumer
+import java.util.function.Function
 import javax.sql.DataSource
 
 /**
@@ -597,6 +602,26 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
     val ignoredIndexes: List<String> = java.util.List.copyOf(b.ignoredIndexes)
 
     /**
+     * The event tag types, in the order they were registered: Marten's `Events.TagTypes` as configured. Each has a
+     * table of its own and a parameter of `mt_quick_append_events`, in this order, so a .NET store on the same schema
+     * registers the same types in the same order. The store adds the ones it finds by itself ([autoDiscoverTagTypes]).
+     */
+    val tagTypes: List<TagTypeRegistration> = java.util.List.copyOf(b.tagTypes.tagTypes().map(TagTypeRegistration::copy))
+
+    /** The rules that derive tags from an event's data, in order: Marten's `Events.TagRules`. */
+    val tagRules: List<EventTagRule> = b.tagTypes.tagRules()
+
+    /**
+     * Whether the store registers the tag types it can find by itself: Marten's `Events.AutoDiscoverTagTypes`, on by
+     * default as in Marten 10. They are the strong-typed id of each registered aggregate projection, for its aggregate,
+     * and the type of each [net.jasperfx.events.DcbTag] member of the event types known when the store is built.
+     */
+    val autoDiscoverTagTypes: Boolean = b.autoDiscoverTagTypes
+
+    /** What makes a later append conflict with a boundary read by its tags: Marten's `Events.DcbConflictScope`. */
+    val dcbConflictScope: DcbConflictScope = b.dcbConflictScope
+
+    /**
      * The clock that stamps an event's timestamp when the application set none: Marten's `Events.TimeProvider`.
      * Read once per stream in a save, and cut to microseconds as Npgsql cuts it.
      */
@@ -621,6 +646,9 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
             .useIdentityMapForAggregates(useIdentityMapForAggregates).aggregateWriteCache(aggregateWriteCache)
             .useMandatoryStreamTypeDeclaration(useMandatoryStreamTypeDeclaration)
             .appendMode(appendMode).useExclusiveLockOnConcurrentAppends(useExclusiveLockOnConcurrentAppends)
+            .autoDiscoverTagTypes(autoDiscoverTagTypes).dcbConflictScope(dcbConflictScope)
+        for (tag in tagTypes) builder.tagTypes.keep(tag.copy())
+        for (rule in tagRules) builder.tagTypes.keep(rule)
         builder.databaseSchemaName = explicitSchema
         return builder
     }
@@ -653,6 +681,9 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
         internal val ignoredIndexes: LinkedHashSet<String> = LinkedHashSet()
         internal var namingStyle: EventNamingStyle = EventNamingStyle.CLASSIC_TYPE_NAME
         internal var clock: Clock = Clock.systemUTC()
+        internal val tagTypes: ConfiguredTagTypes = ConfiguredTagTypes()
+        internal var autoDiscoverTagTypes: Boolean = true
+        internal var dcbConflictScope: DcbConflictScope = DcbConflictScope.TAG_VALUE_AND_EVENT_TYPE
 
         /** A schema for the event store apart from the documents'. Lower-cased, as Marten does. */
         fun databaseSchemaName(value: String): Builder { databaseSchemaName = StoreOptions.schemaName(value); return this }
@@ -790,6 +821,72 @@ class EventStoreOptions private constructor(b: Builder, storeSchema: String) {
          * anything else, or the other kind, or that is also an event type, is refused.
          */
         fun streamIdType(type: Class<*>): Builder { streamIdTypes.add(type); return this }
+
+        /**
+         * Register a type that events are tagged with: Marten's `Events.RegisterTagType<TTag>()`. It wraps one
+         * `String`, `UUID`, `int`, `long`, `short` or `LocalDate`: a record with one component, or a class with one
+         * field, a Kotlin value class among them. Its table is named for the class (`StudentId`:
+         * `mt_event_tag_student_id`). The first registration of a type is the one that holds.
+         */
+        fun registerTagType(tagType: Class<*>): Builder { tagTypes.registerTagType(tagType); return this }
+
+        /** As above, with [configure] to name the type's aggregate or make it a stream identity. */
+        fun registerTagType(tagType: Class<*>, configure: Consumer<TagTypeRegistration>): Builder {
+            configure.accept(tagTypes.registerTagType(tagType))
+            return this
+        }
+
+        /** As above, with the table named `mt_event_tag_<tableSuffix>`: Marten's `RegisterTagType<TTag>(tableSuffix)`. */
+        fun registerTagType(tagType: Class<*>, tableSuffix: String): Builder { tagTypes.registerTagType(tagType, tableSuffix); return this }
+
+        fun registerTagType(tagType: Class<*>, tableSuffix: String, configure: Consumer<TagTypeRegistration>): Builder {
+            configure.accept(tagTypes.registerTagType(tagType, tableSuffix))
+            return this
+        }
+
+        /**
+         * Register a tag type of any shape, whose value [unwrapper] reads: Marten's
+         * `RegisterTagType<TTag, TInner>(unwrapper)`. A tag of a type that does not wrap exactly that value is written
+         * and queried by, and cannot be read back.
+         */
+        fun <TAG : Any, V : Any> registerTagType(tagType: Class<TAG>, valueType: Class<V>, unwrapper: Function<in TAG, out V?>): Builder {
+            tagTypes.registerTagType(tagType, valueType, unwrapper)
+            return this
+        }
+
+        fun <TAG : Any, V : Any> registerTagType(tagType: Class<TAG>, valueType: Class<V>, unwrapper: Function<in TAG, out V?>, tableSuffix: String): Builder {
+            tagTypes.registerTagType(tagType, valueType, unwrapper, tableSuffix)
+            return this
+        }
+
+        fun <TAG : Any, V : Any> registerTagType(
+            tagType: Class<TAG>, valueType: Class<V>, unwrapper: Function<in TAG, out V?>, tableSuffix: String, configure: Consumer<TagTypeRegistration>,
+        ): Builder {
+            configure.accept(tagTypes.registerTagType(tagType, valueType, unwrapper, tableSuffix))
+            return this
+        }
+
+        /** Marten's `Events.AutoDiscoverTagTypes`: register the tag types the store finds by itself. On by default. */
+        fun autoDiscoverTagTypes(value: Boolean): Builder { autoDiscoverTagTypes = value; return this }
+
+        /** Marten's `Events.DcbConflictScope`. [DcbConflictScope.TAG_VALUE_AND_EVENT_TYPE] unless set. */
+        fun dcbConflictScope(value: DcbConflictScope): Builder { dcbConflictScope = value; return this }
+
+        /**
+         * Tag every event of [eventType], or of a class that extends or implements it, with what [rule] returns: Marten's
+         * `Events.TagWith<TEvent>(rule)`. A null return leaves the event untagged, and a tag type the event has already
+         * is left alone. The tag's type has to be a registered one.
+         */
+        fun <E : Any> tagWith(eventType: Class<E>, rule: Function<in E, out Any?>): Builder { tagTypes.tagWith(eventType, rule); return this }
+
+        /** As above, and says which type of tag the rule makes: Marten's `Events.TagWith<TEvent, TTag>(rule)`. */
+        fun <E : Any, TAG : Any> tagWith(eventType: Class<E>, tagType: Class<TAG>, rule: Function<in E, out TAG?>): Builder {
+            tagTypes.tagWith(eventType, tagType, rule)
+            return this
+        }
+
+        /** One rule that makes every tag of every event: Marten's `Events.TagEventsBy(tagger)`. Null or nothing for none. */
+        fun tagEventsBy(tagger: Function<Any, out Iterable<*>?>): Builder { tagTypes.tagEventsBy(tagger); return this }
 
         /** The clock that stamps events: Marten's `Events.TimeProvider`. The system's UTC clock unless set. */
         fun clock(value: Clock): Builder { clock = value; return this }
