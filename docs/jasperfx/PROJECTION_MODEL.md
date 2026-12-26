@@ -15,13 +15,15 @@ does not have, and says what the later nodes find ready.
 |---|---|
 | `JasperFx.Events` (root) | `net.jasperfx.events` |
 | `JasperFx.Events.Projections`, `.Aggregation` | `net.jasperfx.projections` |
+| `JasperFx.Events.Grouping` | `net.jasperfx.events.grouping` |
 | `JasperFx.Events.Daemon` | `net.jasperfx.events.daemon` |
 | `JasperFx.Events.Daemon.HighWater` | `net.jasperfx.events.daemon.highwater` |
 | `JasperFx.Events.Upcasting` | `net.jasperfx.events.upcasting` |
 | `JasperFx.AgentStatus` | `net.jasperfx.AgentStatus` |
 
 The module stays pure Java with no dependencies. `jasperfx-kotlin` adds the Kotlin forms that read a class from a
-type argument (`upcast<Old, New> { … }`); each does what the Java call that names the classes does.
+type argument (`upcast<Old, New> { … }`, `identity<OrderPlaced, CustomerId> { … }`); each does what the Java call
+that names the classes does.
 
 ## The rules of the translation
 
@@ -49,6 +51,21 @@ type argument (`upcast<Old, New> { … }`); each does what the Java call that na
   `DbException.IsTransient` is `SQLTransientException` or `SQLRecoverableException`; a cancelled statement is
   SQLSTATE 57014; `ObjectDisposedException` is a `ClosedChannelException` or a `SQLException` of class 08;
   `OperationCanceledException` is `InterruptedException` or `CancellationException`.
+- **No session and no operations type parameters.** JasperFx's projection types are generic over a store's
+  `TQuerySession` and `TOperations`. Here a projection reads through `ProjectionSession` and writes through
+  `StorageOperations` (which is a `ProjectionSession`), two contracts a store implements, so a type has one form
+  where JasperFx has one with a session and one without (`TenantedEventSlicer`, `EventSlicer<TDoc, TId>` and
+  `EventSlicer<TDoc, TId, TQuerySession>`).
+- **A class argument where .NET reads a type argument.** `identity(OrderPlaced.class, OrderPlaced::customer)`,
+  `enrichWith(Customer.class)`, `References.tryFind(events, Customer.class)`. Where two .NET overloads differ only
+  in whether the lambda takes the data or the event, the one over the event has its own name
+  (`identityFromEvent`, `identitiesFromEvent`, `fanOutEvent`, `addEventsByEnvelope`): Java cannot tell two
+  lambdas apart by their parameter type.
+- **No expression trees.** A fan-out or an identity is a function. JasperFx reads the member a fan-out expression
+  names only to compile it, so nothing is lost.
+- **Strong-typed identifiers.** `StrongTypedIds` is the JVM twin of `ValueTypeInfo`: an identifier is a `UUID`, a
+  `String`, an `int` or a `long`, or a type that wraps one (a record of one component, a Kotlin value class, or a
+  class with a `value()` / `getValue()` and a constructor or a static factory), by the document id rule.
 - **Lookups.** Where JasperFx holds an `ImHashMap`, the JVM type holds a `KeyLookup` or a `ClassLookup`
   (`docs/core/INTERNAL_LOOKUPS.md`).
 
@@ -88,7 +105,15 @@ type argument (`upcast<Old, New> { … }`); each does what the Java call that na
 | `Daemon/DeadLetterShardCount` | `DeadLetterShardCount` |
 | `Daemon/EventRangeCount` | `EventRangeCount` |
 | `Daemon/EventRequest` | `EventRequest`, without the running handles |
+| `Daemon/ParkedIdentity` | `ParkedIdentity` and its key, query and request records, `ParkedIdentityText`, `ParkedLimitReachedException` (with the identity wrap and unwrap of push 2); `UnreadableEvent` is in push 1 with `EventPage` |
 | `Daemon/IProjectionDistributor` | `ProjectionLockIds.compute` only, bit for bit (a JVM and a .NET node must take the same advisory lock); the distributor itself is `daemon-core` |
+| `Daemon/ISubscriptionController` | `SubscriptionController` |
+| `Daemon/ISubscriptionAgent` | `SubscriptionAgent`: the data members and the calls the model makes; start, stop, drain and replay are the daemon's |
+| `Daemon/IEventLoader` | `EventLoader`, `EventFilter` is its own file |
+| `Daemon/IEventFilter` | `EventFilter` |
+| `Daemon/IProjectionStorage` | `ProjectionStorage<S, ID>`, with the `applyInline` rule |
+| `Daemon/IAggregationProjection` | `AggregationProjection<S, ID>`, `AggregationScope` |
+| `Daemon/IGroupedProjectionRunner` | `SliceBehavior`; the runner contract joins with `daemon-core` |
 
 ### Upcasting
 
@@ -117,6 +142,48 @@ type argument (`upcast<Old, New> { … }`); each does what the Java call that na
 | `Projections/IPublishesTables` | `PublishesTables`, `PublishesTypes` |
 | `Projections/ProjectionExceptions` | `ProjectionExceptions`, an instance a store owns |
 | `Projections/InvalidEventToStartAggregateException` | same name |
+| `Projections/EventRange` | `projections.EventRange`; `markSliceAction` names the document class |
+| `Projections/IdentityAccess` | `IdentityAccess`, `IdentityAccessClass`, `IdentityEventSource`, `IdentitySourcePlan`, `HasIdentityAccess` |
+| `Projections/IdentityEvents` | `IdentityEventLoadRequest`, `IdentityEventsRequest`, `IdentityEventPage`, `IdentityScanProgress` |
+| `Projections/IEventEnrichment` | `EventEnrichment` |
+| `Projections/ITenantedQuerySession` | `TenantedProjectionSession` |
+| `Projections/IMetadataApplication` | `MetadataApplication` |
+| `Projections/ITagGroupedProjection` | `TagGroupedProjection`, the contract only (the tag tables are `dcb-queries-projections`) |
+| `Projections/IProjectionBatch` | `ProjectionBatch`, what a store's batch implements |
+| `Projections/IInlineProjection` | `InlineProjection` |
+
+### Grouping and slicing
+
+| JasperFx.Events | JVM |
+|---|---|
+| `Grouping/IEventSlicer` | `grouping.EventSlicer`, `TypedEventSlicer<S, ID>`, `AggregateGrouper<ID>` (`IJasperFxAggregateGrouper`), `AcrossTenantSlicer` |
+| `Grouping/EventSlicer` | `grouping.RuleBasedEventSlicer<S, ID>`, with and without a session as one class |
+| `Grouping/SliceGroup` | `grouping.SliceGroup<S, ID>` with the enrichment steps (`EntityStep`, `EventsStep`, `EventStep`, `IdentityStep`) |
+| `Grouping/IEventGrouping` | `grouping.EventGrouping<ID>`, `TenancyGrouping` |
+| `Grouping/IdentityRules` | `grouping.IdentityRules<ID>`, `IdentityRuleLog` |
+| `Grouping/IFanOutRule` | `FanOutRule`, `FanoutMode` |
+| `Grouping/FanOutOperator` | `FanOutOperator`: `ofData` and `ofEvent`, functions where .NET takes expressions |
+| `Grouping/ByStream` | `ByStream` |
+| `Grouping/ISingleStreamSlicer` | `SingleStreamSlicer`, a marker |
+| `Grouping/NulloEventSlicer` | `NulloEventSlicer` |
+| `Grouping/TenantGroup` | `TenantGroup` |
+| `Grouping/TenantRollupSlicer` | `TenantRollupSlicer` |
+| `Grouping/TenantedEventSlicer` | `TenantedEventSlicer` |
+| `Grouping/EventListExtensions` | `EventLists` |
+
+### Aggregation
+
+| JasperFx.Events | JVM |
+|---|---|
+| `Aggregation/JasperFxMultiStreamProjectionBase` | `projections.MultiStreamProjection<S, ID>`: grouping rules by event class and function, one overridden `evolve` or `determineAction`, the inline pass |
+| `Aggregation/JasperFxAggregationProjectionBase` | in `MultiStreamProjection`: what a multi-stream projection needs (identity, slicing, enrichment, delete events, side effects, validity); the conventional-method plumbing is not ported |
+| `Aggregation/JasperFxAggregationProjectionBase.IdentityEvents` | in `MultiStreamProjection`: `identityAccess`, `identitySources`, `sliceForIdentity`, `coerceIdentity`, `refoldIdentity`; the read loop is the store's |
+| `Aggregation/IAggregateProjection` | `AggregateProjection` |
+| `Aggregation/IAggregator` | `Aggregator<S, ID>`, `SnapshotAction<S>` |
+| `Aggregation/IAggregatorSource` | `AggregatorSource` |
+| `Aggregation/AggregationCaching` | `AggregateCaching` (the limit) with `AggregateCache`, `DictionaryAggregateCache`, `NulloAggregateCache` and `AggregateCacheSource`; the cache that evicts is the daemon's |
+| `Aggregation/IIdentitySetter` | `IdentitySetter<S, ID>` |
+| `Aggregation/IRefersToAggregate` | `RefersToAggregate`, a marker |
 
 ### Root types
 
@@ -129,6 +196,84 @@ type argument (`upcast<Old, New> { … }`); each does what the Java call that na
 | `EventRangeCursor` | `events.EventRangeCursor` |
 | `Backfills` | `events.BackfillRun`, `BackfillProgress` |
 | `IEventDatabase` | `events.EventDatabase`: the members the model calls (identity, progress, floors, marks); the rest joins with the daemon nodes that implement them |
+| `EventSlice` | `events.EventSlice<S, ID>`, `EventSliceView` (`IEventSlice`), `AggregateEventSlice<S>` (`IEventSlice<T>`) |
+| `References` | `References<T>`, found by the entity's class |
+| `Updated` | `Updated<T>`, `UpdatedEntity` |
+| `Deleted` | `ProjectionDeleted<S, ID>`, `ProjectionDeletion`, `DeletedIdentity` |
+| `IMessageSink` | `MessageSink` |
+| `MessageMetadata` | `MessageMetadata` |
+| `IStorageOperations` | `StorageOperations`, the write contract a projection is handed |
+
+
+## A multi-stream projection
+
+`MultiStreamProjection<S, ID>` is JasperFx's `JasperFxMultiStreamProjectionBase` with the parts of
+`JasperFxAggregationProjectionBase` it needs: one document of type `S` per identity `ID`, built from the events of
+many streams. The grouping rules are declared in the constructor and the events are applied by one overridden
+method. Plain Java, no annotation processor:
+
+```java
+public final class CustomerTotalsProjection extends MultiStreamProjection<CustomerTotals, CustomerId> {
+    public CustomerTotalsProjection() {
+        identity(OrderPlaced.class, OrderPlaced::customer);
+        identity(Parcel.class, Parcel::customer);
+        fanOut(Shipment.class, Shipment::parcels, FanoutMode.BEFORE_GROUPING);
+        deleteEvent(CustomerClosed.class);
+    }
+
+    @Override
+    public CustomerTotals evolve(CustomerTotals snapshot, CustomerId id, EventEnvelope<?> event) {
+        var totals = snapshot != null ? snapshot : new CustomerTotals();
+        switch (event.data()) {
+            case OrderPlaced placed -> totals.total += placed.amount();
+            case Parcel parcel -> totals.weight += parcel.weight();
+            default -> { }
+        }
+        return totals;
+    }
+}
+```
+
+- **The types** `S` and `ID` are read from the class's declaration, or handed to the protected constructor by a
+  projection that is itself generic.
+- **What applies events** is exactly one of four methods, found by which one the class overrides: `evolve`,
+  `evolveAsync` (a `CompletionStage`, awaited on the calling thread), `determineAction(snapshot, id, events)`, or
+  the full `determineAction(session, snapshot, id, identitySetter, events)`. None, or more than one, is an
+  `InvalidProjectionException` when the projection is registered (`assembleAndAssertValidity`), and so is a
+  projection with no grouping rule. There are no conventional `Apply` / `Create` / `ShouldDelete` methods here:
+  those are the KSP processor's, for single-stream aggregates. `SnapshotAction<S>` is the pair .NET returns as a
+  tuple.
+- **The grouping rules**: `identity` and `identities` (from the event's data), `identityFromEvent` and
+  `identitiesFromEvent` (from the event with its metadata), `identityFromStream(eventType)` and
+  `identityFromTag(tagType)` (declared, so the store can find one identity's events without the functions),
+  `customGrouping(AggregateGrouper)` for a rule that reads the database, `rollUpByTenant()`, and `fanOut` /
+  `fanOutEvent`, before or after grouping. A rule for an interface or a base class takes every event whose data
+  is one. `IdentityRules` keeps the rules and `IdentityRuleLog` what they were, in the JVM's call names.
+- **The event filter** is what the projection declares: the classes of `@Handles` on it, of its rules, of its
+  fan-outs, `deleteEvent`, `transformsEvent` and `includeType`. An empty set is every event. The body of
+  `evolve` is never scanned.
+- **Slicing.** `buildSlicer(session)` gives the `EventSlicer` for the projection's tenancy
+  (`TenancyGrouping.RESPECT_TENANT`: a `SliceGroup` per tenant; `ACROSS_TENANTS`: one group). A `SliceGroup<S, ID>`
+  holds an `EventSlice<S, ID>` per identity. `EventRange.slice(slicer)` slices a page of the daemon and keeps the
+  groups.
+- **Enrichment.** `enrichEvents(group, session)` is where a projection reads what its slices refer to, in one
+  read per entity type: `group.enrichWith(Customer.class).forEvent(CustomerNamed.class)
+  .forEntityId(CustomerNamed::customerKey).addReferences()` adds a `References<Customer>` event to each slice,
+  `enrich(...)` hands the slice, the event and the entity to a callback, and `enrichUsingEntityQuery` lets the
+  projection read the entities itself. The entities are read through
+  `StorageOperations.fetchProjectionStorage`, or from an upstream projection's cache in a composite.
+- **Side effects.** `raiseSideEffects(operations, slice)` may append events (`slice.appendEvent`) and publish
+  messages (`slice.publishMessage`, with or without `MessageMetadata`); a message published without metadata
+  takes the correlation id, causation id and user name its slice's events agree on.
+- **The inline pass.** `apply(operations, streams)` is `InlineProjection`: it slices the events of a save, loads
+  the documents of the slices in one read per tenant, applies, and stores or deletes through
+  `ProjectionStorage.applyInline`. The events are folded in the order they were appended in the save, whatever
+  sequence the database gave them. It does not call `enrichEvents`, as JasperFx's does not, and a side effect
+  that appends an event is refused.
+- **One identity.** `identityAccess()` says how the events of one document can be found (`STREAM`, `TAG`,
+  `SLICE_INDEX`, `SCAN_ONLY`, `NOT_SUPPORTED`) and why; `identitySources()` lists where to read them;
+  `sliceForIdentity` picks the identity's events out of what was read; `refoldIdentity` builds the document
+  again from nothing. These are what a parked identity's replay and a rebuild of one document call.
 
 ## What works differently from .NET
 
@@ -159,6 +304,30 @@ type argument (`upcast<Old, New> { … }`); each does what the Java call that na
   `upcastJson(OrderPlaced.class, json -> …)`, and the base classes `TypedEventUpcaster<OLD, NEW>` and
   `JsonEventUpcaster<NEW>` take them in their constructors. `EventRegistry.upcasters()` is the store's registry.
   JasperFx's asynchronous-only transformations have no twin.
+- **Fan-out keeps every child.** A fanned-out child is a copy of its parent with the parent's id, and an event
+  equals another by its id. JasperFx 3.38.1 applies `Distinct()` to a slice's events before its fan-out rules, so
+  the children of one parent that are already in the slice (after a fan-out before grouping, or on a second
+  `FanOut` call) collapse into the first: measured on .NET, three movements of one journey come out as one. Here
+  an event is in a slice once by being the same object, and every child stays. `FanOutTests` holds both results.
+- **Fan-out before grouping is always applied to the events.** JasperFx's slicer with a session applies those
+  rules to the page's events before the grouping rules see them; its slicer without a session applies them to
+  the group, which is still empty (measured: no child reaches a slice). The JVM has the one slicer and the first
+  behavior.
+- **`References<T>`, `Updated<T>` and `ProjectionDeleted<S, ID>`** are classes found by the class of what they
+  carry (`References.tryFind(events, Customer.class)`, `References.allReferenced`), where .NET matches a closed
+  generic type. `EventRange.markSliceAction(documentType, tenantId, slice)` names the document class for the same
+  reason.
+- **An identity that is not set** is skipped by `SliceGroup.addEvent`: null, the all-zero `UUID`, and 0 for an
+  `int` or a `long`. An empty string is a value, as in .NET.
+- **The identity-access reason** is in the JVM's call names (`identity(OrderPlaced.class, ...)`,
+  `identityFromStream(eventType)`, `useSliceIndex()`), and a sentence that begins with a call name is not
+  capitalized.
+- **`MultiStreamProjection`'s custom slicer.** JasperFx's `_customSlicer` field is never assigned in 3.38.1, so
+  the branches that read it are not here; a custom rule is `customGrouping`.
+- **`DictionaryAggregateCache.store`** does nothing, as JasperFx's: it is the cache of one batch, filled by the
+  runner. `AggregateCaching` is the limit a projection sets; the cache that evicts joins with the daemon.
+- **`ParkedIdentity`** is a record made with a builder, and `ParkedIdentityText` writes an identity as the parked
+  row holds it (the stored type names are .NET's: `guid`, `string`, `int`, `long`).
 - **`ProjectionBase`** has no logger: the module has no logging API. A projection's name defaults to its class's
   simple name and its version to 1.
 - **Exceptions** carry no line that links to an error page, as the exceptions already in `jasperfx` carry none.
@@ -176,6 +345,24 @@ type argument (`upcast<Old, New> { … }`); each does what the Java call that na
 - **The store's event reads**: `UpcastingRegistry` on `EventRegistry.upcasters()`. A read asks
   `findTransformation(eventTypeName)` before it deserializes a row and hands the transformation an `UpcastPayload`
   over the row's body. The shared compliance facts about upcasting are ported by the node that wires this in.
+- **Multi-stream projections in the store** (`inline-projections`, `daemon-core`): `MultiStreamProjection`
+  whole, with its inline pass. A store implements `StorageOperations` (the session a projection writes with),
+  `ProjectionStorage<S, ID>` (load many, store, delete, set the identity; `applyInline` is here), `MessageSink`,
+  and for the daemon `ProjectionBatch`. The daemon's runner calls `buildSlicer`, `EventRange.slice`,
+  `enrichEvents`, `determineAction`, `tryApplyMetadata`, `raiseSideEffects` and `EventRange.markSliceAction` in
+  that order; `SliceBehavior` and `AggregationScope` are its two settings.
+- **Composite projections** (push 3 of this node, then the store): `EventRange.upstream`, `AggregateCacheSource`,
+  `SliceGroup.upstream`, `Updated<T>` and `ProjectionDeleted<S, ID>`, `EventSliceView`, and
+  `EventRange.updates()` / `allRecordedActions()`.
+- **Parked identities** (`daemon-errors`): `ParkedIdentity`, its key, query, request, selection and count
+  records, the replay outcome and result, `ParkedIdentityText`, `ParkedLimitReachedException`, and on the
+  projection `identityAccess()`, `identitySources()`, `sliceForIdentity`, `coerceIdentity` and `refoldIdentity`.
+  The reads behind them are `IdentityEventLoadRequest`, `IdentityEventsRequest`, `IdentityEventPage` and
+  `IdentityScanProgress`.
+- **Side effects and messages** (`subscriptions-side-effects`): `MessageSink`, `MessageMetadata`,
+  `EventSlice.publishMessages(sink | batch)` and the raised events of a slice.
+- **Projections by tag** (`dcb-queries-projections`): `identityFromTag`, `identityTagTypes()`,
+  `TagGroupedProjection`, `IdentitySourcePlan`.
 - **A store's failure rules**: `TransientFailures.addClassifier` and `ProgressionConflicts.addClassifier` for the
   store's own exceptions, and `ProjectionExceptions.registerTransientExceptionType`.
 
@@ -186,3 +373,16 @@ translated in this node, and not translated with the reason (needs a database, n
 owner, or the build-plan node it belongs to). The owner's exclusions: the discovery of generated evolvers at
 startup, the fetch planners, and the obsolete `UseOptimizedProjectionRebuilds`. No shard distribution across
 nodes: solo and hot-cold only.
+
+Of the files that were translated, these parts were left to the node that runs them:
+
+| JasperFx | Left to | Why |
+|---|---|---|
+| `EventSlice.BuildOperations`, `FastForwardForCompacting` | `daemon-core`, `stream-lifecycle` | builds a store's operations; compacting rewrites a stream |
+| `ISubscriptionAgent` start, stop, drain, replay; its metrics | `daemon-core` | threads |
+| `JasperFxAggregationProjectionBase`'s read loop over an identity's events (`LoadIdentityEventsAsync`) | `daemon-errors` | reads the database page by page; the request and page records are here |
+| `…UsingStore<TStore>()` enrichment forms | a later node | names a second store's type, and the JVM has no ancillary stores yet |
+| natural keys on an aggregation | `natural-keys` | its own node |
+| `AggregationCaching`'s evicting cache, `ISubscriptionExecution`, `IGroupedProjectionRunner` | `daemon-core` | the running execution; only the settings they read are here |
+| `ProjectionErrorHandlingDescriptor`, the descriptors a projection gives a monitor | the CritterWatch agent's node | the monitor's wire shape |
+| the conventional steps of an aggregation (`CreateEvent`, `ProjectEvent`, `DeleteEvent` lambdas, method discovery) | not ported | `evolve` is the JVM form; conventional methods are the KSP processor's |
