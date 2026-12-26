@@ -6,8 +6,12 @@ import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.events.EventQuery;
 import net.jasperfx.events.EventTag;
 import net.jasperfx.events.PagedEvents;
+import net.jasperfx.events.StreamIdentity;
 import net.jasperfx.events.tags.EventBoundary;
 import net.jasperfx.events.tags.EventTagQuery;
+import net.jasperfx.events.tags.TagValuePage;
+import net.jasperfx.events.tags.TagValueQuery;
+import net.jasperfx.events.tags.TagValueSummary;
 import net.jasperfx.marten.BatchResult;
 import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.marten.DocumentStore;
@@ -38,7 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * #51, the Java path: plain Java (javac, no Kotlin compiler and no annotation processor) declares tag types as records,
  * tags events by hand, by an annotated component and by a rule, and reads by tags, alone, in a batch and through an
- * {@link EventQuery}, and decides on what it read through {@code fetchForWritingByTags}. What is folded from tagged events is an explicit {@code evolve}.
+ * {@link EventQuery}, decides on what it read through {@code fetchForWritingByTags}, with a tag that names the stream
+ * too, and lists the values of a tag type. What is folded from tagged events is an explicit {@code evolve}.
  */
 class PlainJavaTagTests {
     public record StudentId(UUID value) {}
@@ -88,6 +93,7 @@ class PlainJavaTagTests {
     static void buildTheStore() throws SQLException {
         try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
             statement.execute("drop schema if exists plain_java_tags cascade");
+            statement.execute("drop schema if exists plain_java_tag_streams cascade");
         }
         store = StoreOptions.builder(dataSource())
             .databaseSchemaName("plain_java_tags")
@@ -206,6 +212,58 @@ class PlainJavaTagTests {
             assertEquals(new Seated(building, 12), session.getEvents().queryByTags(EventTagQuery.forTag(new Room(building, 12))).getFirst().data());
             assertFalse(session.getEvents().eventsExist(EventTagQuery.forTag(new Room(building, 13))));
         }
+    }
+
+    /** A store of string keys whose course is the key of the stream an event goes to. */
+    @Test
+    void a_tag_names_the_stream_of_a_decision() {
+        try (DocumentStore rooms = StoreOptions.builder(dataSource())
+                .databaseSchemaName("plain_java_tag_streams")
+                .events(events -> events
+                    .streamIdentity(StreamIdentity.AS_STRING)
+                    .addEventTypes(List.of(Enrolled.class, Dropped.class))
+                    .registerTagType(CourseCode.class, "course", type -> type.asStreamIdentity(true))
+                    .registerTagType(ExamDay.class, "day"))
+                .projections(projections -> projections.add(new EnrollmentProjection(), ProjectionLifecycle.LIVE))
+                .buildStore()) {
+            CourseCode course = new CourseCode("LAW-" + UUID.randomUUID());
+            ExamDay day = new ExamDay(LocalDate.of(2027, 6, 2));
+            for (String name : List.of("Ann", "Bea")) {
+                try (DocumentSession session = rooms.lightweightSession()) {
+                    EventBoundary<Enrollment> boundary = session.getEvents().fetchForWritingByTags(Enrollment.class, EventTagQuery.forTag(course).or(day));
+                    boundary.appendOne(session.getEvents().buildEvent(new Enrolled(name)).withTags(List.of(day, course)));
+                    session.saveChanges();
+                }
+            }
+            try (QuerySession session = rooms.querySession()) {
+                assertEquals(List.of(new Enrolled("Ann"), new Enrolled("Bea")),
+                    session.getEvents().fetchStream(course.value()).stream().map(EventEnvelope::data).toList());
+            }
+        }
+    }
+
+    @Test
+    void the_values_of_a_tag_type_are_listed_a_page_at_a_time() {
+        String prefix = "LIST-" + UUID.randomUUID() + "-";
+        try (DocumentSession session = store.lightweightSession()) {
+            for (String code : List.of("b", "a", "c", "a")) {
+                session.getEvents().append(UUID.randomUUID(), session.getEvents().buildEvent(new Enrolled("Ann")).withTag(new CourseCode(prefix + code)));
+            }
+            session.saveChanges();
+        }
+
+        TagValueQuery query = TagValueQuery.builder("CourseCode").prefix(prefix).pageSize(2).build();
+        TagValuePage first = store.getAdvanced().fetchTagValues(query);
+        assertEquals(List.of(prefix + "a", prefix + "b"), first.values().stream().map(TagValueSummary::value).toList());
+        TagValueSummary twice = first.values().getFirst();
+        assertEquals(2, twice.eventCount());
+        assertTrue(twice.firstSequence() < twice.lastSequence());
+
+        TagValuePage second = store.getAdvanced().fetchTagValues(query.toBuilder().after(first.nextAfter()).build());
+        assertEquals(List.of(prefix + "c"), second.values().stream().map(TagValueSummary::value).toList());
+        assertNull(second.nextAfter());
+
+        assertThrows(IllegalArgumentException.class, () -> store.getAdvanced().fetchTagValues(TagValueQuery.of("nothing")));
     }
 
     @Test

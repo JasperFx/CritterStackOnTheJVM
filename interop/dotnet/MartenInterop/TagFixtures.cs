@@ -46,15 +46,17 @@ public class SeatRoster
 
 public static class TagShapes
 {
-    public static void Configure(StoreOptions options)
+    public static void Configure(StoreOptions options, Type? identity = null)
     {
         options.UseSystemTextJsonForSerialization(casing: Casing.CamelCase);
         options.Events.AddEventType<SeatTaken>();
         options.Events.AddEventType<SeatDropped>();
         options.Events.AddEventType<SeatMoved>();
         options.Events.AddEventType<SeatNoted>();
-        options.Events.RegisterTagType<TagStudent>("student");
-        options.Events.RegisterTagType<TagCourse>("course");
+        var student = options.Events.RegisterTagType<TagStudent>("student");
+        if (identity == typeof(TagStudent)) student.AsStreamIdentity();
+        var course = options.Events.RegisterTagType<TagCourse>("course");
+        if (identity == typeof(TagCourse)) course.AsStreamIdentity();
         options.Events.RegisterTagType<TagTerm>("term");
         options.Events.RegisterTagType<TagLedger>("ledger");
         options.Events.RegisterTagType<TagRoom>("room");
@@ -86,6 +88,14 @@ public static class TagShapes
         yield return Of("tags-by-value", $"{what}, with DcbConflictScope.TagValue.", o => o.Events.DcbConflictScope = DcbConflictScope.TagValue);
         yield return Of("tags-recording-types", $"{what}, with DcbConflictScope.TagValueRecordingEventTypes.",
             o => o.Events.DcbConflictScope = DcbConflictScope.TagValueRecordingEventTypes);
+
+        yield return new("tags-streams", $"{what}, with the student as the stream's identity.", o => Configure(o, typeof(TagStudent)));
+        yield return new("tags-streams-string-quick", $"{what}, with the course as the stream's identity, for string-keyed streams with Events.AppendMode = Quick.", o =>
+        {
+            Configure(o, typeof(TagCourse));
+            o.Events.StreamIdentity = StreamIdentity.AsString;
+            o.Events.AppendMode = EventAppendMode.Quick;
+        });
 
         // Shapes the harness records what Marten does with
         yield return new("tags-mixed-case", "One tag type with upper-case letters in its table suffix.", o =>
