@@ -6,6 +6,7 @@ import net.jasperfx.marten.CommandPipeline;
 import net.jasperfx.marten.DocumentStore;
 import net.jasperfx.marten.SessionOptions;
 import net.jasperfx.weasel.TransactionStrategy;
+import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.ResourceTransactionManager;
@@ -18,7 +19,8 @@ import java.util.Arrays;
 
 /**
  * The transaction mode of the store, checked when the application starts: the transaction manager of the modes that
- * have one, and that it manages the store's {@code DataSource}.
+ * have one, and that it manages the store's {@code DataSource}. Mode B in a JPA application with open-in-view on is
+ * accepted with a warning.
  */
 class StoreTransactions {
     private static final String MODE = "critterstack.transactions.mode";
@@ -87,8 +89,6 @@ class StoreTransactions {
         }
         String chosen = StringUtils.hasText(name) ? name : names[0];
         PlatformTransactionManager manager = beans.getBean(chosen, PlatformTransactionManager.class);
-        // A JpaTransactionManager is accepted in both modes. Whether SPRING_STARTED stays offered to JPA applications is open (#14):
-        // a refusal, or a warning about spring.jpa.open-in-view, belongs here.
         DataSource managed = dataSourceOf(manager);
         if (managed != null && unwrap(managed) != unwrap(store.getOptions().getDataSource())) {
             throw new CritterStackConfigurationException(
@@ -96,7 +96,31 @@ class StoreTransactions {
                 names.length > 1 ? "Name the one that manages the store's DataSource with " + MANAGER + ", or set " + MODE + "=owned."
                     : "Give the store the transaction manager's DataSource, or set " + MODE + "=owned.");
         }
+        if (mode == TransactionMode.SPRING_STARTED && JPA && JpaManager.is(manager) && isOpenInView(beans)) {
+            LogFactory.getLog(StoreTransactions.class).warn(
+                MODE + " is '" + text(mode) + "', and this JPA application has open-in-view on, which Spring Boot does by default in a web application. "
+                    + "A web request then keeps one database connection for every attempt of its commands. When that connection dies, the command cannot be run again: "
+                    + "all its attempts fail on the dead connection, and the caller waits for each of them. Nothing is stored in part. Set spring.jpa.open-in-view=false.");
+        }
         return manager;
+    }
+
+    /**
+     * Whether an {@code EntityManager}, and with it its connection, stays open for a whole web request: Boot's interceptor,
+     * or one or a filter of the application's own. Asked of the beans and not of {@code spring.jpa.open-in-view}, which
+     * is on in every application and does something in a servlet application only.
+     */
+    private static boolean isOpenInView(ListableBeanFactory beans) {
+        for (String name : new String[] { "OpenEntityManagerInViewInterceptor", "OpenEntityManagerInViewFilter" }) {
+            Class<?> type;
+            try {
+                type = ClassUtils.forName("org.springframework.orm.jpa.support." + name, StoreTransactions.class.getClassLoader());
+            } catch (ClassNotFoundException | LinkageError e) {
+                continue; // both need a web API that a JPA application without a web layer does not have
+            }
+            if (beans.getBeanNamesForType(type, true, false).length > 0) return true;
+        }
+        return false;
     }
 
     /** The DataSource a transaction manager says it manages; null when it does not say. A wrong one is then refused when a transaction is used. */

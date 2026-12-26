@@ -787,8 +787,9 @@ Items marked *recommendation* were proposed and kept but not confirmed separatel
   `critterstack.transactions.mode`, with no automatic `participate` mode. The starter refuses mode A with
   `PublishIncomingEventsBeforeCommit`, because mode A writes phantom publications (spike 2 Q4). The ambient guard's message names the
   property and both opt-in values. A JPA fault matrix (spike 2's, against `JpaTransactionManager`) gates offering
-  mode B to JPA apps; #14 measured it (`docs/spikes/02-transaction-ownership/JPA_FINDINGS.md`), and the decision is open:
-  until it is made the starter accepts a `JpaTransactionManager` in both opt-in modes.
+  mode B to JPA apps; #14 measured it (`docs/spikes/02-transaction-ownership/JPA_FINDINGS.md`), and the owner decided
+  (2026-12-26): "Offer B with warning". The starter accepts a `JpaTransactionManager` in both opt-in modes and logs a
+  warning at startup when mode B meets open-in-view, which keeps a dead connection for every retry.
 - **What the starter configures** (#12, `docs/spring/README.md`). One store, on the application's one `DataSource` or on a
   pool of its own (`critterstack.datasource.url`, mode A only); a second store is the application's own bean with
   `defaultCandidate = false`. Properties hold what differs between deployments. What decides how the code reads the data

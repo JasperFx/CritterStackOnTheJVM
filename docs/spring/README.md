@@ -85,11 +85,17 @@ The startup fails, with what to change, when
 
 A transaction manager that does not say which `DataSource` it manages passes the startup, and is checked at each command.
 
-**In a JPA application** Boot's transaction manager is a `JpaTransactionManager`, and both opt-in modes work with it. In a web
-application set `spring.jpa.open-in-view=false` with `spring-started`: with it on, a connection that dies is not replaced, and
-the retries all meet the dead one (`docs/spikes/02-transaction-ownership/JPA_FINDINGS.md`). **Open:** whether
-`spring-started` is offered to JPA applications is the owner's decision and has not been made. Until it is, the starter
-accepts it, and may later refuse it or warn about `open-in-view`.
+**In a JPA application** Boot's transaction manager is a `JpaTransactionManager`, and both opt-in modes work with it
+(measured in `docs/spikes/02-transaction-ownership/JPA_FINDINGS.md`):
+
+- `owned` when entities and events need not commit together;
+- `spring-started` when a command's handler also writes entities: one connection and one transaction, and the command is
+  still retried;
+- `joined` when existing `@Transactional` services add documents or events. Nothing is retried.
+
+In a web application set `spring.jpa.open-in-view=false` with `spring-started`. With it on, which is Boot's default, a web
+request keeps one connection for all of a command's attempts, so when that connection dies every retry meets the dead one:
+the caller waits for all of them and gets the failure, with nothing stored. The starter logs a warning at startup.
 
 ### The schema at startup
 
