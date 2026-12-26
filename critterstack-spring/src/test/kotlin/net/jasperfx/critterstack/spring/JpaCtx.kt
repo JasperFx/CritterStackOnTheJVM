@@ -27,8 +27,6 @@ import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean
 import org.springframework.orm.jpa.SharedEntityManagerCreator
 import org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypes
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter
-import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.annotation.EnableTransactionManagement
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.UUID
@@ -65,18 +63,6 @@ open class AppEntry(
 }
 
 /**
- * The remedy the findings measure: the transaction is flushed before it is committed. Mode B calls `commit` while it is
- * still in its Execute phase, so this is what one `status.flush()` of its own, right before `txManager.commit(status)`,
- * would do. Spring's `TransactionStatus.flush()` reaches the EntityManager without a JPA dependency.
- */
-class FlushThenCommit(private val manager: JpaTransactionManager) : PlatformTransactionManager by manager {
-    override fun commit(status: TransactionStatus) {
-        status.flush()
-        manager.commit(status)
-    }
-}
-
-/**
  * What Spring Boot 4.2.1 builds for a JPA application (`JpaBaseConfiguration`, `HibernateJpaConfiguration`), on plain
  * Spring Framework: a `JpaTransactionManager` that finds its EntityManagerFactory, DataSource and dialect itself,
  * Hibernate through `HibernateJpaVendorAdapter`, Boot's naming strategy, and `provider_disables_autocommit` when the
@@ -103,7 +89,7 @@ open class JpaTestConfig {
 
 /** [SpringCtx]'s contexts with JPA: the same pool settings, `JpaTransactionManager` instead of `JdbcTransactionManager`. */
 object JpaCtx {
-    fun start(maxPool: Int = 8, connectionTimeoutMs: Long = 2000, poolAutoCommit: Boolean = true, flushFirst: Boolean = false): ConfigurableApplicationContext {
+    fun start(maxPool: Int = 8, connectionTimeoutMs: Long = 2000, poolAutoCommit: Boolean = true): ConfigurableApplicationContext {
         val cfg = HikariConfig().apply {
             jdbcUrl = Db.url(proxied = true)
             driverClassName = "org.postgresql.Driver"
@@ -121,8 +107,6 @@ object JpaCtx {
         val ctx = AnnotationConfigApplicationContext()
         ctx.registerBean(DataSource::class.java, Supplier<DataSource> { HikariDataSource(cfg) }, BeanDefinitionCustomizer { it.destroyMethodName = "close" })
         ctx.register(JpaTestConfig::class.java)
-        if (flushFirst) ctx.registerBean(FlushThenCommit::class.java, Supplier { FlushThenCommit(ctx.getBean(JpaTransactionManager::class.java)) },
-            BeanDefinitionCustomizer { it.isPrimary = true })
         ctx.refresh()
         return ctx
     }

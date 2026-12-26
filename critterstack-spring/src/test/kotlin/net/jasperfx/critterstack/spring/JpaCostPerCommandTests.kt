@@ -25,18 +25,16 @@ class JpaCostPerCommandTests {
     companion object {
         lateinit var jpa: ConfigurableApplicationContext
         lateinit var lazy: ConfigurableApplicationContext
-        lateinit var flushFirst: ConfigurableApplicationContext
         lateinit var direct: DataSource
 
         @JvmStatic @BeforeAll fun start() {
             PipelineStore.reset(); Toxi.clear(); AppEntry.createTable()
             jpa = JpaCtx.start(maxPool = 4)
             lazy = JpaCtx.start(maxPool = 4, poolAutoCommit = false)
-            flushFirst = JpaCtx.start(maxPool = 4, flushFirst = true)
             direct = Db.dataSource(maxPool = 2)
         }
 
-        @JvmStatic @AfterAll fun stop() { Toxi.clear(); jpa.close(); lazy.close(); flushFirst.close(); (direct as AutoCloseable).close() }
+        @JvmStatic @AfterAll fun stop() { Toxi.clear(); jpa.close(); lazy.close(); (direct as AutoCloseable).close() }
     }
 
     private val opts = PipelineOptions.builder().stateFromSnapshot(true).build() // constant-size load: the snapshot, not a growing stream
@@ -74,9 +72,7 @@ class JpaCostPerCommandTests {
             Variant("B, `JdbcTransactionManager`", 3, jpa, JdbcTransactionManager(jpa.getBean(DataSource::class.java))),
             Variant("B, `JpaTransactionManager`, the handler never touches JPA", 3, jpa, manager(jpa)),
             Variant("the same, pool auto-commit off", 3, lazy, manager(lazy)),
-            Variant("the same, `status.flush()` right before the commit", 3, flushFirst, manager(flushFirst)),
             Variant("B, `JpaTransactionManager`, the handler persists one entity", 4, jpa, manager(jpa), entity = true),
-            Variant("the same, `status.flush()` right before the commit", 4, flushFirst, manager(flushFirst), entity = true),
         )
         val os = ManagementFactory.getOperatingSystemMXBean() as OperatingSystemMXBean
         val server = Db.connect().use { it.metaData.databaseProductVersion }

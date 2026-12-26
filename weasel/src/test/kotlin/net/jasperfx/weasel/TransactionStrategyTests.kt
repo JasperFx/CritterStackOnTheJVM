@@ -181,6 +181,30 @@ class TransactionStrategyTests {
     }
 
     @Test
+    fun a_strategy_that_joined_a_transaction_can_tell_a_failure_after_writes_were_sent_from_one_before() {
+        val sent = ArrayList<Boolean>()
+        var refuse = false
+        ds.connection.use { c ->
+            c.autoCommit = false
+            val joined = object : TransactionStrategy {
+                override fun <R> inTransaction(ctx: AttemptContext, attempt: Int, work: ConnectionWork<R>): R =
+                    try { check(!refuse) { "refused" }; work.run(c) } catch (e: Throwable) { sent.add(ctx.sentWrites); throw e }
+                override fun <R> read(attempt: Int, work: ConnectionWork<R>): R = work.run(c)
+                override fun afterCommit(ctx: AttemptContext, action: Runnable) = Unit
+                override fun ownsTransaction() = false
+            }
+            val exec = BatchExecutor(joined)
+            assertThrows(CommandException::class.java) { exec.execute(UnitOfWork().add(RawStatement("insert into tx_strategy.no_such_table values (1)"))) }
+            c.rollback()
+            // the next unit of work starts from "nothing sent", whatever became of the last one
+            refuse = true
+            assertThrows(IllegalStateException::class.java) { exec.execute(UnitOfWork().add(insert(UUID.randomUUID()))) }
+            c.rollback()
+        }
+        assertEquals(listOf(true, false), sent)
+    }
+
+    @Test
     fun hikari_is_optional_and_the_plain_java_factory_uses_it_when_present() {
         assertTrue(HikariDataSources.available) // the test fixtures bring it; weasel's consumers do not inherit it
         val pool = HikariDataSources.create(Db.url(), Db.props())

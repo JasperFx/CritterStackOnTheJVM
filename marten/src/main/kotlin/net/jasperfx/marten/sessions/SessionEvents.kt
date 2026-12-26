@@ -259,6 +259,8 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
             "Events cannot be appended from a before-save listener: this save's events were prepared before its listeners ran. " +
                 "Append before saveChanges(), or from a SessionHandler of the command pipeline"
         }
+        // a stream handle appends without asking the session whether it still writes
+        core.sealedBecause?.let { throw IllegalStateException(it) }
     }
 
     private fun start(aggregateType: Class<*>?, id: UUID, events: Array<out Any>): StreamAction {

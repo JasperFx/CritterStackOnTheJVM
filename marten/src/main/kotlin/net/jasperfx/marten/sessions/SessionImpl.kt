@@ -137,6 +137,7 @@ internal class IdentityMap {
     fun of(type: Class<*>): HashMap<Any, Any> = byType.getOrPut(type) { HashMap() }
     fun find(type: Class<*>): HashMap<Any, Any>? = byType[type]
     fun remove(type: Class<*>) { byType.remove(type) }
+    fun clear() = byType.clear()
 }
 
 /** What a session and the sessions it opened for other tenants share: Marten's `NestedTenantSessionState` and its parent. */
@@ -187,6 +188,9 @@ internal class SessionCore(
     }
 
     var closed = false
+
+    /** Why the session takes no more writes, or null: set once a [JoinedSession]'s last save is sent. */
+    var sealedBecause: String? = null
     var correlationId: String? = store.options.correlationSource.correlationId()
     var causationId: String? = store.options.correlationSource.causationId()
     var lastModifiedBy: String? = null
@@ -586,6 +590,7 @@ internal open class SessionImpl(
 
     internal fun assertWritable() {
         core.assertOpen()
+        core.sealedBecause?.let { throw IllegalStateException(it) }
         check(!isReadOnly) { "This is a query session: it cannot write" }
     }
 
@@ -737,6 +742,20 @@ internal open class SessionImpl(
         versions.clear(owner, id)
     }
 
+    // ---- a savepoint rolled back (a session in a framework's transaction) ----
+
+    /** The write [operation] queued is dropped: forget the document it entered into the identity map, and its version. */
+    fun forgetWrite(operation: DocumentOperation) {
+        val id = operation.id ?: return
+        forget(core.store.documents.storageFor(operation.documentType), id)
+    }
+
+    /** Rows this session read or wrote are not what they were: forget every document and version it knows. */
+    fun forgetEverything() {
+        identityMap.clear()
+        versions.clear()
+    }
+
     final override fun <T : Any> patch(type: Class<T>, id: Any): PatchExpression<T> {
         assertWritable()
         val storage = core.store.documents.storageFor(type)
@@ -861,7 +880,7 @@ internal open class SessionImpl(
             // the versions a write put reach the documents and the session only now that they are stored
             val written = ArrayList<AfterCommit>()
             for (operation in unitOfWork.operations) ((operation as? DocumentOperation)?.inner as? AfterCommit)?.let(written::add)
-            core.lifetime.afterCommit { for (i in written.indices) written[i].committed() }
+            core.lifetime.afterWrite { for (i in written.indices) written[i].committed() }
         }
         if (listeners.isEmpty()) {
             unitOfWork.reset()

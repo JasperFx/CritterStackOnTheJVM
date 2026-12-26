@@ -29,6 +29,8 @@ internal class VersionTracker {
     fun clear(type: Class<*>, id: Any) { byType?.get(type)?.remove(id) }
 
     fun clearAll(type: Class<*>) { byType?.remove(type) }
+
+    fun clear() { byType = null }
 }
 
 /**
