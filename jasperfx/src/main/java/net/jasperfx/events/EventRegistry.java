@@ -36,12 +36,19 @@ public class EventRegistry {
     // and it is read only after eventTypeByJavaName missed.
     private final ConcurrentHashMap<String, Long> missedJavaNames = new ConcurrentHashMap<>();
     private final AtomicLong eventTypeGeneration = new AtomicLong();
+    private final net.jasperfx.events.upcasting.UpcastingRegistry upcasters = new net.jasperfx.events.upcasting.UpcastingRegistry();
 
     private volatile StreamIdentity streamIdentity = StreamIdentity.AS_GUID;
     private volatile EventAppendMode appendMode = EventAppendMode.RICH;
     private volatile EventNamingStyle namingStyle = EventNamingStyle.CLASSIC_TYPE_NAME;
     private volatile Clock clock = Clock.systemUTC();
     private volatile Supplier<java.util.UUID> streamIdGenerator = SequentialGuid::nextPostgresOrder;
+
+    /**
+     * The upcasts registered for this store's stored events, by the stored event type name each takes
+     * (JasperFx's {@code EventRegistry.Upcasters}). A store that reads events asks it before it deserializes one.
+     */
+    public net.jasperfx.events.upcasting.UpcastingRegistry upcasters() { return upcasters; }
 
     public StreamIdentity streamIdentity() { return streamIdentity; }
     public void streamIdentity(StreamIdentity streamIdentity) { this.streamIdentity = Objects.requireNonNull(streamIdentity); }
