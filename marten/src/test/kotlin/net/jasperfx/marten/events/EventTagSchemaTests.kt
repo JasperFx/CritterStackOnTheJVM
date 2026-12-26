@@ -1,11 +1,16 @@
 package net.jasperfx.marten.events
 
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.util.UUID
+import net.jasperfx.events.DcbConcurrencyException
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.events.tags.TagTypeRegistration
+import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.projections.ProjectionLifecycle
@@ -23,9 +28,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.util.UUID
 
 data class TicketId(val value: UUID)
 data class TicketOpened(val title: String)
@@ -364,6 +366,30 @@ class EventTagSchemaTests : OneOffConfigurationsContext("events_tag_schema") {
         appendTagged(course)
 
         assertTrue(plainVersion() >= 1_000_000_000_000_000L)
+    }
+
+    @Test
+    fun an_upgraded_row_moves_above_its_old_value_and_a_capture_of_it_still_works() {
+        val course = TeamId(UUID.randomUUID())
+        becomeAnOlderStore(course, 7)
+        configure(cleanAll = false)
+        store.storage.applyAllConfiguredChangesToDatabase()
+
+        fun decide(session: DocumentSession) = session.events.fetchForWritingByTags<EnrollmentFolds>(EventTagQuery().or(course)).also {
+            it.appendOne(session.events.buildEvent(MatchNoted("decided")).withTag(course))
+        }
+
+        // Read the old value, then let a second boundary move the row past it
+        store.lightweightSession().use { stale ->
+            decide(stale)
+            store.lightweightSession().use { session ->
+                decide(session)
+                session.saveChanges()
+            }
+            assertTrue(plainVersion() >= 1_000_000_000_000_000L)
+
+            assertThrows(DcbConcurrencyException::class.java) { stale.saveChanges() }
+        }
     }
 
     @Test
