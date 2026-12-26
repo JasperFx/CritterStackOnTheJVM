@@ -22,7 +22,7 @@ row then says what), so a node's count below is what it really has to port.
 | `aggregation-live-inline` | 48 | 51 | 0 | 0 | 1 | 52 |
 | `fetch-for-writing` | 70 | 79 | 0 | 0 | 0 | 79 |
 | `event-conjoined-tenancy` | 26 | 15 | 0 | 0 | 0 | 15 |
-| `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | 151 | 69 | 0 | 95 | 0 | 164 |
+| `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | 151 | 123 | 0 | 40 | 1 | 164 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 67 | 0 | 1 | 0 | 68 |
 | `documents-versioning-metadata` | 68 | 37 | 0 | 0 | 0 | 37 |
 | `query-where-order` | 100 | 0 | 0 | 155 | 0 | 155 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 518 | 0 | 1118 | 2 | 1638 |
+| **Total** | 1638 | 572 | 0 | 1063 | 3 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -60,6 +60,7 @@ row then says what), so a node's count below is what it really has to port.
 | `DateOnlyIdDocumentCompliance` | `documents-core` | 7 | `documents-core` 4, `query-where-order` 2, `diagnostics-explorer` 1 |
 | `DcbConjoinedTenancyCompliance` | `dcb-core` | 11 | `dcb-core` 7, `stream-lifecycle` 3, `dcb-queries-projections` 1 |
 | `DcbDateOnlyTagCompliance` | `dcb-core` | 6 | `dcb-core` 5, `dcb-queries-projections` 1 |
+| `DcbTagQueryAndConsistencyCompliance` | `dcb-core` | 41 | `dcb-core` 40, out of scope 1 |
 | `DocumentConjoinedTenancyCompliance` | `documents-versioning-metadata` | 13 | `documents-versioning-metadata` 7, `query-where-order` 6 |
 | `DocumentConjoinedTenancyCompliance.OrPredicates` | `documents-versioning-metadata` | 2 | `query-where-order` 2 |
 | `DocumentDeleteCompliance` | `documents-core` | 10 | `documents-core` 5, `query-where-order` 5 |
@@ -385,38 +386,38 @@ Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `two_boundaries_whose_appends_carry_no_tag_the_other_reads_both_commit` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | theory, 2 rows |
-| `an_append_matching_the_query_still_conflicts` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | theory, 2 rows |
-| `a_plain_append_matching_the_query_conflicts_with_a_boundary_appending_elsewhere` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `concurrent_boundaries_whose_appends_the_others_do_not_read_all_commit` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | theory, 2 rows |
-| `crossed_boundaries_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_boundary_appending_events_its_own_query_matches_commits_them_all` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_rejected_append_writes_nothing` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `an_event_of_a_selected_type_with_another_tag_value_does_not_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `an_event_of_a_type_the_condition_does_not_name_does_not_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `an_event_of_a_type_the_condition_names_conflicts` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_condition_naming_no_event_type_conflicts_with_any_type` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_condition_naming_several_types_conflicts_with_each_of_them_only` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `the_boundary_reads_exactly_the_events_its_condition_selects` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `an_event_in_flight_below_what_the_decision_read_still_conflicts` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsHoldingAnAppendOpen` |
-| `the_same_boundary_fetched_twice_can_still_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `two_boundaries_overlapping_on_one_tag_can_still_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_twice_fetched_boundary_is_still_checked_against_a_concurrent_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `the_oldest_read_of_a_boundary_is_the_one_enforced` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `appending_through_both_of_two_boundaries_over_one_tag` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `two_disjoint_boundaries_in_one_session_can_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_boundary_re_fetched_after_a_committed_save_is_still_enforced` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `two_sessions_that_append_nothing_do_not_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_session_that_appends_nothing_does_not_invalidate_a_concurrent_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_session_that_appends_nothing_does_not_throw_when_the_boundary_moved` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_boundary_re_fetched_after_a_no_op_save_can_append` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `disjoint_boundaries_in_parallel_never_conflict` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `concurrent_decisions_appending_types_the_others_do_not_select_all_commit` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `concurrent_decisions_appending_the_type_they_select_elect_one_winner` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `decisions_crossed_by_event_type_lose_with_a_dcb_conflict_not_a_deadlock` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_raced_username_is_claimed_exactly_once` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `concurrently_allocated_invoice_numbers_are_gapless_and_unique` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `raced_course_subscriptions_respect_both_limits` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `two_boundaries_whose_appends_carry_no_tag_the_other_reads_both_commit` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt | theory, 2 rows |
+| `an_append_matching_the_query_still_conflicts` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt | theory, 2 rows |
+| `a_plain_append_matching_the_query_conflicts_with_a_boundary_appending_elsewhere` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `concurrent_boundaries_whose_appends_the_others_do_not_read_all_commit` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt | theory, 2 rows |
+| `crossed_boundaries_lose_with_a_dcb_conflict_not_a_deadlock` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_boundary_appending_events_its_own_query_matches_commits_them_all` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_rejected_append_writes_nothing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `an_event_of_a_selected_type_with_another_tag_value_does_not_conflict` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `an_event_of_a_type_the_condition_does_not_name_does_not_conflict` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `an_event_of_a_type_the_condition_names_conflicts` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_condition_naming_no_event_type_conflicts_with_any_type` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_condition_naming_several_types_conflicts_with_each_of_them_only` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `the_boundary_reads_exactly_the_events_its_condition_selects` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `an_event_in_flight_below_what_the_decision_read_still_conflicts` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt | gated by `SupportsHoldingAnAppendOpen` |
+| `the_same_boundary_fetched_twice_can_still_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `two_boundaries_overlapping_on_one_tag_can_still_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_twice_fetched_boundary_is_still_checked_against_a_concurrent_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `the_oldest_read_of_a_boundary_is_the_one_enforced` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `appending_through_both_of_two_boundaries_over_one_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `two_disjoint_boundaries_in_one_session_can_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_boundary_re_fetched_after_a_committed_save_is_still_enforced` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `two_sessions_that_append_nothing_do_not_conflict` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_session_that_appends_nothing_does_not_invalidate_a_concurrent_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_session_that_appends_nothing_does_not_throw_when_the_boundary_moved` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_boundary_re_fetched_after_a_no_op_save_can_append` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `disjoint_boundaries_in_parallel_never_conflict` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `concurrent_decisions_appending_types_the_others_do_not_select_all_commit` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `concurrent_decisions_appending_the_type_they_select_elect_one_winner` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `decisions_crossed_by_event_type_lose_with_a_dcb_conflict_not_a_deadlock` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `a_raced_username_is_claimed_exactly_once` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `concurrently_allocated_invoice_numbers_are_gapless_and_unique` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
+| `raced_course_subscriptions_respect_both_limits` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbAppendConditionCompliance.kt |  |
 
 ## DcbConjoinedTenancyCompliance
 
@@ -507,11 +508,11 @@ Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/
 | `an_explicit_tag_wins_over_the_member` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
 | `a_member_declared_on_a_base_type_tags_the_derived_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
 | `a_field_can_carry_the_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
-| `a_dcb_tag_member_type_is_discovered_without_registering_it` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsDcbTagMemberDiscovery`, `SupportsSharedTagSources`; waits for `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)): its last step appends through a boundary (`fetchForWritingByTags`), which this node's next push builds |
+| `a_dcb_tag_member_type_is_discovered_without_registering_it` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsDcbTagMemberDiscovery`, `SupportsSharedTagSources` |
 | `a_member_of_an_unregistered_tag_type_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
 | `an_explicit_tag_of_an_unregistered_tag_type_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
-| `a_boundary_appends_by_the_declared_tags` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsSharedTagSources` |
-| `a_declared_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsSharedTagSources` |
+| `a_boundary_appends_by_the_declared_tags` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
+| `a_declared_tag_is_part_of_the_consistency_boundary` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources` |
 | `declared_tags_compose_with_tag_rules` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagAttributeCompliance.kt | gated by `SupportsSharedTagSources`, `SupportsTagRules` |
 
 ## DcbTagLifecycleCompliance
@@ -563,17 +564,17 @@ Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/
 | `can_aggregate_events_by_tags` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
 | `aggregate_by_tags_returns_null_when_no_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
 | `can_aggregate_by_tags_into_identity_less_boundary_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
-| `can_fetch_for_writing_by_tags_with_identity_less_boundary_aggregate` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `can_fetch_for_writing_by_tags_with_a_boundary_aggregate_inferred_from_its_use` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsInferredBoundaryAggregates` |
-| `can_fetch_for_writing_by_tags_happy_path` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `fetch_for_writing_appends_to_existing_tag_derived_stream_without_collision` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `fetch_for_writing_by_tags_no_violation_when_unrelated_events_appended` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
+| `can_fetch_for_writing_by_tags_with_identity_less_boundary_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `can_fetch_for_writing_by_tags_with_a_boundary_aggregate_inferred_from_its_use` | out of scope | .NET's source generator writes the evolver of an aggregate from the call sites that name it. A JVM annotation processor sees declarations and no call sites, so a boundary aggregate says what it is: `@Aggregate`, a member the processor reads, or a registered projection (#51). The other facts of the fetch are ported. | gated by `SupportsInferredBoundaryAggregates` |
+| `can_fetch_for_writing_by_tags_happy_path` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `fetch_for_writing_appends_to_existing_tag_derived_stream_without_collision` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `fetch_for_writing_by_tags_detects_concurrency_violation` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `fetch_for_writing_by_tags_no_violation_when_unrelated_events_appended` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
 | `events_across_multiple_streams_can_be_queried_by_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
 | `query_events_ordered_by_sequence` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
-| `fetch_for_writing_with_empty_result_still_enforces_consistency` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `can_fetch_for_writing_by_tags_via_batch_query` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsBatchedQueries` |
-| `batch_query_fetch_for_writing_by_tags_detects_concurrency_violation` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsBatchedQueries` |
+| `fetch_for_writing_with_empty_result_still_enforces_consistency` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `can_fetch_for_writing_by_tags_via_batch_query` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries` |
+| `batch_query_fetch_for_writing_by_tags_detects_concurrency_violation` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries` |
 | `events_exist_returns_true_when_matching_events_found` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
 | `events_exist_returns_false_when_no_matching_events` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
 | `events_exist_with_event_type_filter` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
@@ -582,16 +583,16 @@ Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/
 | `query_and_aggregate_by_tags_in_a_query_session_batch` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
 | `a_batched_aggregate_by_tags_adds_no_boundary_check_to_the_save` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
 | `a_batched_tag_query_needs_a_condition` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries`, `SupportsBatchedTagQueries` |
-| `fetch_for_writing_by_tags_throws_on_empty_query` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `append_event_with_inferred_tags_from_properties` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `append_event_with_no_tags_and_no_inferable_properties_throws` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `append_already_wrapped_event_with_explicit_tags_works` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `append_event_with_tag_having_no_aggregate_type_creates_new_stream` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) |  |
-| `a_concurrency_violation_names_the_conflicting_sequence_and_event_type` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDcbConflictDetails` |
-| `a_concurrency_violation_names_only_the_tags_that_moved` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDcbConflictDetails` |
-| `a_concurrency_violation_reports_the_first_conflicting_event_and_every_tag_that_moved` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDcbConflictDetails` |
-| `a_batched_boundary_violation_names_the_conflicting_sequence` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsBatchedQueries`, `SupportsDcbConflictDetails` |
-| `a_violation_of_an_empty_boundary_names_the_event_that_appeared` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsDcbConflictDetails` |
+| `fetch_for_writing_by_tags_throws_on_empty_query` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `append_event_with_inferred_tags_from_properties` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `append_event_with_no_tags_and_no_inferable_properties_throws` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `append_already_wrapped_event_with_explicit_tags_works` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `append_event_with_tag_having_no_aggregate_type_creates_new_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt |  |
+| `a_concurrency_violation_names_the_conflicting_sequence_and_event_type` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsDcbConflictDetails` |
+| `a_concurrency_violation_names_only_the_tags_that_moved` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsDcbConflictDetails` |
+| `a_concurrency_violation_reports_the_first_conflicting_event_and_every_tag_that_moved` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsDcbConflictDetails` |
+| `a_batched_boundary_violation_names_the_conflicting_sequence` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsBatchedQueries`, `SupportsDcbConflictDetails` |
+| `a_violation_of_an_empty_boundary_names_the_event_that_appeared` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsDcbConflictDetails` |
 | `a_projection_identity_can_be_queried_as_a_tag_without_registering_it` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsTagTypeDiscovery` |
 | `a_discovered_tag_type_bounds_the_projected_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsTagTypeDiscovery` |
 | `tag_queries_answer_through_a_plain_query_session` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagQueryAndConsistencyCompliance.kt | gated by `SupportsTagQueriesThroughQuerySession` |
@@ -611,8 +612,8 @@ Node: `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/
 | `a_rule_and_an_explicit_tag_of_another_type_both_land` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
 | `one_store_wide_rule_can_carry_every_tag` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
 | `a_rule_producing_an_unregistered_tag_type_says_so` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
-| `a_rule_tags_what_a_boundary_appends` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagRules` |
-| `a_rule_derived_tag_is_part_of_the_consistency_boundary` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | gated by `SupportsTagRules` |
+| `a_rule_tags_what_a_boundary_appends` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
+| `a_rule_derived_tag_is_part_of_the_consistency_boundary` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/DcbTagRuleCompliance.kt | gated by `SupportsTagRules` |
 
 ## DeadLetterCompliance
 

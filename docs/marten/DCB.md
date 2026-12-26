@@ -9,9 +9,9 @@ The reference is Marten 10.7.0 (`src/Marten/Events/Dcb`, `EventStore.Dcb.cs`, `E
 API are the JVM's.
 
 **What is built so far:** the tag types and their schema, the tags of an event on every way to append one, the
-versions a boundary is checked by, the reads by tags, and the tag filters of a query over events. **Next, in the same
-issue:** `fetchForWritingByTags` with its check in the save, then the listing of a tag's values and appends routed by
-a stream identity tag.
+versions a boundary is checked by, the reads by tags, the tag filters of a query over events, and
+`fetchForWritingByTags` with its check in the save. **Next, in the same issue:** the listing of a tag's values, and the
+rest of the facts about tenants, day tags and stream identity tags.
 
 ```java
 record StudentId(UUID value) {}
@@ -32,10 +32,15 @@ try (DocumentSession session = store.lightweightSession()) {
 try (QuerySession session = store.querySession()) {
     List<EventEnvelope<?>> events = session.getEvents().queryByTags(EventTagQuery.forTag(math).or(ann));
 }
+try (DocumentSession session = store.lightweightSession()) {
+    EventBoundary<Roster> course = session.getEvents().fetchForWritingByTags(Roster.class, EventTagQuery.forTag(math));
+    if (course.aggregate().seatsLeft() > 0) course.appendOne(new StudentEnrolled(bob, math));
+    session.saveChanges();                                                       // DcbConcurrencyException when somebody was faster
+}
 ```
 
 Kotlin has the same calls, with `registerTagType<StudentId>("student")`, `tagWith<StudentEnrolled, StudentId> { … }`,
-`aggregateByTags<Roster>(query)` and `orOf<StudentEnrolled>(ann)`. `PlainJavaTagTests` (`:marten-javac-it:test`) makes
+`aggregateByTags<Roster>(query)`, `fetchForWritingByTags<Roster>(query)` and `orOf<StudentEnrolled>(ann)`. `PlainJavaTagTests` (`:marten-javac-it:test`) makes
 every call from Java with no annotation processor.
 
 ## Tag types
@@ -106,8 +111,8 @@ version rows a save writes:
 | Value | Rows a save moves |
 |---|---|
 | `TAG_VALUE` | one per tag value |
-| `TAG_VALUE_RECORDING_EVENT_TYPES` | also one per tag value and event type, which nothing checks yet: the step between the two others when processes are upgraded one after another |
-| `TAG_VALUE_AND_EVENT_TYPE` (the default) | the same rows |
+| `TAG_VALUE_RECORDING_EVENT_TYPES` | also one per tag value and event type, which it does not check: the step between the two others when processes are upgraded one after another |
+| `TAG_VALUE_AND_EVENT_TYPE` (the default) | the same rows, and [a boundary](#a-decision-on-the-events-of-a-tag) that names event types checks theirs alone |
 
 **Deleting a stream** (`store.advanced.clean.deleteSingleEventStream`) deletes its events' tag rows, and moves the
 version of each tag it carried.
@@ -161,6 +166,66 @@ with values (any of them), and `tagValue("student", "…")` with a name and a te
 no tag types. The name is the class's or the table's suffix, in any case; the text is compared with the value's text
 without regard to case. A name the store does not know is `IllegalArgumentException` listing the ones it does.
 
+## A decision on the events of a tag
+
+`session.events.fetchForWritingByTags(type, query)` is Marten's `FetchForWritingByTags<T>(query)`. It returns an
+`EventBoundary<T>`: the aggregate of the events the query selects, whatever streams they are in (null when there are
+none), those events, and `lastSeenSequence()`. `appendOne` and `appendMany` add what was decided. **When the session is
+saved, the save fails with a `DcbConcurrencyException` if an event the query would have selected was stored since the
+fetch**, by anybody, on either runtime.
+
+| Call | Marten 10.7.0 | The JVM |
+|---|---|---|
+| `fetchForWritingByTags` | 1 command | 1 round trip |
+| the same in `batch.events` | in the batch's one command | in the batch's one round trip |
+| the save of what was decided | 1 command and the commit | 1 round trip and the commit |
+| a save that lost | the same, and a read of what moved the boundary | the same: the save, the rollback, the read |
+
+**How it is checked.** The fetch reads the version row of each condition (`mt_dcb_tag_version`; 0 where there is
+none) and then the events, in one composite and in that order, so an event committed between the two is a conflict and
+is never missed. The save moves the rows of its own tags and compares the ones the boundary read **in one statement
+pass, at the end of the save's own composite.** There is no round trip for the check. Every save locks the rows in one
+order, so:
+
+- two decisions that cross (each reads what the other appends) end with one saved and one refused, and not with a
+  deadlock;
+- an append that was still in flight when the boundary was read, with sequence numbers below what the boundary saw,
+  is a conflict all the same: the rows are compared, never the sequence numbers.
+
+What follows is Marten's, and each was run on both runtimes (`TagScriptInteropTests`):
+
+- **A save that appends nothing checks nothing,** and forgets the boundary.
+- **The check is the session's, not the handle's:** any event in the save, appended through the boundary or beside
+  it, has every boundary the session read checked.
+- **A boundary read twice in one session is checked as it was at the first read.** After a save the handle can append
+  again; nothing is checked for it until the next fetch.
+- **Deleting a stream** that carried the tag is a conflict too. No event is there to be named.
+- With `TAG_VALUE_AND_EVENT_TYPE` (the default), a condition that names an event type loses only to an event of that
+  type. With the two other scopes it loses to any event of the tag.
+- `ejectAllPendingChanges()` drops what was appended and the check of a save that was refused. A boundary that no save
+  has taken up yet is still checked.
+
+**`DcbConcurrencyException`** (`net.jasperfx.events`, a `ConcurrencyException`) says what moved: `conflictingTags`,
+`conflictingSequence` and `conflictingEventType` of the first event that did, and `lastSeenSequence`. The store reads
+them on a connection of its own once the save has been rolled back, and in a transaction somebody else ends in that
+transaction, which the conflict has not aborted. The message names the tags' values. The command pipeline runs a
+handler again that lost its decision, as it does for a stream's version.
+
+**Where an event goes.** Its tags are its own, or, when it has none, the members of its data that are of a registered
+tag type; with neither it is refused (`IllegalStateException`). Then:
+
+1. a tag registered `asStreamIdentity()` names the stream. Two of them with different values are refused
+   (`AmbiguousTagStreamException`) unless one is the primary, `asStreamIdentity(true)`;
+2. else the first tag of a type registered `forAggregate(…)` whose value can be a stream id names it;
+3. else the event starts a stream of its own.
+
+The aggregate needs no id. It is folded by a registered projection, which is the way for plain Java, or by its
+conventional methods; a Kotlin class with no id member carries `@Aggregate`, the counterpart of `[BoundaryAggregate]`.
+
+**Tenants.** Under conjoined tenancy a boundary reads and checks its own tenant's events, also through
+`forTenant(…)`. With single tenancy the version rows carry the tenant the *session* names, as in Marten, so two
+sessions that name different tenants of such a store do not see one another's decisions: name no tenant there.
+
 ## With a .NET store on the same schema
 
 - **The same tag types, with the same suffixes, in the same order.** They are parameters of
@@ -180,7 +245,7 @@ configurations, and finds the same events, tags, aggregates and rows; `interop/R
 
 ## Where the JVM differs from Marten 10.7.0
 
-Each of the first four was measured on the released package.
+Each of the first five was measured on the released package.
 
 - **`eventsExist` over tags of several types counts an event with any of them.** Marten's answers true only for an
   event that carries a tag of each type, where its own query finds the event.
@@ -189,7 +254,13 @@ Each of the first four was measured on the released package.
 - **A second tag of one type on an event of `forTenant(…)` is stored.** Marten, from a session with no tenant of its
   own under conjoined tenancy, looks for the event under the outer session's tenant and writes the tag nowhere.
 - **The version rows a save moves are those of the events' tenant,** also through `forTenant(…)`; Marten moves the
-  outer session's. The table and its columns are the same.
+  outer session's. The table and its columns are the same. So on Marten an append through `ForTenant("red")` does not
+  conflict with a boundary of `red`, and two boundaries read through `ForTenant` both commit; on the JVM the second
+  one is refused.
+- **A save that failed and is made again on the same session is the same save.** Marten sends the first attempt's
+  event operations a second time: an appended event is stored twice, and a stream that was to be started collides
+  with itself, which hides a lost decision behind an `ExistingStreamIdCollisionException`.
+- **`DcbConcurrencyException`'s message** has no link to JasperFx's documentation at its end.
 - **Refused when the store is built,** where Marten fails later or on the server *(inferred from its source)*: two tag types with one suffix, a
   suffix too long for a table's name, and a `String` stream identity tag on a store of `UUID` stream ids. A suffix
   with a colon is refused at the call: a colon parts the suffix and the event type in `mt_dcb_tag_version`.
@@ -200,7 +271,8 @@ Each of the first four was measured on the released package.
 ### Choices the owner can overrule
 
 1. The four differences above that answer what Marten does not: `eventsExist` over several types, the two extreme
-   days, the surplus tag and the version rows through `forTenant`.
+   days, the surplus tag and the version rows through `forTenant`. The tenant of a version row waits for the answer
+   to the question on the issue.
 2. A tag type's value is one of Marten's six kinds. JasperFx's `ushort` and `uint` have no JVM twin.
 3. The tag types a store finds are registered after the explicit ones, the aggregates' ids in the order of the
    projections and then the members in the order of the event types.
@@ -214,14 +286,15 @@ Each of the first four was measured on the released package.
 - What archiving, tombstoning and compacting a stream does to its tags: `stream-lifecycle`.
 - The fill factor of a tag table and building its index concurrently: not in the issue.
 - Tags on events of a bulk import: the bulk event import is not built.
+- The registry of boundary aggregates a store describes itself with (`IDcbAggregateRegistry`): `diagnostics-explorer`.
 - `IEventStore.QueryByTagsAsync` with a dictionary: the monitoring interface, `diagnostics-explorer`. The same filter
   is `EventQuery.tagValues`.
 
 ## Marten's tests
 
 In `marten/src/test/kotlin/net/jasperfx/marten/events`: `EventTagStorageTests` (`events_tag_storage`, `…_quick`),
-`EventTagSchemaTests` (`events_tag_schema`), `EventTagReadTests` (`events_tag_reads`, `…_quick`); the injection cases
-are in `EventInjectionRegressionTests`.
+`EventTagSchemaTests` (`events_tag_schema`), `EventTagReadTests` (`events_tag_reads`, `…_quick`), `EventTagBoundaryTests`
+(`events_tag_boundaries`, `…_quick`); the injection cases are in `EventInjectionRegressionTests`.
 
 | Marten (`src/EventSourcingTests/Dcb`) | Ported | Not ported, and where it goes |
 |---|---|---|
@@ -232,17 +305,26 @@ are in `EventInjectionRegressionTests`.
 | `dcb_tag_members_across_storage_modes.cs` | 2 of 3 | bulk import |
 | `hstore_tag_value_types_tests.cs` | every value type, on the tag tables | - |
 | `Bug_6342_tag_values_do_not_change_with_the_culture.cs` | with the JVM's default locale | - |
-| `Bug_6078_operations_move_dcb_tag_versions.cs`, `deleting_tagged_events.cs` | the deletions that need no boundary, and the index on the sequence | the rest: the boundary's push, `stream-lifecycle` |
-| `auto_discover_tag_types_from_projections.cs` | 7 of 8 | the boundary's push |
+| `Bug_6078_operations_move_dcb_tag_versions.cs`, `deleting_tagged_events.cs` | the deletions, the index on the sequence, and a deleted stream moving a boundary | `stream-lifecycle` |
+| `auto_discover_tag_types_from_projections.cs` | 8 of 8 | - |
 | `Bug_5649_tag_type_discovery_diagnostics.cs` | the silence of the discovery | the other is about .NET's ahead-of-time compiler |
 | `Bug_6331_unsupported_tag_value_types_are_refused_at_registration.cs` | 9 of 9 | - |
 | `explicit_tag_type_registration.cs` | here and in `EventRegistryTagTypeTests`, `TagTypeRegistrationTests` (`:jasperfx:test`) | - |
-| `Bug_6035_dcb_tag_version_sequence.cs` | 6 of 7 | the boundary's push |
+| `Bug_6035_dcb_tag_version_sequence.cs` | 7 of 7 | - |
 | `conjoined_tenancy_dcb_tag_tests.cs` | 2 of 3 | archived partitions |
-| `Bug_5897_tag_tables_queries_over_several_tag_types.cs` | 3 of 3, without their boundaries | the boundary's push |
-| `Bug_6314_dcb_reads_leave_skipped_events_out.cs` | 4 of 5 | the boundary's push |
+| `Bug_5897_tag_tables_queries_over_several_tag_types.cs` | 3 of 3, without their boundaries, which the compliance facts have | - |
+| `Bug_6314_dcb_reads_leave_skipped_events_out.cs` | 5 of 5 | - |
 | `event_query_tag_values_tests.cs` | 3 of 6 | the dictionary overload of the monitoring interface |
 | `dcb_tag_queries_on_a_query_session.cs`, `dcb_tag_queries_in_a_batch.cs` | 5 of 5; the tenants, and the rest in `DcbTagQueryAndConsistencyCompliance` | - |
+| `Bug_4591_truly_concurrent_dcb_tag_appends_both_commit.cs` | 1 of 1 | - |
+| `Bug_5264_boundary_aggregate_leaves_no_document_mapping.cs` | 3 of 3 | - |
+| `Bug_5887_boundary_check_does_not_bump_what_it_reads.cs` | on the tag tables | - |
+| `Bug_6035_tombstone_erases_dcb_tag_values.cs` | 2, through a deletion | `stream-lifecycle` |
+| `dcb_boundary_aggregate_fetch_for_writing_tests.cs`, `dcb_boundary_append_stream_routing.cs` | 2 and 2 | - |
+| `dcb_conflict_scope_by_event_type.cs` | 4 of 5 | `hstore` |
+| `dcb_diagnostics_across_storage_modes.cs` | the 3 of a conflict's details | the listing of a tag's values: the next push |
+| `dcb_inferred_boundary_aggregate_tests.cs` | - | out of scope: a JVM annotation processor sees no call sites |
+| `Bug_5280_repeated_boundary_fetch_tests.cs`, `dcb_repeated_boundary_fetch_edge_cases.cs`, `dcb_append_condition_exploration.cs` | their facts are `DcbAppendConditionCompliance`'s | `hstore` |
 | `declarative_event_tag_rules.cs` | its facts are `DcbTagRuleCompliance`'s, under the same names | the bulk insert of events |
 | `Bugs/Schema/Bug_4224_long_identifier_names.cs` (`src/EventSourcingTests`) | the schema | partitioning |
 
@@ -252,5 +334,7 @@ JasperFx's own (`src/EventTests/Tags` and the tag facts of `EventQueryTests`) ar
 compilation, `EventRecord` and `EventTagQuerySpec` (the diagnostics node's).
 
 The compliance facts are in [the ledger](COMPLIANCE_LEDGER.md): `EventTagReadCompliance`, `DcbTagAttributeCompliance`,
-`DcbTagRuleCompliance`, `EventQueryCompliance` and `DcbTagQueryAndConsistencyCompliance`, but for the facts that fetch
-a boundary.
+`DcbTagRuleCompliance`, `EventQueryCompliance`, `DcbTagQueryAndConsistencyCompliance` and
+`DcbAppendConditionCompliance`, which holds the races: crossed boundaries, an append in flight below what a decision
+read, and many decisions at once.
+
