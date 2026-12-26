@@ -124,7 +124,7 @@ has no row below. The owner's scope decisions that are axes, or that no shared f
 
 ## ActivityCorrelationCompliance
 
-Node: `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)). Reads .NET's ambient `System.Diagnostics.Activity`. On the JVM the core has a small source interface for a session's starting correlation and causation ids; the Micrometer module supplies the trace-context implementation and ports these four facts (owner, 2026-12-22), in its own tests. Micrometer Tracing does expose the parent span id, so the causation id is the parent's, as in C#; .NET stores the whole W3C parent and the JVM the span id alone (`docs/micrometer/README.md`).
+Node: `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)). Reads .NET's ambient `System.Diagnostics.Activity`. On the JVM the core has a small source interface for a session's starting correlation and causation ids; the Micrometer module supplies the trace-context implementation and ports these four facts (owner, 2026-12-22), in its own tests. Micrometer Tracing does expose the parent span id, so the causation id is the parent's W3C `traceparent`, as in C# (`docs/micrometer/README.md`).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|

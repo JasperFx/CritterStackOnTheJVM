@@ -652,8 +652,9 @@ let's keep a separate test run for the migrations and low level database executi
   a span attribute or an error text:** `marten.event.append` has no `tenant.id` tag, and a failed command's span gets a
   stand-in error without the exception's message. A save that commits its own transaction is one observation up to its
   outcome; one in a transaction that outlives it ends at its flush; a command in such a transaction is not observed. The
-  observation opens no scope. The trace id is the correlation id and the parent span id the causation id (Marten
-  stores the whole W3C parent there); OpenTelemetry's bridge gives no parent for an unsampled span.
+  observation opens no scope. The trace id is the correlation id, and the causation id is Marten's form, the W3C
+  `traceparent` of the current span's parent (`00-<trace id>-<parent span id>-<flags>`; the owner, 2026-12-26: "Use
+  Marten's full parent"); OpenTelemetry's bridge gives no parent for an unsampled span.
 - **Ambient-transaction guard:** an owned-mode command inside an active Spring transaction on the same DataSource fails fast by default; opt out with `PipelineOptions.allowAmbientTransaction` (spike 2 Q6; confirmed by Jeremy).
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
 - **Store-owned outbox:** planned, but after the early waves, which focus on storage and persistence first. When built it copies Wolverine's design with a single commit; see "Framework integration" below for how outboxes join the unit of work.

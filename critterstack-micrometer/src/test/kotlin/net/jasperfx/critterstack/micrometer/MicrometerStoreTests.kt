@@ -161,7 +161,8 @@ class MicrometerStoreTests : OneOffConfigurationsContext("micrometer_store") {
         tracing.inSpan("request") { request ->
             tracing.inSpan("controller") {
                 val ids = CommandPipeline(store).execute(1, SessionHandler<Int, List<String?>> { _, inner -> listOf(inner.correlationId, inner.causationId) })
-                assertEquals(listOf(request.context().traceId(), request.context().spanId()), ids)
+                val trace = request.context().traceId()
+                assertEquals(listOf(trace, "00-$trace-${request.context().spanId()}-01"), ids)
                 store.lightweightSession().use { assertEquals(ids, listOf(it.correlationId, it.causationId)) }
             }
         }

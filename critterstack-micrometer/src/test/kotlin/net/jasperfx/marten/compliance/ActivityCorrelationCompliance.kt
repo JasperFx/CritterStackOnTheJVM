@@ -46,7 +46,7 @@ class ComplianceActivityFixture : StoreFixture("compliance_activity") {
  * span's parent, so distributed tracing context reaches appended events with no application code. An explicit caller
  * assignment still wins. The seeding happens when the session is opened, which is why every fact opens its session
  * inside the span rather than in a fixture. C#'s `Activity.RootId` is the trace id here and `Activity.ParentId` the
- * parent span id.
+ * parent's `traceparent`, which Micrometer Tracing has no accessor for ([activityParentId]).
  */
 class ActivityCorrelationCompliance : StoreContext<ComplianceActivityFixture>(ComplianceActivityFixture::class.java) {
     override fun beforeTest() = store.advanced.clean.deleteAllEventData()
@@ -57,13 +57,18 @@ class ActivityCorrelationCompliance : StoreContext<ComplianceActivityFixture>(Co
     private fun inActivityScope(body: (child: Span) -> Unit) =
         fixture.tracing.inSpan("compliance-parent") { fixture.tracing.inSpan("compliance-child") { child -> body(child) } }
 
+    /** `Activity.ParentId`: every span of this fixture is sampled. */
+    private fun activityParentId(child: Span): String {
+        assertNotNull(child.context().parentId())
+        return "00-${child.context().traceId()}-${child.context().parentId()}-01"
+    }
+
     @Test
     fun session_seeds_correlation_and_causation_from_activity() = inActivityScope { child ->
         val session = openSession()
 
-        assertNotNull(child.context().parentId())
         assertEquals(child.context().traceId(), session.correlationId)
-        assertEquals(child.context().parentId(), session.causationId)
+        assertEquals(activityParentId(child), session.causationId)
     }
 
     @Test
@@ -74,7 +79,7 @@ class ActivityCorrelationCompliance : StoreContext<ComplianceActivityFixture>(Co
 
         inActivityScope { child ->
             traceId = child.context().traceId()
-            parentId = child.context().parentId()
+            parentId = activityParentId(child)
             val session = openSession()
             session.events.startStream(streamId, ActivityQuestStarted("Traced Quest"))
             session.saveChanges()

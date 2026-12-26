@@ -2,7 +2,6 @@ package net.jasperfx.critterstack.micrometer
 
 import io.micrometer.tracing.Tracer
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -17,14 +16,13 @@ class TraceContextCorrelationSourceTests {
 
     @ParameterizedTest
     @ValueSource(strings = ["otel", "brave"])
-    fun the_trace_id_and_the_parent_span_id_of_a_nested_span(bridge: String) = tracing(bridge).use { tracing ->
+    fun the_trace_id_and_the_w3c_parent_of_a_nested_span(bridge: String) = tracing(bridge).use { tracing ->
         val source = TraceContextCorrelationSource(tracing.tracer)
         tracing.inSpan("parent") { parent ->
             tracing.inSpan("child") { child ->
                 assertEquals(child.context().traceId(), source.correlationId())
                 assertEquals(32, source.correlationId()!!.length)
-                assertEquals(parent.context().spanId(), source.causationId())
-                assertNotEquals(child.context().spanId(), source.causationId())
+                assertEquals("00-${parent.context().traceId()}-${parent.context().spanId()}-01", source.causationId())
             }
         }
     }
@@ -54,6 +52,35 @@ class TraceContextCorrelationSourceTests {
         assertNull(source.causationId())
     }
 
+    /** What a server sees of a caller in another process, a .NET one included: the header's own text is the causation id. */
+    @ParameterizedTest
+    @ValueSource(strings = ["otel", "brave"])
+    fun a_remote_parent_is_the_traceparent_it_sent(bridge: String) = tracing(bridge).use { tracing ->
+        val source = TraceContextCorrelationSource(tracing.tracer)
+        val remote = tracing.tracer.traceContextBuilder()
+            .traceId("0af7651916cd43dd8448eb211c80319c").spanId("b7ad6b7169203331").sampled(true).build()
+        val span = tracing.tracer.spanBuilder().setParent(remote).name("server").start()
+        try {
+            tracing.tracer.withSpan(span).use {
+                assertEquals("0af7651916cd43dd8448eb211c80319c", source.correlationId())
+                assertEquals("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", source.causationId())
+            }
+        } finally {
+            span.end()
+        }
+    }
+
+    @Test
+    fun a_64_bit_trace_id_is_padded_in_the_causation_id() = TestTracing.brave(traceId128Bit = false).use { tracing ->
+        val source = TraceContextCorrelationSource(tracing.tracer)
+        tracing.inSpan("parent") { parent ->
+            tracing.inSpan("child") {
+                assertEquals(16, source.correlationId()!!.length)
+                assertEquals("00-0000000000000000${parent.context().traceId()}-${parent.context().spanId()}-01", source.causationId())
+            }
+        }
+    }
+
     /**
      * The one difference between the bridges. A trace the sampler dropped keeps its ids on both, but OpenTelemetry's
      * SDK makes a span that does not record, which cannot name its parent; Brave's can, as .NET's `Activity` can.
@@ -65,7 +92,7 @@ class TraceContextCorrelationSourceTests {
             tracing.inSpan("parent") { parent ->
                 tracing.inSpan("child") { child ->
                     assertEquals(child.context().traceId(), source.correlationId())
-                    assertEquals(parent.context().spanId(), source.causationId())
+                    assertEquals("00-${parent.context().traceId()}-${parent.context().spanId()}-00", source.causationId())
                 }
             }
         }

@@ -73,21 +73,25 @@ session opened inside a command starts with the caller's ids, as one opened outs
 
 ## Trace context onto events
 
-A session starts with the current trace's id as its correlation id and the current span's **parent** span id as its
-causation id, which the events keep where the store has the columns. A value set on the session wins; with no current
-span both are null; a root span has no parent, so no causation id. The four facts of JasperFx's
+A session starts with the current trace's id as its correlation id, and with the W3C `traceparent` of the current
+span's **parent** as its causation id: `00-<trace id>-<parent span id>-<flags>`, the form Marten 10.7.0 stores
+(`Activity.ParentId`). The events keep both where the store has the columns. A value set on the session wins; with no
+current span both are null; a root span has no parent, so no causation id. The four facts of JasperFx's
 `ActivityCorrelationCompliance` run in this module's tests.
 
-Measured (`TraceContextCorrelationSourceTests`; Micrometer Tracing 1.8.1 on its OpenTelemetry and Brave bridges, with
-their real SDKs):
+Measured (`TraceContextCorrelationSourceTests`, Micrometer Tracing 1.8.1 on its OpenTelemetry and Brave bridges with
+their real SDKs; the .NET side on .NET 10):
 
-- `TraceContext.parentId()` is the parent span id on both bridges.
+- `TraceContext.parentId()` is the parent span id on both bridges. Under a parent in another process, the causation id
+  is the text of the `traceparent` header it sent.
+- **The flags are the current span's, where .NET's are the parent's**, which Micrometer Tracing does not say: `01` when
+  sampled, `00` when not. The two are equal wherever the sampler follows the parent's decision. They differ under a
+  sampler that decides for each span by itself.
 - **An unsampled span has no parent id on the OpenTelemetry bridge**, and has one on Brave. The trace id is there on
   both. With OpenTelemetry and a sampling probability below 1 (Spring Boot's default is 0.1), the events of unsampled
   traces have a correlation id and no causation id. .NET's `Activity` keeps its parent either way.
-- **Marten 10.7.0 stores another form of the causation id.** Its `Activity.ParentId` is the whole W3C parent,
-  `00-<trace id>-<parent span id>-<flags>`, where this module stores the parent span id alone. The correlation ids are
-  equal. The question is open on #15.
+- Brave can be set to 64-bit trace ids. The correlation id is then those 16 digits, and the causation id holds them
+  padded to 32, as the W3C form asks.
 
 ## What it costs a save
 

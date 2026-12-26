@@ -59,10 +59,10 @@ class TestTracing(val name: String, val tracer: Tracer, val spans: List<Finished
             return TestTracing("otel", OtelTracer(provider.get("test"), OtelCurrentTraceContext()) { }, spans) { provider.close() }
         }
 
-        fun brave(sampler: Sampler = Sampler.ALWAYS_SAMPLE): TestTracing {
+        fun brave(sampler: Sampler = Sampler.ALWAYS_SAMPLE, traceId128Bit: Boolean = true): TestTracing {
             val spans = CopyOnWriteArrayList<FinishedSpan>()
             val current = ThreadLocalCurrentTraceContext.create()
-            val tracing = Tracing.newBuilder().currentTraceContext(current).sampler(sampler).traceId128Bit(true).supportsJoin(false)
+            val tracing = Tracing.newBuilder().currentTraceContext(current).sampler(sampler).traceId128Bit(traceId128Bit).supportsJoin(false)
                 .addSpanHandler(object : SpanHandler() {
                     override fun end(context: brave.propagation.TraceContext, span: MutableSpan, cause: Cause): Boolean {
                         spans += FinishedSpan(span.name() ?: "", span.traceId(), span.id(), span.parentId(), HashMap(span.tags()), "$span ${span.error()}")
