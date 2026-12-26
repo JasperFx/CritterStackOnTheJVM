@@ -21,7 +21,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-reads` | 76 | 55 | 0 | 0 | 0 | 55 |
 | `aggregation-live-inline` | 48 | 51 | 0 | 0 | 1 | 52 |
 | `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
-| `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
+| `event-conjoined-tenancy` | 26 | 0 | 0 | 16 | 0 | 16 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 67 | 0 | 1 | 0 | 68 |
 | `documents-versioning-metadata` | 68 | 37 | 0 | 0 | 0 | 37 |
@@ -31,7 +31,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-linq-queries` | 40 | 0 | 0 | 40 | 0 | 40 |
 | `document-indexes-search` | 10 | 0 | 0 | 10 | 0 | 10 |
 | `patching` ([#39](https://github.com/JasperFx/CritterStackOnTheJVM/issues/39)) | 63 | 51 | 0 | 0 | 0 | 51 |
-| `inline-projections` | 43 | 18 | 0 | 9 | 0 | 27 |
+| `inline-projections` | 43 | 26 | 0 | 0 | 0 | 26 |
 | `daemon-core` | 93 | 0 | 0 | 113 | 0 | 113 |
 | `daemon-errors` | 58 | 0 | 0 | 55 | 0 | 55 |
 | `rebuilds` | 54 | 0 | 0 | 63 | 0 | 63 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 359 | 0 | 1277 | 2 | 1638 |
+| **Total** | 1638 | 367 | 0 | 1269 | 2 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -55,7 +55,7 @@ row then says what), so a node's count below is what it really has to port.
 | `AggregateStreamStatsCompliance` | `diagnostics-explorer` | 13 | `diagnostics-explorer` 12, `stream-lifecycle` 1 |
 | `AsyncDaemonCompliance` | `daemon-core` | 7 | `daemon-core` 6, `rebuilds` 1 |
 | `AutoDiscoveredAggregateCompliance` | `aggregation-live-inline` | 2 | out of scope 1, `aggregation-live-inline` 1 |
-| `ConjoinedEventTenancyCompliance` | `event-conjoined-tenancy` | 26 | `event-conjoined-tenancy` 14, `event-linq-queries` 5, `stream-lifecycle` 2, `rebuilds` 2, `daemon-core` 1, `subscriptions-side-effects` 1, `inline-projections` 1 |
+| `ConjoinedEventTenancyCompliance` | `event-conjoined-tenancy` | 26 | `event-conjoined-tenancy` 15, `event-linq-queries` 5, `stream-lifecycle` 2, `rebuilds` 2, `daemon-core` 1, `subscriptions-side-effects` 1 |
 | `DateOnlyIdDocumentCompliance` | `documents-core` | 7 | `documents-core` 4, `query-where-order` 2, `diagnostics-explorer` 1 |
 | `DcbConjoinedTenancyCompliance` | `dcb-core` | 11 | `dcb-core` 7, `stream-lifecycle` 3, `dcb-queries-projections` 1 |
 | `DcbDateOnlyTagCompliance` | `dcb-core` | 6 | `dcb-core` 5, `dcb-queries-projections` 1 |
@@ -361,7 +361,7 @@ Node: `event-conjoined-tenancy`. Its shared configuration also registers the asy
 | `async_rebuild_across_many_tenants_produces_one_document_per_tenant_stream` | deferred | `rebuilds` | gated by `SupportsAsyncDaemon`; uses the async daemon, a projection rebuild |
 | `a_tenant_stream_started_for_an_aggregate_records_its_aggregate_type` | deferred | `event-conjoined-tenancy` |  |
 | `a_stream_started_through_a_session_switched_to_a_tenant_records_its_aggregate_type` | deferred | `event-conjoined-tenancy` | gated by `SupportsSessionTenantSwitching` |
-| `an_inline_multi_stream_projection_writes_each_tenants_document_into_that_tenant` | deferred | `inline-projections` | uses a projection other than a single-stream snapshot |
+| `an_inline_multi_stream_projection_writes_each_tenants_document_into_that_tenant` | deferred | `event-conjoined-tenancy` | Set by hand (#50). Inline multi-stream projections are built; the fact needs a store of conjoined events, which that node (#49) builds |
 | `a_rebuilt_multi_stream_projection_puts_each_document_back_into_its_tenant` | deferred | `rebuilds` | gated by `SupportsAsyncDaemon`; uses a projection other than a single-stream snapshot, the async daemon, a projection rebuild |
 
 ## DateOnlyIdDocumentCompliance
@@ -1355,14 +1355,14 @@ Node: `inline-projections`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `the_projected_table_carries_the_mapped_columns` | deferred | `inline-projections` | gated by `SupportsFlatTableProjections` |
-| `mapping_an_event_writes_a_new_row` | deferred | `inline-projections` | gated by `SupportsFlatTableProjections` |
-| `column_names_are_derived_from_the_event_members` | deferred | `inline-projections` | gated by `SupportsFlatTableProjections` |
-| `a_later_event_updates_the_row_rather_than_inserting_a_second_one` | deferred | `inline-projections` | gated by `SupportsFlatTableProjections` |
-| `increment_and_decrement_move_the_column_in_both_directions` | deferred | `inline-projections` | gated by `SupportsFlatTableProjections` |
-| `an_increment_on_a_row_that_does_not_exist_yet_counts_the_creating_event` | deferred | `inline-projections` | gated by `SupportsFlatTableProjections` |
-| `a_decrement_on_a_row_that_does_not_exist_yet_goes_negative` | deferred | `inline-projections` | gated by `SupportsFlatTableProjections` |
-| `a_delete_event_removes_the_row` | deferred | `inline-projections` | gated by `SupportsFlatTableProjections` |
+| `the_projected_table_carries_the_mapped_columns` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FlatTableProjectionCompliance.kt | gated by `SupportsFlatTableProjections` |
+| `mapping_an_event_writes_a_new_row` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FlatTableProjectionCompliance.kt | gated by `SupportsFlatTableProjections` |
+| `column_names_are_derived_from_the_event_members` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FlatTableProjectionCompliance.kt | gated by `SupportsFlatTableProjections` |
+| `a_later_event_updates_the_row_rather_than_inserting_a_second_one` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FlatTableProjectionCompliance.kt | gated by `SupportsFlatTableProjections` |
+| `increment_and_decrement_move_the_column_in_both_directions` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FlatTableProjectionCompliance.kt | gated by `SupportsFlatTableProjections` |
+| `an_increment_on_a_row_that_does_not_exist_yet_counts_the_creating_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FlatTableProjectionCompliance.kt | gated by `SupportsFlatTableProjections` |
+| `a_decrement_on_a_row_that_does_not_exist_yet_goes_negative` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FlatTableProjectionCompliance.kt | gated by `SupportsFlatTableProjections` |
+| `a_delete_event_removes_the_row` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/FlatTableProjectionCompliance.kt | gated by `SupportsFlatTableProjections` |
 | `an_async_projection_produces_the_same_row_as_an_inline_one` | deferred | `daemon-core` | gated by `SupportsAsyncDaemon`, `SupportsFlatTableProjections`; uses the async daemon |
 | `a_rebuild_empties_the_table_before_replaying_it` | deferred | `stream-lifecycle` | gated by `SupportsAsyncDaemon`, `SupportsFlatTableProjections`; uses the async daemon, a projection rebuild, stream archiving |
 

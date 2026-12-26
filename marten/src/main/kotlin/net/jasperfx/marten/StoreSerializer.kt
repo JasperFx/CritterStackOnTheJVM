@@ -170,6 +170,9 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
         return steps
     }
 
+    /** [type] as the serializer names it. */
+    internal fun typeOf(type: Class<*>): JavaType = mapper.constructType(type)
+
     /**
      * The type of what is written for a member declared as [type]: [type] itself, or the value inside an `Optional`,
      * a Kotlin value class or a class that names its JSON form with `@JsonValue`.

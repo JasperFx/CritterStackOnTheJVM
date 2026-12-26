@@ -218,6 +218,14 @@ public static class Shapes
         new("projections-interop-probes", "Guid streams with an inline event projection that starts a stream and a conventional multi-stream projection.",
             ProjectionInteropShapes.Probes),
 
+        // #50: inline flat table projections, for both stream identities and with enums held as names, and two
+        // projections the harness records what Marten does with, in shapes of their own.
+        new("flat-tables", "Guid streams with the inline flat table projections of FlatTableFixtures.cs.", FlatTableShapes.Guids),
+        new("flat-tables-string", "The same for string-keyed streams.", FlatTableShapes.Keys),
+        new("flat-tables-enum-names", "flat-tables with DuplicatedFieldEnumStorage.AsString.", FlatTableShapes.EnumNames),
+        new("flat-tables-same-names", "A flat table written by two event types of one simple name.", FlatTableShapes.SameNames),
+        new("flat-tables-mixed-case", "A flat table with upper-case letters in its name.", FlatTableShapes.MixedCase),
+
         // Event metadata in each combination, the indexes on the event tables and the event type names (#43)
         .. EventOptionShapes.All(),
     ];

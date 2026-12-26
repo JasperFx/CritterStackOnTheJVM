@@ -10,12 +10,15 @@ import net.jasperfx.marten.DocumentOperations
 import net.jasperfx.marten.events.ProjectionOperations
 import net.jasperfx.marten.events.SingleStreamSource
 import net.jasperfx.marten.storage.DocumentStorage
+import net.jasperfx.projections.flattened.FlatTable
+import net.jasperfx.projections.flattened.FlatTableOperations
+import net.jasperfx.projections.flattened.FlatTableStatement
 
 /**
  * [session] as an inline projection sees it (#50): what Marten's `DocumentSessionBase` is as an `IStorageOperations`.
  * Everything is the session's own call, so a projection's writes are in the save's unit of work like any other.
  */
-internal class SessionProjectionOperations(private val session: SessionImpl) : ProjectionOperations, DocumentOperations by session {
+internal class SessionProjectionOperations(private val session: SessionImpl) : ProjectionOperations, FlatTableOperations, DocumentOperations by session {
     override fun <T : Any> load(type: Class<T>, id: Any): T? = session.load(type, id)
 
     override fun forTenant(tenantId: String): ProjectionOperations = (session.forTenant(tenantId) as SessionImpl).projectionOperations
@@ -36,6 +39,10 @@ internal class SessionProjectionOperations(private val session: SessionImpl) : P
 
     /** Marten's `NulloMessageOutbox`, what a store has until an outbox is part of it: a message published goes nowhere. */
     override fun messageSink(): MessageSink = NoMessages
+
+    /** One statement of the session's unit of work, behind the events that gave it (#50). */
+    override fun queueFlatTableStatement(table: FlatTable, eventType: Class<*>, statement: FlatTableStatement) =
+        session.queueOperation(session.core.store.database.flatTables.operationFor(table, eventType, statement))
 
     override fun lastAppendedPosition(): EventStorePosition? = null
 

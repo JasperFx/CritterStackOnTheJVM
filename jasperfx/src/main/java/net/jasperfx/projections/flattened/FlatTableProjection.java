@@ -216,7 +216,7 @@ public class FlatTableProjection extends ProjectionBase implements ProjectionSou
                 }
                 target = flatTableOperations;
             }
-            target.queueFlatTableStatement(table, statement);
+            target.queueFlatTableStatement(table, event.eventType(), statement);
         }
     }
 

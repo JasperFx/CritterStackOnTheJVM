@@ -53,19 +53,19 @@ class DocumentStore private constructor(
     /** This store's settings, read-only: Marten's `IReadOnlyStoreOptions`. */
     val options: StoreOptions,
 ) : AutoCloseable {
-    internal val database = MartenDatabase(options)
+    /**
+     * This store's JSON serializer, built from [StoreOptions.serialization] and owned by the store: Marten's
+     * `store.Serializer`. Events, documents and headers are written and read with it, and with nothing else.
+     */
+    val serializer: StoreSerializer = StoreSerializer(options.serialization)
+
+    internal val database = MartenDatabase(options, serializer)
 
     /** The schema: apply, assert, migrate, export. Marten's `store.Storage`. */
     val storage: StoreStorage = StoreStorage(database)
 
     /** Cleaning and diagnostics. Marten's `store.Advanced`. */
     val advanced: AdvancedOperations = AdvancedOperations(database) { documents }
-
-    /**
-     * This store's JSON serializer, built from [StoreOptions.serialization] and owned by the store: Marten's
-     * `store.Serializer`. Events, documents and headers are written and read with it, and with nothing else.
-     */
-    val serializer: StoreSerializer = StoreSerializer(options.serialization)
 
     val storeName: String get() = options.storeName
 

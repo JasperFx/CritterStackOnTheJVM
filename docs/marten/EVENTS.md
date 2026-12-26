@@ -1759,8 +1759,7 @@ The differences they make are in the list above.
   batch and the write cache: `fetch-for-writing`.
 - Aggregation under conjoined tenancy for events (Marten's `inline_snapshot_reads_when_starting_streams` on a
   conjoined store with string keys): the event tenancy node.
-- Multi-stream and event projections are [`PROJECTIONS.md`](PROJECTIONS.md)'s (#50), and flat-table projections its next
-  push.
+- Multi-stream and event projections are [`PROJECTIONS.md`](PROJECTIONS.md)'s (#50), and so are flat tables.
 - `ActionType.StoreThenSoftDelete` and `UnDeleteAndStore` (Marten's `StartAndStopProjection`): nothing in `evolve`
   says them; a node that needs them adds the answer type.
 - Live aggregation of several streams in one round trip: Marten has none.

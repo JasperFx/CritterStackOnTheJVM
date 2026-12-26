@@ -21,7 +21,7 @@ import java.util.UUID
  * What a save with inline projections costs on the wire (#50), on a store over one connection. A save with no
  * projection is the composite and its commit: 2. Marten 10.7.0's own loads for the same saves are compared by
  * `ProjectionInteropTests`: one for each multi-stream projection whose events name a document, none for an event
- * projection that reads nothing.
+ * projection that reads nothing, none for a flat table.
  */
 class InlineProjectionRoundTripTests : StoreContext<InlineProjectionRoundTripsFixture>(InlineProjectionRoundTripsFixture::class.java) {
     private fun roundTripsOfASaveOf(vararg events: Any): Int = store.lightweightSession().use { session ->
@@ -37,6 +37,12 @@ class InlineProjectionRoundTripTests : StoreContext<InlineProjectionRoundTripsFi
     @Test
     fun an_event_projection_that_loads_nothing_adds_no_round_trip() {
         assertEquals(2, roundTripsOfASaveOf(UserCreated("one"), UserCreated("two"), UserDeleted("one")))
+    }
+
+    @Test
+    fun a_flat_table_projection_adds_no_round_trip() {
+        assertEquals(2, roundTripsOfASaveOf(ValuesSet(1, 2, 3, 4), ValuesAdded(1, 1, 1, 1), ValuesSubtracted(2, 2, 2, 2)))
+        assertEquals(2, roundTripsOfASaveOf(ValuesSet(1, 2, 3, 4), ValuesDeleted()))
     }
 
     @Test
@@ -88,6 +94,7 @@ class InlineProjectionRoundTripsFixture : StoreFixture("projections_round_trips"
             it.add(ShelfProjection(), ProjectionLifecycle.INLINE)
             it.add(RoomNightProjection(), ProjectionLifecycle.INLINE)
             it.add(SimpleCreatorProjection(), ProjectionLifecycle.INLINE)
+            it.add(WriteTableByStreamProjection("values", UUID::class.java), ProjectionLifecycle.INLINE)
         }
     }
 

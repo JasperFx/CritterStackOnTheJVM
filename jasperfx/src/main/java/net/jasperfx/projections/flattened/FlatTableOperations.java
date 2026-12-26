@@ -5,6 +5,10 @@ package net.jasperfx.projections.flattened;
  * store's own session type is one; a session that is not cannot run a flat table projection.
  */
 public interface FlatTableOperations {
-    /** Queues one statement against the table, to be sent with the rest of the session's work. */
-    void queueFlatTableStatement(FlatTable table, FlatTableStatement statement);
+    /**
+     * Queues the statement one event of {@code eventType} gives against the table, to be sent with the rest of the
+     * session's work. The event type says which handler of the projection gave it: two event types of one simple
+     * name have one function name.
+     */
+    void queueFlatTableStatement(FlatTable table, Class<?> eventType, FlatTableStatement statement);
 }

@@ -76,7 +76,7 @@ class PlainJavaFlatTableProjectionTests {
         final List<String> queued = new ArrayList<>();
 
         @Override
-        public void queueFlatTableStatement(FlatTable table, FlatTableStatement statement) {
+        public void queueFlatTableStatement(FlatTable table, Class<?> eventType, FlatTableStatement statement) {
             switch (statement) {
                 case FlatTableStatement.Upsert upsert ->
                     queued.add("call " + table.schema() + "." + upsert.functionName() + " " + upsert.parameterValues());

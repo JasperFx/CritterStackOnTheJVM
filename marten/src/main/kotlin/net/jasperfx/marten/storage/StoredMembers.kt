@@ -250,6 +250,18 @@ internal class StoredMembers(
         StoredMemberKind.CHILD_COLLECTION, StoredMemberKind.CHILD_DOCUMENT, StoredMemberKind.DICTIONARY -> "jsonb"
     }
 
+    /**
+     * The column type of a value of [type] that is no member of a document (#50): Weasel's `GetDatabaseType`, an enum
+     * under [enumStorage]. Null for a type with no .NET twin a column type is known for.
+     */
+    internal fun columnTypeOf(type: JavaType, enumStorage: EnumStorage): String? {
+        val written = serializer.written(type)
+        val enum = if (enumStorage == EnumStorage.AS_INTEGER) "integer" else "varchar"
+        if (written.isEnumType) return enum
+        if (written.isArrayType && elementOf(written).isEnumType) return "$enum[]"
+        return classify(written)?.let { columnType(written, it) }
+    }
+
     /** Marten's `ValueCollectionMember` asks for the element's type with enums as integers, whatever the store's storage. */
     private fun elementColumnType(element: JavaType): String {
         val raw = element.rawClass
