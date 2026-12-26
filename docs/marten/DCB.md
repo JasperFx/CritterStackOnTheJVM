@@ -249,8 +249,8 @@ Each of the first five was measured on the released package.
 
 - **`eventsExist` over tags of several types counts an event with any of them.** Marten's answers true only for an
   event that carries a tag of each type, where its own query finds the event.
-- **A day tag of 0001-01-01 or 9999-12-31 is found.** Marten stores them as `-infinity` and `infinity` and then
-  compares with the day, so its reads by tags never find them. The stored values are the same.
+- **A day tag of 0001-01-01 or 9999-12-31 is found.** Both runtimes store the day itself. Marten's
+  reads by tags then ask for it with a parameter that Npgsql sends as `-infinity` or `infinity`, and never find it.
 - **A second tag of one type on an event of `forTenant(…)` is stored.** Marten, from a session with no tenant of its
   own under conjoined tenancy, looks for the event under the outer session's tenant and writes the tag nowhere.
 - **The version rows a save moves are those of the events' tenant,** also through `forTenant(…)`; Marten moves the

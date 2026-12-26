@@ -1191,7 +1191,8 @@ so two sessions that name different tenants of such a store both commit on one b
 - **`EventsExistAsync` with conditions over two tag types answers false** for an event that has one of the two tags,
   alone and in a batch, where `QueryByTagsAsync` with the same query returns that event. The JVM answers true.
 - **A day tag of 0001-01-01 or 9999-12-31 is stored and never found** by a read by tags; `EventQuery.TagValues` finds it.
-  The stored values are `-infinity` and `infinity` from both runtimes, and the JVM finds them.
+  Both runtimes store the day itself. Marten asks for it with a parameter that Npgsql sends as `-infinity` or `infinity`;
+  the JVM finds it.
 - **A second tag of one type on an event appended through `ForTenant` of a tenantless session is written nowhere**
   under conjoined tenancy. The JVM writes it.
 - **That save moves the version rows of the outer session's tenant,** `*DEFAULT*`, and not of the event's. So an
