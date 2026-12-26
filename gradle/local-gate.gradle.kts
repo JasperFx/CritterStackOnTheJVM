@@ -4,10 +4,13 @@
 // one that breaks (a failed compile included) cannot keep the next from running:
 //
 //   1. sqlInjectionGate
-//   2. databaseLayerTest -PskipDisruptive                      PostgreSQL latest
-//   3. modulesTest       -PskipDisruptive                      PostgreSQL latest
-//   4. databaseLayerTest -PskipDisruptive -Dspike.pg=15        PostgreSQL 15
-//   5. modulesTest       -PskipDisruptive -Dspike.pg=15        PostgreSQL 15
+//   2. databaseLayerTest -PskipDisruptive                                  PostgreSQL latest
+//   3. modulesTest       -PskipDisruptive -PtestLanes=<n>                  PostgreSQL latest
+//   4. databaseLayerTest -PskipDisruptive -Dspike.pg=15                    PostgreSQL 15
+//   5. modulesTest       -PskipDisruptive -PtestLanes=<n> -Dspike.pg=15    PostgreSQL 15
+//
+// The lanes are one per processor and at most 4, where the measurements on #25 stopped gaining; `localGate
+// -PtestLanes=1` runs every suite in one JVM.
 //
 // Every step runs whatever the ones before it did, the output ends with one line per step, and the task fails when any
 // step failed. The disruptive tests are never part of it. What it writes, under build/local-gate/:
@@ -63,6 +66,7 @@ abstract class LocalGate : DefaultTask() {
     @get:Internal lateinit var steps: List<GateStep>
     @get:Internal lateinit var root: File
     @get:Internal lateinit var output: File
+    @get:Internal var lanes = 1
     /** Name and port of each database the steps need. */
     @get:Internal lateinit var databases: Map<String, Int>
 
@@ -204,7 +208,7 @@ abstract class LocalGate : DefaultTask() {
     private fun report(done: List<GateResult>, commit: String, previous: Map<Pair<String, String>, Long>) = buildString {
         fun last(step: String, suite: String) = previous[step to suite]?.let(::duration) ?: "-"
         appendLine("# localGate on $commit: ${if (done.all { it.passed }) "passed" else "FAILED"}\n")
-        appendLine("${Runtime.getRuntime().availableProcessors()} processors, JDK ${System.getProperty("java.version")}, ${System.getProperty("os.name")}.\n")
+        appendLine("${Runtime.getRuntime().availableProcessors()} processors, $lanes test ${if (lanes == 1) "lane" else "lanes"}, JDK ${System.getProperty("java.version")}, ${System.getProperty("os.name")}.\n")
         appendLine("| Step | Result | Tests | Failed | Skipped | Duration | Last run |\n|---|---|---:|---:|---:|---:|---:|")
         for (r in done) {
             val counts = if (r.step.suites.isEmpty()) "| | " else "${r.cases.size} | ${r.cases.count { it.outcome == "failed" }} | ${r.cases.count { it.outcome == "skipped" }}"
@@ -239,13 +243,15 @@ tasks.register<LocalGate>("localGate") {
     root = rootDir
     output = layout.buildDirectory.dir("local-gate").get().asFile
     databases = mapOf("PostgreSQL latest" to 15432, "PostgreSQL 15" to 15433)
+    lanes = providers.gradleProperty("testLanes").orNull?.toInt() ?: minOf(4, Runtime.getRuntime().availableProcessors())
     val tests = listOf("-PskipDisruptive")
+    val inLanes = listOf("-PtestLanes=$lanes")
     val on15 = listOf("-Dspike.pg=15")
     steps = listOf(
         GateStep("sql-injection-gate", "SQL injection gate", listOf("sqlInjectionGate"), emptyList()),
         GateStep("database-layer-latest", "Database layer, PostgreSQL latest", listOf("databaseLayerTest") + tests, databaseLayer),
-        GateStep("modules-latest", "Modules, PostgreSQL latest", listOf("modulesTest") + tests, modules),
+        GateStep("modules-latest", "Modules, PostgreSQL latest", listOf("modulesTest") + tests + inLanes, modules),
         GateStep("database-layer-15", "Database layer, PostgreSQL 15", listOf("databaseLayerTest") + tests + on15, databaseLayer),
-        GateStep("modules-15", "Modules, PostgreSQL 15", listOf("modulesTest") + tests + on15, modules),
+        GateStep("modules-15", "Modules, PostgreSQL 15", listOf("modulesTest") + tests + inLanes + on15, modules),
     )
 }

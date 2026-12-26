@@ -765,7 +765,7 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
 
 | Command | What it runs |
 |---|---|
-| `./gradlew localGate` | **the gate of a push** (#25, `gradle/local-gate.gradle.kts`): `sqlInjectionGate`, `databaseLayerTest` and `modulesTest` on PostgreSQL latest, then the two test runs on PostgreSQL 15, each a Gradle build of its own, never with the disruptive tests. No result of an earlier run is counted. A step also fails when a module that has tests reported none, and says when a test case of its last passed run did not run, by name. Under `build/local-gate/`: `report.md` (each suite's counts and duration beside the last run's, the slowest classes), `durations.csv` (every run so far) and each step's output and list of test cases. The interop harness is still skipped without a .NET SDK, and the gate then says that it did not run |
+| `./gradlew localGate` | **the gate of a push** (#25, `gradle/local-gate.gradle.kts`): `sqlInjectionGate`, `databaseLayerTest` and `modulesTest` on PostgreSQL latest, then the two test runs on PostgreSQL 15, each a Gradle build of its own, never with the disruptive tests. `:marten:test` and `:interop:test` run in lanes there (below), one per processor and at most 4; `./gradlew localGate -PtestLanes=1` runs every suite in one JVM. No result of an earlier run is counted. A step also fails when a module that has tests reported none, and says when a test case of its last passed run did not run, by name. Under `build/local-gate/`: `report.md` (each suite's counts and duration beside the last run's, the slowest classes), `durations.csv` (every run so far) and each step's output and list of test cases. The interop harness is still skipped without a .NET SDK, and the gate then says that it did not run |
 | `./gradlew databaseLayerTest -PskipDisruptive` | **the database layer's own test run**, part of `localGate`: the low-level database code (command building, batched execution, retries, migrations). Today that is `:weasel:test`; this name stays when the code moves (the list is `databaseLayerProjects` in the root `build.gradle.kts`) |
 | `./gradlew modulesTest -PskipDisruptive` | every other module's tests, KSP and javac integration modules and the interop harness included; part of `localGate` |
 | `./gradlew interopTest` | the interop harness against released .NET Marten 10 (#24, `interop/README.md`), today `:interop:test`: schema parity through weasel's diff, .NET writes and the JVM reads, the JVM writes and .NET reads. About 20 seconds, so it is also part of `modulesTest`. Add `-Dspike.pg=15` for PostgreSQL 15. Needs a .NET SDK 10 or later; skipped with a message without one |
@@ -798,7 +798,13 @@ PostgreSQL latest and 16433 → PostgreSQL 15 (`toxiproxy/config.json`). Tests c
   `Toxi.clear()` is a no-op in a JVM that never touched the proxy, so the remaining classes are safe to run side by side.
 - **Bobcat lanes.** `Db` reads the database name from `SPIKE_DATABASE` (default `spike`); Bobcat's JVM lanes
   (JasperFx/bobcat#985) hand each lane its own database there. Lane runs should exclude the `disruptive` tag.
-- Tests run one class at a time against one shared `spike` database (`maxParallelForks = 1`). The database layer's
+- **Test lanes (#25).** `-PtestLanes=4` with `-PskipDisruptive` runs `:marten:test` and `:interop:test` in four test JVMs
+  side by side, one class at a time in each. A JVM claims a database of its own, `spike_lane_<n>` (after
+  `SPIKE_DATABASE` where it is set), makes it new and leaves it in place (`Lanes` in weasel's test fixtures); its
+  evidence is under `build/spike-results/<lane database>/`. Gradle deals the classes out in turn, not by duration.
+  Without either property a suite runs in one JVM: **disruptive tests are never split.** A test that writes a file
+  shared by the suite asks `Lanes.directory` where.
+- Otherwise tests run one class at a time against one shared `spike` database. The database layer's
   tests create the tables they use themselves; `spike-schema.sql` is gone (#43). The tests of the executor and of the command
   pipeline (marten, the `critterstack-spring*` modules, `spikes`) run on `PipelineStore` (#43; it was `SpikeStore`,
   in `public`): a default store in the schema `command_pipeline`, on `marten-test`'s `StoreFixture`, with

@@ -51,5 +51,13 @@ tasks.register<JavaExec>("sqlInjectionGate") {
     inputs.files(sqlGateDirs.map { fileTree(it) })
 }
 
+// Issue #25: -PtestLanes=4 runs :marten:test and :interop:test in up to four test JVMs, each with a database of its own
+// (Lanes.kt in weasel's test fixtures). One JVM without it, and always when the disruptive tests are included: those
+// restart containers and add faults that every lane would feel.
+extra["suiteLanes"] = providers.gradleProperty("testLanes").orNull.let { asked ->
+    val lanes = if (asked == null) 1 else requireNotNull(asked.toIntOrNull()?.takeIf { it >= 1 }) { "-PtestLanes takes a number from 1, not '$asked'" }
+    if (hasProperty("skipDisruptive")) lanes else 1
+}
+
 // Issue #25: everything a push is checked with, in one command.
 apply(from = "gradle/local-gate.gradle.kts")

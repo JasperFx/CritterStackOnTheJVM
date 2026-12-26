@@ -70,7 +70,9 @@ tasks.test {
     useJUnitPlatform()
     dependsOn(dotnetBuild)
     onlyIf("a .NET SDK $minimumSdkMajor or later is installed") { dotnetUsable() }
-    maxParallelForks = 1
+    val lanes = rootProject.extra["suiteLanes"] as Int // -PtestLanes (#25): test JVMs side by side, a database each
+    maxParallelForks = lanes
+    systemProperty("spike.lanes", lanes)
     testLogging { events("failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL; showStandardStreams = false }
     systemProperty("spike.pg", System.getProperty("spike.pg") ?: "")
     systemProperty("interop.dotnet.dll", dotnetDll.asFile.absolutePath)

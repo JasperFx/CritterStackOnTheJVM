@@ -101,8 +101,9 @@ behaviour and cuts the number of schemas:
   ProjectionSession)`.
 - **Every fact starts on an empty store:** the fixture deletes the store's event data and documents before each fact,
   as `CleanEventDataAsync()` does. Facts still use fresh stream ids and keys, as in C#.
-- **One database, one class at a time.** The stores use the `Db` test fixture's DataSource (`weasel` testFixtures),
-  so `SPIKE_DATABASE`, `-Dspike.pg=15` and the Bobcat lanes work unchanged. Nothing here is `@Tag("disruptive")`.
+- **One database, one class at a time** (in each test JVM; `-PtestLanes` runs several,
+  each with its own database). The stores use the `Db` test fixture's DataSource (`weasel` testFixtures),
+  so `SPIKE_DATABASE`, `-Dspike.pg=15` and lanes work unchanged. Nothing here is `@Tag("disruptive")`.
 - **Axes.** The .NET fixtures run suites a second time under another configuration (append mode, tag storage, tenant
   partitions). The ledger's "Fixture axes" table says which the JVM runs. An axis run is a subclass of the suite
   class whose fixture sets the axis, in a schema with the axis's suffix (`_quick`, `_part`), as in C#.

@@ -14,6 +14,7 @@ import java.util.Properties
  *  direct : localhost:15432 (PostgreSQL latest), proxied : localhost:16432 through Toxiproxy ("pg").
  *  -Dspike.pg=15 switches both to the PostgreSQL 15 pair (15433 / 16433).
  *  The database is `spike`, or the name in SPIKE_DATABASE: Bobcat's JVM lanes hand each lane its own database there.
+ *  Where Gradle runs a suite in lanes (-PtestLanes), each test JVM has a database of its own, `spike_lane_1` and so on.
  */
 object Db {
     private val pg15 = System.getProperty("spike.pg") == "15"
@@ -21,7 +22,8 @@ object Db {
     val proxiedPort = if (pg15) 16433 else 16432
     val proxyName = if (pg15) "pg15" else "pg"
     val container = if (pg15) "spike-pg15" else "spike-pg"
-    val database: String = System.getenv("SPIKE_DATABASE")?.takeIf { it.isNotBlank() } ?: "spike"
+    val database: String = (System.getenv("SPIKE_DATABASE")?.takeIf { it.isNotBlank() } ?: "spike")
+        .let { named -> if (Lanes.running) Lanes.claim(named, directPort) else named }
     /** The Compose network the spike containers share: named in docker-compose.yml, or the name in SPIKE_DOCKER_NETWORK. */
     val network: String = System.getenv("SPIKE_DOCKER_NETWORK")?.takeIf { it.isNotBlank() } ?: "critterstack-spikes"
 

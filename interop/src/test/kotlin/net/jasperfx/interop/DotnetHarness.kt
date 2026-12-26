@@ -1,6 +1,7 @@
 package net.jasperfx.interop
 
 import net.jasperfx.weasel.testing.Db
+import net.jasperfx.weasel.testing.Lanes
 import org.junit.jupiter.api.Assumptions
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
@@ -19,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object DotnetHarness {
     private val dll: File? = System.getProperty("interop.dotnet.dll")?.let(::File)?.takeIf { it.isFile }
-    private val workDir = File(System.getProperty("interop.work.dir") ?: "build/interop").apply { mkdirs() }
+    private val workDir = Lanes.directory(File(System.getProperty("interop.work.dir") ?: "build/interop")).apply { mkdirs() }
     private val calls = AtomicInteger()
 
     /** Trees only: no class is bound. A JSON number with a fraction keeps its digits (`12.50` stays 12.50). */
