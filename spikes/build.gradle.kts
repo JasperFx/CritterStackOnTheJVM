@@ -23,6 +23,7 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0") // what a cancelled coroutine does (#52)
 
     jmh(testFixtures(project(":marten"))) // the EndToEnd benchmark runs on the store of the pipeline's tests (PipelineStore)
     // Comparators for the retry-overhead benchmark only (never on the library's own path).
@@ -31,6 +32,11 @@ dependencies {
     // Comparators for the lookup benchmark only (#27): the two persistent hash tries.
     jmh("org.jetbrains.kotlinx:kotlinx-collections-immutable:0.5.2")
     jmh("io.usethesource:capsule:0.7.2")
+    // Comparators for the block benchmarks only (#52).
+    jmh("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    jmh("org.jctools:jctools-core:4.0.7")
+    jmh("com.lmax:disruptor:4.0.0")
+    jmh("io.projectreactor:reactor-core:3.9.1")
 }
 
 tasks.test {
