@@ -204,7 +204,8 @@ internal class WriteTagVersions(private val tags: EventTagStorage, moved: Collec
             .appendParameter(key.tagTable).append(", ").appendParameter(key.value).append(", ").appendParameter(key.tenantId).append(", ")
         if (row.moved) appendNextVersion(builder) else builder.append("0")
         builder.append(") on conflict (tag_table, tag_value, tenant_id) do update set version = ")
-            .append(if (row.moved) "excluded.version" else "v.version").append(" where v.version = 0")
+        if (row.moved) builder.append("excluded.version") else builder.append("v.version")
+        builder.append(" where v.version = 0")
     }
 
     private fun appendNextVersion(builder: CommandBuilder): CommandBuilder =
