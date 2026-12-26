@@ -33,7 +33,7 @@ style.
 
 | Name | Kind | Unit | Tags |
 |---|---|---|---|
-| `marten.event.append` | counter | `events` | `event.type` |
+| `marten.event.append` | counter | `events` | `event.type`, `tenant.id` |
 | `marten.fetch_for_writing.events_replayed` | distribution summary | `events` | `aggregate.type`, `fetch.plan` |
 | `marten.command` | observation: a timer, and a span under a tracing handler | | `command.kind`, `command.outcome`, `command.attempts`, `transaction.mode`, `exception`, `store.name` |
 | `marten.command.attempt.failed` | event of that observation, so a counter | | the same, as they were at the failure |
@@ -59,8 +59,22 @@ The span also has `flush.operations` and `flush.round_trips`; they are high-card
 `StoreCommandContext` is public: an application's `GlobalObservationConvention<StoreCommandContext>` replaces the name
 and the tags, and its handlers and filters can read it.
 
-**No stream id, tenant id, document id or body is ever a tag, a span attribute or an error text.** That is why
-`marten.event.append` lacks Marten's `tenant.id` tag. It is also why the span's error is a stand-in
+**`marten.event.append`** has Marten's two tags on every count: the event's type name, and the event's own tenant, which
+in a save of several tenants is not always the session's. With no tenant named it is Marten's `*DEFAULT*`. **The tag adds
+a time series for each tenant and event type.** An application with many tenants drops it on its registry, and the counts
+add up under the event type alone:
+
+```java
+registry.config().meterFilter(new MeterFilter() {
+    @Override public Meter.Id map(Meter.Id id) {
+        if (!id.getName().equals(EventAppendMetrics.EVENT_APPEND)) return id;
+        return id.replaceTags(id.getTags().stream().filter(tag -> !tag.getKey().equals("tenant.id")).toList());
+    }
+});
+```
+
+**Nothing else names a tenant, and no stream id, document id or body is ever a tag, a span attribute or an error text.**
+That is why the span's error is a stand-in
 (`StoreCommandFailure`): a tracing handler writes an error's message onto the span, and the store's and
 PostgreSQL's messages name ids (`Key (id)=(…) already exists`). The stand-in's message is the exception's class, the
 outcome and the SQLSTATE, with the original stack frames. The caller gets the exception itself.
@@ -114,10 +128,11 @@ has that depends on the module and exports nothing. *Meters* is Micrometer's met
 | | without the module | nobody listens | meters |
 |---|---|---|---|
 | the observer's callbacks of one save | 0.6 ns, 0 B | 15 ns, 0 B | 1,308 ns, 2,304 B |
-| a session that starts a stream of two events, and its save | 479 ± 23 µs, 8,003 ± 71 B | 483 ± 15 µs, 8,083 ± 68 B | 511 ± 28 µs, 10,740 ± 75 B |
+| a session that starts a stream of two events, and its save | 533 ± 149 µs, 8,185 ± 55 B | 539 ± 111 µs, 8,264 ± 46 B | 481 ± 28 µs, 10,887 ± 44 B |
 
 With nobody listening the observer allocates nothing, and a whole save's time and allocation are within the run's error
-of a store without the module.
+of a store without the module. The times of a save are a commit's and differ by less than their error, so read the
+allocation.
 
 ## What is not here
 

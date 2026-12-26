@@ -720,7 +720,8 @@ let's keep a separate test run for the migrations and low level database executi
   Nothing is scanned: `addSubClassHierarchy()` takes what a sealed type permits.
 - **Metrics and trace context (#15, `docs/micrometer/README.md`):** `critterstack-micrometer` keeps Marten 10.7.0's
   metric names and adds the JVM's own for commands and flushes. **No stream id, tenant id, document id or body is a tag,
-  a span attribute or an error text:** `marten.event.append` has no `tenant.id` tag, and a failed command's span gets a
+  a span attribute or an error text,** but for Marten's `tenant.id` on `marten.event.append`, the event's own tenant (the
+  owner, 2026-12-26), which an application with many tenants drops with a `MeterFilter`. A failed command's span gets a
   stand-in error without the exception's message. A save or a command is one observation up to its outcome; one in a
   transaction somebody else ends is `handed_over` when it returns. The observation opens no scope. **Every command and
   save ends in exactly one of `StoreObserver`'s `committed`, `commandHandedOver` or `commandFailed`**, a handler's

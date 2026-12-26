@@ -34,8 +34,8 @@ class MicrometerStoreTests : OneOffConfigurationsContext("micrometer_store") {
     }
 
     /** Creates the store's tables ahead of the test, so its own first command is not the one that migrates. */
-    private fun ready() {
-        observed()
+    private fun ready(more: (StoreOptions.Builder) -> Unit = {}) {
+        observed(more)
         session.store(ObservedOrder())
         session.events.startStream(UUID.randomUUID(), MeteredStarted("a"))
         session.saveChanges()
@@ -58,7 +58,7 @@ class MicrometerStoreTests : OneOffConfigurationsContext("micrometer_store") {
 
     @Test
     fun a_refused_save_names_no_id_anywhere() {
-        ready()
+        ready { it.listener(EventAppendMetrics(recorded.meters)) }
         val order = ObservedOrder(UUID.randomUUID())
         session.insert(order)
         session.saveChanges()
@@ -73,6 +73,14 @@ class MicrometerStoreTests : OneOffConfigurationsContext("micrometer_store") {
         assertEquals(1L, recorded.commands()["unit_of_work/owned/deterministic/1/DocumentAlreadyExistsException"])
         val error = recorded.stopped.last().error!!
         assertFalse(error.message!!.contains(order.id.toString()), error.message)
+        // a save that commits, for the one metric that does name a tenant
+        store.lightweightSession("a-tenant").use {
+            it.events.startStream(UUID.randomUUID(), MeteredStarted("a"))
+            it.saveChanges()
+        }
+        val append = recorded.meters.get(EventAppendMetrics.EVENT_APPEND).counter()
+        assertEquals("a-tenant", append.id.getTag("tenant.id"))
+        recorded.meters.remove(append)
         val values = recorded.values()
         assertFalse(values.any { it.contains(order.id.toString()) || it.contains("a-tenant") }, values.toString())
     }
