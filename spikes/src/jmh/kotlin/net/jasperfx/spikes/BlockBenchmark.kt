@@ -1,7 +1,10 @@
 package net.jasperfx.spikes
 
+import net.jasperfx.blocks.BatchingChannel
+import net.jasperfx.blocks.Block
 import org.openjdk.jmh.annotations.*
 import org.openjdk.jmh.infra.Blackhole
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /*
@@ -49,7 +52,7 @@ abstract class BlockShape {
 /** One ordered worker: a daemon shard. */
 open class OneWorkerBlockBenchmark : BlockShape() {
     @Param("ArrayBlockingQueue", "ArrayBlockingQueue-platform", "LinkedBlockingQueue", "LinkedTransferQueue", "lock", "lock-on-demand",
-        "ConcurrentLinkedQueue-park", "JCTools-mpsc", "Disruptor", "coroutine-Channel", "Reactor")
+        "ConcurrentLinkedQueue-park", "JCTools-mpsc", "Disruptor", "coroutine-Channel", "Reactor", "Block")
     lateinit var on: String
 
     @Setup fun start() { candidate = candidate(on, 1, Work::done) }
@@ -57,7 +60,7 @@ open class OneWorkerBlockBenchmark : BlockShape() {
 
 /** Ten workers: the slices of one page. */
 open class TenWorkerBlockBenchmark : BlockShape() {
-    @Param("ArrayBlockingQueue", "LinkedBlockingQueue", "LinkedTransferQueue", "lock", "lock-on-demand", "thread-per-item", "coroutine-Channel")
+    @Param("ArrayBlockingQueue", "LinkedBlockingQueue", "LinkedTransferQueue", "lock", "lock-on-demand", "thread-per-item", "coroutine-Channel", "Block")
     lateinit var on: String
 
     @Setup fun start() { candidate = candidate(on, 10, Work::done) }
@@ -74,7 +77,7 @@ open class TenWorkerBlockBenchmark : BlockShape() {
 @Measurement(iterations = 5, time = 1)
 @Fork(value = 2, jvmArgsAppend = ["-Djmh.executor=VIRTUAL"])
 open class PageBlockBenchmark {
-    @Param("ArrayBlockingQueue", "lock", "lock-on-demand", "thread-per-item", "coroutine-Channel") lateinit var on: String
+    @Param("ArrayBlockingQueue", "lock", "lock-on-demand", "thread-per-item", "coroutine-Channel", "Block") lateinit var on: String
     @Param("0", "2000") var work = 0L
 
     @Benchmark fun page() {
@@ -84,5 +87,27 @@ open class PageBlockBenchmark {
             repeat(100) { block.post(slices) }
             slices.await()
         }
+    }
+}
+
+/** Items through jasperfx's BatchingChannel in batches of 100, per item. */
+@State(Scope.Benchmark)
+@BenchmarkMode(Mode.AverageTime)
+@OutputTimeUnit(TimeUnit.NANOSECONDS)
+@OperationsPerInvocation(ITEMS)
+@Warmup(iterations = 3, time = 1)
+@Measurement(iterations = 5, time = 1)
+@Fork(value = 2, jvmArgsAppend = ["-Djmh.executor=VIRTUAL"])
+open class BatchingBlockBenchmark {
+    private val batches = Work(ITEMS / 100)
+    private lateinit var channel: BatchingChannel<Any>
+
+    @Setup fun start() { channel = BatchingChannel(Duration.ofMillis(250), Block { _: List<Any> -> batches.done() }, 100) }
+    @TearDown fun stop() = channel.close()
+
+    @Benchmark fun onePublisher() {
+        batches.start()
+        repeat(ITEMS) { channel.post(this) }
+        batches.await()
     }
 }

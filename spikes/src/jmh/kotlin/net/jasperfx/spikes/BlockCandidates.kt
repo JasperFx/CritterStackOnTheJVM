@@ -10,6 +10,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.launch
+import net.jasperfx.blocks.Block
 import org.jctools.queues.MpscBlockingConsumerArrayQueue
 import reactor.core.publisher.Sinks
 import reactor.core.scheduler.Schedulers
@@ -28,7 +29,7 @@ import kotlin.concurrent.withLock
 /*
  * Issue #52: what a JVM counterpart of JasperFx's Block<T> could be built on. Each candidate is the least that hands
  * posted items to `workers` threads: a post and a worker loop, with no count, no error handling and no drain, so its
- * number is a lower bound for a block built on it. BlockBenchmark.kt and BlockLatency.kt run them.
+ * number is a lower bound for a block built on it. `Block` is what was built. BlockBenchmark.kt and BlockLatency.kt run them.
  */
 
 /** JasperFx's Block<T>.DefaultBoundedCapacity. */
@@ -55,15 +56,21 @@ internal fun <T : Any> candidate(name: String, workers: Int, action: (T) -> Unit
     "lock-on-demand" -> OnDemandCandidate(CAPACITY, workers, action)
     "ConcurrentLinkedQueue-park" -> ParkingCandidate(action).also { require(workers == 1) }
     "thread-per-item" -> ThreadPerItemCandidate(workers, action)
-    "JCTools-mpsc" -> QueueCandidate(MpscBlockingConsumerArrayQueue(CAPACITY), workers, virtual = true, action).also { require(workers == 1) }
+    "JCTools-mpsc" -> QueueCandidate(BlockingMpscQueue(), workers, virtual = true, action).also { require(workers == 1) }
     "Disruptor" -> DisruptorCandidate(action).also { require(workers == 1) }
     "coroutine-Channel" -> ChannelCandidate(workers, action)
     "Reactor" -> ReactorCandidate(action).also { require(workers == 1) }
+    "Block" -> BlockCandidate(workers, action)
     else -> error("no candidate $name")
 }
 
 private fun startWorker(virtual: Boolean, body: Runnable): Thread =
     if (virtual) Thread.ofVirtual().start(body) else Thread.ofPlatform().daemon().start(body)
+
+/** JCTools' queue lets its consumer wait and not its producers: `put` is unsupported, so a full queue is polled for room. */
+private class BlockingMpscQueue<T : Any> : MpscBlockingConsumerArrayQueue<T>(CAPACITY) {
+    override fun put(item: T) { while (!offer(item)) LockSupport.parkNanos(1_000) }
+}
 
 /** Any blocking queue: `put` waits for room when the queue is bounded, `take` waits for an item. */
 private class QueueCandidate<T : Any>(private val queue: BlockingQueue<T>, workers: Int, virtual: Boolean, action: (T) -> Unit) : Candidate<T> {
@@ -234,4 +241,12 @@ private class ReactorCandidate<T : Any>(action: (T) -> Unit) : Candidate<T> {
 
     override fun post(item: T) = lock.withLock { sink.tryEmitNext(item).orThrow() }
     override fun close() { subscription.dispose(); scheduler.dispose() }
+}
+
+/** Not a candidate but the outcome: jasperfx's own Block, with its count, its error handling and its drain. */
+private class BlockCandidate<T : Any>(workers: Int, action: (T) -> Unit) : Candidate<T> {
+    private val block = Block<T>(workers, action)
+
+    override fun post(item: T) = block.post(item)
+    override fun close() = block.close()
 }

@@ -2,7 +2,7 @@
 // BlockBenchmark.kt and BlockLatency.kt). No database.
 //
 //   dotnet run -c Release -- throughput [iterations]   ns and bytes per item, one line per iteration's mean and spread
-//   dotnet run -c Release -- latency [samples]         an item posted every 300 microseconds to idle workers
+//   dotnet run -c Release -- latency [samples]         an item posted every millisecond to idle workers
 //   dotnet run -c Release -- pages [iterations]        a block of ten workers built, given 100 slices and drained
 //   dotnet run -c Release -- batching [iterations]     items through BatchingChannel in batches of 100
 //   dotnet run -c Release -- behaviour                 what a stop, a drain and a failure leave behind
@@ -17,7 +17,7 @@ var size = args.Length > 1 ? int.Parse(args[1]) : 0;
 switch (mode)
 {
     case "throughput": await Throughput(size == 0 ? 5 : size); break;
-    case "latency": await Latency(size == 0 ? 5000 : size); break;
+    case "latency": await Latency(size == 0 ? 3000 : size); break;
     case "pages": await Pages(size == 0 ? 5 : size); break;
     case "batching": await Batching(size == 0 ? 5 : size); break;
     case "behaviour": await Behaviour.Run(); break;
@@ -52,9 +52,9 @@ static async Task Pages(int iterations)
     foreach (var wait in new[] { false, true })
     foreach (var spin in new[] { 0, 2000 })
     {
-        await Measure($"page of 100 slices, {spin} spins each{(wait ? ", waiting for Count first" : "")}", iterations, 1, async () =>
+        await Measure($"page of 100 slices, {spin} tokens of CPU each{(wait ? ", waiting for Count first" : "")}", iterations, 1, async () =>
         {
-            var block = new Block<int>(10, (_, _) => { Thread.SpinWait(0); Cpu.Burn(spin); return Task.CompletedTask; });
+            var block = new Block<int>(10, (_, _) => { Cpu.Burn(spin); return Task.CompletedTask; });
             for (var i = 0; i < 100; i++) await block.PostAsync(i);
             if (wait) while (block.Count > 0) await Task.Yield();
             await block.WaitForCompletionAsync();
@@ -65,14 +65,27 @@ static async Task Pages(int iterations)
 static async Task Batching(int iterations)
 {
     var done = new Work();
-    await using var downstream = new Block<int[]>((batch, _) => { done.Done(batch.Length); return Task.CompletedTask; });
+    await using var downstream = new Block<int[]>((batch, _) => { done.Done(); return Task.CompletedTask; });
     await using var channel = new BatchingChannel<int>(TimeSpan.FromMilliseconds(250), downstream, 100);
     await Measure("BatchingChannel, batches of 100, 1 publisher", iterations, Items, () => Task.Run(async () =>
     {
-        var all = done.Start(Items);
+        var all = done.Start(Items / 100);
         for (var i = 0; i < Items; i++) await channel.PostAsync(i);
         await all;
     }), 1);
+
+    var arrived = System.Threading.Channels.Channel.CreateUnbounded<long>();
+    await using var single = new Block<int[]>((_, _) => arrived.Writer.WriteAsync(Stopwatch.GetTimestamp()).AsTask());
+    await using var slow = new BatchingChannel<int>(TimeSpan.FromMilliseconds(50), single, 100);
+    var waits = new List<double>();
+    for (var i = 0; i < 60; i++)
+    {
+        var posted = Stopwatch.GetTimestamp();
+        await slow.PostAsync(i);
+        waits.Add((await arrived.Reader.ReadAsync() - posted) * 1000.0 / Stopwatch.Frequency);
+    }
+    var sorted = waits.Skip(10).Order().ToArray();
+    Console.WriteLine($"A batch of one item with a timeout of 50 ms arrives after: p50 {sorted[sorted.Length / 2]:N2} ms, longest {sorted[^1]:N2} ms");
 }
 
 // Three warm-up and `iterations` measured seconds, as the JMH runs; the error is the spread of the iterations' means
@@ -109,23 +122,22 @@ static async Task Latency(int samples)
             Interlocked.Increment(ref done);
             return Task.CompletedTask;
         });
-        // The publisher sits on a thread of its own: a timer of .NET cannot wait 300 microseconds
-        await Task.Factory.StartNew(() =>
+        await Task.Run(async () =>
         {
             for (var i = 0; i < taken.Length; i++)
             {
-                Thread.Sleep(TimeSpan.FromMicroseconds(300));
+                do await Task.Delay(1); while (Volatile.Read(ref done) < i);
                 taken[i].Posted = Stopwatch.GetTimestamp();
                 block.Post(taken[i]);
                 taken[i].Held = Stopwatch.GetTimestamp() - taken[i].Posted;
-                while (Volatile.Read(ref done) <= i) Thread.Sleep(0);
             }
-        }, TaskCreationOptions.LongRunning);
+            while (Volatile.Read(ref done) < taken.Length) await Task.Delay(1);
+        });
 
         var measured = taken.Skip(samples).ToArray();
         var post = measured.Select(x => x.Held).Order().ToArray();
         var start = measured.Select(x => x.Started - x.Posted).Order().ToArray();
-        string Micros(long[] sorted, double p) => $"{sorted[(int)((sorted.Length - 1) * p)] * 1_000_000.0 / Stopwatch.Frequency:N1} µs";
+        string Micros(long[] sorted, double p) => $"{sorted[(int)((sorted.Length - 1) * p)] * 1_000_000.0 / Stopwatch.Frequency:N1} us";
         Console.WriteLine($"| {(capacity == Block<Sample>.Unbounded ? "unbounded" : "10,000")} | {workers} | {Micros(post, .5)} | {Micros(post, .99)} | {Micros(start, .5)} | {Micros(start, .99)} |");
     }
 }
@@ -156,8 +168,8 @@ internal sealed class Work
         return _done.Task;
     }
 
-    public void Done(int items = 1)
+    public void Done()
     {
-        if (Interlocked.Add(ref _remaining, -items) == 0) _done.SetResult();
+        if (Interlocked.Decrement(ref _remaining) == 0) _done.SetResult();
     }
 }
