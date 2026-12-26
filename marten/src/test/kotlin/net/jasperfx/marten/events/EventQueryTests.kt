@@ -375,8 +375,9 @@ abstract class EventQueryTestsBase(schema: String, mode: EventAppendMode) : Appe
     /**
      * Marten 10.7.0, measured: on a store of string keys a text that is a Guid's is read as a Guid id, which the
      * store has none of, so a stream whose key is such a text (what `startNewStream` gives a stream) is not found
-     * by this filter. Kept as Marten answers it until the lead answers question 3 of the node; the JVM sends
-     * nothing where Marten sends a statement that finds nothing.
+     * by this filter. **The behaviour follows Marten 10.7.0** (the owner's answer on the node: follow Marten), and
+     * is filed upstream as JasperFx/marten#6461: revisit this test when a Marten release with that fix is taken.
+     * The JVM sends nothing where Marten sends a statement that finds nothing.
      */
     @Test
     fun a_key_that_is_a_guids_text_is_not_found_on_a_store_of_string_keys_as_in_marten() {

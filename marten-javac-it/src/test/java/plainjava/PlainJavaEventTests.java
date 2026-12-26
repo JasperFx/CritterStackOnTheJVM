@@ -322,6 +322,55 @@ class PlainJavaEventTests {
         }
     }
 
+    /** #44: what the writes take, the reads take, alone, in a batch and as a plan. */
+    @Test
+    void a_declared_record_names_the_stream_in_every_read() {
+        UUID value = UUID.randomUUID();
+        RideId id = new RideId(value);
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            events.startStream(Ride.class, id, new RideRequested("kit"), new RideExtended(1), new RideExtended(2));
+            session.saveChanges();
+
+            assertEquals(Arrays.asList(1L, 2L, 3L), versions(events.fetchStream(id)));
+            assertEquals(Arrays.asList(1L, 2L), versions(events.fetchStream(id, 2)));
+            assertEquals(Arrays.asList(2L, 3L), versions(events.fetchStream(id, 0, null, 2)));
+            StreamState state = events.fetchStreamState(id);
+            assertEquals(3L, state.version());
+            assertEquals(value, state.id());
+            assertEquals(events.fetchStreamState(value), state);
+            Ride ride = events.aggregateStream(Ride.class, id);
+            assertEquals(value, ride.id);
+            assertEquals(events.aggregateStream(Ride.class, value).rider, ride.rider);
+
+            // in a batch, and as a plan
+            QueryBatch batch = session.createBatchQuery();
+            BatchResult<List<EventEnvelope<?>>> batched = batch.getEvents().fetchStream(id, 2);
+            BatchResult<StreamState> batchedState = batch.getEvents().fetchStreamState(id);
+            BatchResult<List<EventEnvelope<?>>> planned = batch.queryByPlan(new FetchStreamPlan(id, 0, null, 3));
+            batch.execute();
+            assertEquals(Arrays.asList(1L, 2L), versions(batched.get()));
+            assertEquals(3L, batchedState.get().version());
+            assertEquals(Arrays.asList(3L), versions(planned.get()));
+            assertEquals(3L, session.queryByPlan(new FetchStreamStatePlan(id)).version());
+            assertEquals(3, session.queryByPlan(new FetchStreamPlan(id)).size());
+
+            // a value that is no stream id compiles here and is refused at the call: an event, a number, a list
+            IllegalArgumentException refused =
+                assertThrows(IllegalArgumentException.class, () -> events.fetchStream(new RideReassigned(value)));
+            assertTrue(refused.getMessage().startsWith("A plainjava.PlainJavaEventTests$RideReassigned was given where the stream id is expected."),
+                refused.getMessage());
+            assertFalse(refused.getMessage().contains(value.toString()), refused.getMessage());
+            assertThrows(IllegalArgumentException.class, () -> events.fetchStream(2));
+            assertThrows(IllegalArgumentException.class, () -> events.fetchStream(2, 3));
+            assertThrows(IllegalArgumentException.class, () -> events.fetchStreamState(List.of(value)));
+            assertThrows(IllegalArgumentException.class, () -> events.aggregateStream(Ride.class, 2));
+            // a plain id held as an Object is taken
+            Object held = value;
+            assertEquals(3, events.fetchStream(held).size());
+        }
+    }
+
     @Test
     void a_call_that_leaves_the_stream_id_out_compiles_and_is_refused() {
         try (DocumentSession session = store.lightweightSession()) {

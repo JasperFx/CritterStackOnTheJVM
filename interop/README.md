@@ -973,8 +973,8 @@ a Guid in any form .NET reads names the stream (upper case, braces, 32 digits), 
 nothing: Marten compares it with `d.data ->> 'StreamKey'`, a member of the event's body, since a key is no column
 of that store. **On a store of string keys a key that is a Guid's text matches nothing either** (Marten compares
 `CAST(d.data ->> 'StreamId' as uuid)`), and that is the key `StartStream` with no key gives a stream. The JVM
-answers the same two empty pages and sends nothing for them; whether a store of string keys should compare such a
-text as the key it is is a question on the node (#44).
+answers the same two empty pages and sends nothing for them. The owner's answer on the node (#44) is to follow
+Marten; that a store of string keys does not compare such a text as the key it is is JasperFx/marten#6461.
 
 **Under conjoined tenancy** (two shapes, both identities, both PostgreSQL versions). One stream id may be a stream
 of each tenant. A session of a tenant reads that tenant's stream and state of the id, and a session of the default

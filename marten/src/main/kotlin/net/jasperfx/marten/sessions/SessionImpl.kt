@@ -1084,6 +1084,23 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
         )
     }
 
+    // A stream named by a declared stream id type: the value it wraps, then as for that value
+    override fun fetchStreamState(streamId: Any): BatchResult<StreamState?> =
+        when (val id = eventStorage.readStreamIdOf(streamId)) {
+            is UUID -> fetchStreamState(id)
+            else -> fetchStreamState(id as String)
+        }
+
+    override fun fetchStream(streamId: Any): BatchResult<List<EventEnvelope<*>>> = fetchStream(streamId, 0L, null, 0L)
+
+    override fun fetchStream(streamId: Any, version: Long): BatchResult<List<EventEnvelope<*>>> = fetchStream(streamId, version, null, 0L)
+
+    override fun fetchStream(streamId: Any, version: Long, timestamp: Instant?, fromVersion: Long): BatchResult<List<EventEnvelope<*>>> =
+        when (val id = eventStorage.readStreamIdOf(streamId)) {
+            is UUID -> fetchStream(id, version, timestamp, fromVersion)
+            else -> fetchStream(id as String, version, timestamp, fromVersion)
+        }
+
     override fun execute() {
         assertPending()
         session.core.assertOpen()

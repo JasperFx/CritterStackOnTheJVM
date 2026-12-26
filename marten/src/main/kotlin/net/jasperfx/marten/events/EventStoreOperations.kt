@@ -31,6 +31,9 @@ interface QueryEventStore {
     /** [aggregateStream] for a store whose streams are named by a string: Marten's `AggregateStreamAsync<T>(string)`. */
     fun <T : Any> aggregateStream(aggregateType: Class<T>, streamKey: String): T?
 
+    /** [aggregateStream] with the stream named by a value of a declared stream id type; see [fetchStream]. */
+    fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: Any): T?
+
     /**
      * The events of the stream [streamId] in the order they were appended, archived ones left out; empty for a
      * stream that is not stored: Marten's `FetchStreamAsync(Guid)` with no bound. One round trip. An event another
@@ -73,6 +76,24 @@ interface QueryEventStore {
     fun fetchStream(streamKey: String, version: Long = 0, timestamp: Instant? = null, fromVersion: Long = 0): List<EventEnvelope<*>>
 
     /**
+     * [fetchStream] with the stream named by a value of a declared stream id type (`events.streamIdType`): a type
+     * of the application's own that wraps one `UUID` or one `String`, whichever names this store's streams. The
+     * stream read is the one the wrapped value names, and everything else is as for that value: what the writes
+     * take, the reads take. A `UUID` or a `String` held in a variable of a wider type is taken too. **Any other
+     * argument is refused** (`IllegalArgumentException`, naming its type and never its value) before anything is
+     * sent: a number, an event, a collection of ids.
+     *
+     * One event is loaded by its own id, a `UUID`, and by nothing else ([load]).
+     */
+    fun fetchStream(streamId: Any): List<EventEnvelope<*>>
+
+    /** [fetchStream] up to a version, with the stream named by a value of a declared stream id type. */
+    fun fetchStream(streamId: Any, version: Long): List<EventEnvelope<*>>
+
+    /** [fetchStream] within bounds, with the stream named by a value of a declared stream id type. */
+    fun fetchStream(streamId: Any, version: Long = 0, timestamp: Instant? = null, fromVersion: Long = 0): List<EventEnvelope<*>>
+
+    /**
      * What the store keeps about the stream [streamId] apart from its events (its version, the aggregate type it
      * was started as, when it was started and last appended to, whether it is archived), or null for a stream that
      * is not stored: Marten's `FetchStreamStateAsync(Guid)`. One round trip, and no event is read.
@@ -84,6 +105,9 @@ interface QueryEventStore {
 
     /** [fetchStreamState] for a store whose streams are named by a string: Marten's `FetchStreamStateAsync(string)`. */
     fun fetchStreamState(streamKey: String): StreamState?
+
+    /** [fetchStreamState] with the stream named by a value of a declared stream id type; see [fetchStream]. */
+    fun fetchStreamState(streamId: Any): StreamState?
 
     /**
      * The event with the id [eventId], with its metadata, or null when there is none: Marten's `LoadAsync(Guid)`.

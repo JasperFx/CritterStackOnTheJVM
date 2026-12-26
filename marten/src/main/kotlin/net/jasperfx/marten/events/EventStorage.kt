@@ -203,13 +203,27 @@ internal class EventStorage(
      * (`events.streamIdType`). Any other argument is refused, by its type and never by its value: where a stream id
      * is expected, a value of a type nobody declared is most often the first event of a call that left the id out.
      */
-    fun streamIdOf(streamId: Any): Any {
+    fun streamIdOf(streamId: Any): Any = streamIdOf(streamId, reading = false)
+
+    /**
+     * [streamIdOf] for a read (#44): the same values are taken and the same refused, and the refusal says what a
+     * read is given, where a write's says that the id is probably missing ahead of the events.
+     */
+    fun readStreamIdOf(streamId: Any): Any = streamIdOf(streamId, reading = true)
+
+    private fun streamIdOf(streamId: Any, reading: Boolean): Any {
         if (streamId is UUID || streamId is String) return streamId
         val type = streamId.javaClass
         val unwrap = streamIdTypes[type] ?: throw IllegalArgumentException(
-            "A ${type.typeName} was given where the stream id is expected. The stream id is probably missing from this call: " +
-                "it comes first, and the events follow it. If ${type.typeName} is the type of a stream id, declare it " +
-                "where the store is configured, with events.streamIdType(...)",
+            if (reading) {
+                "A ${type.typeName} was given where the stream id is expected. A stream is read by its UUID or its String key, " +
+                    "or by a value of a declared stream id type. If ${type.typeName} is the type of a stream id, declare it " +
+                    "where the store is configured, with events.streamIdType(...)"
+            } else {
+                "A ${type.typeName} was given where the stream id is expected. The stream id is probably missing from this call: " +
+                    "it comes first, and the events follow it. If ${type.typeName} is the type of a stream id, declare it " +
+                    "where the store is configured, with events.streamIdType(...)"
+            },
         )
         return unwrap(streamId) ?: throw IllegalArgumentException("The ${type.typeName} given as the stream id wraps null")
     }

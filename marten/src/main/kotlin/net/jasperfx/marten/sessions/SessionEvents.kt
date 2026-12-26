@@ -52,6 +52,12 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         return aggregate(aggregateType, streamKey, storage.streamEvents(null, streamKey, session.tenantId))
     }
 
+    override fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: Any): T? =
+        when (val id = storage.readStreamIdOf(streamId)) {
+            is UUID -> aggregateStream(aggregateType, id)
+            else -> aggregateStream(aggregateType, id as String)
+        }
+
     private fun <T : Any> aggregate(type: Class<T>, identity: Any, handler: QueryHandler<List<Event<*>>>): T? =
         storage.aggregate(type, identity, events(handler))
 
@@ -75,6 +81,23 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         return events(storage.streamEvents(null, streamKey, session.tenantId, version, timestamp, fromVersion))
     }
 
+    // A stream named by a declared stream id type: the value it wraps, then as for that value (what the writes do)
+    override fun fetchStream(streamId: Any): List<EventEnvelope<*>> = fetchStream(streamId, 0L, null, 0L)
+
+    override fun fetchStream(streamId: Any, version: Long): List<EventEnvelope<*>> = fetchStream(streamId, version, null, 0L)
+
+    override fun fetchStream(streamId: Any, version: Long, timestamp: Instant?, fromVersion: Long): List<EventEnvelope<*>> =
+        when (val id = storage.readStreamIdOf(streamId)) {
+            is UUID -> fetchStream(id, version, timestamp, fromVersion)
+            else -> fetchStream(id as String, version, timestamp, fromVersion)
+        }
+
+    override fun fetchStreamState(streamId: Any): StreamState? =
+        when (val id = storage.readStreamIdOf(streamId)) {
+            is UUID -> fetchStreamState(id)
+            else -> fetchStreamState(id as String)
+        }
+
     private fun events(handler: QueryHandler<List<Event<*>>>): List<Event<*>> {
         storage.ensureStorage()
         return session.read(handler) ?: emptyList()
@@ -83,7 +106,8 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     override fun fetchStreamState(streamId: UUID): StreamState? {
         core.assertOpen()
         // Marten 10.7.0 has no guard here, and a Guid against a string store fails in its driver with the same
-        // kind of exception (measured). The question of the guard for a key on a Guid store is the lead's (#44).
+        // kind of exception (measured). A key on a Guid store answers null, below: the owner's answer on #44 is to
+        // follow Marten on both (the missing guard is JasperFx/marten#6462).
         storage.assertGuidIdentity()
         storage.ensureStorage()
         return session.read(storage.streamState(streamId, null, session.tenantId))

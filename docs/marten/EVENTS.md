@@ -103,13 +103,13 @@ StoreOptions.builder(dataSource)
 | `appendExpectingVersion(id \| key, expectedVersion, events…)` | `Append(Guid \| string, long expectedVersion, …)`: a name of its own ([why](#appends-that-name-a-version-or-a-lock)) |
 | `appendOptimistic(id \| key, events…)` | `AppendOptimistic(Guid \| string, …)` |
 | `appendExclusive(id \| key, events…)` | `AppendExclusive(Guid \| string, …)` |
-| `fetchStream(id \| key)`, `fetchStream(id \| key, version)`, `fetchStream(id \| key, version, timestamp, fromVersion)` | `FetchStreamAsync(Guid \| string, long version = 0, DateTimeOffset? timestamp = null, long fromVersion = 0)` ([reads](#reads)) |
-| `fetchStreamState(id \| key)` | `FetchStreamStateAsync(Guid \| string)` |
+| `fetchStream(id \| key)`, `fetchStream(id \| key, version)`, `fetchStream(id \| key, version, timestamp, fromVersion)` | `FetchStreamAsync(Guid \| string, long version = 0, DateTimeOffset? timestamp = null, long fromVersion = 0)` ([reads](#reads)). The id may be a value of a declared stream id type ([reads](#a-read-by-a-declared-stream-id-type)) |
+| `fetchStreamState(id \| key)` | `FetchStreamStateAsync(Guid \| string)`; the id may be a value of a declared stream id type |
 | `load(eventId)`, `load(eventType, eventId)` | `LoadAsync(Guid)`, `LoadAsync<T>(Guid)` |
 | `queryEvents(EventQuery)` | `QueryEventsAsync(EventQuery)` (JasperFx's `IReadOnlyEventStore`; [a query over the events of every stream](#a-query-over-the-events-of-every-stream)) |
 | `batch.events`: `load(eventId)`, `fetchStreamState(id \| key)`, `fetchStream(id \| key[, version[, timestamp, fromVersion]])` | `IBatchedQuery.Events`: `Load`, `FetchStreamState`, `FetchStream` ([in a batch](#in-a-batch)) |
 | `session.queryByPlan(plan)`, `batch.queryByPlan(plan)`, `FetchStreamPlan`, `FetchStreamStatePlan` | `QueryByPlanAsync`, `IBatchedQuery.QueryByPlan`, `FetchStreamPlan`, `FetchStreamStatePlan` ([query plans](#query-plans)) |
-| `aggregateStream(aggregateType, id)`, `aggregateStream(aggregateType, key)` | `AggregateStreamAsync<T>(Guid)`, `AggregateStreamAsync<T>(string)`, with no bound |
+| `aggregateStream(aggregateType, id)`, `aggregateStream(aggregateType, key)` | `AggregateStreamAsync<T>(Guid)`, `AggregateStreamAsync<T>(string)`, with no bound; the id may be a value of a declared stream id type |
 | `fetchForWriting(aggregateType, id \| key)`, the same with an expected version | `FetchForWriting<T>(Guid \| string)`, `FetchForWriting<T>(…, long)` ([fetch for writing](#fetch-for-writing)) |
 | `fetchForExclusiveWriting(aggregateType, id \| key)` | `FetchForExclusiveWriting<T>(Guid \| string)` |
 
@@ -476,9 +476,10 @@ when it was told so:
   today; once it may be a wrapper, the member's type will count as declared. Until then a stream id type is
   declared by hand.
 
-Not here: the reads (`fetchStream`, `aggregateStream`) and the fetches for writing take the `UUID` or the `String`,
-so a caller unwraps there (`orderId.value()`); they belong to the reads and fetch-for-writing nodes, and
-`EventStorage.streamIdOf` is the one place that unwraps.
+**The reads take a declared type too** (#44, [below](#a-read-by-a-declared-stream-id-type)): what the writes
+take, the reads take. Not here: the fetches for writing take the `UUID` or the `String`, so a caller unwraps there
+(`orderId.value()`); they belong to the fetch-for-writing node, and `EventStorage.streamIdOf` is the one place
+that unwraps.
 
 ## Metadata
 
@@ -692,13 +693,55 @@ any stream. Kotlin also has `events.load<TripLeg>(eventId)`.
 - **An event of another type is refused** with `ClassCastException`, whose message names both classes and the
   event's id, never its data: Marten's `As<IEvent<T>>()` fails with `InvalidCastException` (measured).
 
+### A read by a declared stream id type
+
+```java
+List<EventEnvelope<?>> events = session.getEvents().fetchStream(new OrderId(id));
+StreamState state = session.getEvents().fetchStreamState(new OrderId(id));
+Order order = session.getEvents().aggregateStream(Order.class, new OrderId(id));
+```
+
+`fetchStream` with every bound, `fetchStreamState` and `aggregateStream`, the same reads in a batch
+(`batch.events`), and the two stream query plans take the stream id as a `UUID`, a `String` or a value of
+[a declared stream id type](#a-stream-id-of-the-applications-own-type) (`events.streamIdType(OrderId.class)`), by
+the lead's answer on the node: what the writes take, the reads take, through the same unwrapping
+(`EventStorage.streamIdOf`). The stream read is the one the wrapped value names, in the one round trip of the read
+by that value, and a wrapper gets its value's answers (a wrapper of null is `IllegalArgumentException`; a plain id
+of the other identity held in a wider type gets that call's answer). `WrappedStreamIdReadTests` compares each read
+with the read by the plain value.
+
+**Any other value where the stream id is expected is refused at the call** (`IllegalArgumentException`), before
+anything is sent: "A com.example.OrderShipped was given where the stream id is expected. A stream is read by its
+UUID or its String key, or by a value of a declared stream id type. If … is the type of a stream id, declare it
+where the store is configured, with events.streamIdType(...)". The message names the argument's type, never its
+value. A plan holds no store, so it is built with any value and refused where it is run, alone or in a batch.
+
+The price is measured (kotlinc 2.5.0, javac 25, a stub of the read overloads with and without the form that takes
+any type; the table is on the node's issue). **No call shape compiles and reads another stream:** a read has no
+events after the id, and its other arguments (a `long`, an `Instant`, a `long`) cannot slide into the id's place
+and leave a valid call. What changes is that calls which were compile errors now compile and are refused at run
+time:
+
+| The call | Against the `UUID` and `String` forms alone | Now |
+|---|---|---|
+| `fetchStream(orderId)`, `fetchStreamState(orderId)`, `aggregateStream(Order.class, orderId)` | does not compile | the intended use |
+| `fetchStream(event)`, `fetchStreamState(event)` (an event that is a record over one `UUID`) | does not compile | refused at the call |
+| `fetchStream(2)`, `fetchStream(2, 3)`, `aggregateStream(Order.class, 2)` (the id left out, or a number for it) | does not compile | refused at the call |
+| `fetchStream(timestamp)`, `fetchStream(listOf(id))`, `fetchStream(Optional.of(id))`, `aggregateStream(Order.class, order)` | does not compile | refused at the call |
+| `fetchStream((Object) id)` | does not compile | reads the stream |
+| `fetchStream(id, intVariable)` in Kotlin, `fetchStream(null)`, `fetchStream(id, timestamp)` | does not compile | does not compile |
+
+**One event is loaded by its own id, a `UUID`, and by nothing else:** `load` has no such form, so a stream id is
+never taken for an event id. The stream filter of a query stays text.
+
 ### What a read does with the other identity's id
 
 `fetchStream` refuses it (`IllegalStateException`, naming the setting and the calls to use), as every call that
-names a stream does. **`fetchStreamState` has Marten 10.7.0's two results** until the lead answers the question on
-the node: a key against a store of Guid ids is null, where Marten binds the empty Guid and finds nothing (the JVM
-sends nothing); a `UUID` against a store of string keys is `IllegalStateException`, where Marten fails in its
-driver with `InvalidOperationException`.
+names a stream does. **`fetchStreamState` has Marten 10.7.0's two results** (the owner's answer on the node: follow
+Marten, with no guard beyond it): a key against a store of Guid ids is null, where Marten binds the empty Guid and
+finds nothing (the JVM sends nothing); a `UUID` against a store of string keys is `IllegalStateException`, where
+Marten fails in its driver with `InvalidOperationException`. The guard Marten lacks is JasperFx/marten#6462, and
+the two tests that pin these results name it, for whoever takes a Marten release with the fix.
 
 ### In a batch
 
@@ -799,8 +842,8 @@ idiom; `PagedEvents` is a record.
   form .NET takes (hyphenated, 32 digits, in braces or parentheses, the hexadecimal form, either case, white space
   around it; `GuidText` is checked against a table measured on .NET). **A text of the other identity matches
   nothing**, and the JVM sends nothing for it: on a store of string keys that includes a key that is a Guid's
-  text, which is what `startNewStream` gives a stream. That is Marten 10.7.0's result (measured), kept until the
-  lead answers the question on the node.
+  text, which is what `startNewStream` gives a stream. That is Marten 10.7.0's result (measured), kept by the
+  owner's answer on the node (follow Marten); it is JasperFx/marten#6461, which the test that pins it names.
 - **Paging is Marten's:** a page number below 1 is page 1, and is reported as 1; a page past the end and a page of
   size 0 are empty and keep the total. A negative page size is `IllegalArgumentException` at the call.
 - **A row that cannot be made an event fails the page it is on** ([below](#a-row-that-cannot-be-made-an-event));
@@ -1372,8 +1415,16 @@ What both runtimes need, for one stream to be shared:
   `ClassCastException` (Marten: `InvalidCastException`); a read of a missing table under `AutoCreate.NONE` is the
   driver's `SQLException` over 42P01 (Marten: `PostgresException`).
 - **`fetchStreamState` of a key against a store of Guid ids sends nothing** (#44) and answers null, Marten's
-  result, which Marten reaches by a statement that binds the empty Guid. Whether the call should refuse the other
-  identity's id is a question on the node.
+  result, which Marten reaches by a statement that binds the empty Guid. **A difference not taken** (the owner's
+  answer on the node: follow Marten): the call does not refuse a key on a store of Guid ids, as `fetchStream`
+  does. The guard Marten lacks is JasperFx/marten#6462.
+- **A difference not taken: on a store of string keys, a query's stream filter that is a Guid's text finds
+  nothing** (#44), though a stream may have that text as its key. Marten 10.7.0's result, kept by the owner's
+  answer on the node; JasperFx/marten#6461.
+- **The reads take a stream id of a declared type** (#44, the lead's answer on the node), where Marten's
+  `FetchStreamAsync`, `FetchStreamStateAsync` and `AggregateStreamAsync` take a `Guid` or a `string`. Calls that
+  hand over anything else compile and are refused at the call
+  ([above](#a-read-by-a-declared-stream-id-type)).
 - **A query's count and page are one round trip** (#44), where Marten sends two commands.
 - **A stream filter of the other identity sends nothing** (#44) and answers an empty page. Marten sends a statement
   that compares a member of the event's body (`d.data ->> 'StreamKey'`, or `CAST(d.data ->> 'StreamId' as uuid)`):
@@ -1455,6 +1506,7 @@ The guards, the mandatory stream type and the read failures (#43's second push),
 | `CoreTests/Exceptions/EventFailureContextTests.cs` | 3 of 6, in `jasperfx` | the two on `ShardFailure` and the dead-letter event: the asynchronous daemon's |
 | `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream`; the empty key at a fetch for writing was refused since #8 | the three batched fetches: `fetch-for-writing`; compacting: the archiving node |
 | (the JVM's own) | `WrappedStreamIdTests`, schema `events_wrapped_stream_ids`: declared stream id types | Marten's own (`Aggregation/using_guid_based_strong_typed_id_for_aggregate_identity.cs`, its string twin, `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs`) are on aggregates whose id member is the wrapper and on the fetches: `aggregation-live-inline` and `fetch-for-writing` |
+| (the JVM's own) | `WrappedStreamIdReadTests`, schema `events_wrapped_stream_id_reads` (#44): the reads by a declared stream id type, alone, in a batch and as a plan | Marten's own strong-typed stream ids are on aggregates whose id member is the wrapper (`aggregation-live-inline`); `FetchStreamAsync` takes a `Guid` or a `string` only |
 | `determining_the_event_store_identity.cs` | 0 | it tells an ancillary store from the main one in a container; the JVM has no ancillary stores |
 | `Bugs/Bug_4611_mandatory_stream_type_under_partitioning.cs` | 0 | tenant partitioning: the event tenancy node |
 
@@ -1661,6 +1713,9 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
   function's catalog form, the rows and the timestamp rule of both runtimes, each over the other's stream, the
   key-share lock under each setting for both, and a failed `Quick` start on both
   (`build/spike-results/event-quick-append-interop.md`).
+- `:marten:test --tests '*WrappedStreamIdReadTests*'` (#44): each read by a declared type against the read by the
+  value it wraps, alone, in a batch and as a plan, for both identities; one round trip each; every value that is
+  no stream id refused before anything is sent.
 - `:marten:test --tests '*WrappedStreamIdTests*'`: the rows of a stream named by a declared type against the rows
   of the same calls with the value it wraps; every call that writes; each call shape that leaves the stream id out
   refused with nothing written; what is refused when the store is built.
