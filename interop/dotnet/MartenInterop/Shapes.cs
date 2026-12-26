@@ -208,6 +208,16 @@ public static class Shapes
         new("aggregation-interop-discovered-tags", "aggregation-interop with Events.AutoDiscoverTagTypes left on, Marten's default.",
             AggregationInteropShapes.GuidsWithDiscoveredTags),
 
+        // #50: inline projections beyond a single stream, for both stream identities, and two projections the
+        // harness records what Marten does with, in a shape of the console only: one that appends events, which the
+        // JVM refuses, and a multi-stream projection with conventional methods, which the JVM has not.
+        new("projections-interop", "Guid streams with the inline multi-stream and event projections of ProjectionInteropFixtures.cs.",
+            ProjectionInteropShapes.Guids),
+        new("projections-interop-string", "The same for string-keyed streams.",
+            o => { ProjectionInteropShapes.Guids(o); o.Events.StreamIdentity = StreamIdentity.AsString; }),
+        new("projections-interop-probes", "Guid streams with an inline event projection that starts a stream and a conventional multi-stream projection.",
+            ProjectionInteropShapes.Probes),
+
         // Event metadata in each combination, the indexes on the event tables and the event type names (#43)
         .. EventOptionShapes.All(),
     ];

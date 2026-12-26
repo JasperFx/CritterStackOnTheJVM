@@ -259,6 +259,7 @@ internal class MappedDocumentStorage<T : Any>(
     private val updateSql: String = buildUpdate()
     private val hardDeleteSql: String = byId(SqlText().append("delete from ")).toString()
     private val deleteSql: String = if (softDeletes) buildSoftDelete() else hardDeleteSql
+    private val unDeleteSql: String? = if (softDeletes) buildUnDelete() else null
     private val metadataSql: String = buildMetadataSelect()
     private val existsSql: String = byId(SqlText().append("select exists(select 1 from ")).append(")").toString()
     private val patchFunction = DbObjectName(Identifier.of(storeSchema), Identifier.of("mt_jsonb_patch"))
@@ -631,6 +632,14 @@ internal class MappedDocumentStorage<T : Any>(
         return sql.toString()
     }
 
+    /** Marten's `UnSoftDelete` (#50): the row of one id, whether or not it is marked. */
+    private fun buildUnDelete(): String {
+        val sql = SqlText().append("update ").appendIdentifier(mapping.tableName)
+            .append(" as d set mt_deleted = False, mt_deleted_at = NULL where d.id = ?")
+        if (conjoined) sql.append(" and d.tenant_id = ?")
+        return sql.toString()
+    }
+
     /** Marten's `MetadataForAsync` statement: every metadata column the table has, for one id. */
     private fun buildMetadataSelect(): String {
         val sql = SqlText().append("select 1")
@@ -930,6 +939,9 @@ internal class MappedDocumentStorage<T : Any>(
     override fun delete(id: Any, session: StorageSession): StorageOperation = deletion(id, session, deleteSql)
 
     override fun hardDelete(id: Any, session: StorageSession): StorageOperation = deletion(id, session, hardDeleteSql)
+
+    override fun unDelete(id: Any, session: StorageSession): StorageOperation =
+        if (unDeleteSql == null) super.unDelete(id, session) else deletion(id, session, unDeleteSql)
 
     private fun deletion(id: Any, session: StorageSession, sql: String): StorageOperation {
         val value = identity.columnValue(id)

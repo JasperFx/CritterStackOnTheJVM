@@ -46,7 +46,8 @@ aggregate](#live-aggregation), aggregates whose id is a
 aggregation](#handlers-the-wrapper-the-session-and-asynchronous-code), [which method an event
 reaches](#which-method-an-event-reaches) and [what an ending event does](#an-ending-event). The nodes after them own
 the rest: `fetchLatest`, `fetchManyForWriting`, the fetches for writing in a batch, the write cache, conjoined
-tenancy for events, archiving, multi-stream and async projections, DCB.
+tenancy for events, archiving, async projections, DCB. Inline projections beyond a single stream (#50) have a page of
+their own: [`PROJECTIONS.md`](PROJECTIONS.md).
 
 ## Configuration
 
@@ -168,6 +169,10 @@ An append with no event is taken, as in Marten, and writes nothing.
 
 Two appends to one stream in one session are one `StreamAction` and one statement, as in Marten (a start is always
 its own).
+
+**The events are written as they are when the composite is built,** after the save's inline projections and its
+before-save listeners have run (#50): what either changed in an event's data is what `mt_events.data` holds, as in
+Marten 10.7.0 (measured with an event projection's enrichment). The save's metadata and timestamps are set before.
 
 ### What the statement binds
 
@@ -1707,9 +1712,9 @@ What both runtimes need, for one stream to be shared:
   aggregate as a DCB tag type (`Events.AutoDiscoverTagTypes`, on by default), with a tag table and a parameter of
   the append function. The JVM store has no tags until its DCB node, so its schema is that of a Marten store with
   the setting off, which a .NET store on the same schema sets (measured, `AggregationInteropTests`).
-- **A snapshot's `configure` callback has no twin** (#46): Marten's `Snapshot<T>(lifecycle, configureProjection)`
-  hands over the projection to call `DeleteEvent<T>()` on; the JVM's `snapshot(type, lifecycle)` takes none, and
-  the type carries `@DeleteOn`.
+- **A snapshot's `configure` callback sets the name, the version and the options** (#50), and names no ending event:
+  Marten's `Snapshot<T>(lifecycle, configureProjection)` hands over the projection to call `DeleteEvent<T>()` on too,
+  and here the type carries `@DeleteOn`.
 
 ### Aggregation: the choices the owner can overrule
 
@@ -1742,8 +1747,8 @@ The differences they make are in the list above.
     be built and otherwise when such an event arrives first; Marten builds the object with no constructor run.
 12. **A soft-deleted snapshot type built by conventional methods is taken,** as Marten takes it: the ending event
     marks the row and a later event is applied onto what the marked row held.
-13. **A snapshot table whose name is over 63 bytes is refused,** and `snapshot(type, lifecycle)` takes no
-    configure callback (`@DeleteOn` on the type).
+13. **A snapshot table whose name is over 63 bytes is refused,** and the configure callback of `snapshot` has no
+    `deleteEvent` (`@DeleteOn` on the type).
 14. **A strong-typed aggregate id is not a tag type** until the DCB node: a .NET store on the same schema turns
     `Events.AutoDiscoverTagTypes` off.
 
@@ -1754,7 +1759,8 @@ The differences they make are in the list above.
   batch and the write cache: `fetch-for-writing`.
 - Aggregation under conjoined tenancy for events (Marten's `inline_snapshot_reads_when_starting_streams` on a
   conjoined store with string keys): the event tenancy node.
-- Multi-stream, event and flat-table projections: their own nodes (#29's model).
+- Multi-stream and event projections are [`PROJECTIONS.md`](PROJECTIONS.md)'s (#50), and flat-table projections its next
+  push.
 - `ActionType.StoreThenSoftDelete` and `UnDeleteAndStore` (Marten's `StartAndStopProjection`): nothing in `evolve`
   says them; a node that needs them adds the answer type.
 - Live aggregation of several streams in one round trip: Marten has none.
@@ -1948,7 +1954,7 @@ push), in `AggregationHandlerTests.kt` (schema `events_aggregation_handlers`):
 |---|---|---|
 | `Aggregation/when_doing_live_aggregations.cs` | the other 7 of 9: `sync_apply_and_default_create`, `sync_apply_and_specific_create`, `async_create_and_apply_with_session`, `using_sync_value_task_with_otherwise_async_create`, `async_create_and_sync_apply`, `sync_create_and_async_apply`, `using_event_metadata`. Marten folds events held in memory through the projection's aggregator; here the projection is registered `LIVE` and the events are a stream of the store, so the session a handler gets is the store's | - |
 | `Projections/using_explicit_code_for_live_aggregation.cs` | 4 of 4 | - |
-| `Aggregation/explicit_code_for_aggregation_logic.cs` | `use_strong_typed_guid_based_identifier`, `use_strong_typed_string_based_identifier` | `use_inline_asynchronous` and `use_inline_synchronous` are a multi-stream projection (`inline-projections`); the five on `StartAndStopProjection` decide by `DetermineAction` with `ActionType.StoreThenSoftDelete` and `UnDeleteAndStore`, which an `evolve` cannot say (below) |
+| `Aggregation/explicit_code_for_aggregation_logic.cs` | `use_strong_typed_guid_based_identifier`, `use_strong_typed_string_based_identifier` | `use_inline_asynchronous` and `use_inline_synchronous` are a multi-stream projection ([`PROJECTIONS.md`](PROJECTIONS.md#martens-tests)); the five on `StartAndStopProjection` decide by `DetermineAction` with `ActionType.StoreThenSoftDelete` and `UnDeleteAndStore`, which an `evolve` cannot say (below) |
 | `Aggregation/using_apply_metadata.cs` | `apply_metadata`, `apply_metadata_on_record`, and the `Live` and `Inline` rows of `use_with_fetch_for_writing` and `use_with_fetch_for_writing_for_specific_version` | `use_with_fetch_latest`: `fetch-for-writing`; the `Async` rows: `daemon-core` |
 | `Aggregation/aggregate_stream_samples.cs` | 1 of 1 | - |
 | (the JVM's own) | a projection's `evolveAsync` completing on another thread, live, inline, within bounds, onto a state and to the last known aggregate; what a `CompletionStage` and a `suspend` handler throw, as thrown, with nothing written by the inline save; a handler reading through the identity map of the session it runs in; `SuspendEvolverTests` (`:jasperfx-kotlin:test`): the stage of a handler that never suspends, of one that does, of a null and of a failure | - |
@@ -1967,7 +1973,7 @@ The life of a snapshot and of a live aggregate (#46, third push), in `SnapshotLi
 | `Projections/inline_aggregation_with_private_constructor.cs` | `run_inline_aggregation_with_private_constructor` (its seven views; `[JsonConstructor]` is Jackson's `@JsonCreator`), `an_aggregate_with_a_private_parameterless_constructor_runs_it_and_its_initializers`, `an_aggregate_with_a_protected_parameterless_constructor_runs_it_and_its_initializers` | the four that pin an aggregate built with no constructor run (`…_is_built_without_its_initializers`): the JVM never builds one, and `ConstructionTests` in `jasperfx-ksp` holds what it does instead |
 | `Projections/inline_aggregation_with_non_public_setter.cs` | `run_inline_aggregation_with_protected_id_setter` | `run_inline_aggregation_with_private_id_setter`: a Kotlin `private set` declares no setter, so the id is a read-only member (`a_snapshot_with_a_read_only_id_is_stored_under_the_id_its_projection_gave_it`) |
 | `Projections/inline_aggregation_with_base_view_class.cs` | `run_inline_aggregation_with_base_view_class`, `run_inline_aggregation_with_base_class_and_id_overloaded` | `…_and_id_overloaded_with_new`: the same declaration in C#; Kotlin has the override alone |
-| `Projections/inline_aggregation_with_custom_projection_configuration.cs` | `does_delete_document_upon_deleted_event`, with `@DeleteOn` on the type | `does_call_custom_projection_configuration`: `snapshot` takes no callback |
+| `Projections/inline_aggregation_with_custom_projection_configuration.cs` | `does_delete_document_upon_deleted_event`, with `@DeleteOn` on the type | `does_call_custom_projection_configuration`: [`PROJECTIONS.md`](PROJECTIONS.md#martens-tests) |
 | `Projections/using_non_concrete_types_in_projections.cs` | 2 of 2: an `apply` for an interface beside one for a class, live and inline | - |
 | `Aggregation/using_event_filtering_within_inline_aggregations.cs`, `Projections/inline_aggregation_by_stream_with_multiples.cs` | in `SnapshotLifecycleCompliance` and `AggregationConventionCompliance` since #8 | the `Conjoined` row of `run_multiple_aggregates_sync`: `event-tenancy` |
 | (the JVM's own) | an ending event in the middle of a stream and of a save, live and inline; a soft-deleted conventional snapshot marked by an ending event and brought back by a later one with what it held. Each is Marten's answer, measured (`AggregationEdgeInteropTests`) | - |

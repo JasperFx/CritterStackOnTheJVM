@@ -234,6 +234,10 @@ internal interface DocumentStorage<T : Any> {
      */
     fun hardDelete(id: Any, session: StorageSession): StorageOperation = delete(id, session)
 
+    /** The operation that brings a soft-deleted row back: Marten's `UnSoftDelete` by id. Only for a soft-deleted type. */
+    fun unDelete(id: Any, session: StorageSession): StorageOperation =
+        throw IllegalStateException("${documentType.name} is not soft-deleted, so there is no deleted row to bring back")
+
     /**
      * [document] is being deleted through `delete(document)`: a soft-deleted type marks the instance. Called when the
      * delete is queued, as Marten does.
@@ -337,6 +341,7 @@ internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType
     override fun versionFor(document: T, session: StorageSession): UUID? = root.versionFor(document, session)
     override fun insert(document: T, session: StorageSession): StorageOperation = root.insert(document, session)
     override fun update(document: T, session: StorageSession): StorageOperation = root.update(document, session)
+    override fun unDelete(id: Any, session: StorageSession): StorageOperation = root.unDelete(id, session)
     override fun delete(id: Any, session: StorageSession): StorageOperation = root.delete(id, session)
     override fun hardDelete(id: Any, session: StorageSession): StorageOperation = root.hardDelete(id, session)
     override fun deleting(document: T) = root.deleting(document)

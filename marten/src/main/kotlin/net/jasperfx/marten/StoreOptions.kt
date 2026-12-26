@@ -7,7 +7,6 @@ import net.jasperfx.events.EventTypeNames
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.TenantIdStyle
-import net.jasperfx.projections.InvalidProjectionException
 import net.jasperfx.weasel.Extension
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.RetryPolicy
@@ -154,17 +153,20 @@ class StoreOptions private constructor(b: Builder) {
     val documentMappings: List<DocumentMapping<*>> = buildDocumentMappings(b)
 
     /**
-     * The registered types, then the documents of the inline projections nobody registered: a snapshot's table is
-     * part of the store's schema as soon as the projection is, as in Marten. The document of any projection is
-     * mapped by Marten's `ProjectionDocumentPolicy` (numeric revisions that follow the stream's version).
+     * The registered types, then the documents the store's projections publish and nobody registered: a snapshot's
+     * table is part of the store's schema as soon as the projection is, as in Marten. The document of a projection
+     * that aggregates is mapped by Marten's `ProjectionDocumentPolicy` (numeric revisions, which for a single-stream
+     * projection follow the stream's version); what an event projection stores is an ordinary document. A type that
+     * is only aggregated live has no table.
      */
     private fun buildDocumentMappings(b: Builder): List<DocumentMapping<*>> {
         val mappings = ArrayList<DocumentMapping<*>>()
         for (explicit in b.documents.values) {
-            mappings.add(DocumentMapping.build(explicit, documentPolicies, databaseSchemaName, projections.registrationFor(explicit.documentType) != null))
+            mappings.add(DocumentMapping.build(explicit, documentPolicies, databaseSchemaName, projections.aggregateFor(explicit.documentType)))
         }
-        for (registration in projections.inline) {
-            if (!b.documents.containsKey(registration.aggregateType)) mappings.add(mappingForUnregistered(registration.aggregateType))
+        for (type in projections.allPublishedTypes()) {
+            val mapped = mappings.any { it.documentType == type || it.subClasses.any { subClass -> subClass.documentType == type } }
+            if (!mapped) mappings.add(mappingForUnregistered(type))
         }
         return java.util.List.copyOf(mappings)
     }
@@ -185,31 +187,9 @@ class StoreOptions private constructor(b: Builder) {
         }
     }
 
-    init {
-        // Marten's validation of a single-stream projection whose aggregate is stored (SingleStreamProjection.ValidateConfiguration)
-        val broken = ArrayList<String>()
-        val guid = events.streamIdentity == StreamIdentity.AS_GUID
-        val streamId = if (guid) "UUID" else "String"
-        val streamColumn = if (guid) net.jasperfx.marten.storage.IdColumnType.UUID else net.jasperfx.marten.storage.IdColumnType.STRING
-        for (registration in projections.inline) {
-            val mapping = documentMappings.first { it.documentType == registration.aggregateType }
-            // a type that wraps the stream's kind of id is the stream's kind, as in Marten
-            if (mapping.identity.columnType != streamColumn) broken.add(
-                "Id type mismatch. The stream identity type is $streamId (or a strong typed identifier type that is convertible to $streamId), " +
-                    "but the aggregate document ${mapping.documentType.name} id type is ${mapping.idType.simpleName}")
-            if (mapping.tenancyStyle != events.tenancyStyle) broken.add(
-                "Tenancy storage style mismatch between the events (${events.tenancyStyle}) and the aggregate type " +
-                    "${mapping.documentType.name} (${mapping.tenancyStyle})")
-            // Marten's third check (a soft-deleted aggregate built by conventional methods) is of its reflection
-            // path only: an aggregate whose evolver was generated passes it (measured on 10.7.0, #46), and every
-            // conventional aggregate here has a generated evolver.
-        }
-        if (broken.isNotEmpty()) throw InvalidProjectionException(broken)
-    }
-
     /** The mapping of a type the application did not register: the policies and the type's annotations. */
     internal fun <T : Any> mappingForUnregistered(type: Class<T>): DocumentMapping<T> =
-        DocumentMapping.build(DocumentMapping.Builder(type), documentPolicies, databaseSchemaName, projections.registrationFor(type) != null)
+        DocumentMapping.build(DocumentMapping.Builder(type), documentPolicies, databaseSchemaName, projections.aggregateFor(type))
 
     /** Told about every command, bound to [storeName] ([StoreObserver.forStore]). */
     val observer: StoreObserver = b.observer.forStore(b.storeName)
@@ -273,6 +253,11 @@ class StoreOptions private constructor(b: Builder) {
 
     // The observer as it was given, so that a copy under another name binds it again
     private val unboundObserver: StoreObserver = b.observer
+
+    init {
+        // Marten's Projections.AssertValidity, the last step: a projection that validates itself is handed the whole options
+        projections.assertValidity(this)
+    }
 
     override fun toString(): String =
         "StoreOptions(storeName=$storeName, databaseSchemaName=$databaseSchemaName, autoCreate=$autoCreate, events=$events, serialization=$serialization)"

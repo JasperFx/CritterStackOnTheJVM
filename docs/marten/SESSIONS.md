@@ -25,6 +25,9 @@ try (DocumentSession session = store.lightweightSession()) {
 - **A session exposes no connection and joins none** (#19, #20). There is no `session.connection` and no
   `forTransaction`.
 - **No automatic dirty checking.** A document is written because it was stored, never because it changed.
+- **`DocumentOperations` is a session without its save** (#50): every read and every call that queues work, Marten's
+  `IDocumentOperations`. `DocumentSession` extends it, and a projection is handed one
+  ([`PROJECTIONS.md`](PROJECTIONS.md#the-session-of-a-projection)).
 - **`close()` discards.** Pending work that was never saved is dropped, and whatever the session holds is rolled back
   and released. Closing twice is harmless; a closed session refuses every call with `IllegalStateException`.
 

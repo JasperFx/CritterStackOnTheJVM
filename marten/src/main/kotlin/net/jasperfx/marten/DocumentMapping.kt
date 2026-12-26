@@ -1,6 +1,7 @@
 package net.jasperfx.marten
 
 import net.jasperfx.events.TenancyStyle
+import net.jasperfx.events.daemon.AggregationScope
 import net.jasperfx.marten.storage.DocumentIdentity
 import net.jasperfx.marten.storage.DocumentMember
 import net.jasperfx.marten.storage.DocumentMembers
@@ -8,6 +9,7 @@ import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.tables.IndexMethod
 import net.jasperfx.weasel.tables.indexes.FullTextIndexDefinition
+import net.jasperfx.projections.AggregateProjection
 import java.lang.reflect.Modifier
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -40,7 +42,7 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
     val documentType: Class<T> = b.documentType
 
     /** The name the table is derived from: Marten's `Alias`. Lower case. */
-    val alias: String = b.alias ?: defaultAlias(b.documentType)
+    val alias: String = versioned(b.alias ?: defaultAlias(b.documentType), b.projectionVersion)
 
     /** The schema of the table; the store's own unless set: Marten's `DatabaseSchemaName`. */
     val databaseSchemaName: String = b.databaseSchemaName ?: storeSchema
@@ -322,6 +324,8 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
 
         /** Set by the store for the document of a projection, never by the application: Marten's `ProjectionDocumentPolicy`. */
         internal var projectionTarget: Boolean = false
+        /** The version of the projection that writes this type; above 1 it is part of the alias (#50). */
+        internal var projectionVersion: Int = 1
         internal var versionFromMatchingStream: Boolean = false
         internal var tenancyStyle: TenancyStyle? = null
         internal var deleteStyle: DeleteStyle? = null
@@ -1036,6 +1040,16 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
         }
 
         /**
+         * Marten's `ProjectionVersionAliasPolicy` (#50): the document of a projection of version 2 or later has a
+         * table of its own, `mt_doc_<alias>_2`, so that two versions run side by side during a deployment. It is
+         * added to whatever alias the application chose, once.
+         */
+        private fun versioned(alias: String, version: Int): String {
+            val suffix = "_$version"
+            return if (version <= 1 || alias.endsWith(suffix)) alias else alias + suffix
+        }
+
+        /**
          * The mapping of [explicit]'s type: the store's [policies] first, then the type's annotations, then what the
          * application set for it.
          */
@@ -1043,18 +1057,19 @@ class DocumentMapping<T : Any> private constructor(b: Builder<T>, private val ex
             explicit: Builder<T>,
             policies: List<DocumentPolicy>,
             storeSchema: String,
-            projectionTarget: Boolean = false,
+            projection: AggregateProjection? = null,
         ): DocumentMapping<T> {
             val settings = Builder(explicit.documentType)
             // Marten puts each policy in front of the ones before it, so the one added first runs last and wins
             for (i in policies.indices.reversed()) policies[i].apply(settings)
-            if (projectionTarget) {
+            if (projection != null) {
                 // Marten's ProjectionDocumentPolicy, the last of its policies: numeric revisions, and for the document
                 // of a single-stream projection the stream's version as the revision
                 settings.projectionTarget = true
+                settings.projectionVersion = projection.version()
                 settings.useOptimisticConcurrency = false
                 settings.useNumericRevisions = true
-                settings.versionFromMatchingStream = true
+                settings.versionFromMatchingStream = projection.scope() == AggregationScope.SINGLE_STREAM
             }
             settings.hiloFromPolicy = settings.hilo != null
             settings.applyAnnotations()

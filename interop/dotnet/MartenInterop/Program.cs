@@ -115,6 +115,7 @@ public static partial class Program
                 "search-calls" => await SearchCalls(options),
                 "event-calls" => await EventCalls(options),
                 "aggregation-calls" => await AggregationCalls(options),
+                "projection-calls" => await ProjectionCalls(options),
                 "snapshot-before-events" => await SnapshotBeforeEvents(options),
                 "listener-metadata" => await ListenerMetadata(options),
                 "serialize-matrix" => SerializeMatrix(options),
