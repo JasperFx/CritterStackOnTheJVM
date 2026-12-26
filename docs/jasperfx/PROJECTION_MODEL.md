@@ -226,7 +226,6 @@ that names the classes does.
 | `Aggregation/IAggregatorSource` | `AggregatorSource` |
 | `Aggregation/AggregationCaching` | `AggregateCaching` (the limit) with `AggregateCache`, `DictionaryAggregateCache`, `NulloAggregateCache` and `AggregateCacheSource`; the cache that evicts is the daemon's |
 | `Aggregation/IIdentitySetter` | `IdentitySetter<S, ID>` |
-| `Aggregation/IRefersToAggregate` | `RefersToAggregate`, a marker |
 
 ### Root types
 
@@ -633,4 +632,5 @@ Of the files that were translated, these parts were left to the node that runs t
 | `CompositeExecution`, `CompositeReplayExecutor`, the once-only logging of a composite's warnings | `daemon-core`, `rebuilds` | threads, a database |
 | Marten's `FlatTableUpsertFunction` text, `ParameterSetter`, `RelayParameterSetter`, `IParameterSetter`, `EventForwarder`, and the enum and value-type storage of a flat table's parameters | `inline-projections` | SQL and parameter binding, which read the store's options |
 | Marten's `KebabConverter` | not ported | nothing in Marten 10.7.0 calls it |
+| `IRefersToAggregate` | not ported | a marker for attributes that JasperFx's source generator reads to find aggregates; the JVM form would be an annotation the KSP processor reads, and the owner excluded generated-evolver discovery |
 | the conventional steps of an aggregation (`CreateEvent`, `ProjectEvent`, `DeleteEvent` lambdas, method discovery) | not ported | `evolve` is the JVM form; conventional methods are the KSP processor's |
