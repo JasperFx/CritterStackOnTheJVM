@@ -1,0 +1,127 @@
+== Kotlin
+k00_class_named_target_star_import_only | Target::number gt 5   // with `import m.*` only | DOES NOT COMPILE: unresolved reference 'number'.
+k01_ref_gt_int | Target::number gt 5 | number > 5:Integer
+k02_ref_gt_wrong_type | Target::number gt "x" | DOES NOT COMPILE: argument type mismatch: actual type is 'String', but 'Int' was expected.
+k03_ref_eq_int | Target::number eq 5 | number = 5:Integer
+k04_ref_eq_wrong_type | Target::number eq "x" | number = x:String
+k05_ref_gt_long_literal_on_int | Target::number gt 5L | DOES NOT COMPILE: argument type mismatch: actual type is 'Long', but 'Int' was expected.
+k06_ref_long_member_gt_int_literal | Target::long gt 5 | long > 5:Long
+k07_ref_nullable_gt | Target::nullableNumber gt 5 | nullableNumber > 5:Integer
+k08_ref_nullable_eq_null | Target::nullableNumber eq null | nullableNumber = null
+k09_ref_notnull_eq_null | Target::number eq null | number = null
+k10_ref_is_null | Target::nullableName.isNull() | nullableName is null
+k11_ref_string_starts_with | Target::name startsWith "A" | name like A%
+k12_ref_int_starts_with | Target::number startsWith "A" | DOES NOT COMPILE: none of the following candidates is applicable:
+k13_ref_enum_eq | Target::color eq Color.RED | color = RED:Color
+k14_ref_value_class_eq | Target::id eq TargetId(java.util.UUID(0, 1)) | id = TargetId(value=00000000-0000-0000-0000-000000000001):TargetId
+k15_ref_value_class_eq_raw_uuid | Target::id eq java.util.UUID(0, 1) | id = 00000000-0000-0000-0000-000000000001:UUID
+k16_ref_is_one_of | Target::number isOneOf listOf(1, 2) | number in [1, 2]
+k17_ref_is_one_of_wrong_type | Target::number isOneOf listOf("a") | number in [a]
+k18_ref_decimal_gt | Target::amount gt java.math.BigDecimal.ONE | amount > 1:BigDecimal
+k19_ref_boolean_eq | Target::isOpen eq true | isOpen = true:Boolean
+k20_nested_gt | Target::inner / Inner::number gt 5 | inner.number > 5:Integer
+k21_nested_eq | Target::inner / Inner::name eq "x" | inner.name = x:String
+k22_nested_eq_wrong_type | Target::inner / Inner::number eq "x" | DOES NOT COMPILE: argument type mismatch: actual type is 'String', but 'Int' was expected.
+k23_nested_wrong_owner | Target::inner / Child::number gt 5 | DOES NOT COMPILE: cannot infer type for type parameter 'V'. Specify it explicitly.
+k24_nested_nullable_parent | Target::innerOrNull / Inner::number gt 5 | innerOrNull.number > 5:Integer
+k25_nested_three_levels | Target::inner / Inner::deeper / Deeper::level gt 5 | inner.deeper.level > 5:Integer
+k26_nested_through_scalar | Target::number / Inner::number gt 5 | DOES NOT COMPILE: cannot infer type for type parameter 'V'. Specify it explicitly.
+k27_nested_through_list | Target::children / Child::number gt 5 | DOES NOT COMPILE: cannot infer type for type parameter 'V'. Specify it explicitly.
+k30_any_infix | Target::children any (Child::number gt 5) | any(children: number > 5:Integer)
+k31_any_lambda | Target::children.any { Child::number gt 5 } | any(children: number > 5:Integer)
+k32_any_wrong_element | Target::children any (Target::number gt 5) | DOES NOT COMPILE: none of the following candidates is applicable:
+k33_any_array | Target::childArray any (Child::number gt 5) | any(childArray: number > 5:Integer)
+k34_any_set | Target::childSet any (Child::number gt 5) | any(childSet: number > 5:Integer)
+k35_any_compound | Target::children any ((Child::number gt 5) and (Child::name eq "a")) | any(children: (number > 5:Integer and name = a:String))
+k36_value_collection_contains | Target::tags contains "x" | tags contains x:String
+k37_value_collection_contains_wrong_type | Target::tags contains 5 | tags contains 5:Integer
+k38_any_on_scalar | Target::number any (Child::number gt 5) | DOES NOT COMPILE: none of the following candidates is applicable:
+k40_and | (Target::number gt 5) and (Target::name eq "a") | (number > 5:Integer and name = a:String)
+k41_and_without_parentheses | Target::number gt 5 and (Target::name eq "a") | (number > 5:Integer and name = a:String)
+k42_not | !(Target::number gt 5) | not number > 5:Integer
+k43_and_other_root | (Target::number gt 5) and (Child::number gt 5) | DOES NOT COMPILE: argument type mismatch: actual type is 'Filter<Child>', but 'Filter<Target>' was expected.
+k44_where_other_root | Query<Target>().where(Child::number gt 5) | DOES NOT COMPILE: argument type mismatch: actual type is 'Filter<Child>', but 'Filter<in Target>' was expected.
+k45_where_base_member_on_sub | Query<Sub>().where(Sub::baseNumber gt 5) | query where baseNumber > 5:Integer
+k46_where_own_member_on_sub | Query<Sub>().where(Sub::own eq "a") | query where own = a:String
+k50_name_of_is_prefixed | nameOf(Target::isOpen) | isOpen
+k51_name_of_upper_case | nameOf(Target::URL) | URL
+k52_extension_property | Target::computed gt 5 | computed > 5:Integer
+k53_base_member_reference_type | (Sub::baseNumber gt 5).let { f: Filter<Sub> -> "Filter<Sub>: " + f } | Filter<Sub>: baseNumber > 5:Integer
+k60_java_getter_function_reference | JavaTarget::getNumber gt 5 | fn:getNumber > 5:Integer
+k61_java_synthetic_property_reference | JavaTarget::number gt 5 | DOES NOT COMPILE: the feature "references to synthetic java properties" is unsupported.
+k62_java_public_field | JavaTarget::field gt 5 | field > 5:Integer
+k63_java_record_accessor | TargetRecord::number gt 5 | fn:number > 5:Integer
+k64_java_getter_name | nameOf(JavaTarget::getNumber) + " / " + nameOf(JavaTarget::isOpen) + " / " + nameOf(TargetRecord::number) | getNumber / isOpen / number
+k65_java_method_reference_factory_from_kotlin | q.Paths.path(JavaTarget::getNumber).gt(5) | K65_java_method_reference_factory_from_kotlinKt#k65_java_method_reference_factory_from_kotlin$getNumber > 5:Integer
+k66_java_factory_with_kotlin_property | q.Paths.path(Target::number).gt(5) | K66_java_factory_with_kotlin_propertyKt#k66_java_factory_with_kotlin_property$lambda$0 > 5:Integer
+k70_select_two_members | Query<Target>().select(Target::name, Target::number).let { r: List<Row2<String, Int>> -> "List<Row2<String, Int>>" } | List<Row2<String, Int>>
+k71_select_into | Query<Target>().selectInto(Summary::class.java, Summary::name from Target::name, Summary::number from Target::number).let { "List<Summary>" } | List<Summary>
+k72_select_into_wrong_type | Query<Target>().selectInto(Summary::class.java, Summary::name from Target::number) | []
+k80_meta_gt | Target_.number gt 5 | number > 5:Integer
+k81_meta_gt_wrong_type | Target_.number gt "x" | DOES NOT COMPILE: argument type mismatch: actual type is 'String', but 'Int!' was expected.
+k82_meta_nested | Target_.inner.number gt 5 | inner.number > 5:Integer
+k83_meta_any | Target_.children any (Target_.Child_.number gt 5) | any(children: number > 5:Integer)
+k84_meta_string_op_on_number | Target_.number startsWith "A" | DOES NOT COMPILE: none of the following candidates is applicable:
+k85_meta_eq_wrong_type | Target_.name eq 5 | DOES NOT COMPILE: argument type mismatch: actual type is 'Int', but 'String' was expected.
+k90_string_path | path(Target::class.java, "inner.number", Int::class.javaObjectType) gt 5 | inner.number > 5:Integer
+k91_string_path_wrong_value | path(Target::class.java, "inner.number", Int::class.javaObjectType) gt "x" | DOES NOT COMPILE: argument type mismatch: actual type is 'String', but 'Int' was expected.
+== Java
+j01_ref_gt | path(JavaTarget::getNumber).gt(5) | JavaTarget#getNumber > 5:Integer
+j02_ref_gt_wrong_type | path(JavaTarget::getNumber).gt("x") | DOES NOT COMPILE: incompatible types: String cannot be converted to Integer
+j03_ref_gt_long_on_int | path(JavaTarget::getNumber).gt(5L) | DOES NOT COMPILE: incompatible types: long cannot be converted to Integer
+j04_ref_eq | path(JavaTarget::getName).eq("a") | JavaTarget#getName = a:String
+j05_ref_eq_wrong_type | path(JavaTarget::getName).eq(5) | DOES NOT COMPILE: incompatible types: int cannot be converted to String
+j06_ref_boolean | path(JavaTarget::isOpen).eq(true) | JavaTarget#isOpen = true:Boolean
+j07_ref_string_op_on_number | path(JavaTarget::getNumber).startsWith("A") | JavaTarget#getNumber like A%
+j08_ref_gt_on_object | path(JavaTarget::getInner).gt(new JavaTarget.JavaInner()) | JavaTarget#getInner > m.JavaTarget$JavaInner@66cd51c3:JavaInner
+j10_nested | path(JavaTarget::getInner).then(JavaTarget.JavaInner::getNumber).gt(5) | JavaTarget#getInner.JavaTarget$JavaInner#getNumber > 5:Integer
+j11_nested_wrong_owner | path(JavaTarget::getInner).then(JavaTarget.JavaChild::getNumber).gt(5) | DOES NOT COMPILE: incompatible types: invalid method reference | reason: actual and formal argument lists differ in length
+j12_any_static | any(JavaTarget::getChildren, path(JavaTarget.JavaChild::getNumber).gt(5)) | any(JavaTarget#getChildren: JavaTarget$JavaChild#getNumber > 5:Integer)
+j13_any_static_wrong_element | any(JavaTarget::getChildren, path(JavaTarget::getNumber).gt(5)) | DOES NOT COMPILE: method any in class Paths cannot be applied to given types; | reason: inference variable E has incompatible equality constraints JavaTarget,JavaChild
+j14_any_member_unchecked | path(JavaTarget::getChildren).anyOf(path(JavaTarget::getNumber).gt(5)) | any(JavaTarget#getChildren: JavaTarget#getNumber > 5:Integer)
+j15_and | path(JavaTarget::getNumber).gt(5).and(path(JavaTarget::getName).eq("a")) | (JavaTarget#getNumber > 5:Integer and JavaTarget#getName = a:String)
+j16_and_other_root | path(JavaTarget::getNumber).gt(5).and(path(JavaTarget.JavaChild::getNumber).gt(5)) | DOES NOT COMPILE: incompatible types: Filter<JavaChild> cannot be converted to Filter<JavaTarget>
+j17_record_accessor | path(TargetRecord::number).gt(5) | TargetRecord#number > 5:Integer
+j18_record_nested | path(TargetRecord::inner).then(TargetRecord.InnerRecord::name).eq("a") | TargetRecord#inner.TargetRecord$InnerRecord#name = a:String
+j19_kotlin_class_getter | path(Target::getNumber).gt(5) | Target#getNumber > 5:Integer
+j20_kotlin_is_getter | path(Target::isOpen).eq(true) | Target#isOpen = true:Boolean
+j21_kotlin_value_class_member | path(Target::getId) | DOES NOT COMPILE: invalid method reference | symbol: method getId() | location: class Target
+j22_inherited_getter | new Query<JavaTarget.JavaSub>("q").where(path(JavaTarget.JavaSub::getNumber).gt(5)) | q where JavaTarget#getNumber > 5:Integer
+j23_inherited_getter_explicit_root | new Query<JavaTarget.JavaSub>("q").where(Paths.<JavaTarget.JavaSub, Integer>path(JavaTarget.JavaSub::getNumber).gt(5)) | q where JavaTarget#getNumber > 5:Integer
+j24_explicit_lambda | path((JavaTarget t) -> t.getNumber()).gt(5) | NOT-A-METHOD-REFERENCE(lambda$run$d087e2a5$1) > 5:Integer
+j25_lambda_with_a_chain | path((JavaTarget t) -> t.getInner().getNumber()).gt(5) | NOT-A-METHOD-REFERENCE(lambda$run$d087e2a5$1) > 5:Integer
+j26_implicit_lambda | path(t -> t.getNumber()).gt(5) | DOES NOT COMPILE: cannot find symbol | symbol: method getNumber() | location: variable t of type Object
+j27_public_field | path((JavaTarget t) -> t.field).gt(5) | NOT-A-METHOD-REFERENCE(lambda$run$d087e2a5$1) > 5:Integer
+j28_same_reference_twice_is_one_object | sameLambda() | same object: true, same class: true
+j30_typed_overload_string | typed(JavaTarget::getName).startsWith("A") | JavaTarget#getName like A%
+j31_typed_overload_number | typed(JavaTarget::getNumber).gt(5) | JavaTarget#getNumber > 5:Integer
+j32_typed_overload_collection | typed(JavaTarget::getChildren).any(typed(JavaTarget.JavaChild::getNumber).gt(5)) | any(JavaTarget#getChildren: JavaTarget$JavaChild#getNumber > 5:Integer)
+j33_named_string | string(JavaTarget::getName).startsWith("A") | JavaTarget#getName like A%
+j34_named_number | number(JavaTarget::getNumber).gt(5) | JavaTarget#getNumber > 5:Integer
+j35_named_number_on_string_member | number(JavaTarget::getName).gt("a") | JavaTarget#getName > a:String
+j36_named_string_on_number_member | string(JavaTarget::getNumber).startsWith("A") | DOES NOT COMPILE: incompatible types: bad return type in method reference | int cannot be converted to String
+j37_named_items_any | items(JavaTarget::getChildren).any(number(JavaTarget.JavaChild::getNumber).gt(5)) | any(JavaTarget#getChildren: JavaTarget$JavaChild#getNumber > 5:Integer)
+j38_named_items_wrong_element | items(JavaTarget::getChildren).any(number(JavaTarget::getNumber).gt(5)) | DOES NOT COMPILE: incompatible types: Filter<JavaTarget> cannot be converted to Filter<JavaChild>
+j40_meta_gt | Target_.number.gt(5) | number > 5:Integer
+j41_meta_gt_wrong_type | Target_.number.gt("x") | DOES NOT COMPILE: incompatible types: String cannot be converted to Integer
+j42_meta_nested | Target_.inner.number.gt(5) | inner.number > 5:Integer
+j43_meta_any | Target_.children.any(Target_.Child_.number.gt(5)) | any(children: number > 5:Integer)
+j44_meta_any_wrong_element | Target_.children.any(Target_.number.gt(5)) | DOES NOT COMPILE: incompatible types: Filter<Target> cannot be converted to Filter<Child>
+j45_meta_string_op | Target_.name.startsWith("A") | name like A%
+j46_meta_string_op_on_number | Target_.number.startsWith("A") | DOES NOT COMPILE: cannot find symbol | symbol: method startsWith(String) | location: variable number of type ComparablePath<Target,Integer>
+j47_meta_contains | Target_.tags.contains("x") | tags contains x:String
+j50_string_path | ApiKt.path(JavaTarget.class, "inner.number", Integer.class).eq(5) | inner.number = 5:Integer
+j51_string_path_wrong_value | ApiKt.path(JavaTarget.class, "inner.number", Integer.class).eq("x") | DOES NOT COMPILE: incompatible types: String cannot be converted to Integer
+j39a_typed_overload_object | typed(JavaTarget::getInner) | object(JavaTarget#getInner)
+j39b_typed_overload_boxed | typed(JavaTarget::getBoxed).gt(5) | JavaTarget#getBoxed > 5:Integer
+j39c_typed_overload_boolean | typed(JavaTarget::isOpen).eq(true) | JavaTarget#isOpen = true:Boolean
+j39d_typed_overload_value_collection | typed(JavaTarget::getTags).contains("x") | JavaTarget#getTags contains x:String
+j39e_typed_nested | typed(JavaTarget::getInner).then(JavaTarget.JavaInner::getName).startsWith("A") | JavaTarget#getInner.JavaTarget$JavaInner#getName like A%
+j39f_typed_nested_number | typed(JavaTarget::getInner).then(JavaTarget.JavaInner::getNumber).gt(5) | JavaTarget#getInner.JavaTarget$JavaInner#getNumber > 5:Integer
+j39g_typed_gt_on_object | typed(JavaTarget::getInner).gt(new JavaTarget.JavaInner()) | DOES NOT COMPILE: cannot find symbol | symbol: method gt(JavaInner) | location: class ObjectPath<JavaTarget,JavaInner>
+j39h_typed_record | typed(TargetRecord::inner).then(TargetRecord.InnerRecord::number).gt(5) | TargetRecord#inner.TargetRecord$InnerRecord#number > 5:Integer
+j39i_typed_kotlin_class | typed(Target::getInner).then(Inner::getName).startsWith("A") | Target#getInner.Inner#getName like A%
+j39j_typed_kotlin_list | typed(Target::getChildren).any(typed(Child::getNumber).gt(5)) | any(Target#getChildren: Child#getNumber > 5:Integer)
+j39k_typed_kotlin_array | typed(Target::getChildArray) | object(Target#getChildArray)
+j39l_typed_kotlin_set | typed(Target::getChildSet).any(typed(Child::getNumber).gt(5)) | any(Target#getChildSet: Child#getNumber > 5:Integer)
+kotlin-reflect on the run-time class path: false

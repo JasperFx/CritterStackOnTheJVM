@@ -124,6 +124,7 @@ public static partial class Program
                 "deserialize-matrix" => await DeserializeMatrix(options),
                 "write-matrix" => await WriteMatrix(options),
                 "read-matrix" => await ReadMatrix(options),
+                "linq-calls" => await LinqCalls(options),
                 _ => throw new ArgumentException($"Unknown command '{command}'")
             };
 

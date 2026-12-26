@@ -740,6 +740,31 @@ let's keep a separate test run for the migrations and low level database executi
 - **Optimistic version conflicts:** re-run inside the command pipeline by default (spike 2; confirmed by Jeremy).
 - **Store-owned outbox:** planned, but after the early waves, which focus on storage and persistence first. When built it copies Wolverine's design with a single commit; see "Framework integration" below for how outboxes join the unit of work.
 
+## Query DSL spike (#28; pull request #45, not reviewed yet)
+
+A spike, kept in a pull request of its own for the owner's review: **nothing in this section is decided until that
+review.** `docs/spikes/query-dsl/FINDINGS.md` has the verdict (go), the measurements and every choice the owner can
+overrule; `docs/spikes/query-dsl/LINQ_TRANSLATION.md` writes the 214 facts of the nine `Linq*Compliance` suites in
+the API, from Kotlin and from Java.
+
+- **Where:** `net.jasperfx.marten.query` in `marten`, a slice of Marten 10.7.0's member and filter model on the
+  store's own `StoredMembers`. It changes nothing in the storage, the sessions, the events or the migrations; the
+  entry point is an extension (`session.query<T>()`) and a static function (`Queries.query(session, type)`).
+- **The forms:** Kotlin names a member by a property reference with infix operators
+  (`Target::inner / Inner::number gt 5`), Java by a method reference through `Members.member(…)`, overloaded by
+  what the getter returns (`member(Target::getInner).then(Inner::getNumber).gt(5)`); both have a string path. No
+  compiler plugin, no KSP, no generated class.
+- **Equal to Marten's, or refused:** 99 queries give Marten 10.7.0's whole statement and rows
+  (`QueryDslInteropTests`, and `DocumentQueryTests` against the answers kept under `marten-10-linq/`). A shape
+  outside the slice is refused with `UnsupportedOperationException`, never written as SQL nobody compared.
+- **Proposed, not built:** the members marked `@ProposedQueryApi` refuse at the call. They exist so that the
+  translation table compiles from both languages; their SQL is not written.
+- **Run it:** `./gradlew :marten:test --tests 'net.jasperfx.marten.query.*'`,
+  `./gradlew :interop:test --tests '*QueryDslInteropTests'`,
+  `./gradlew :marten-javac-it:test --tests 'plainjava.PlainJava*Query*' --tests 'plainjava.PlainJavaLinqShapes*'`,
+  `./gradlew :spikes:jmh -Pjmh.includes=Query`; after the two shape tests,
+  `python3 docs/spikes/query-dsl/translation/generate.py --check`.
+
 ## Framework integration (Jeremy, 2026-12-21)
 
 Settled in the framework-integration conversation; "Hand these decisions on to the spike repo's CLAUDE.md file now".

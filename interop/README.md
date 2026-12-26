@@ -91,6 +91,7 @@ The answer is one JSON document. A schema difference or a failed append is data 
 | `read-matrix` | Reads fixture events and documents through Marten, whoever wrote them, and says whether each holds the fixture's values |
 | `deserialize-matrix` | Reads one fixture event from JSON text with Marten's serializer and writes it again. No database |
 | `naming` | What System.Text.Json's camel-case and lower snake-case policies make of each name it is given. No database |
+| `linq-calls` | Marten's LINQ, for the query DSL spike (#28, `docs/spikes/query-dsl/FINDINGS.md`): seeds the query fixtures (`InteropQueryTarget` and the types beside it: a nested and a renamed member, a child collection, a tenanted type, a soft-deleted one, a hierarchy, and types that are several of those at once) and runs each query it is asked for by name (the console's `LinqQueries`; the JVM's catalogue has the same names) on a query, a lightweight or an identity session, in a tenant or in the default one. Answers with the statement `ToCommand()` gives, its parameters (the value, with Npgsql's type) and the rows as the store's serializer writes them, or with `rows: "ids"` a document as its id |
 
 ### The shapes
 
@@ -235,6 +236,13 @@ Each is marked `EXTENSION POINT (issue #24)` in the code.
   the console's new `serialize-matrix` answers (`interop/build/interop/*-serialize-matrix.out.json`, one per .NET
   shape) over `marten/src/testFixtures/resources/marten-10-json/<shape>.json`, which `:marten:test` reads where there is no
   .NET SDK. `naming.json` there is the `naming` command's answer for the names it lists.
+- **A query of the query DSL spike** (#28): add it under the same name to the console's `LinqQueries`
+  (`Program.Linq.cs`) and to the JVM's catalogue (`QueryFixtures.queries()` in marten's test fixtures,
+  `net.jasperfx.marten.testing.queries`). Then run the harness: `QueryDslInteropTests`' test
+  `the kept answers are what Marten answers` fails. Copy the console's new answer for that test
+  (`interop/build/interop/*-linq-calls.out.json`, the one whose `schema` is `interop_query_dsl_kept`) over
+  `marten/src/testFixtures/resources/marten-10-linq/queries.json`, which `:marten:test` compares the JVM's
+  statements with where there is no .NET SDK.
 - **The aggregate alias**: Marten stores `task_summary` in `mt_streams.type` for `StartStream<TaskSummary>`. jasperfx's
   `EventRegistry.aliasFor` is the store's to supply; the value is pinned in `DotnetWritesJvmReadsTests`.
 

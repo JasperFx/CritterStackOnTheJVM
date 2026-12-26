@@ -1,0 +1,66 @@
+k00_class_named_target_star_import_only	Target::number gt 5   // with `import m.*` only
+k01_ref_gt_int	Target::number gt 5
+k02_ref_gt_wrong_type	Target::number gt "x"
+k03_ref_eq_int	Target::number eq 5
+k04_ref_eq_wrong_type	Target::number eq "x"
+k05_ref_gt_long_literal_on_int	Target::number gt 5L
+k06_ref_long_member_gt_int_literal	Target::long gt 5
+k07_ref_nullable_gt	Target::nullableNumber gt 5
+k08_ref_nullable_eq_null	Target::nullableNumber eq null
+k09_ref_notnull_eq_null	Target::number eq null
+k10_ref_is_null	Target::nullableName.isNull()
+k11_ref_string_starts_with	Target::name startsWith "A"
+k12_ref_int_starts_with	Target::number startsWith "A"
+k13_ref_enum_eq	Target::color eq Color.RED
+k14_ref_value_class_eq	Target::id eq TargetId(java.util.UUID(0, 1))
+k15_ref_value_class_eq_raw_uuid	Target::id eq java.util.UUID(0, 1)
+k16_ref_is_one_of	Target::number isOneOf listOf(1, 2)
+k17_ref_is_one_of_wrong_type	Target::number isOneOf listOf("a")
+k18_ref_decimal_gt	Target::amount gt java.math.BigDecimal.ONE
+k19_ref_boolean_eq	Target::isOpen eq true
+k20_nested_gt	Target::inner / Inner::number gt 5
+k21_nested_eq	Target::inner / Inner::name eq "x"
+k22_nested_eq_wrong_type	Target::inner / Inner::number eq "x"
+k23_nested_wrong_owner	Target::inner / Child::number gt 5
+k24_nested_nullable_parent	Target::innerOrNull / Inner::number gt 5
+k25_nested_three_levels	Target::inner / Inner::deeper / Deeper::level gt 5
+k26_nested_through_scalar	Target::number / Inner::number gt 5
+k27_nested_through_list	Target::children / Child::number gt 5
+k30_any_infix	Target::children any (Child::number gt 5)
+k31_any_lambda	Target::children.any { Child::number gt 5 }
+k32_any_wrong_element	Target::children any (Target::number gt 5)
+k33_any_array	Target::childArray any (Child::number gt 5)
+k34_any_set	Target::childSet any (Child::number gt 5)
+k35_any_compound	Target::children any ((Child::number gt 5) and (Child::name eq "a"))
+k36_value_collection_contains	Target::tags contains "x"
+k37_value_collection_contains_wrong_type	Target::tags contains 5
+k38_any_on_scalar	Target::number any (Child::number gt 5)
+k40_and	(Target::number gt 5) and (Target::name eq "a")
+k41_and_without_parentheses	Target::number gt 5 and (Target::name eq "a")
+k42_not	!(Target::number gt 5)
+k43_and_other_root	(Target::number gt 5) and (Child::number gt 5)
+k44_where_other_root	Query<Target>().where(Child::number gt 5)
+k45_where_base_member_on_sub	Query<Sub>().where(Sub::baseNumber gt 5)
+k46_where_own_member_on_sub	Query<Sub>().where(Sub::own eq "a")
+k50_name_of_is_prefixed	nameOf(Target::isOpen)
+k51_name_of_upper_case	nameOf(Target::URL)
+k52_extension_property	Target::computed gt 5
+k53_base_member_reference_type	(Sub::baseNumber gt 5).let { f: Filter<Sub> -> "Filter<Sub>: " + f }
+k60_java_getter_function_reference	JavaTarget::getNumber gt 5
+k61_java_synthetic_property_reference	JavaTarget::number gt 5
+k62_java_public_field	JavaTarget::field gt 5
+k63_java_record_accessor	TargetRecord::number gt 5
+k64_java_getter_name	nameOf(JavaTarget::getNumber) + " / " + nameOf(JavaTarget::isOpen) + " / " + nameOf(TargetRecord::number)
+k65_java_method_reference_factory_from_kotlin	q.Paths.path(JavaTarget::getNumber).gt(5)
+k66_java_factory_with_kotlin_property	q.Paths.path(Target::number).gt(5)
+k70_select_two_members	Query<Target>().select(Target::name, Target::number).let { r: List<Row2<String, Int>> -> "List<Row2<String, Int>>" }
+k71_select_into	Query<Target>().selectInto(Summary::class.java, Summary::name from Target::name, Summary::number from Target::number).let { "List<Summary>" }
+k72_select_into_wrong_type	Query<Target>().selectInto(Summary::class.java, Summary::name from Target::number)
+k80_meta_gt	Target_.number gt 5
+k81_meta_gt_wrong_type	Target_.number gt "x"
+k82_meta_nested	Target_.inner.number gt 5
+k83_meta_any	Target_.children any (Target_.Child_.number gt 5)
+k84_meta_string_op_on_number	Target_.number startsWith "A"
+k85_meta_eq_wrong_type	Target_.name eq 5
+k90_string_path	path(Target::class.java, "inner.number", Int::class.javaObjectType) gt 5
+k91_string_path_wrong_value	path(Target::class.java, "inner.number", Int::class.javaObjectType) gt "x"
