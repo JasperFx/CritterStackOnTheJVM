@@ -219,7 +219,7 @@ transaction.
 **The aggregate identity map.** `StoreOptions.events.useIdentityMapForAggregates` (on by default, as Marten's
 `Events.UseIdentityMapForAggregates`) keeps the aggregate a session fetched for writing in that session, in a
 lightweight session too. It is the session's identity map, so an identity session's `load` returns the same instance.
-Fetch-for-writing uses it when it lands; today the session side exists and is tested.
+The [fetches](EVENTS.md#the-latest-aggregate) answer from it: a later fetch of the stream in the session reads less, or nothing.
 
 ## Tenants
 

@@ -45,9 +45,11 @@ aggregate](#live-aggregation), aggregates whose id is a
 [strong-typed id](#an-aggregate-with-a-strong-typed-id), [the handlers of an
 aggregation](#handlers-the-wrapper-the-session-and-asynchronous-code), [which method an event
 reaches](#which-method-an-event-reaches) and [what an ending event does](#an-ending-event). The nodes after them own
-the rest: `fetchLatest`, `fetchManyForWriting`, the fetches for writing in a batch, the write cache, conjoined
-tenancy for events, archiving, async projections, DCB. Inline projections beyond a single stream (#50) have a page of
-their own: [`PROJECTIONS.md`](PROJECTIONS.md).
+the rest: conjoined tenancy for events, archiving, async projections, natural keys, DCB. The
+fetches (#48): [for writing](#fetch-for-writing), [several streams at once and in a
+batch](#several-streams-and-a-batch), [with a lambda](#with-a-lambda), and [the latest
+aggregate](#the-latest-aggregate) with and without what the session has pending. Inline projections beyond a single
+stream (#50) have a page of their own: [`PROJECTIONS.md`](PROJECTIONS.md).
 
 ## Configuration
 
@@ -118,6 +120,11 @@ StoreOptions.builder(dataSource)
 | `aggregateStreamToLastKnown(aggregateType, id \| key)`, `aggregateStreamToLastKnown(aggregateType, id \| key, version, timestamp)` | `AggregateStreamToLastKnownAsync<T>(Guid \| string, long version = 0, DateTimeOffset? timestamp = null)`; the id may be a value of a declared stream id type |
 | `fetchForWriting(aggregateType, id \| key)`, the same with an expected version | `FetchForWriting<T>(Guid \| string)`, `FetchForWriting<T>(…, long)` ([fetch for writing](#fetch-for-writing)) |
 | `fetchForExclusiveWriting(aggregateType, id \| key)` | `FetchForExclusiveWriting<T>(Guid \| string)` |
+| `fetchManyForWriting(aggregateType, ids)` | `FetchManyForWriting<T>(IReadOnlyList<Guid \| string>)` ([several streams](#several-streams-and-a-batch)) |
+| `fetchLatest(aggregateType, id \| key)` | `FetchLatest<T>(Guid \| string)` ([the latest aggregate](#the-latest-aggregate)) |
+| `projectLatest(aggregateType, id \| key)`, `projectLatestForCommit(aggregateType, id \| key)` | `ProjectLatest<T>`, `ProjectLatestForCommit<T>` |
+| `writeToAggregate(aggregateType, id \| key[, expectedVersion], stream -> …)`, `writeExclusivelyToAggregate(aggregateType, id \| key, stream -> …)` | `WriteToAggregate<T>`, `WriteExclusivelyToAggregate<T>` ([with a lambda](#with-a-lambda)) |
+| `batch.events`: `fetchForWriting` with and without an expected version, `fetchForExclusiveWriting`, `fetchLatest` | `IBatchedQuery.Events`: `FetchForWriting<T>`, `FetchForExclusiveWriting<T>`, `FetchLatest<T>` |
 
 - **Every call that takes events comes twice:** with the events one by one, and with a collection
   (`Iterable`). Java and Kotlin pick the collection form for a `List`; a collection handed to the first form would
@@ -487,9 +494,8 @@ when it was told so:
   declared by hand.
 
 **The reads take a declared type too** (#44, [below](#a-read-by-a-declared-stream-id-type)): what the writes
-take, the reads take. Not here: the fetches for writing take the `UUID` or the `String`, so a caller unwraps there
-(`orderId.value()`); they belong to the fetch-for-writing node, and `EventStorage.streamIdOf` is the one place
-that unwraps.
+take, the reads take, and so does every fetch (#48), which also takes the aggregate's own strong-typed id without
+a declaration ([below](#a-stream-named-by-the-aggregates-id)).
 
 ## Metadata
 
@@ -978,8 +984,9 @@ Payment stored  = session.load(Payment.class, new PaymentId(streamId)); // an in
   the row is the row of a plain id (and Marten's). It is loaded by the wrapped id, as any document with a
   strong-typed id is; a save finds the stored snapshot of a stream by wrapping the stream's id.
 - **Fetch for writing** takes the stream's `UUID` or `String` and returns the aggregate with the wrapped id, live
-  and inline. Marten's `FetchForWriting<T, TId>(id)`, which takes the strong-typed id, is `fetch-for-writing`'s.
-- The stream is still named by a `UUID` or a `String` in every call, or by a
+  and inline. Every fetch takes the strong-typed id itself too, Marten's `FetchForWriting<T, TId>(id)`
+  ([below](#a-stream-named-by-the-aggregates-id)).
+- In every other call the stream is still named by a `UUID` or a `String`, or by a
   [declared stream id type](#a-stream-id-of-the-applications-own-type); the aggregate's id type need not be declared
   as one, and declaring it lets the calls take it.
 - **With a .NET store** (`AggregationInteropTests`): the `id` column holds the wrapped value from both runtimes
@@ -1087,8 +1094,9 @@ stored by both runtimes with the same answers and the same rows):
 
 There is none, because Marten has none: `IBatchedQuery.Events` has `Load`, `FetchStreamState` and `FetchStream`
 and no `AggregateStream`, and no call of `IQueryEventStore` aggregates more than one stream. A batch reads the
-streams ([in a batch](#in-a-batch)), and the application folds them; the fetches for writing in a batch are
-`fetch-for-writing`'s.
+streams ([in a batch](#in-a-batch)), and the application folds them; `fetchLatest` in a batch and
+`fetchManyForWriting` give the aggregates of several streams in one round trip
+([below](#several-streams-and-a-batch)).
 
 ## Inline snapshots
 
@@ -1295,7 +1303,10 @@ then the save carries Marten's `AssertStreamVersion` statement, which reads the 
 composite and fails the save with `EventStreamUnexpectedMaxEventIdException` if it moved. A stream that does not
 exist is at version 0 for that check (marten#5345).
 
-After a save the handle can be used again: it is at the version the save wrote.
+**After a save, `tryFastForwardVersion()` moves the handle on** to the version the save wrote, and it can be appended
+to again. Without that call an append through a handle whose events were saved is still written at the old version
+and the save refused, as in Marten (measured, `FetchScriptInteropTests`). It moves nothing while the handle's events
+wait for a save, and nothing for a handle that saved none.
 
 ### The exclusive fetch
 
@@ -1308,6 +1319,103 @@ Another writer's append to that stream waits for the row. A second exclusive fet
 session's command timeout, and then fails with `StreamLockedException` (a `ConcurrencyException`, Marten's
 `StreamLockedException`). After a failed fetch the held transaction is unusable until the session is closed, as
 Marten's session stays in a failed transaction.
+
+### Several streams, and a batch
+
+`fetchManyForWriting(type, ids)` (#48) gives a handle for each stream, in the order of the ids: Marten's
+`FetchManyForWriting<T>`. The version statement and the events (or the snapshot) of every stream go in one composite,
+so it is **one round trip and not one for each stream**, up to 127 streams: weasel sends at most 255 statements in a
+round trip and a stream takes two, so 300 streams are three round trips (counted), where Marten sends one command
+whatever the number. The save writes every handle's events, each checked at its own stream's version: one stream that
+moved fails the save and nothing is written. No ids is no round trip and no handles; a null and an id named twice are
+`IllegalArgumentException`. The ids may be aggregates' strong-typed ids.
+
+`batch.events` has `fetchForWriting` (with an expected version too), `fetchForExclusiveWriting` and `fetchLatest`,
+which join the batch's other reads in its one round trip:
+
+```java
+QueryBatch batch = session.createBatchQuery();
+BatchResult<EventStream<Trip>> trip = batch.getEvents().fetchForWriting(Trip.class, tripId);
+BatchResult<Rider> rider = batch.load(Rider.class, riderId);
+batch.execute();
+trip.get().appendOne(new TripLeg(12));
+session.saveChanges();
+```
+
+- An expected version that does not match fails `execute()` with `ConcurrencyException`, as in Marten.
+- An exclusive fetch in a batch locks its stream like one alone: the session holds its connection from `execute()`
+  until `saveChanges()` or `close()`. The whole batch runs in that transaction.
+- **When a lock cannot be had, `StreamLockedException` names the stream, or the streams when the batch locks several:**
+  a batch is one round trip under one command timeout, and the server does not say whose lock it was waiting for.
+  A batch that also reads other things tells a lock from a slow query by the context PostgreSQL sends with the
+  cancellation. **PostgreSQL 15 sends no such context to a second waiter in the queue for one row** (measured on 15.20
+  and 19.0), so there such a batch's timeout stays the driver's `SQLException` over 57014. A fetch by itself and a
+  batch of exclusive fetches only are not affected.
+
+### With a lambda
+
+`writeToAggregate(type, id, stream -> …)` fetches the stream for writing, hands it over and saves:
+
+```java
+session.getEvents().writeToAggregate(Trip.class, tripId, stream -> stream.appendOne(new TripLeg(12)));
+```
+
+The save is the session's, with whatever else it has pending. An exception the lambda throws comes out as thrown and
+nothing is saved. With an expected version the call fails when the stream is at another one;
+`writeExclusivelyToAggregate` holds the stream's lock from the fetch to the save. The cost is the fetch, the save's
+composite and its commit: three round trips. Marten has the call for an `Action` and for a `Func<…, Task>`; the JVM's
+core is blocking, so there is one form.
+
+### A stream named by the aggregate's id
+
+Every fetch (alone, several at once, in a batch, with a lambda) takes the stream's `UUID` or key, a value of a
+[declared stream id type](#a-stream-id-of-the-applications-own-type), or **the aggregate's own strong-typed id, which
+needs no declaration**: the type of the aggregate's id member says what it is (Marten's
+`FetchForWriting<T, TId>(TId)`). Any other argument is `IllegalArgumentException`, naming its type and never its
+value, before anything is sent.
+
+### The latest aggregate
+
+| Call | What it answers |
+|---|---|
+| `fetchLatest(type, id)` | the aggregate of the committed events: the snapshot of a type kept inline, the fold of the stream's events for any other; null for a stream that is not stored |
+| `projectLatest(type, id)` | the same with the events this session has pending for the stream applied. Nothing is saved, and the save writes what it would have written without the call. A pending event has no version, timestamp or session metadata yet |
+| `projectLatestForCommit(type, id)` | the aggregate exactly as the next save leaves it: the pending events are given their versions, timestamps and metadata at the call, and the save keeps them |
+
+They are Marten's `FetchLatest`, `ProjectLatest` and `ProjectLatestForCommit`, on a document session. Each is one
+round trip, or none when the session holds the aggregate from a fetch for writing
+(`events.useIdentityMapForAggregates`, on by default, on a store's `events` settings); with the setting off each call
+reads. What a held aggregate answers, all of it as Marten answers:
+
+- **A live aggregate has the events appended through the handle, saved or not.** An inline one has them once they are
+  saved. A plain `append` beside a handle is in `projectLatest` only.
+- Neither sees what other sessions wrote since the fetch: a session that wants that opens a new session.
+- An empty id or key is null and sends nothing.
+
+**`projectLatestForCommit` refuses what it cannot answer truly,** with `IllegalStateException` and the session
+untouched: a plain `append`, whose versions the server decides, and any call under `EventAppendMode.QUICK`, where the
+server stamps each event. With no pending events it is `fetchLatest`. **A later change to the stream's expected
+version** (a second fetch, `tryFastForwardVersion`) would make the versions it gave out wrong, so the save is refused
+with `InvalidStreamOperationException`, Marten's; call it again after the last change.
+
+### Testing a handler with no store
+
+`StubEventStream<T>` (`net.jasperfx.events`, pure Java; JasperFx's) is an `EventStream<T>` with an aggregate and no
+database: hand it to the code under test and read `eventsAppended()`.
+
+### The fetches: the choices the owner can overrule
+
+1. **The aggregate's own strong-typed id names its stream without a declaration;** any other type is declared or
+   refused at the call.
+2. **`fetchLatest` and `projectLatest` of an empty id are null,** and of the other identity's id
+   `IllegalStateException`, before anything is sent.
+3. **A refusal of `projectLatestForCommit` is `IllegalStateException`,** and it is refused under `Quick` only, as in
+   Marten: under `QuickWithServerTimestamps` the session has the timestamps.
+4. **One lambda form,** a `Consumer`, for `writeToAggregate` and `writeExclusivelyToAggregate`.
+5. **`fetchManyForWriting` takes one round trip for each 127 streams,** and no fallback to one stream at a time.
+6. **A lock that cannot be had names every stream the round trip locked,** because the server does not say which.
+7. **A save that was refused may be retried on the same session** after a new fetch; Marten 10.7.0 refuses it again.
+8. **`StubEventStream` gives 0 for a version nobody set,** where JasperFx's is null: the handle's versions are `long`s.
 
 ### The command pipeline
 
@@ -1547,6 +1655,14 @@ What both runtimes need, for one stream to be shared:
   a failed transaction; the session rolls it back before the connection goes back.
 - **A wait for a locked stream ends at the command timeout** as the driver's query timer ends it (SQLSTATE 57014,
   or the socket's own timeout), and is `StreamLockedException`; Marten's ends at Npgsql's command timeout.
+- **`fetchManyForWriting` is a round trip for each 127 streams** (#48), weasel's page of 255 statements; Marten
+  sends one command for any number.
+- **A handler's lambda has one form** (#48), where Marten has one for an `Action` and one for a `Func<…, Task>`.
+- **A second waiter for a locked stream in a mixed batch on PostgreSQL 15** gets the driver's `SQLException` over 57014
+  and not `StreamLockedException` (#48, [above](#several-streams-and-a-batch)).
+- **A save that was refused can be retried on the same session once its stream is fetched again** (#48, and before
+  it). Marten 10.7.0 keeps the refused save's event statements in the session's unit of work and sends them again, so
+  its retry is refused too (measured for `fetchForWriting` and `projectLatestForCommit`, `FetchScriptInteropTests`).
 - **An event the command pipeline appends has no class,** only an alias and a body, so its `mt_dotnet_type` is
   NULL where `session.events` writes the Java class name for the same event: a stored value other than the one
   the session API writes. Marten reads the event by its alias (measured); with the alias not registered on the
@@ -1755,8 +1871,6 @@ The differences they make are in the list above.
 ### Aggregation: what is not here, and whose it is
 
 - The Async rows of the shared theories, and every asynchronous lifecycle: `daemon-core`.
-- `fetchForWriting` / `fetchLatest` by a strong-typed id, `fetchLatest`, `fetchManyForWriting`, the fetches in a
-  batch and the write cache: `fetch-for-writing`.
 - Aggregation under conjoined tenancy for events (Marten's `inline_snapshot_reads_when_starting_streams` on a
   conjoined store with string keys): the event tenancy node.
 - Multi-stream and event projections are [`PROJECTIONS.md`](PROJECTIONS.md)'s (#50), and so are flat tables.
@@ -1822,8 +1936,8 @@ The guards, the mandatory stream type and the read failures (#43's second push),
 | `Bugs/EventTypes/Bug_1019_event_type_not_found_bad_exception_message.cs` | 1 of 1 | - |
 | `CoreTests/Exceptions/UnknownEventTypeExceptionTests.cs` | 3 of 3, in `jasperfx` | - |
 | `CoreTests/Exceptions/EventFailureContextTests.cs` | 3 of 6, in `jasperfx` | the two on `ShardFailure` and the dead-letter event: the asynchronous daemon's |
-| `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream`; the empty key at a fetch for writing was refused since #8 | the three batched fetches: `fetch-for-writing`; compacting: the archiving node |
-| (the JVM's own) | `WrappedStreamIdTests`, schema `events_wrapped_stream_ids`: declared stream id types | Marten's own are on aggregates whose id member is the wrapper: `Aggregation/using_guid_based_strong_typed_id_for_aggregate_identity.cs` and its string twin are ported with #46 (`StrongTypedAggregateIdTests`), and `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs` is `fetch-for-writing`'s |
+| `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream`; the empty key at a fetch for writing was refused since #8 | the batched fetches came with #44 and #48; compacting: the archiving node |
+| (the JVM's own) | `WrappedStreamIdTests`, schema `events_wrapped_stream_ids`: declared stream id types | Marten's own are on aggregates whose id member is the wrapper: `Aggregation/using_guid_based_strong_typed_id_for_aggregate_identity.cs` and its string twin are ported with #46 (`StrongTypedAggregateIdTests`), and `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs` with #48 |
 | (the JVM's own) | `WrappedStreamIdReadTests`, schema `events_wrapped_stream_id_reads` (#44): the reads by a declared stream id type, alone, in a batch and as a plan | Marten's own strong-typed stream ids are on aggregates whose id member is the wrapper (#46, `StrongTypedAggregateIdTests`); `FetchStreamAsync` takes a `Guid` or a `string` only |
 | `determining_the_event_store_identity.cs` | 0 | it tells an ancillary store from the main one in a container; the JVM has no ancillary stores |
 | `Bugs/Bug_4611_mandatory_stream_type_under_partitioning.cs` | 0 | tenant partitioning: the event tenancy node |
@@ -1847,10 +1961,32 @@ the wire counts are `FetchForWritingRoundTripTests`, in `events_fetch_round_trip
 
 | Marten (`src/EventSourcingTests/FetchForWriting`) | Ported | Not ported, and where it goes |
 |---|---|---|
-| `fetching_live_aggregates_for_writing.cs` | 20 of 33 | the ten `_in_batch`, the two on `FetchLatest` and the multi-stream warning: `fetch-for-writing` |
-| `fetching_inline_aggregates_for_writing.cs` | 22 of 33 | the eight `_in_batch` and the write cache: `fetch-for-writing`; the two `_multi_tenanted`: the event tenancy node |
+| `fetching_live_aggregates_for_writing.cs` | 20 of 33 with #8, 12 with #48 (the ten `_in_batch`, `BatchedFetchForWritingTests.kt`; `using_a_custom_projection_fetch_latest` and its string twin) | `warn_if_trying_to_fetch_multi_stream_projection`: the node that registers a multi-stream projection |
+| `fetching_inline_aggregates_for_writing.cs` | 22 of 33 with #8, the eight `_in_batch` with #48 | `fetch_for_writing_cache`: the write cache; the two `_multi_tenanted`: the event tenancy node |
 | `always_enforce_consistency.cs` | 11 of 11, on both plans | - |
 | `always_enforce_consistency_conjoined_tenancy.cs` | 0 of 2 | the event tenancy node |
+
+The rest of the fetch contract (#48), in `FetchLatestTests.kt`, `ProjectLatestTests.kt`, `FetchHandleTests.kt` and
+`BatchedFetchForWritingTests.kt`. What Marten runs once per append mode runs under both modes here:
+
+| Marten | Ported | Not ported, and where it goes |
+|---|---|---|
+| `FetchForWriting/fetch_latest_live_aggregate.cs`, `fetch_latest_inline_aggregate.cs`, `fetch_latest_append_mode_matrix.cs` | each case alone and in a batch, with the aggregates' identity map on and off, under both append modes | `fetch_latest_async_aggregate.cs`: `daemon-core`; the `Rich` rows: there is no rich append |
+| `FetchForWriting/reading_after_fetch_for_writing_in_the_same_session.cs` | the `Live` and `Inline` rows, for an aggregate changed in place and one replaced | the `Async` rows: `daemon-core` |
+| `Projections/project_latest_tests.cs` | all but one | `async_projection_snapshot_matches_…`: `daemon-core` |
+| `Projections/project_latest_for_commit_tests.cs` | the `Live` and `Inline` rows, and every refusal | the async snapshot: `daemon-core`; `for_tenant_session_on_a_conjoined_store`: the event tenancy node; the natural key: `natural-keys`; the global aggregate: its own node |
+| `Aggregation/write_to_aggregate.cs` | 12 of 12 names' cases: the synchronous and the asynchronous form of one case are one call here | - |
+| `FetchForWriting/try_fast_forward_version.cs`, `fetch_for_writing_and_projection_metadata_for_inline_projections.cs` | both, under both append modes | - |
+| `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs`, `Bug_6422_fold_after_the_event_reader_is_closed.cs`, `Bugs/Aggregation/Bug_6230_quick_append_inline_snapshot_version.cs`, `ValueTypeTests/Bugs/Bug_4214_identity_map_strong_typed_ids.cs`, `Bugs/Appending/Bug_2281…` | their facts for `Live` and `Inline` | the `Async` rows: `daemon-core` |
+| `FetchForWriting/Bug_6147_6148_fetch_plan_folds.cs` | the theories on `projectLatest` and `fetchLatest` | `reading_back_after_an_append_does_not_double_count_the_next_fetch_for_writing`: the write cache; the two on a natural key: `natural-keys` |
+| `FetchForWriting/Bug_5611_fetch_must_not_commit_a_caller_owned_transaction.cs` | the session in a transaction of the caller's | the ambient `TransactionScope`: .NET's |
+| `FetchForWriting/batched_exclusive_fetch_holds_the_stream_lock.cs`, `…_reports_a_locked_stream.cs`, `…_followups.cs`, `native_batch_reads.cs` | their facts for `Live` and `Inline` | the async snapshots: `daemon-core`; cancellation: the JVM has no token |
+| `marking_events_as_skipped_as_Guid_identified.cs` and its string twin | `applies_to_fetch_latest_as_live` and `…fetch_for_writing_as_live`, as one test each way | the daemon's |
+| `JasperFx.Events`' `StubEventStreamTests` | 22, in `:jasperfx:test` | the cancellation-token twin |
+| `Bug_5604…`, `Bug_5613…`, `Bug_6302…`, `async_fetch*.cs`, `fetching_async_aggregates_for_writing.cs`, `fetching_an_async_aggregate_twice_in_one_session.cs`, `fetch_async_plan_orders_events.cs` | 0 | every one is about a snapshot the daemon keeps: `daemon-core` |
+| `fetch_for_writing_metrics.cs` | 0 | the metrics of a fetch: #15 |
+| `custom_fetch_planners.cs`, `stream_latest_json_from_a_query_session.cs` | 0 | not in the issue: a planner of the application's, and the aggregate as a stream of JSON |
+| every `*natural_key*.cs`, `Dcb/*` | 0 | `natural-keys`, `dcb-core` |
 
 Metadata, event type names and the indexes on the event tables (#43's third push), in `EventMetadataTests.kt`,
 `EventOptionsAndTypeMappingTests.kt` and `EventInjectionRegressionTests.kt` (schemas `events_metadata`,
@@ -1907,7 +2043,7 @@ its `Quick` leaf; the wire counts are `EventStreamReadRoundTripTests`, in `event
 | `fetching_stream_query_plans.cs` | 8 of 8 (`EventBatchedReadTests`) | - |
 | `event_storage_stream_state_selector.cs` | 2 of 2: the columns of the row against the state, and the statement's text as the observer hears it | - |
 | `Bugs/Bug_2011_streams_should_be_getting_correct_timestamp.cs` | 1 of 1 | - |
-| `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream` was ported with #43; `the_batched_fetch_of_the_empty_guid_reads_nothing_when_there_is_no_such_stream` and `the_batched_fetch_of_an_empty_or_null_key_reads_nothing` for the empty key (`EventBatchedReadTests`) | a null key is the language's refusal; the two on `FetchLatest` and `FetchForWriting` in a batch: `fetch-for-writing` |
+| `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream` was ported with #43; `the_batched_fetch_of_the_empty_guid_reads_nothing_when_there_is_no_such_stream` and `the_batched_fetch_of_an_empty_or_null_key_reads_nothing` for the empty key (`EventBatchedReadTests`) and `the_batched_fetch_latest_of_an_empty_or_null_key_does_not_fold_the_whole_store` (#48, `FetchLatestRegressionTests`) | a null key is the language's refusal |
 | (the JVM's own) | each bound as Marten was measured to read it (zero, negative, past the end, a window that ends before it starts), the timestamp bound inclusive, cut to the microsecond, combined with the versions and beyond the years a column holds; the same for a string key; a query session, a lightweight and an identity session; a read not seeing the session's pending events; a closed session; the state of an untyped stream, of a type nobody knows and of an archived stream; a skipped event left out of its stream and loaded by its id; the other identity's id; a loaded event against the same row from the stream; a typed load of another type, of a supertype, and by a store that never registered the type; a row with no stored class name on every read, and a row of a type nobody knows; the tombstone stream read as any stream, for both identities; a store with no event tables under each `autoCreate` | - |
 | (the JVM's own, the batch and the plans) | `EventBatchedReadTests` (schemas `events_batched_reads` and `events_batched_reads_quick`; the wire counts are `EventBatchedReadRoundTripTests`, in `events_batched_read_round_trips`): every bound in a batch against the session's own read, for both identities; a batched event against the session's, column for column; events and a document in one batch on every kind of session; the session's pending events neither read nor saved; an archived stream; a row nobody can make an event of failing the execute; the other identity's id; a result before the batch ran and a read added after; a closed session; a plan of the application's own alone and in a batch; the stream plans with every bound alone and in a batch; a batch on a store with no event tables under each `autoCreate` | - |
 
@@ -1939,7 +2075,7 @@ in `events_live_aggregation_round_trips`) and `StrongTypedAggregateIdTests.kt` (
 | `Aggregation/when_doing_live_aggregations.cs` | 2 of 9: `when_requesting_an_aggregate_for_an_invalid_version` and the same with string identifiers | three fold events held in memory through the generated aggregator, with no store: their twins are the generator's own tests; the four with an asynchronous `Create` or `Apply` taking a session are a later push of this node |
 | `Aggregation/time_travelling_samples.cs` | 1 of 1 | - |
 | `Aggregation/aggregate_stream_into_samples.cs` | 1 of 1, and `AggregatingEmptyStreamIntoStateShouldNotReturnNullButState`, which Marten has as a sample that is no fact | - |
-| `Aggregation/live_aggregation_without_an_aggregate_identifier.cs` | 2 of 2, less their `FetchLatest` (`fetch-for-writing`). The aggregate carries `@Aggregate`: the KSP processor takes a class with handlers and no id member only when it is marked | - |
+| `Aggregation/live_aggregation_without_an_aggregate_identifier.cs` | 2 of 2. The aggregate carries `@Aggregate`: the KSP processor takes a class with handlers and no id member only when it is marked | - |
 | `Bugs/EventTypes/Bug_4178_nested_versioned_events_dispatch_to_wrong_projection_apply_overload.cs` | the two that aggregate (the third with #43) | - |
 | `schema_object_management.cs` | `should_not_create_tables_for_live_aggregations_when_registered_directly` | the rest is the schema nodes' |
 | `Aggregation/using_guid_based_strong_typed_id_for_aggregate_identity.cs`, `using_string_based_strong_typed_id_for_aggregate_identity.cs` | 3 of 4 each: live, inline, and `use_fetch_for_writing` for its `Inline` and `Live` rows | the `Async` row and `can_utilize_strong_typed_id_with_async_aggregation`: `daemon-core` |
@@ -1954,7 +2090,7 @@ push), in `AggregationHandlerTests.kt` (schema `events_aggregation_handlers`):
 | `Aggregation/when_doing_live_aggregations.cs` | the other 7 of 9: `sync_apply_and_default_create`, `sync_apply_and_specific_create`, `async_create_and_apply_with_session`, `using_sync_value_task_with_otherwise_async_create`, `async_create_and_sync_apply`, `sync_create_and_async_apply`, `using_event_metadata`. Marten folds events held in memory through the projection's aggregator; here the projection is registered `LIVE` and the events are a stream of the store, so the session a handler gets is the store's | - |
 | `Projections/using_explicit_code_for_live_aggregation.cs` | 4 of 4 | - |
 | `Aggregation/explicit_code_for_aggregation_logic.cs` | `use_strong_typed_guid_based_identifier`, `use_strong_typed_string_based_identifier` | `use_inline_asynchronous` and `use_inline_synchronous` are a multi-stream projection ([`PROJECTIONS.md`](PROJECTIONS.md#martens-tests)); the five on `StartAndStopProjection` decide by `DetermineAction` with `ActionType.StoreThenSoftDelete` and `UnDeleteAndStore`, which an `evolve` cannot say (below) |
-| `Aggregation/using_apply_metadata.cs` | `apply_metadata`, `apply_metadata_on_record`, and the `Live` and `Inline` rows of `use_with_fetch_for_writing` and `use_with_fetch_for_writing_for_specific_version` | `use_with_fetch_latest`: `fetch-for-writing`; the `Async` rows: `daemon-core` |
+| `Aggregation/using_apply_metadata.cs` | `apply_metadata`, `apply_metadata_on_record`, and the `Live` and `Inline` rows of `use_with_fetch_for_writing` and `use_with_fetch_for_writing_for_specific_version` and, with #48, of `use_with_fetch_latest` | the `Async` rows: `daemon-core` |
 | `Aggregation/aggregate_stream_samples.cs` | 1 of 1 | - |
 | (the JVM's own) | a projection's `evolveAsync` completing on another thread, live, inline, within bounds, onto a state and to the last known aggregate; what a `CompletionStage` and a `suspend` handler throw, as thrown, with nothing written by the inline save; a handler reading through the identity map of the session it runs in; `SuspendEvolverTests` (`:jasperfx-kotlin:test`): the stage of a handler that never suspends, of one that does, of a null and of a failure | - |
 
@@ -1981,26 +2117,26 @@ Which method an event reaches is in `jasperfx-ksp`: `JvmConventionTests` (four t
 ahead of an interface and of `Any` last).
 
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 7 of 7 (four with #46),
-`EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 16 (6, 5, the four that
-read a stream's state or a bounded stream with #44, and the aggregate at an earlier version with #46), `StreamReadCompliance` 11 of 11, `StreamQueryPlanCompliance` 7 of 7
+`EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 20 of 21 (6, 5, the four that
+read a stream's state or a bounded stream with #44, the aggregate at an earlier version with #46, and the four on the fetches with #48; the last archives a stream), `StreamReadCompliance` 11 of 11, `StreamQueryPlanCompliance` 7 of 7
 (each theory alone and in a batch), `EventQueryCompliance` 33 of 53 (every fact that uses no tag; the other twenty
 are `dcb-core`'s; `filters_by_causation_id` sets the session's causation id where the C# fact starts an `Activity`)
 and `DocumentSessionEventsCompliance` 5 of 5 (#44; the second on `PendingStreamActionsCompliance`'s store, the document
-fixture with string keys), `EventFailureCategoryCompliance` 5 of 6 (the exclusive
-fetch is `fetch-for-writing`'s), `StreamIdentityGuardCompliance` 6 of 12 (the two on live aggregation with #46; three on the fetch-for-writing family are
-`fetch-for-writing`'s and three on compacting
+fixture with string keys), `EventFailureCategoryCompliance` 6 of 6 (the exclusive
+fetch with #48), `StreamIdentityGuardCompliance` 9 of 12 (the two on live aggregation with #46, three on the fetches with #48; three on compacting are
 `stream-lifecycle`'s; of the two rows of each theory over a key the JVM has the empty key, a null key being the
 language's refusal), `PendingStreamActionsCompliance` 8 of 9 (the ninth is the document node's),
-`SnapshotLifecycleCompliance` 10,
+`SnapshotLifecycleCompliance` 11 of 15 (one with #48; four are `daemon-core`'s),
 `StringIdentitySingleStreamCompliance` 6, `EventMetadataCompliance` 23 of 23 (the typed event wrapper with #44),
 `EventTypeMappingCompliance` 5 of 5 (the two that aggregate live with #46), `AggregationConventionCompliance` 10 of
 10 for the Live and Inline rows of each theory (#46; the Async row is `daemon-core`'s) and
-`StrongTypedIdentityCompliance` 2 of 12 (#46: live aggregation and the inline snapshot; eight are
-`fetch-for-writing`'s and two `daemon-core`'s), `SelfAggregatingEvolveCompliance` 8 of 8 (#46: a type's own `evolve`
+`StrongTypedIdentityCompliance` 11 of 12 (two with #46, nine with #48, one of them less its `Async` row; one is
+`daemon-core`'s), `SelfAggregatingEvolveCompliance` 8 of 8 (#46: a type's own `evolve`
 and `evolveAsync`, mutable and immutable, inline and live), `AutoDiscoveredAggregateCompliance` 1 of 2 (#46: an
 unregistered type aggregated live; the fact that asks the store for it at startup is out of scope, below),
-and `FetchForWritingCompliance` 10 of 28 on four leaves (inline and live,
-Guid ids and string keys; the row of each theory that fetches directly, the batched row being `fetch-for-writing`'s). The event half of the compliance fixture is
+`FetchForWritingCompliance` 24 of 28 (10 with #8, 14 with #48; inline and live, Guid ids and string keys, both rows of
+each theory; four are `daemon-core`'s), `FetchLatestCompliance` 12 of 17 (#48; five are `daemon-core`'s) and
+`AlwaysEnforceConsistencyCompliance` 11 of 11 (#48). The event half of the compliance fixture is
 `EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
 
 ## What is measured
@@ -2063,6 +2199,15 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
   (`build/spike-results/event-slice-interop.md`); what Marten itself writes for the slice, what it leaves
   after a save that failed behind its append, what it does with a snapshot type stored before any event, and with
   what a before-save listener sets and appends (`build/spike-results/event-slice-marten-rows.md`).
+- `:interop:test --tests '*FetchScriptInteropTests*'` (#48): thirty sessions of fetches, appends and saves run call by
+  call by Marten 10.7.0 and by the JVM, each on a stream either runtime wrote, for an aggregate kept inline and one
+  folded live, with Guid ids and string keys: the versions, the aggregates, the refusals, the commands against the
+  round trips, and the rows left are the same (`build/spike-results/fetch-script-interop.md`). A read costs Marten the
+  commands it costs the JVM round trips (one, or none for an aggregate the session holds); a save costs the JVM no more.
+- `:marten:test --tests '*FetchLatestRoundTripTests*' --tests '*FetchManyForWriting*' --tests '*Batched*Fetch*'` (#48):
+  the round trips of each call over one connection: a latest or a projected aggregate one, or none after a fetch for
+  writing; several streams, and a batch of fetches with other reads, one; `writeToAggregate` three with its commit.
+- `:marten-javac-it:test --tests '*PlainJavaFetchTests*'` (#48): every call of the fetch contract from plain Java.
 - `:marten-javac-it:test --tests '*PlainJavaEventTests*'`: every call from plain Java, with an explicit `evolve`,
   and an inline snapshot registered and loaded from plain Java; `appendExpectingVersion` with an `int`, an
   `Integer`, a `long` and a `Long`, with the events one by one and as a collection, `appendOptimistic`,

@@ -536,6 +536,27 @@ class TransactionBoundSessionTests {
         }
     }
 
+    /** The session remembers the aggregate and the events of a fetch for writing (#48), and a savepoint takes them back. */
+    @Test
+    fun after_a_nested_rollback_the_latest_aggregate_has_none_of_the_nested_events() {
+        val stream = UUID.randomUUID()
+        svc.inTransaction { session.events.startStream(stream, BoundPlaced("ada"), BoundShipped("ups")) }
+        for (saved in listOf(false, true)) svc.inTransaction {
+            assertThrows(IllegalStateException::class.java) {
+                svc.nested {
+                    session.events.fetchForWriting(BoundTally::class.java, stream).appendOne(BoundShipped("dhl"))
+                    if (saved) session.saveChanges()
+                    assertEquals(BoundTally(2), session.events.fetchLatest(BoundTally::class.java, stream), "inside the scope, saved: $saved")
+                    // a second handle, which nothing has read through yet
+                    session.events.fetchForWriting(BoundTally::class.java, stream).appendOne(BoundShipped("post"))
+                    error("nested")
+                }
+            }
+            assertEquals(BoundTally(1), session.events.fetchLatest(BoundTally::class.java, stream), "after the rollback, saved: $saved")
+        }
+        assertEquals(2, events(stream))
+    }
+
     @Test
     fun a_failed_save_inside_a_nested_scope_leaves_the_outer_transaction_whole() {
         val account = BoundAccount(balance = 1)

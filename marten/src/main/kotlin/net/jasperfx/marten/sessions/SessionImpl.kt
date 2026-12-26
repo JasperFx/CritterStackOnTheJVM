@@ -4,6 +4,8 @@ import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.documents.PatchExpression
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventStream
+import net.jasperfx.events.StreamLockedException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamState
 import net.jasperfx.marten.events.BatchEvents
@@ -756,6 +758,9 @@ internal open class SessionImpl(
         versions.clear()
     }
 
+    /** The events of some streams went with a savepoint: no read is answered from their handles any more (#48). */
+    fun forgetRolledBackEvents() = (events as SessionEvents).fetches.forgetRolledBack()
+
     final override fun <T : Any> patch(type: Class<T>, id: Any): PatchExpression<T> {
         assertWritable()
         val storage = core.store.documents.storageFor(type)
@@ -1002,6 +1007,8 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
         abstract fun enlist(batch: BatchedQuery)
         /** After the round trip: complete the item's result. */
         abstract fun complete()
+        /** The stream an exclusive fetch for writing locks, null for any other item. */
+        open val lockedStream: Any? get() = null
     }
 
     override fun <T : Any> load(type: Class<T>, id: Any): BatchResult<T?> {
@@ -1184,6 +1191,64 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
             else -> fetchStream(id as String, version, timestamp, fromVersion)
         }
 
+    // ---- the fetches (#48), each answered where the session's own call is: see Fetches ----
+
+    private val fetches: Fetches get() = (session.events as SessionEvents).fetches
+
+    private fun <T : Any> writing(type: Class<T>, streamId: Any, expected: Long?, exclusive: Boolean): BatchResult<EventStream<T>> {
+        assertPending()
+        val fetch = fetches.writing(type, streamId, expected, exclusive)
+        val result = BatchResult<EventStream<T>>()
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) = fetch.enlist(batch)
+            override fun complete() = result.complete(fetch.complete())
+            override val lockedStream: Any? get() = if (exclusive) fetch.identity else null
+        })
+        return result
+    }
+
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID): BatchResult<EventStream<T>> = writing(aggregateType, id, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamKey, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any): BatchResult<EventStream<T>> = writing(aggregateType, streamId, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID, expectedVersion: Long): BatchResult<EventStream<T>> =
+        writing(aggregateType, id, expectedVersion, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String, expectedVersion: Long): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamKey, expectedVersion, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any, expectedVersion: Long): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamId, expectedVersion, false)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, id: UUID): BatchResult<EventStream<T>> = writing(aggregateType, id, null, true)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamKey: String): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamKey, null, true)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamId: Any): BatchResult<EventStream<T>> =
+        writing(aggregateType, streamId, null, true)
+
+    override fun <T : Any> fetchLatest(aggregateType: Class<T>, id: UUID): BatchResult<T?> = fetchLatest(aggregateType, id as Any)
+    override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamKey: String): BatchResult<T?> = fetchLatest(aggregateType, streamKey as Any)
+    override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamId: Any): BatchResult<T?> {
+        assertPending()
+        val fetch = fetches.latest(aggregateType, streamId)
+        val result = BatchResult<T?>()
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) = fetch.enlist(batch)
+            override fun complete() = result.complete(fetch.complete())
+        })
+        return result
+    }
+
+    /**
+     * Marten's `asStreamLocked`: a batch that timed out waiting for a stream one of its exclusive fetches locks.
+     * The driver does not say which statement was cancelled. When every item is an exclusive fetch it was one of
+     * theirs; beside other items the server's own words decide ([StreamLocks.waitedForARow]), so a slow query in
+     * the same batch keeps its own error.
+     */
+    private fun asStreamLocked(e: Throwable): StreamLockedException? {
+        val streams = items.mapNotNull { it.lockedStream }
+        if (streams.isEmpty() || !StreamLocks.maybeLocked(e)) return null
+        if (streams.size < items.size && !StreamLocks.waitedForARow(e)) return null
+        return StreamLockedException(if (streams.size == 1) streams[0] else streams, e)
+    }
+
     override fun execute() {
         assertPending()
         session.core.assertOpen()
@@ -1196,6 +1261,8 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
                 core.requestCount++
                 core.lifetime.executeRead(batch)
             }
+        } catch (e: Throwable) {
+            throw asStreamLocked(e) ?: e
         } finally {
             batch.reset()
         }

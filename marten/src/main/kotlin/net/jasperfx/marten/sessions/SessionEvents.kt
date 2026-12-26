@@ -1,8 +1,5 @@
 package net.jasperfx.marten.sessions
 
-import net.jasperfx.ConcurrencyException
-import net.jasperfx.events.daemon.AggregationScope
-import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventQuery
@@ -19,17 +16,17 @@ import net.jasperfx.marten.events.EventStorage
 import net.jasperfx.marten.events.EventStoreOperations
 import net.jasperfx.marten.events.SerializedEventBody
 import net.jasperfx.weasel.QueryHandler
-import net.jasperfx.weasel.SessionTransactionUnusableException
-import net.jasperfx.weasel.SqlStates
 import net.jasperfx.weasel.StorageOperation
 import net.jasperfx.weasel.UnitOfWork
-import java.net.SocketTimeoutException
-import java.sql.SQLException
 import java.time.Instant
 import java.util.UUID
+import java.util.function.Consumer
 
 /** A stream a session will write at its next save, with the session of its tenant: an entry of Marten's `WorkTracker.Streams`. */
-internal class PendingStream(val action: StreamAction, val session: SessionImpl)
+internal class PendingStream(val action: StreamAction, val session: SessionImpl) {
+    /** The version `projectLatestForCommit` built its answer at, which the save checks: Marten's `PinVersionForCommit`. */
+    var pinnedVersion: Long? = null
+}
 
 /**
  * `session.events` (#8): Marten's `EventStore` on a session. A start or an append is kept as a `StreamAction` until
@@ -413,7 +410,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
             core.batch.enlist(version)
             core.read()
         } catch (e: Throwable) {
-            if (maybeLocked(e)) throw StreamLockedException(identity, e)
+            if (StreamLocks.maybeLocked(e)) throw StreamLockedException(identity, e)
             throw e
         }
         val stored = version.value ?: 0L
@@ -428,130 +425,82 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
 
     // ---- fetching for writing ----
 
-    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID): EventStream<T> = fetch(aggregateType, id, null, null, false)
-    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String): EventStream<T> = fetch(aggregateType, null, streamKey, null, false)
+    /** Every fetch of an aggregate, in [Fetches]. */
+    val fetches: Fetches by lazy(LazyThreadSafetyMode.NONE) { Fetches(session, this) }
+
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID): EventStream<T> = fetches.forWriting(aggregateType, id, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String): EventStream<T> = fetches.forWriting(aggregateType, streamKey, null, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any): EventStream<T> = fetches.forWriting(aggregateType, streamId, null, false)
     override fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID, expectedVersion: Long): EventStream<T> =
-        fetch(aggregateType, id, null, expectedVersion, false)
+        fetches.forWriting(aggregateType, id, expectedVersion, false)
     override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String, expectedVersion: Long): EventStream<T> =
-        fetch(aggregateType, null, streamKey, expectedVersion, false)
-    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, id: UUID): EventStream<T> = fetch(aggregateType, id, null, null, true)
+        fetches.forWriting(aggregateType, streamKey, expectedVersion, false)
+    override fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any, expectedVersion: Long): EventStream<T> =
+        fetches.forWriting(aggregateType, streamId, expectedVersion, false)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, id: UUID): EventStream<T> = fetches.forWriting(aggregateType, id, null, true)
     override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamKey: String): EventStream<T> =
-        fetch(aggregateType, null, streamKey, null, true)
+        fetches.forWriting(aggregateType, streamKey, null, true)
+    override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamId: Any): EventStream<T> =
+        fetches.forWriting(aggregateType, streamId, null, true)
+    override fun <T : Any> fetchManyForWriting(aggregateType: Class<T>, streamIds: Collection<*>): List<EventStream<T>> =
+        fetches.manyForWriting(aggregateType, streamIds)
+
+    override fun <T : Any> fetchLatest(aggregateType: Class<T>, id: UUID): T? = fetches.fetchLatest(aggregateType, id)
+    override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamKey: String): T? = fetches.fetchLatest(aggregateType, streamKey)
+    override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamId: Any): T? = fetches.fetchLatest(aggregateType, streamId)
+    override fun <T : Any> projectLatest(aggregateType: Class<T>, id: UUID): T? = fetches.projectLatest(aggregateType, id)
+    override fun <T : Any> projectLatest(aggregateType: Class<T>, streamKey: String): T? = fetches.projectLatest(aggregateType, streamKey)
+    override fun <T : Any> projectLatest(aggregateType: Class<T>, streamId: Any): T? = fetches.projectLatest(aggregateType, streamId)
+    override fun <T : Any> projectLatestForCommit(aggregateType: Class<T>, id: UUID): T? = fetches.projectLatestForCommit(aggregateType, id)
+    override fun <T : Any> projectLatestForCommit(aggregateType: Class<T>, streamKey: String): T? =
+        fetches.projectLatestForCommit(aggregateType, streamKey)
+    override fun <T : Any> projectLatestForCommit(aggregateType: Class<T>, streamId: Any): T? =
+        fetches.projectLatestForCommit(aggregateType, streamId)
+
+    override fun <T : Any> writeToAggregate(aggregateType: Class<T>, id: UUID, writing: Consumer<EventStream<T>>) =
+        write(fetchForWriting(aggregateType, id), writing)
+    override fun <T : Any> writeToAggregate(aggregateType: Class<T>, streamKey: String, writing: Consumer<EventStream<T>>) =
+        write(fetchForWriting(aggregateType, streamKey), writing)
+    override fun <T : Any> writeToAggregate(aggregateType: Class<T>, streamId: Any, writing: Consumer<EventStream<T>>) =
+        write(fetchForWriting(aggregateType, streamId), writing)
+    override fun <T : Any> writeToAggregate(aggregateType: Class<T>, id: UUID, expectedVersion: Long, writing: Consumer<EventStream<T>>) =
+        write(fetchForWriting(aggregateType, id, expectedVersion), writing)
+    override fun <T : Any> writeToAggregate(aggregateType: Class<T>, streamKey: String, expectedVersion: Long, writing: Consumer<EventStream<T>>) =
+        write(fetchForWriting(aggregateType, streamKey, expectedVersion), writing)
+    override fun <T : Any> writeToAggregate(aggregateType: Class<T>, streamId: Any, expectedVersion: Long, writing: Consumer<EventStream<T>>) =
+        write(fetchForWriting(aggregateType, streamId, expectedVersion), writing)
+    override fun <T : Any> writeExclusivelyToAggregate(aggregateType: Class<T>, id: UUID, writing: Consumer<EventStream<T>>) =
+        write(fetchForExclusiveWriting(aggregateType, id), writing)
+    override fun <T : Any> writeExclusivelyToAggregate(aggregateType: Class<T>, streamKey: String, writing: Consumer<EventStream<T>>) =
+        write(fetchForExclusiveWriting(aggregateType, streamKey), writing)
+    override fun <T : Any> writeExclusivelyToAggregate(aggregateType: Class<T>, streamId: Any, writing: Consumer<EventStream<T>>) =
+        write(fetchForExclusiveWriting(aggregateType, streamId), writing)
+
+    /** JasperFx's `WriteToAggregate`: the fetch, the application's code, and the save of everything the session has pending. */
+    private fun <T : Any> write(stream: EventStream<T>, writing: Consumer<EventStream<T>>) {
+        writing.accept(stream)
+        session.saveChanges()
+    }
+
+    /** The stream [identity] of this session's tenant as the next save writes it, or null. */
+    fun pendingStream(identity: Any): PendingStream? = core.streams?.firstOrNull { pending ->
+        val action = pending.action
+        (action.id() == identity || action.key() == identity) && (!storage.conjoined || action.tenantId() == session.tenantId)
+    }
+
+    fun pending(identity: Any): StreamAction? = pendingStream(identity)?.action
 
     /**
-     * Marten's fetch plans for writing, in one round trip of two statements: the stream's version (`for update` when
-     * [exclusive]) and what the aggregate is built from.
-     *
-     * - **Live** (`FetchLivePlan`), for a type with no inline projection: the stream's events, applied in order.
-     *   The handle starts at the stream's version, or at the version of the last event read when that is higher
-     *   (the two statements are two snapshots at read committed).
-     * - **Inline** (`FetchInlinedPlan`), for a type an inline projection keeps as a document: the document, loaded
-     *   by id. With `events.useIdentityMapForAggregates` (the default) the session keeps an identity map for the
-     *   type from here on, lightweight or not, and holds the document: the save's inline projection applies the
-     *   new events to that instance and reads nothing.
-     *
-     * An [expected] version other than the stream's fails here, with Marten's message. A stream that is not stored
-     * gives a handle at version 0 with no aggregate, which starts the stream when it is saved.
+     * The action a handle that starts at [starting] appends to. Marten's `StartStream` of a fetch plan (marten#6094)
+     * for version 0: a stream this session is already starting (an earlier fetch of the same new stream, or a
+     * refused save being tried again) gets the same action, or the session would start it twice. Its
+     * `AppendToStream` for any other: `Append(id)` with no event, which joins the action the session has.
      */
-    private fun <T : Any> fetch(type: Class<T>, id: UUID?, key: String?, expected: Long?, exclusive: Boolean): EventStream<T> {
-        session.assertWritable()
-        if (id != null) {
-            storage.assertGuidIdentity()
-            storage.assertStreamId(id)
-        } else {
-            storage.assertStringIdentity()
-            storage.assertStreamKey(key!!)
-        }
-        val identity: Any = id ?: key!!
-        storage.ensureStorage()
-        val projection = core.store.options.projections.aggregateFor(type)
-        val inline = projection?.lifecycle() == ProjectionLifecycle.INLINE
-        // Marten's order (marten 10.7.0): the inline plan is asked first, and takes an inline projection of either scope
-        if (!inline && projection?.scope() == AggregationScope.MULTI_STREAM) throw IllegalStateException(
-            "The aggregate type ${type.name} is the subject of a multi-stream projection and cannot be used with fetchForWriting")
-        val aggregate: T?
-        val starting: Long
-        try {
-            // Marten's BeginTransactionAsync: the lock the first statement takes has to last until the save
-            if (exclusive) core.lifetime.holdTransaction()
-            val version = Capture(storage.streamVersion(id, key, session.tenantId, exclusive))
-            if (inline) {
-                val documents = core.store.documents.storageFor(type)
-                val documentId = documents.streamIdentityKey(identity)
-                if (core.store.options.events.useIdentityMapForAggregates) session.useIdentityMapFor(type)
-                val load = Capture(documents.loadHandler(documentId, session))
-                core.batch.enlist(version)
-                core.batch.enlist(load)
-                core.read()
-                starting = version.value ?: 0L
-                assertExpectedVersion(type, identity, expected, starting)
-                // as a load by id in a session that tracks the type: the instance the session holds is the document
-                val tracked = session.trackedDocumentsFor(type)
-                val held = tracked?.get(documentId)?.takeIf(type::isInstance)?.let(type::cast)
-                val loaded = load.value
-                if (held == null && loaded != null) {
-                    tracked?.put(documentId, loaded)
-                    if (core.listeners.isNotEmpty()) core.documentLoaded(documentId, loaded)
-                }
-                aggregate = held ?: loaded
-            } else {
-                val events = Capture(storage.streamEvents(id, key, session.tenantId))
-                core.batch.enlist(version)
-                core.batch.enlist(events)
-                core.read()
-                val stored = version.value ?: 0L
-                assertExpectedVersion(type, identity, expected, stored)
-                val read = events.value ?: emptyList()
-                aggregate = storage.aggregate(type, identity, read, session.projectionSession)
-                // Marten's completeStream: an append that committed between the two statements is in the events
-                val reached = if (read.isEmpty()) stored else maxOf(stored, read[read.size - 1].version())
-                starting = if (expected == null) reached else stored
-            }
-        } catch (e: ConcurrencyException) {
-            throw e
-        } catch (e: Throwable) {
-            // Marten's two tests: the read timed out, most likely waiting for a locked row, or the session's
-            // transaction had already failed
-            if (maybeLocked(e)) throw StreamLockedException(identity, e)
-            throw e
-        }
-        val action = if (starting == 0L) startingAction(id, key) else appendingAction(id, key)
-        action.aggregateType(type)
-        action.expectedVersionOnServer(starting)
-        return SessionEventStream(this, action, aggregate)
-    }
-
-    private fun assertExpectedVersion(type: Class<*>, identity: Any, expected: Long?, actual: Long) {
-        if (expected != null && expected != actual) {
-            throw ConcurrencyException("Expected the existing version to be $expected, but was $actual", type, identity)
-        }
-    }
-
-    /**
-     * Marten's `StartStream` of a fetch plan (marten#6094): a stream this session is already starting (an earlier
-     * fetch of the same new stream, or a refused save being tried again) gets the same action, or the session
-     * would start it twice.
-     */
-    private fun startingAction(id: UUID?, key: String?): StreamAction {
-        val existing = find { if (id != null) it.id() == id else it.key() == key }
-        if (existing != null && existing.actionType() == StreamActionType.START) return existing
-        return track(if (id != null) StreamAction(id, StreamActionType.START) else StreamAction(key, StreamActionType.START))
-    }
-
-    /** Marten's `AppendToStream` of a fetch plan: `Append(id)` with no event, which joins the action the session has. */
-    private fun appendingAction(id: UUID?, key: String?): StreamAction =
-        find { if (id != null) it.id() == id else it.key() == key }
-            ?: track(if (id != null) StreamAction(id, StreamActionType.APPEND) else StreamAction(key, StreamActionType.APPEND))
-
-    private fun maybeLocked(e: Throwable): Boolean {
-        var cause: Throwable? = e
-        var depth = 0
-        while (cause != null && depth++ < 16) {
-            if (cause is SessionTransactionUnusableException || cause is SocketTimeoutException) return true
-            if (cause is SQLException && (cause.sqlState == SqlStates.QUERY_CANCELED || cause.sqlState == SqlStates.IN_FAILED_TRANSACTION)) return true
-            cause = cause.cause
-        }
-        return false
+    fun actionForWriting(identity: Any, starting: Long): StreamAction {
+        val kind = if (starting == 0L) StreamActionType.START else StreamActionType.APPEND
+        val existing = pending(identity)
+        if (existing != null && (kind == StreamActionType.APPEND || existing.actionType() == StreamActionType.START)) return existing
+        return track(if (identity is UUID) StreamAction(identity, kind) else StreamAction(identity as String, kind))
     }
 
     /** For [SessionEventStream]: an event as the registry wraps it. */
@@ -622,6 +571,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                     (asserting ?: ArrayList<PendingStream>().also { asserting = it }).add(stream)
                 }
             }
+            Fetches.assertPinnedVersions(pending)
             if (writing == null && asserting == null) return false
             val streams: List<PendingStream> = writing ?: emptyList()
             val storage = core.store.events
@@ -671,9 +621,13 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
  */
 internal class SessionEventStream<T : Any>(
     private val owner: SessionEvents,
-    private var action: StreamAction,
+    action: StreamAction,
     private val aggregate: T?,
 ) : EventStream<T> {
+    /** What the session writes for this handle; a new one after [tryFastForwardVersion]. */
+    var action: StreamAction = action
+        private set
+
     override fun aggregate(): T? = aggregate
     override fun startingVersion(): Long = action.expectedVersionOnServer() ?: 0L
     override fun currentVersion(): Long = startingVersion() + action.events().size

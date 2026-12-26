@@ -157,6 +157,9 @@ the reason instead of storing half of the work:
   starting such a method;
 - the nested method added events to a stream the outer transaction was already appending to.
 
+An aggregate the nested method fetched for writing goes with it too: the next `fetchLatest` reads the stream again, and
+none of the events that were rolled back are in it (#48).
+
 ### Other callbacks of the transaction
 
 The flush runs at Spring's lowest precedence, which is also the default of a `@TransactionalEventListener(phase =

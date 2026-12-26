@@ -244,9 +244,13 @@ a Spring Boot test (`@ServiceConnection`) belongs to the starter (#12) and is no
 That is deliberate, and it is test support, not a store: the rule of `NoSharedMutableStateTests` covers `jasperfx`,
 `jasperfx-kotlin`, `weasel` and `marten`, and nothing in those depends on this module.
 
+## A handler with no store
+
+`StubEventStream<T>` (`net.jasperfx.events`, in `jasperfx`, #48) is the handle of a fetch for writing with an aggregate and
+no database: hand it to the code under test, then read `eventsAppended()`. JasperFx has the same class.
+
 ## Left to later nodes
 
-- `StubEventStream`: with fetch-for-writing.
 - The daemon and projection helpers (`PauseAllDaemonsAsync`, `WaitForNonStaleProjectionDataAsync`): with the daemon.
 - `@ServiceConnection` for Spring Boot: with the starter (#12).
 

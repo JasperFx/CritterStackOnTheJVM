@@ -1,6 +1,7 @@
 package net.jasperfx.marten.events
 
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamState
 import net.jasperfx.marten.BatchQueryPlan
 import net.jasperfx.marten.BatchResult
@@ -59,7 +60,54 @@ interface BatchEvents {
 
     /** The events, within Marten's three bounds, of the stream named by a value of a declared stream id type. */
     fun fetchStream(streamId: Any, version: Long, timestamp: Instant?, fromVersion: Long): BatchResult<List<EventEnvelope<*>>>
+
+    /**
+     * The stream [id] and its aggregate, to decide on and append to: [EventStoreOperations.fetchForWriting] in the
+     * batch's round trip. The session must be a document session (`IllegalStateException` at the call), and its save
+     * writes what is appended to the handle.
+     *
+     * A stream at another version than the expected one, where one is given, fails the batch's `execute()` with a
+     * `ConcurrencyException`.
+     */
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID): BatchResult<EventStream<T>>
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String): BatchResult<EventStream<T>>
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any): BatchResult<EventStream<T>>
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, id: UUID, expectedVersion: Long): BatchResult<EventStream<T>>
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamKey: String, expectedVersion: Long): BatchResult<EventStream<T>>
+    fun <T : Any> fetchForWriting(aggregateType: Class<T>, streamId: Any, expectedVersion: Long): BatchResult<EventStream<T>>
+
+    /**
+     * [fetchForWriting] with the stream's row locked until the session is saved or closed:
+     * [EventStoreOperations.fetchForExclusiveWriting]. The whole batch then runs in the transaction the session
+     * keeps. A batch that waited for a locked stream until its command timeout fails with `StreamLockedException`.
+     */
+    fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, id: UUID): BatchResult<EventStream<T>>
+    fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamKey: String): BatchResult<EventStream<T>>
+    fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamId: Any): BatchResult<EventStream<T>>
+
+    /**
+     * The aggregate of the stream [id] as its committed events leave it, or null: a read, so a query session's
+     * batch has it too. A live aggregate is always built from the stream's events here, whatever the session has
+     * fetched for writing, as in Marten.
+     */
+    fun <T : Any> fetchLatest(aggregateType: Class<T>, id: UUID): BatchResult<T?>
+    fun <T : Any> fetchLatest(aggregateType: Class<T>, streamKey: String): BatchResult<T?>
+    fun <T : Any> fetchLatest(aggregateType: Class<T>, streamId: Any): BatchResult<T?>
 }
+
+/** `batch.events.fetchForWriting<Trip>(id)`, by a `UUID`, a string key or the aggregate's strong-typed id. */
+inline fun <reified T : Any> BatchEvents.fetchForWriting(streamId: Any): BatchResult<EventStream<T>> = fetchForWriting(T::class.java, streamId)
+
+/** `batch.events.fetchForWriting<Trip>(id, 3)`. */
+inline fun <reified T : Any> BatchEvents.fetchForWriting(streamId: Any, expectedVersion: Long): BatchResult<EventStream<T>> =
+    fetchForWriting(T::class.java, streamId, expectedVersion)
+
+/** `batch.events.fetchForExclusiveWriting<Trip>(id)`. */
+inline fun <reified T : Any> BatchEvents.fetchForExclusiveWriting(streamId: Any): BatchResult<EventStream<T>> =
+    fetchForExclusiveWriting(T::class.java, streamId)
+
+/** `batch.events.fetchLatest<Trip>(id)`. */
+inline fun <reified T : Any> BatchEvents.fetchLatest(streamId: Any): BatchResult<T?> = fetchLatest(T::class.java, streamId)
 
 /**
  * A stream's state as a query plan: Marten's `FetchStreamStatePlan`. Run alone

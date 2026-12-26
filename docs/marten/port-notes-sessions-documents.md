@@ -51,8 +51,8 @@ in, and what cost time. The Marten paths are relative to Marten's `src/Marten`.
   streams' primary-key collision to `ExistingStreamIdCollisionException`: a choice left for the maintainer.
 - `spike-schema.sql` served weasel's own tests only, and only by name: one class loaded it and used none of its
   tables. Deleted with #43.
-- The aggregate identity map (`useIdentityMapForAggregates`) is on the session and tested there; fetch-for-writing
-  should use it.
+- The aggregate identity map (`useIdentityMapForAggregates`) is on the session and tested there; the fetches use
+  it (#8, #48).
 
 ## The interop harness and documents
 

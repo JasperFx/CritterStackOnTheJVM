@@ -74,6 +74,7 @@ class JoinedSession private constructor(private val impl: SessionImpl, private v
      * - What was queued before the savepoint stays queued. The documents of the dropped writes leave the identity map.
      * - A save sent since then has been undone by the server, and the session forgets every document and version it
      *   knew. When that save also carried work queued before the savepoint, that work is gone, so [failure] is set.
+     * - An aggregate fetched for writing whose events went with the savepoint is read again by the next `fetchLatest`.
      * - Events added since then to a stream that already had some cannot be taken out of it: [failure] is set.
      */
     fun rollbackTo(savepoint: Savepoint?) {
@@ -83,6 +84,7 @@ class JoinedSession private constructor(private val impl: SessionImpl, private v
         if (lifetime.saves != from.saves) {
             core.discardPendingWork()
             sessions.forEach(SessionImpl::forgetEverything)
+            sessions.forEach(SessionImpl::forgetRolledBackEvents)
             lifetime.failure = from.failure ?: if (!from.pending) null else IllegalStateException(
                 "A nested transaction called saveChanges() and was rolled back, and the save also carried work the outer transaction " +
                     "had queued before it. That work is undone, so the outer transaction cannot commit. Call saveChanges() before " +
@@ -94,6 +96,7 @@ class JoinedSession private constructor(private val impl: SessionImpl, private v
         }
         if (core.pendingOperations().isNotEmpty()) core.unitOfWork.removeIf { it !in from.operations }
         core.streams?.removeIf { it !in from.streams }
+        sessions.forEach(SessionImpl::forgetRolledBackEvents)
         val grown = core.streams?.any { it.action.events().size != from.streams[it] } == true
         lifetime.failure = from.failure ?: if (!grown) null else IllegalStateException(
             "A nested transaction was rolled back after it added events to a stream the outer transaction was already appending to. " +
