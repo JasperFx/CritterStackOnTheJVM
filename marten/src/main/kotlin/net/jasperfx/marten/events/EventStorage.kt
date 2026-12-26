@@ -333,8 +333,11 @@ internal class EventStorage(
     /** The stream's row as its state, or null: Marten's `FetchStreamStateAsync`. */
     fun streamState(id: UUID?, key: String?, tenantId: String): QueryHandler<StreamState> = StreamStateRead(this, id, key, tenantId)
 
-    /** The event of that id, or null: Marten's `LoadAsync(Guid)`. */
-    fun singleEvent(eventId: UUID): QueryHandler<Event<*>> = SingleEvent(this, eventId)
+    /**
+     * The event of that id, or null: Marten's `LoadAsync(Guid)`. Under conjoined tenancy only an event of
+     * [tenantId], the session's tenant (#47).
+     */
+    fun singleEvent(eventId: UUID, tenantId: String): QueryHandler<Event<*>> = SingleEvent(this, eventId, tenantId)
 
     /**
      * The filters of an [EventQuery] this store honors: every one, less each metadata filter whose column the store
@@ -933,12 +936,21 @@ internal class StreamEvents(
 }
 
 /**
- * One event by its id: Marten's `SingleEventQueryHandler`, `<the event select> where id = ?` and nothing else. No
- * filter on the tenant, on archived or on skipped events: an id names one row.
+ * One event by its id: Marten's `SingleEventQueryHandler`, `<the event select> where id = ?`, with no filter on
+ * archived or on skipped events: an id names one row.
+ *
+ * Under conjoined tenancy the row is the session's tenant's (#47): `and d.tenant_id = ?`, the tenant bound as the
+ * document load binds it, so an event of another tenant is not found, as an id nobody has. Marten 10.7.0 has no
+ * such filter and loads any tenant's event (JasperFx/marten#6464).
  */
-internal class SingleEvent(private val storage: EventStorage, private val eventId: UUID) : QueryHandler<Event<*>> {
+internal class SingleEvent(
+    private val storage: EventStorage,
+    private val eventId: UUID,
+    private val tenantId: String,
+) : QueryHandler<Event<*>> {
     override fun configureCommand(builder: CommandBuilder) {
         storage.appendEventSelect(builder).append(" where d.id = ").appendParameter(eventId)
+        if (storage.conjoined) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
     }
 
     override fun handle(rs: ResultSet, index: Int): Event<*>? = if (rs.next()) storage.readEvent(rs) else null

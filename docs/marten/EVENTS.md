@@ -600,10 +600,12 @@ read committed leaves the session holding no connection. A stream, a state and a
 (Marten 10.7.0 sends one command for each too, measured); a query is two statements in one composite, where Marten
 sends two commands. A read sees the stored rows: what the session has queued and not saved is not in it.
 
-Under conjoined tenancy a stream and a stream's state are the session's tenant's, an event loaded by its id is
-anybody's (Marten's statement is `where id = ?` and nothing else), and a query is the session's tenant's unless it
-names one. Each is Marten 10.7.0's statement, and each answer is compared with Marten's over rows of both runtimes
-(`EventReadTenancyInteropTests`).
+Under conjoined tenancy a stream, a stream's state and an event loaded by its id are the session's tenant's, and a
+query is the session's tenant's unless it names one. The stream, the state and the query are Marten 10.7.0's
+statements, and each answer is compared with Marten's over rows of both runtimes (`EventReadTenancyInteropTests`).
+**The load of one event is not Marten's** (#47): Marten 10.7.0's statement is `where id = ?` and nothing else, so
+it loads an event of any tenant (JasperFx/marten#6464), and the JVM adds the session's tenant
+([below](#one-event-by-its-id)).
 
 ### A stream, whole or within bounds
 
@@ -683,11 +685,22 @@ EventEnvelope<TripLeg> leg = events.load(TripLeg.class, eventId);       // the s
 ```
 
 ```sql
-select <the event columns> from <schema>.mt_events as d where d.id = ?
+select <the event columns> from <schema>.mt_events as d where d.id = ?                        -- single tenancy
+select <the event columns> from <schema>.mt_events as d where d.id = ? and d.tenant_id = ?    -- conjoined tenancy
 ```
 
-Marten's `SingleEventQueryHandler`, with no other filter: **an id names one row, archived or skipped or not**, of
-any stream. Kotlin also has `events.load<TripLeg>(eventId)`.
+Marten's `SingleEventQueryHandler`, with no filter on the event's flags: **an id names one row, archived or
+skipped or not**, of any stream. Kotlin also has `events.load<TripLeg>(eventId)`.
+
+- **Under conjoined tenancy the event is the session's tenant's** (#47, the owner's ruling). The statement adds
+  the session's tenant, bound as a parameter, as the document `load` does (Marten's own loader for a conjoined
+  document is `where id = $1 and d.tenant_id = $2` with the session's tenant). An event of another tenant is not
+  found: the answer is null, as for an id no event has, with or without the type, alone and in a batch, on a query
+  session and on a document session, for both stream identities. A session opened with no tenant is the default
+  tenant's (`*DEFAULT*`) and loads the default tenant's events only; a session made with `forTenant` reads as the
+  tenant it names. With single tenancy the statement is unchanged and takes no tenant.
+  **Marten 10.7.0 has no such filter** and loads an event of any tenant from a session of any other
+  (JasperFx/marten#6464; [where the JVM differs](#where-the-jvm-differs-from-marten-1070)).
 
 - **`load(eventType, eventId)` adds `eventType` to the store's event types before it reads,** as Marten's
   `LoadAsync<T>` does, so a store that never appended one reads a row written under the type's alias. A supertype
@@ -762,8 +775,8 @@ batch.execute();                                   // one round trip for the fou
 session's own call sends,** bounds included, and the batch sends them with its document reads in one composite and
 one round trip (Marten 10.7.0: one command, measured). An answer is read from its `BatchResult` after `execute()`,
 and is what the session's call answers: an archived stream has a state and no events, an id finds its row whatever
-its flags, the session's pending events are neither read nor saved. A row that cannot be made an event fails
-`execute()`.
+its flags, the session's pending events are neither read nor saved. Under conjoined tenancy a batched `load` is
+the session's tenant's, as the session's own (#47). A row that cannot be made an event fails `execute()`.
 
 - **A call is checked where it is made.** `fetchStream` with the other identity's id is `IllegalStateException` at
   the call, as on the session, and the batch stays usable; Marten 10.7.0 has no guard there, sends the statement
@@ -1486,6 +1499,17 @@ What both runtimes need, for one stream to be shared:
 - **A schema version is an `int`** (#43), refused below zero, where Marten's is a `uint`.
 - **`events.ignoreIndex` refuses a blank name with `IllegalArgumentException`** (#43), Marten's message with the
   JVM's exception.
+- **Under conjoined tenancy an event is loaded by its id by a session of its own tenant only** (#47, the owner's
+  ruling: a bug here and in Marten). `load(eventId)`, `load(eventType, eventId)` and a batch's `load(eventId)` send
+  `where d.id = ? and d.tenant_id = ?`, and an event of another tenant answers null. Marten 10.7.0's
+  `SingleEventQueryHandler` is `where id = ?` and nothing else: `LoadAsync(Guid)`, `LoadAsync<T>(Guid)` and
+  `batch.Events.Load` give an event of any tenant to a session of any other, and to the default tenant's
+  (measured: 30 of 30 loads against the JVM's 10, for Guid ids and string keys). It is JasperFx/marten#6464, and
+  **a deliberate difference until a Marten release has the fix.** The two tests of the loads in
+  `EventReadTenancyInteropTests` (`Marten loads another tenant's event by its id and the JVM does not`, and
+  `a batch reads what the single calls read under each tenant on both runtimes`) assert both halves, so they fail
+  on that release: revisit them then, make the answers equal again, and take this item off the list. No stored
+  value and no schema object differs.
 - **A batched stream read with the other identity's id is refused at the call** (#44), with the session's
   `IllegalStateException`; Marten 10.7.0 sends it and fails the whole batch over 42883 (measured).
 - **A read's failure types are the JVM's** (#44): a typed `load` of an event of another type is
@@ -1683,7 +1707,9 @@ its `Quick` leaf; the wire counts are `EventStreamReadRoundTripTests`, in `event
 
 The queries (#44), in `EventQueryTests.kt` (schemas `events_query` and `events_query_quick`; every read under
 conjoined tenancy is `EventReadTenancyTests`, in `events_read_tenancy`; the wire counts are
-`EventQueryRoundTripTests`, in `events_query_round_trips`):
+`EventQueryRoundTripTests`, in `events_query_round_trips`, and for a load under conjoined tenancy (#47)
+`EventReadTenancyRoundTripTests` and `KeyedEventReadTenancyRoundTripTests`, in `events_read_tenancy_round_trips`
+and `events_read_tenancy_round_trips_keyed`):
 
 | Marten, JasperFx | Ported | Not ported, and where it goes |
 |---|---|---|
@@ -1692,6 +1718,7 @@ conjoined tenancy is `EventReadTenancyTests`, in `events_read_tenancy`; the wire
 | Marten `TenantPartitionedEventsTests/ReadQuery/read_query_deferred_items.cs` | `QueryEventsAsync_pages_only_within_the_querying_tenant` (`EventReadTenancyTests`), on conjoined tenancy | Marten's managed tenant partitions: `partitioning-tenancy` |
 | JasperFx `EventTests/EventQueryTests.cs` | 10 (`:jasperfx:test`, `EventQueryTests.java`): the specified filters, paging as no filter, the baseline, the guard rail's message, the combined type names | the facts on the two tag spellings: `dcb-core`; the two JSON round trips: `jasperfx` has no serializer |
 | Marten `EventSourcingTests/Dcb/event_query_tag_*`, `event_query_command_end_to_end.cs` | - | `dcb-core`; the command line |
+| (the JVM's own, #47) | `EventReadTenancyTests`: an event loaded by its id, with and without its type, alone and in a batch, by a query session and a document session of its own tenant, of another tenant, of a tenant nobody wrote as and of the default tenant, for Guid ids and string keys, an event of the default tenant among them; a session nested with `forTenant`; two events of one id under two tenants; the statement's text and a hostile tenant id, which is only ever bound; single tenancy unchanged, whatever the session's tenant | Marten 10.7.0 has no such filter (JasperFx/marten#6464) |
 | (the JVM's own) | the two statements as Marten writes them, in one composite; one type compared and several as an array; the default page of fifty; a page number below one; a page past the end, an offset beyond an `int`, a page of size 0; a negative page size; a Guid in each form .NET reads; a text of the other identity for both identities, sending nothing; a key as it is; a time cut to the microsecond and beyond the years a column holds; sequence bounds at the extremes; a queried event against the same row from a stream read, with its metadata; archived events left out; a skipped event and tombstones returned; a row of a type nobody knows; the tenant filter on a single-tenanted store; every kind of session; the session's pending events; a closed session; a store with no event tables under each `autoCreate`; under conjoined tenancy a stream, its state, an event by id, a batch and a query, with the statements; `GuidTextTests` against 90 texts measured on .NET 10 | - |
 
 Live aggregation within bounds and strong-typed aggregate ids (#46), in `LiveAggregationTests.kt` (schemas
@@ -1774,7 +1801,12 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
   (`build/spike-results/event-read-interop.md`).
 - `:interop:test --tests '*EventReadTenancyInterop*'` (#44): the same reads under conjoined tenancy, for both stream
   identities, by a session of each of two tenants and of the default tenant on both runtimes, over one stream id
-  each tenant has a stream of (`build/spike-results/event-read-tenancy-interop.md`).
+  each tenant has a stream of (`build/spike-results/event-read-tenancy-interop.md`). The loads of one event are
+  the read that differs (#47): Marten answers 30 of 30 loads and 12 of 12 by type whatever the session's tenant,
+  the JVM the 10 of the session's own tenant, alone and in a batch.
+- `:marten:test --tests '*EventReadTenancyRoundTrip*'` (#47): under conjoined tenancy a load is one round trip
+  whether the event is the session's tenant's, another tenant's or nobody's, with or without its type, and a
+  batch of three loads is one, for Guid ids and string keys, over one connection.
 - `:interop:test --tests '*EventSlice*'`: the rows of either runtime column by column, both appending at once and
   in turn, Marten's two refusals of a version a JVM append has passed, and an alias the reader has not registered
   (`build/spike-results/event-slice-interop.md`); what Marten itself writes for the slice, what it leaves

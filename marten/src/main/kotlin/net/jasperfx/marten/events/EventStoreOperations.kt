@@ -191,8 +191,11 @@ interface QueryEventStore {
      * The event with the id [eventId], with its metadata, or null when there is none: Marten's `LoadAsync(Guid)`.
      * One round trip.
      *
-     * An event is named by its id alone, as in Marten: an archived event and one marked as skipped are returned
-     * (the event says `isArchived`), and so is an event of another tenant.
+     * An archived event and one marked as skipped are returned (the event says `isArchived`), as in Marten.
+     *
+     * Under conjoined tenancy the event is the session's tenant's: the id of another tenant's event answers null,
+     * as an id no event has, and the default tenant's session reads the default tenant's events only. Marten
+     * 10.7.0 loads an event of any tenant (JasperFx/marten#6464).
      */
     fun load(eventId: UUID): EventEnvelope<*>?
 

@@ -1044,7 +1044,7 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
 
     override fun load(eventId: UUID): BatchResult<EventEnvelope<*>?> {
         assertPending()
-        return eventItem<EventEnvelope<*>?, Event<*>>(eventStorage.singleEvent(eventId), null)
+        return eventItem<EventEnvelope<*>?, Event<*>>(eventStorage.singleEvent(eventId, session.tenantId), null)
     }
 
     override fun fetchStreamState(streamId: UUID): BatchResult<StreamState?> {

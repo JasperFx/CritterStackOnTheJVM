@@ -16,6 +16,7 @@ import net.jasperfx.events.PagedEvents;
 import net.jasperfx.events.StreamAction;
 import net.jasperfx.events.StreamIdentity;
 import net.jasperfx.events.StreamState;
+import net.jasperfx.events.TenancyStyle;
 import net.jasperfx.events.Tombstone;
 import net.jasperfx.marten.BatchResult;
 import net.jasperfx.marten.DocumentSession;
@@ -46,9 +47,11 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
@@ -66,7 +69,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * overload Java can call, with the events one by one or as a collection, and the aggregate is built by an explicit
  * {@code evolve}: the path every language has. The fetches for writing return a handle Java reads and appends
  * through, for an aggregate built live and for one kept inline. The reads (#44) are overloads too: a stream within
- * its bounds, a stream's state as a record, and one event by its id, with or without its type.
+ * its bounds, a stream's state as a record, and one event by its id, with or without its type. Under conjoined
+ * tenancy an event is loaded by its id by a session of its own tenant only (#47).
  */
 class PlainJavaEventTests {
     private static final Instant NOW = Instant.parse("2026-05-06T07:08:09.123456Z");
@@ -1111,6 +1115,99 @@ class PlainJavaEventTests {
             }
         } finally {
             queried.close();
+        }
+    }
+
+    // ------------------------------------------------------------ #47: one event by its id under conjoined tenancy
+
+    /** A query session of {@code tenant}, or of the default tenant for null. */
+    private static QuerySession querySessionOf(DocumentStore store, String tenant) {
+        return tenant == null ? store.querySession() : store.querySession(tenant);
+    }
+
+    /** A document session of {@code tenant}, or of the default tenant for null. */
+    private static DocumentSession documentSessionOf(DocumentStore store, String tenant) {
+        return tenant == null ? store.lightweightSession() : store.lightweightSession(tenant);
+    }
+
+    /** The rider of the event a tenant writes; the default tenant's is "nobody". */
+    private static String riderOf(String tenant) {
+        return tenant == null ? "nobody" : tenant;
+    }
+
+    /** Every event of {@code eventIds} loaded by {@code session}, alone with and without its type and in one batch. */
+    private static void assertLoadsItsOwnTenantsEventsOnly(QuerySession session, String reader, String[] writers, UUID[] eventIds) {
+        QueryEventStore events = session.getEvents();
+        for (int i = 0; i < writers.length; i++) {
+            String what = "a session of the tenant " + reader + ", the event of the tenant " + writers[i];
+            EventEnvelope<?> untyped = events.load(eventIds[i]);
+            EventEnvelope<RideRequested> typed = events.load(RideRequested.class, eventIds[i]);
+            if (Objects.equals(reader, writers[i])) {
+                assertEquals(eventIds[i], untyped.id(), what);
+                assertEquals(riderOf(writers[i]), typed.data().rider, what);
+            } else {
+                // as an id that names no event
+                assertNull(untyped, what);
+                assertNull(typed, what);
+            }
+        }
+
+        QueryBatch batch = session.createBatchQuery();
+        List<BatchResult<EventEnvelope<?>>> loaded = new ArrayList<>();
+        for (UUID eventId : eventIds) loaded.add(batch.getEvents().load(eventId));
+        long before = session.getRequestCount();
+        batch.execute();
+        assertEquals(before + 1, session.getRequestCount());
+        for (int i = 0; i < writers.length; i++) {
+            String what = "a batch of a session of the tenant " + reader + ", the event of the tenant " + writers[i];
+            if (Objects.equals(reader, writers[i])) assertEquals(eventIds[i], loaded.get(i).get().id(), what);
+            else assertNull(loaded.get(i).get(), what);
+        }
+    }
+
+    @Test
+    void under_conjoined_tenancy_an_event_is_loaded_by_its_id_by_a_session_of_its_tenant_only() throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists plain_java_events_tenancy cascade");
+            statement.execute("drop schema if exists plain_java_events_tenancy_keyed cascade");
+        }
+        for (StreamIdentity identity : StreamIdentity.values()) {
+            String schema = identity == StreamIdentity.AS_GUID ? "plain_java_events_tenancy" : "plain_java_events_tenancy_keyed";
+            DocumentStore tenanted = StoreOptions.builder(dataSource())
+                .databaseSchemaName(schema)
+                .events(events -> events
+                    .tenancyStyle(TenancyStyle.CONJOINED)
+                    .streamIdentity(identity)
+                    .addEventTypes(List.of(RideRequested.class, RideExtended.class)))
+                .buildStore();
+            try {
+                // one stream id (or key) under two tenants and under the default tenant, which is a session with no tenant
+                UUID stream = UUID.randomUUID();
+                String[] writers = {"red", "blue", null};
+                UUID[] eventIds = new UUID[writers.length];
+                for (int i = 0; i < writers.length; i++) {
+                    try (DocumentSession session = documentSessionOf(tenanted, writers[i])) {
+                        RideRequested requested = new RideRequested(riderOf(writers[i]));
+                        StreamAction start = identity == StreamIdentity.AS_GUID
+                            ? session.getEvents().startStream(stream, requested, new RideExtended(i))
+                            : session.getEvents().startStream("ride/" + stream, requested, new RideExtended(i));
+                        session.saveChanges();
+                        eventIds[i] = start.events().get(0).id();
+                    }
+                }
+
+                // a session of each writer, of a tenant nobody wrote as, and of the default tenant
+                for (String reader : new String[] {"red", "blue", "green", null}) {
+                    try (QuerySession session = querySessionOf(tenanted, reader)) {
+                        assertLoadsItsOwnTenantsEventsOnly(session, reader, writers, eventIds);
+                    }
+                    try (DocumentSession session = documentSessionOf(tenanted, reader)) {
+                        assertLoadsItsOwnTenantsEventsOnly(session, reader, writers, eventIds);
+                    }
+                }
+            } finally {
+                tenanted.close();
+            }
         }
     }
 

@@ -190,14 +190,14 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     override fun load(eventId: UUID): EventEnvelope<*>? {
         core.assertOpen()
         storage.ensureStorage()
-        return session.read(storage.singleEvent(eventId))
+        return session.read(storage.singleEvent(eventId, session.tenantId))
     }
 
     override fun <T : Any> load(eventType: Class<T>, eventId: UUID): EventEnvelope<T>? {
         core.assertOpen()
         storage.registerLoadedType(eventType)
         storage.ensureStorage()
-        val event = session.read(storage.singleEvent(eventId)) ?: return null
+        val event = session.read(storage.singleEvent(eventId, session.tenantId)) ?: return null
         return storage.typed(eventType, event)
     }
 

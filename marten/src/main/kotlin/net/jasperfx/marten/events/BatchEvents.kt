@@ -18,7 +18,7 @@ import java.util.UUID
  * A call is checked where it is made: one with the other identity's id fails as the session's call does.
  */
 interface BatchEvents {
-    /** The event with [eventId], or null: [QueryEventStore.load]. */
+    /** The event with [eventId], or null; under conjoined tenancy the session's tenant's only: [QueryEventStore.load]. */
     fun load(eventId: UUID): BatchResult<EventEnvelope<*>?>
 
     /** The state of the stream [streamId], or null: [QueryEventStore.fetchStreamState]. */
