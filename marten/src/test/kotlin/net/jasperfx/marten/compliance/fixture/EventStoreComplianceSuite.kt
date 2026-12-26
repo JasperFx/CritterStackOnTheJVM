@@ -100,6 +100,21 @@ import net.jasperfx.marten.compliance.RuleLineId
 import net.jasperfx.marten.compliance.RuleLineInvoiced
 import net.jasperfx.marten.compliance.RuleUnrelatedThingHappened
 import net.jasperfx.marten.compliance.ShipperCode
+import net.jasperfx.marten.compliance.BerthAssigned
+import net.jasperfx.marten.compliance.BerthCode
+import net.jasperfx.marten.compliance.DeckNumber
+import net.jasperfx.marten.compliance.PassengerId
+import net.jasperfx.marten.compliance.ShipId
+import net.jasperfx.marten.compliance.ShipInspected
+import net.jasperfx.marten.compliance.ShipLog
+import net.jasperfx.marten.compliance.StayBooked
+import net.jasperfx.marten.compliance.StayCancelled
+import net.jasperfx.marten.compliance.StayDay
+import net.jasperfx.marten.compliance.VoyageBoarded
+import net.jasperfx.marten.compliance.VoyageBooked
+import net.jasperfx.marten.compliance.VoyageCharged
+import net.jasperfx.marten.compliance.VoyageId
+import net.jasperfx.marten.compliance.VoyageLedger
 import net.jasperfx.marten.compliance.StudentCourseEnrollment
 import net.jasperfx.marten.compliance.StudentDropped
 import net.jasperfx.marten.compliance.StudentEnrolled
@@ -129,6 +144,7 @@ import net.jasperfx.marten.compliance.WorkshopSeatsTag
 import net.jasperfx.marten.compliance.WorkshopWaitlistJoined
 import net.jasperfx.marten.compliance.WorkshopWaitlistTag
 import net.jasperfx.marten.compliance.conventionEventTypes
+import net.jasperfx.marten.events.DcbConflictScope
 import net.jasperfx.marten.events.TestRows
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.marten.test.StoreContext
@@ -411,7 +427,9 @@ class ComplianceDcbUnroutedFixture : StoreFixture("compliance_dcb_unrouted") {
  * `DcbAppendConditionCompliance`'s configuration, in the schema `compliance_dcb_append`: tag types that bound no
  * aggregate, and a single attempt at every write (C#'s `DisableWriteRetries`).
  */
-class ComplianceDcbAppendFixture : StoreFixture("compliance_dcb_append") {
+open class ComplianceDcbAppendFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_dcb_append")
+
     override fun configure(options: StoreOptions.Builder) {
         options.resilience { it.writeMaxAttempts(1) }
         options.events {
@@ -433,6 +451,14 @@ class ComplianceDcbAppendFixture : StoreFixture("compliance_dcb_append") {
     }
 }
 
+/** The same in the conflict scope that checks a tag's value alone, in `compliance_dcb_append_tag_value`. */
+class ComplianceDcbAppendTagValueFixture : ComplianceDcbAppendFixture("compliance_dcb_append_tag_value") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.dcbConflictScope(DcbConflictScope.TAG_VALUE) }
+    }
+}
+
 /**
  * jasperfx#1349: a projection keyed by a strong-typed identifier, and no `registerTagType` for it. Its own schema,
  * `compliance_dcb_discovered`, because a discovered tag type is a tag table.
@@ -441,6 +467,100 @@ class ComplianceDcbDiscoveredFixture : StoreFixture("compliance_dcb_discovered")
     override fun configure(options: StoreOptions.Builder) {
         options.events { it.autoDiscoverTagTypes(true).addEventTypes(listOf(TicketRaised::class.java, TicketTriaged::class.java)) }
         options.projections { it.snapshot(HelpdeskTicket::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/** `DcbConjoinedTenancyCompliance`'s configuration, in the schema `compliance_dcb_conjoined`. */
+class ComplianceDcbConjoinedFixture : StoreFixture("compliance_dcb_conjoined") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.tenancyStyle(TenancyStyle.CONJOINED).addEventTypes(
+                listOf(StudentEnrolled::class.java, AssignmentSubmitted::class.java, StudentDropped::class.java, StudentGraded::class.java),
+            )
+            it.registerTagType(StudentId::class.java, "student") { tag -> tag.forAggregate(StudentCourseEnrollment::class.java) }
+            it.registerTagType(CourseId::class.java, "course") { tag -> tag.forAggregate(StudentCourseEnrollment::class.java) }
+        }
+    }
+}
+
+/** `DcbDateOnlyTagCompliance`'s configuration, in the schema `compliance_dcb_dateonly`. */
+class ComplianceDcbDateOnlyFixture : StoreFixture("compliance_dcb_dateonly") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(listOf(StayBooked::class.java, StayCancelled::class.java)).registerTagType(StayDay::class.java, "stay_day")
+        }
+    }
+}
+
+private fun EventStoreOptions.Builder.addVoyageEvents(): EventStoreOptions.Builder = addEventTypes(
+    listOf(VoyageBooked::class.java, VoyageCharged::class.java, VoyageBoarded::class.java, ShipInspected::class.java, BerthAssigned::class.java),
+)
+
+/** `DcbStreamIdentityTagCompliance`'s configuration, in the schema `compliance_stream_identity_tags`. */
+class ComplianceStreamIdentityTagsFixture : StoreFixture("compliance_stream_identity_tags") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { events ->
+            events.addVoyageEvents()
+            // The voyage's own events go to the voyage's stream
+            events.registerTagType(VoyageId::class.java, "voyage") { it.asStreamIdentity() }
+            events.registerTagType(PassengerId::class.java, "passenger") { it.asStreamIdentity() }
+            // Routed the way it always was
+            events.registerTagType(ShipId::class.java, "ship") { it.forAggregate(ShipLog::class.java) }
+            // A number cannot key a stream: a plain tag
+            events.registerTagType(DeckNumber::class.java, "deck")
+        }
+        options.projections { it.snapshot(VoyageLedger::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/** The same suite with one primary stream identity, in `compliance_stream_identity_tags_primary`. */
+class ComplianceStreamIdentityTagsPrimaryFixture : StoreFixture("compliance_stream_identity_tags_primary") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { events ->
+            events.addVoyageEvents()
+            events.registerTagType(VoyageId::class.java, "voyage") { it.asStreamIdentity(true) }
+            events.registerTagType(PassengerId::class.java, "passenger") { it.asStreamIdentity() }
+        }
+    }
+}
+
+/** The same suite with no stream identity declared, in `compliance_stream_identity_tags_undeclared`. */
+class ComplianceStreamIdentityTagsUndeclaredFixture : StoreFixture("compliance_stream_identity_tags_undeclared") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addVoyageEvents().registerTagType(VoyageId::class.java, "voyage") }
+    }
+}
+
+/** The same suite on a store of string keys, in `compliance_stream_identity_tags_string`. */
+class ComplianceStreamIdentityTagsStringFixture : StoreFixture("compliance_stream_identity_tags_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { events ->
+            events.streamIdentity(StreamIdentity.AS_STRING).addVoyageEvents()
+                .registerTagType(BerthCode::class.java, "berth") { it.asStreamIdentity() }
+        }
+    }
+}
+
+/**
+ * `TagValueListingCompliance`'s configuration, in the schema `compliance_tag_values`. The suffixes are not the types'
+ * names, so that both ways to name a tag type are used.
+ */
+open class ComplianceTagValuesFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_tag_values")
+
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(listOf(ToteScanned::class.java, ToteDelivered::class.java, ToteNoted::class.java))
+                .registerTagType(DepotId::class.java, "depot").registerTagType(RouteCode::class.java, "route")
+        }
+    }
+}
+
+/** The same with conjoined event tenancy, in `compliance_tag_values_conjoined`. */
+class ComplianceTagValuesConjoinedFixture : ComplianceTagValuesFixture("compliance_tag_values_conjoined") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.tenancyStyle(TenancyStyle.CONJOINED) }
     }
 }
 

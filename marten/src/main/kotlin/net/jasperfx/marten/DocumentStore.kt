@@ -1,9 +1,12 @@
 package net.jasperfx.marten
 
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.tags.TagValuePage
+import net.jasperfx.events.tags.TagValueQuery
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.events.EventStorage
+import net.jasperfx.marten.events.TagValueListing
 import net.jasperfx.marten.events.StoreEventRegistry
 import net.jasperfx.marten.events.DeleteStream
 import net.jasperfx.marten.events.TombstoneWriter
@@ -72,7 +75,7 @@ class DocumentStore private constructor(
     val storage: StoreStorage = StoreStorage(database)
 
     /** Cleaning and diagnostics. Marten's `store.Advanced`. */
-    val advanced: AdvancedOperations = AdvancedOperations(database, { aggregateWriteCaching.forgetEverything() }) { documents }
+    val advanced: AdvancedOperations = AdvancedOperations(database, { aggregateWriteCaching.forgetEverything() }, { events }) { documents }
 
     val storeName: String get() = options.storeName
 
@@ -319,6 +322,7 @@ class EventStoreStatistics(
 class AdvancedOperations internal constructor(
     private val database: MartenDatabase,
     rowsRemoved: () -> Unit,
+    private val events: () -> EventStorage,
     private val documents: () -> DocumentStorageRegistry,
 ) {
     /** Deleting data and schema objects. Marten's `store.Advanced.Clean`. */
@@ -354,6 +358,20 @@ class AdvancedOperations internal constructor(
         } catch (e: SQLException) {
             if (e.sqlState == UNDEFINED_TABLE) EventStoreStatistics(0, 0, 0) else throw e
         }
+    }
+
+    /**
+     * The values of one tag type (#51), a page at a time and in order, each with how many events carry it and the
+     * first and the last of their sequences: Marten's `IEventDatabase.FetchTagValuesAsync`, for a screen that lists
+     * them. One round trip on a connection of its own. Archived events do not count. The query's tenant narrows the
+     * listing under conjoined tenancy and names nothing otherwise.
+     *
+     * A tag type the store does not have is an [IllegalArgumentException]; a store whose event tables are not there
+     * has no values.
+     */
+    fun fetchTagValues(query: TagValueQuery): TagValuePage {
+        query.assertIsWellFormed()
+        return TagValueListing(events(), query).read(database, StartupChecks.queryTimeoutSeconds(database.options))
     }
 
     /**
