@@ -40,7 +40,7 @@ import org.junit.jupiter.params.provider.MethodSource;
  * EventTests/Daemon/Parking/parked_identity_contracts.cs (JasperFx v3.38.1).
  *
  * <p>Not here: {@code the_descriptor_carries_the_actions} (the descriptors are the monitoring node's) and
- * {@code a_composite_does_not_park} (with the composite projections). {@code a_single_stream_projection_can_park}
+ * {@code a_composite_does_not_park} (in {@code CompositeProjectionTests}, with the composite projections). {@code a_single_stream_projection_can_park}
  * reads the access of a single-stream projection from the model's own constant, since the JVM's
  * {@code SingleStreamProjection} is an interface that carries no daemon state. The reason texts name the JVM's
  * calls where .NET's name its own.

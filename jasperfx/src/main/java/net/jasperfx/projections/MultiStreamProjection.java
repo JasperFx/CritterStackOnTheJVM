@@ -13,6 +13,7 @@ import java.util.function.Function;
 import net.jasperfx.events.AggregateEventSlice;
 import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.events.EventSlice;
+import net.jasperfx.events.ShardRole;
 import net.jasperfx.events.StorageConstants;
 import net.jasperfx.events.StorageOperations;
 import net.jasperfx.events.StreamAction;
@@ -58,7 +59,8 @@ import net.jasperfx.events.grouping.TenantedEventSlicer;
  * @param <ID> the document's identity
  */
 public abstract class MultiStreamProjection<S, ID> extends ProjectionBase
-    implements AggregateProjection, AggregationProjection<S, ID>, InlineProjection, HasIdentityAccess, TagGroupedProjection {
+    implements ProjectionSource, AggregateProjection, AggregationProjection<S, ID>, InlineProjection, HasIdentityAccess,
+    TagGroupedProjection {
 
     private final Class<S> documentType;
     private final Class<ID> identityType;
@@ -95,6 +97,13 @@ public abstract class MultiStreamProjection<S, ID> extends ProjectionBase
         this.defaultSlicer = new RuleBasedEventSlicer<>(this.identityType);
         this.projectionExceptions = new ProjectionExceptions();
         name(this.documentType.getSimpleName());
+
+        // the projection's document is what a rebuild clears first, and what a store reads as its state type
+        options().deleteViewTypeOnTeardown(this.documentType);
+        registerPublishedType(this.documentType);
+
+        var declared = this.documentType.getAnnotation(ProjectionVersion.class);
+        if (declared != null) version(declared.value());
 
         overridesDetermineAction = overrides("determineAction", Object.class, Object.class, List.class);
         overridesDetermineActionWithSession = overrides(
@@ -138,9 +147,31 @@ public abstract class MultiStreamProjection<S, ID> extends ProjectionBase
     @Override
     public AggregationScope scope() { return AggregationScope.MULTI_STREAM; }
 
+    @Override
+    public SubscriptionType type() { return SubscriptionType.MULTI_STREAM_PROJECTION; }
+
     /** The one shard of the projection. */
+    @Override
     public List<ShardName> shardNames() {
         return List.of(ShardName.compose(name(), version()));
+    }
+
+    @Override
+    public Class<?> implementationType() { return getClass(); }
+
+    @Override
+    public List<AsyncShard> shards() {
+        return List.of(new AsyncShard(options(), ShardRole.PROJECTION, ShardName.compose(name(), version()), this, this));
+    }
+
+    /** The projection itself: its inline pass is {@link #apply(StorageOperations, List)}. */
+    @Override
+    public InlineProjection buildForInline() { return this; }
+
+    /** A projection that rolls every tenant up cannot be replayed as a member of a composite. */
+    @Override
+    public boolean canParticipateInCompositeReplay() {
+        return tenancyGrouping != TenancyGrouping.ROLL_UP_BY_TENANT;
     }
 
     /** How the tenants of the events are treated. {@link TenancyGrouping#RESPECT_TENANT} unless set. */
@@ -161,11 +192,6 @@ public abstract class MultiStreamProjection<S, ID> extends ProjectionBase
                 "Rolling up by Tenant Id requires the identity type to be string or a value type whose 'simple' type is string");
         }
         tenancyGrouping = TenancyGrouping.ROLL_UP_BY_TENANT;
-    }
-
-    /** Whether the projection can be replayed as a stage of a composite projection. */
-    public boolean canParticipateInCompositeReplay() {
-        return tenancyGrouping != TenancyGrouping.ROLL_UP_BY_TENANT;
     }
 
     /** Reads only the events of streams whose aggregate type is the document type. */

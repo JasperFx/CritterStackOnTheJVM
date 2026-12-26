@@ -14,7 +14,8 @@ does not have, and says what the later nodes find ready.
 | JasperFx.Events namespace | JVM package |
 |---|---|
 | `JasperFx.Events` (root) | `net.jasperfx.events` |
-| `JasperFx.Events.Projections`, `.Aggregation` | `net.jasperfx.projections` |
+| `JasperFx.Events.Projections`, `.Aggregation`, and `ISubscriptionSource` and `SubscriptionType` | `net.jasperfx.projections` |
+| `JasperFx.Events.Projections.Composite` | `net.jasperfx.projections.composite` |
 | `JasperFx.Events.Grouping` | `net.jasperfx.events.grouping` |
 | `JasperFx.Events.Daemon` | `net.jasperfx.events.daemon` |
 | `JasperFx.Events.Daemon.HighWater` | `net.jasperfx.events.daemon.highwater` |
@@ -126,6 +127,15 @@ that names the classes does.
 | `Upcasting/UpcastingException` | same name |
 | `Upcasting/SystemTextJson/EventUpcaster` | `JsonEventUpcaster<NEW>`, over the JSON text |
 
+### Composite projections
+
+| JasperFx.Events | JVM |
+|---|---|
+| `Projections/Composite/CompositeProjection` | `composite.CompositeProjection`; the warnings about ignored member settings are returned (`ignoredSettingsWarnings()`), not logged |
+| `Projections/Composite/ProjectionStage` | `composite.ProjectionStage`, with the member shard name rule |
+| `Projections/Composite/CompositeProjectionSource` | `composite.CompositeProjectionSource`; `processRange` is its execution's rule |
+| `Projections/Composite/ExecutionStage` | `composite.ExecutionStage`: the two rules of a stage (`memberRange`, `propagate`) as static functions; running the members in parallel is the daemon's |
+
 ### Projections
 
 | JasperFx.Events | JVM |
@@ -142,6 +152,7 @@ that names the classes does.
 | `Projections/IPublishesTables` | `PublishesTables`, `PublishesTypes` |
 | `Projections/ProjectionExceptions` | `ProjectionExceptions`, an instance a store owns |
 | `Projections/InvalidEventToStartAggregateException` | same name |
+| `Projections/ProjectionTeardownPlan` | `ProjectionTeardownPlan` (`of(source)`), `ProjectionTableResolver`, and `OwnsNaturalKey`, which stands in for the natural key definition of an aggregation until `natural-keys` |
 | `Projections/EventRange` | `projections.EventRange`; `markSliceAction` names the document class |
 | `Projections/IdentityAccess` | `IdentityAccess`, `IdentityAccessClass`, `IdentityEventSource`, `IdentitySourcePlan`, `HasIdentityAccess` |
 | `Projections/IdentityEvents` | `IdentityEventLoadRequest`, `IdentityEventsRequest`, `IdentityEventPage`, `IdentityScanProgress` |
@@ -149,8 +160,20 @@ that names the classes does.
 | `Projections/ITenantedQuerySession` | `TenantedProjectionSession` |
 | `Projections/IMetadataApplication` | `MetadataApplication` |
 | `Projections/ITagGroupedProjection` | `TagGroupedProjection`, the contract only (the tag tables are `dcb-queries-projections`) |
+| `Projections/JasperFxEventProjectionBase` | `EventProjectionBase<OPS>`: one overridden `apply(operations, event)`, or handlers registered by event class (`project`, `projectEvent`, `create`, `createFromEvent`) |
+| `Projections/EventProjectionApplication` | the handler table of `EventProjectionBase`; conventional `Project` / `Create` / `Transform` methods found by reflection are not ported |
 | `Projections/IProjectionBatch` | `ProjectionBatch`, what a store's batch implements |
+| `Projections/IJasperFxProjection` | `JasperFxProjection`, a functional interface (blocking) |
+| `Projections/IProjectionSource` | `ProjectionSource`: name, version, lifecycle, shards, the inline form, published types; `Describe`, `TryBuildReplayExecutor` and `BuildExecution` are the daemon's and the monitor's |
 | `Projections/IInlineProjection` | `InlineProjection` |
+| `Projections/IValidatedProjection` | `ValidatedProjection<T>`, with `optionsType()` because the type argument is erased |
+| `Projections/ProjectionGraph` | `ProjectionGraph`: `addProjection` (a bare projection), `add` (a source), `registerSubscription`, names, shards, published types, validity; no service container, no live aggregators, no natural keys |
+| `Projections/DuplicateSubscriptionNamesException` | `DuplicateSubscriptionNamesException` |
+| `Projections/AsyncShard` | `AsyncShard`, a record that carries its `SubscriptionSource` where .NET carries the factory of a running execution |
+| `Projections/ProjectionVersionAttribute` | `@ProjectionVersion` |
+| `Projections/ProjectionWrapper` | `ProjectionWrapper` and `ProjectionWrapping` |
+| `Subscriptions/ISubscriptionSource` | `SubscriptionSource` (in `net.jasperfx.projections`): the contract a projection source extends; the rest of `Subscriptions` is `subscriptions-side-effects` |
+| `Descriptors/SubscriptionType` | `SubscriptionType` (in `net.jasperfx.projections`), with `dotNetName()`; the rest of `Descriptors` is `diagnostics-explorer` |
 
 ### Grouping and slicing
 
@@ -203,7 +226,6 @@ that names the classes does.
 | `IMessageSink` | `MessageSink` |
 | `MessageMetadata` | `MessageMetadata` |
 | `IStorageOperations` | `StorageOperations`, the write contract a projection is handed |
-
 
 ## A multi-stream projection
 
@@ -275,6 +297,124 @@ public final class CustomerTotalsProjection extends MultiStreamProjection<Custom
   `sliceForIdentity` picks the identity's events out of what was read; `refoldIdentity` builds the document
   again from nothing. These are what a parked identity's replay and a rebuild of one document call.
 
+## An event projection
+
+`EventProjectionBase<OPS>` is JasperFx's `JasperFxEventProjectionBase`: a projection that handles events one by
+one and writes what it likes. A store ships its own base class over it, which fixes the session type and says how
+a document is stored (`storeEntity`); an application extends the store's class. It is written in one of two ways,
+never both:
+
+```java
+// handlers, registered by event class in the constructor
+public final class OrderLines extends EventProjection {
+    public OrderLines() {
+        create(OrderPlaced.class, OrderLine.class, e -> new OrderLine(e.orderId(), e.amount()));
+        project(OrderCancelled.class, (e, session) -> session.delete(OrderLine.class, e.orderId()));
+    }
+}
+
+// or one method
+public final class Audit extends EventProjection {
+    @Override
+    public void apply(Session session, EventEnvelope<?> event) {
+        switch (event.data()) {
+            case OrderPlaced placed -> session.store(new AuditLine("placed", placed.orderId()));
+            default -> { }
+        }
+    }
+}
+```
+
+- **The handlers are the JVM form of JasperFx's conventional `Project`, `Create` and `Transform` methods** and of
+  its `Project<TEvent>(…)` / `ProjectAsync<TEvent>(…)` lambdas. `project` takes the event's data, `projectEvent`
+  the event with its metadata; `create` and `createFromEvent` return a document that the projection stores and
+  that counts as a published type. Nothing is found by a method's name. A handler for an interface or a base
+  class takes every event whose data is one; a second handler for one class is refused where it is registered.
+- **The event filter** is the classes of the handlers and of `@Handles` on the class, plus `includeType`. A
+  projection that overrides `apply` and declares none gets every event.
+- **Validity** (`assembleAndAssertValidity`, called when the projection is registered): overriding `apply` and
+  registering handlers, or doing neither, is an `InvalidProjectionException`.
+- **A failure in a handler** is wrapped in `ApplyEventException` with the event, unless the projection's
+  `ProjectionExceptions` call its type transient; then it is thrown as it is, for the daemon to retry.
+- The projection is its own `ProjectionSource` (one shard, `<name>:All`), its own `InlineProjection`
+  (`buildForInline()`), and its name defaults to the class's canonical name, as JasperFx's defaults to the full
+  name.
+
+A projection that is only a function is a `JasperFxProjection` (a lambda in Java and in Kotlin), registered with
+`ProjectionGraph.addProjection`, which wraps it in a `ProjectionWrapper`. `@ProjectionVersion` is read from a bare
+projection's class and from the document class of an aggregation, where JasperFx reads it; an `EventProjectionBase`
+sets `version(n)`.
+
+## Composite projections
+
+`composite.CompositeProjection` runs several projections as one shard, in stages: every member of a stage sees
+what the stages before it wrote. It is its own source with one shard (`<name>:All`, version 0 unless set) and can
+only run asynchronously.
+
+- `add(source[, stage])` and `addProjection(projection[, stage])` put a member in a stage (1 by default);
+  `stages()`, `allProjections()` and `allChildren()` (members of members included) read them back.
+- **A member's shard** is `ProjectionStage.memberShardName(member, parent)`: the member's name and version, the
+  parent's tenant, and the stage number and the parent's name as the composite coordinates of the `ShardName`.
+  `constituentShardNames()` lists them, stage by stage.
+- **A member's own shard settings do not apply inside a composite**: the composite's `options()` do.
+  `membersWithIgnoredShardSettings()` names the members that set some and `ignoredSettingsWarnings()` gives the
+  sentences JasperFx logs, in the JVM's setting names. This module has no logger; the daemon logs them once.
+- **`keepUnchangedMembers`** (JasperFx's `KeepUnchangedMembers`): when the composite's version moves, a member
+  whose own version did not is not rebuilt. `membersToTearDown(database)` reads each member's stored progress and
+  returns the members to clear; `keepsUnchangedMembers()` is false when any member cannot be replayed alone.
+- **`ExecutionStage`** holds the two rules of a stage as static functions, with no thread: `memberRange(range,
+  memberShard, keptThrough)` gives a member its own range over the same events and the composite's batch (null
+  when a kept member is already past the range; a range with no batch is refused, because the member's progress
+  could then commit ahead of its writes), and `propagate(range, ran, memberRanges)` hands what the stage's members
+  wrote to the composite's range, where the next stage's enrichment finds it as `Updated<T>` and
+  `ProjectionDeleted<S, ID>` events and as caches. Running a stage's members in parallel is the daemon's.
+- `CompositeProjectionSource` makes a bare projection a member; `isEligibleForReplay()` says whether every member
+  can take part in a composite replay.
+
+## The projection graph
+
+`ProjectionGraph` is what a store's options extend to hold its projections: it is the `DaemonSettings` too, with
+the error options of a continuous run (`errors()`) and of a rebuild (`rebuildErrors()`).
+
+```java
+projections.add(new CustomerTotalsProjection(), ProjectionLifecycle.ASYNC, o -> o.batchSize(500));
+projections.add(new OrderLines(), ProjectionLifecycle.INLINE);
+projections.addProjection((operations, events) -> { … }, ProjectionLifecycle.ASYNC, "Audit", null);
+projections.assertValidity(storeOptions);
+```
+
+- **Two names for JasperFx's `Add`.** `add(source, lifecycle[, asyncConfiguration])` registers a
+  `ProjectionSource`; `addProjection(projection, lifecycle[, name, asyncConfiguration])` a bare
+  `JasperFxProjection`, wrapped. One name for both is ambiguous in Java for a class that is both, and a lambda
+  can only be the second.
+- **Reads**: `all()`, `subscriptions()`, `tryFindProjection(name)` and `tryFindSubscription(name)` (whatever the
+  case, in any locale), `tryFindAggregate(documentType)` and `allAggregateProjections()` (inside composites too),
+  `allPublishedTypes()`, and for the daemon `allShards()`, `tryFindAsyncShard(identity)`,
+  `registeredShardNames([includeCompositeMembers])`, `asyncShardsPublishingType(documentType)` and
+  `asyncShardNamesFor(projectionOrDocumentType)`.
+- **The list is replaced as a whole on each registration**, so a reader going through `all()` while a projection
+  is added reads the list it started with.
+- **`assertValidity(options)`** refuses two projections or subscriptions of one name
+  (`DuplicateSubscriptionNamesException`) and a projection that groups by a tag type nobody registered (a store
+  answers `isRegisteredTagType`; until the tag registry exists every type counts as registered), asks each
+  projection that is a `ValidatedProjection` of the options' class to check itself, through its wrapper if it has
+  one, and builds the shards. The shard reads refuse before it has run.
+- **Not here**: the live aggregators and the discovery of generated evolvers (single-stream aggregation is the
+  store's own, issue #46), natural keys, the step-through of a projection, and the queue and the governor of a
+  tenanted daemon.
+- **A single-stream projection is not a `ProjectionSource` yet.** `SingleStreamProjection` is the interface the
+  store's live and inline aggregation use, and this node does not change it. The node that runs single-stream
+  projections in the daemon gives it a source (a wrapper is enough: name, version, one shard, the inline form).
+
+## The teardown plan
+
+`ProjectionTeardownPlan.of(source)` says what a rebuild clears for a projection, read from what the projection
+declared and from nothing else: the document types of its `DeleteDocuments` clean-ups, the tables of its
+`DeleteTableData` clean-ups, the aggregates whose natural key table it owns (`OwnsNaturalKey`), its shards, and
+the names its dead letters are stored under. A composite's plan covers its members, and a projection that opted
+out (`teardownDataOnRebuild(false)`) clears nothing of its own. `resolveTables(resolver)` turns the plan into
+table names through the store's `ProjectionTableResolver`.
+
 ## What works differently from .NET
 
 - **`AsyncOptions`** keeps every setting and every starting-position rule (`subscribeFromPresent`,
@@ -328,6 +468,13 @@ public final class CustomerTotalsProjection extends MultiStreamProjection<Custom
   runner. `AggregateCaching` is the limit a projection sets; the cache that evicts joins with the daemon.
 - **`ParkedIdentity`** is a record made with a builder, and `ParkedIdentityText` writes an identity as the parked
   row holds it (the stored type names are .NET's: `guid`, `string`, `int`, `long`).
+- **`AsyncShard`** carries its `SubscriptionSource`, where JasperFx's carries the factory that builds the running
+  execution; the daemon builds the execution from the source.
+- **`ValidatedProjection<T>`** has `optionsType()`: the JVM erases the type argument the graph matches on.
+- **`EventProjectionBase`'s transient exceptions** are a `ProjectionExceptions` of the projection (the store hands
+  it its own); JasperFx reads a static registry.
+- **A projection's `Describe`** and the other descriptors are the monitor's wire shape and are not here;
+  `SubscriptionType.dotNetName()` is the text a descriptor will carry.
 - **`ProjectionBase`** has no logger: the module has no logging API. A projection's name defaults to its class's
   simple name and its version to 1.
 - **Exceptions** carry no line that links to an error page, as the exceptions already in `jasperfx` carry none.
@@ -351,9 +498,19 @@ public final class CustomerTotalsProjection extends MultiStreamProjection<Custom
   and for the daemon `ProjectionBatch`. The daemon's runner calls `buildSlicer`, `EventRange.slice`,
   `enrichEvents`, `determineAction`, `tryApplyMetadata`, `raiseSideEffects` and `EventRange.markSliceAction` in
   that order; `SliceBehavior` and `AggregationScope` are its two settings.
-- **Composite projections** (push 3 of this node, then the store): `EventRange.upstream`, `AggregateCacheSource`,
-  `SliceGroup.upstream`, `Updated<T>` and `ProjectionDeleted<S, ID>`, `EventSliceView`, and
-  `EventRange.updates()` / `allRecordedActions()`.
+- **The store's projection options** (`inline-projections`): `ProjectionGraph` to extend (it implements
+  `onAddProjection`, to register a source's document types, and `isRegisteredTagType`), `EventProjectionBase` to
+  ship as the store's `EventProjection` with its session type and `storeEntity`, `ProjectionWrapper`, and
+  `ProjectionSource.buildForInline()` for the save. The store's existing single-stream registration
+  (`projections.add(projection, lifecycle)`, `projections.snapshot(...)`) stays as it is beside the graph until a
+  node gives single-stream projections a source.
+- **Composite projections** (`daemon-core`): `CompositeProjection` with its stages and member shard names,
+  `ExecutionStage.memberRange` and `propagate`, `CompositeProjectionSource.processRange`, `membersToTearDown`,
+  and under them `EventRange.upstream`, `AggregateCacheSource`, `SliceGroup.upstream`, `Updated<T>` and
+  `ProjectionDeleted<S, ID>`, `EventSliceView`, and `EventRange.updates()` / `allRecordedActions()`.
+- **Rebuilds** (`rebuilds`): `ProjectionTeardownPlan` and `ProjectionTableResolver`, the clean-up actions on
+  `AsyncOptions`, `AsyncOptions.determineRebuildFloor`, `CompositeProjection.isEligibleForReplay()` and
+  `ProjectionSource.canParticipateInCompositeReplay()`.
 - **Parked identities** (`daemon-errors`): `ParkedIdentity`, its key, query, request, selection and count
   records, the replay outcome and result, `ParkedIdentityText`, `ParkedLimitReachedException`, and on the
   projection `identityAccess()`, `identitySources()`, `sliceForIdentity`, `coerceIdentity` and `refoldIdentity`.
@@ -385,4 +542,10 @@ Of the files that were translated, these parts were left to the node that runs t
 | natural keys on an aggregation | `natural-keys` | its own node |
 | `AggregationCaching`'s evicting cache, `ISubscriptionExecution`, `IGroupedProjectionRunner` | `daemon-core` | the running execution; only the settings they read are here |
 | `ProjectionErrorHandlingDescriptor`, the descriptors a projection gives a monitor | the CritterWatch agent's node | the monitor's wire shape |
+| `IProjectionSource.Describe`, `TryBuildReplayExecutor`, `ISubscriptionFactory.BuildExecution` | the monitor's node, `rebuilds`, `daemon-core` | descriptors; the running execution |
+| `ProjectionGraph`'s live aggregators (`AggregatorFor`, `DiscoverGeneratedEvolvers`), natural keys, `StepThrough`, `Describe`, `TenantBatchQueue` and `TenantLoadGovernor`, `Subscribe(IEventSubscription)` | #46's types, `natural-keys`, `diagnostics-explorer`, `daemon-core`, `subscriptions-side-effects` | excluded by the owner, or the node's own |
+| `ProjectionGraph.Add<TProjection>()` (a projection made by its parameterless constructor) | not ported | the caller makes the projection |
+| the conventional `Project` / `Create` / `Transform` methods of an event projection | not ported | handlers registered by event class are the JVM form |
+| the container-scoped wrappers (`ContainerScoped/`) and the parts of the teardown plan that read through them | a framework integration | they resolve a projection from a service container |
+| `CompositeExecution`, `CompositeReplayExecutor`, the once-only logging of a composite's warnings | `daemon-core`, `rebuilds` | threads, a database |
 | the conventional steps of an aggregation (`CreateEvent`, `ProjectEvent`, `DeleteEvent` lambdas, method discovery) | not ported | `evolve` is the JVM form; conventional methods are the KSP processor's |
