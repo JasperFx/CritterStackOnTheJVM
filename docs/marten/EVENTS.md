@@ -45,12 +45,13 @@ aggregate](#live-aggregation), aggregates whose id is a
 [strong-typed id](#an-aggregate-with-a-strong-typed-id), [the handlers of an
 aggregation](#handlers-the-wrapper-the-session-and-asynchronous-code), [which method an event
 reaches](#which-method-an-event-reaches) and [what an ending event does](#an-ending-event). The nodes after them own
-the rest: archiving, async projections, natural keys, DCB. What a [tenant](#conjoined-tenancy) of a session changes
+the rest: archiving, async projections, natural keys. What a [tenant](#conjoined-tenancy) of a session changes
 is one section (#49). The
 fetches (#48): [for writing](#fetch-for-writing), [several streams at once and in a
 batch](#several-streams-and-a-batch), [with a lambda](#with-a-lambda), and [the latest
 aggregate](#the-latest-aggregate) with and without what the session has pending. Inline projections beyond a single
-stream (#50) have a page of their own: [`PROJECTIONS.md`](PROJECTIONS.md).
+stream (#50) have a page of their own, [`PROJECTIONS.md`](PROJECTIONS.md), and so have tags and dynamic consistency
+boundaries (#51), [`DCB.md`](DCB.md).
 
 ## Configuration
 
@@ -878,8 +879,8 @@ idiom; `PagedEvents` is a record.
   size 0 are empty and keep the total. A negative page size is `IllegalArgumentException` at the call.
 - **A row that cannot be made an event fails the page it is on** ([below](#a-row-that-cannot-be-made-an-event));
   a page or a filter that leaves the row out reads the rest, and the total counts the row.
-- JasperFx's tag filters (`TagConditions`, `TagValues`, `IncludeTags`) are not members yet: they join with the
-  tags (`dcb-core`). A query in a batch is not there, as Marten's batch has none.
+- The tag filters (`tagConditions`, `tagValues`) and `includeTags` are in [`DCB.md`](DCB.md#reads) (#51). A query in
+  a batch is not there, as Marten's batch has none.
 
 ### A store with no event tables
 
@@ -993,8 +994,7 @@ Payment stored  = session.load(Payment.class, new PaymentId(streamId)); // an in
 - **With a .NET store** (`AggregationInteropTests`): the `id` column holds the wrapped value from both runtimes
   and the JSON an object, `"id": {"value": "…"}`, from a .NET record struct with one `Value` under camel casing
   and from a JVM class or record with the one member `value`; each loads the other's snapshot by its own wrapped
-  id. **The .NET store turns `Events.AutoDiscoverTagTypes` off:** Marten makes a DCB tag type of a strong-typed
-  aggregate id unless told not to, which the JVM store has not ([below](#with-a-net-store-on-the-same-schema)).
+  id. Such an id is a [tag type](DCB.md#tag-types) too, in both stores, unless `autoDiscoverTagTypes` is off (#51).
 
 ### Handlers: the wrapper, the session and asynchronous code
 
@@ -1614,7 +1614,7 @@ their rows, over streams either runtime started. The load of one event is the ca
 
 - Partitioning by tenant, and a database per tenant: `partitioning-tenancy`.
 - Rebuilds and the daemon for one tenant: `daemon-core` and `rebuilds`.
-- Tags under conjoined tenancy: `dcb-core`. Natural keys: `natural-keys`.
+- Natural keys: `natural-keys`. Tags under conjoined tenancy are in [`DCB.md`](DCB.md).
 - Streams of a projection that is global within a conjoined store (Marten's `AddGlobalProjection`), archiving and
   compacting one tenant's stream, parked identities, and `DeleteAllTenantData`: the nodes that build those features.
 
@@ -1680,11 +1680,9 @@ What both runtimes need, for one stream to be shared:
   writes those under `Casing.CamelCase`. See [JSON](JSON.md).
 - **Each registers the event types it reads.** Neither can load the other's class from `mt_dotnet_type`.
 - **The same aggregate alias,** where the stream's `type` is read: the aggregate classes carry the same short name.
-- **No tag type made of a strong-typed aggregate id.** A .NET store whose aggregate has a strong-typed id sets
-  `Events.AutoDiscoverTagTypes = false`: left on, Marten's default, it adds a tag table, two DCB objects and a
-  parameter of `mt_quick_append_events` that the JVM store has not, and the two stores replace one another's
-  function as stores with different event settings do (measured; `interop/README.md`, finding 16). Tags are the
-  DCB node's.
+- **The same tag types in the same order** ([`DCB.md`](DCB.md#with-a-net-store-on-the-same-schema), #51). A
+  strong-typed aggregate id is one by itself in both stores (`Events.AutoDiscoverTagTypes`, on by default in both),
+  with a tag table and a parameter of `mt_quick_append_events`.
 
 ## Where the JVM differs from Marten 10.7.0
 
@@ -1921,8 +1919,8 @@ What both runtimes need, for one stream to be shared:
   and the server refuses the page's `LIMIT` after the count has run (`MartenCommandException` over 2201W).
 - **A page number times a page size beyond an `int` is an offset past the end** (#44); Marten's offset is an `int`
   that wraps.
-- **`EventQuery` is immutable, made by a builder** (#44), where JasperFx's has settable properties; its tag members
-  wait for the tags. `EventQueryFilter` is an enum used as a set, where JasperFx's `EventQueryFilters` is a flags
+- **`EventQuery` is immutable, made by a builder** (#44), where JasperFx's has settable properties; its
+  `tagConditions` is an `EventTagQuery` and not JasperFx's `EventTagQuerySpec` (#51). `EventQueryFilter` is an enum used as a set, where JasperFx's `EventQueryFilters` is a flags
   enum. An unsupported filter is `UnsupportedOperationException`, the JVM's twin of `NotSupportedException`, and
   names the member as the builder spells it.
 - **`StreamState` has no `tenantId` and no `coldVersion`** (#44): Marten 10.7.0's `FetchStreamStateAsync` fills
@@ -1970,10 +1968,7 @@ What both runtimes need, for one stream to be shared:
   build error of the KSP processor. `ConstructionTests` in `jasperfx-ksp` holds both.
 - **A snapshot table whose name is over 63 bytes is refused** when the store is built (weasel's identifiers),
   where PostgreSQL cuts the name for Marten: the type takes `@DocumentAlias`.
-- **A strong-typed aggregate id is not a tag type** (#46): Marten 10.7.0 registers the strong-typed id of an
-  aggregate as a DCB tag type (`Events.AutoDiscoverTagTypes`, on by default), with a tag table and a parameter of
-  the append function. The JVM store has no tags until its DCB node, so its schema is that of a Marten store with
-  the setting off, which a .NET store on the same schema sets (measured, `AggregationInteropTests`).
+- What differs for tags is in [`DCB.md`](DCB.md#where-the-jvm-differs-from-marten-1070) (#51).
 - **A snapshot's `configure` callback sets the name, the version and the options** (#50), and names no ending event:
   Marten's `Snapshot<T>(lifecycle, configureProjection)` hands over the projection to call `DeleteEvent<T>()` on too,
   and here the type carries `@DeleteOn`.
@@ -2022,8 +2017,6 @@ The differences they make are in the list above.
     marks the row and a later event is applied onto what the marked row held.
 13. **A snapshot table whose name is over 63 bytes is refused,** and the configure callback of `snapshot` has no
     `deleteEvent` (`@DeleteOn` on the type).
-14. **A strong-typed aggregate id is not a tag type** until the DCB node: a .NET store on the same schema turns
-    `Events.AutoDiscoverTagTypes` off.
 
 ### Aggregation: what is not here, and whose it is
 
@@ -2149,7 +2142,8 @@ The rest of the fetch contract (#48), in `FetchLatestTests.kt`, `ProjectLatestTe
 | `Bug_5604…`, `Bug_5613…`, `Bug_6302…`, `async_fetch*.cs`, `fetching_async_aggregates_for_writing.cs`, `fetching_an_async_aggregate_twice_in_one_session.cs`, `fetch_async_plan_orders_events.cs` | 0 | every one is about a snapshot the daemon keeps: `daemon-core` |
 | `fetch_for_writing_metrics.cs` | 0 | the metrics of a fetch: #15 |
 | `custom_fetch_planners.cs`, `stream_latest_json_from_a_query_session.cs` | 0 | not in the issue: a planner of the application's, and the aggregate as a stream of JSON |
-| every `*natural_key*.cs`, `Dcb/*` | 0 | `natural-keys`, `dcb-core` |
+| every `*natural_key*.cs` | 0 | `natural-keys` |
+| `Dcb/*` | [`DCB.md`](DCB.md#martens-tests) | `dcb-core` |
 
 Metadata, event type names and the indexes on the event tables (#43's third push), in `EventMetadataTests.kt`,
 `EventOptionsAndTypeMappingTests.kt` and `EventInjectionRegressionTests.kt` (schemas `events_metadata`,
@@ -2221,8 +2215,8 @@ and `events_read_tenancy_round_trips_keyed`):
 | Marten `DocumentDbTests/Metadata/event_diagnostics_metadata_filter_tests.cs` | 7 of 7: the theory over the eight combinations of the three metadata filters, the unmatched value, the three refusals by name, the refusal beside filters the store has, and the composition with the type and the stream | - |
 | Marten `EventSourcingTests/Explorer/event_store_explorer_tests.cs` | `query_events_honours_event_query_tenant_id_on_conjoined_store` (`EventReadTenancyTests`) | the rest is the explorer's, with CritterWatch |
 | Marten `TenantPartitionedEventsTests/ReadQuery/read_query_deferred_items.cs` | `QueryEventsAsync_pages_only_within_the_querying_tenant` (`EventReadTenancyTests`), on conjoined tenancy | Marten's managed tenant partitions: `partitioning-tenancy` |
-| JasperFx `EventTests/EventQueryTests.cs` | 10 (`:jasperfx:test`, `EventQueryTests.java`): the specified filters, paging as no filter, the baseline, the guard rail's message, the combined type names | the facts on the two tag spellings: `dcb-core`; the two JSON round trips: `jasperfx` has no serializer |
-| Marten `EventSourcingTests/Dcb/event_query_tag_*`, `event_query_command_end_to_end.cs` | - | `dcb-core`; the command line |
+| JasperFx `EventTests/EventQueryTests.cs` | 10 (`:jasperfx:test`, `EventQueryTests.java`): the specified filters, paging as no filter, the baseline, the guard rail's message, the combined type names | the facts on the two tag spellings are ported with #51; the two JSON round trips: `jasperfx` has no serializer |
+| Marten `EventSourcingTests/Dcb/event_query_tag_*`, `event_query_command_end_to_end.cs` | [`DCB.md`](DCB.md#martens-tests) (#51) | the command line |
 | (the JVM's own, #47) | `EventReadTenancyTests`: an event loaded by its id, with and without its type, alone and in a batch, by a query session and a document session of its own tenant, of another tenant, of a tenant nobody wrote as and of the default tenant, for Guid ids and string keys, an event of the default tenant among them; a session nested with `forTenant`; two events of one id under two tenants; the statement's text and a hostile tenant id, which is only ever bound; single tenancy unchanged, whatever the session's tenant | Marten 10.7.0 has no such filter (JasperFx/marten#6464) |
 | (the JVM's own) | the two statements as Marten writes them, in one composite; one type compared and several as an array; the default page of fifty; a page number below one; a page past the end, an offset beyond an `int`, a page of size 0; a negative page size; a Guid in each form .NET reads; a text of the other identity for both identities, sending nothing; a key as it is; a time cut to the microsecond and beyond the years a column holds; sequence bounds at the extremes; a queried event against the same row from a stream read, with its metadata; archived events left out; a skipped event and tombstones returned; a row of a type nobody knows; the tenant filter on a single-tenanted store; every kind of session; the session's pending events; a closed session; a store with no event tables under each `autoCreate`; under conjoined tenancy a stream, its state, an event by id, a batch and a query, with the statements; `GuidTextTests` against 90 texts measured on .NET 10 | - |
 
@@ -2282,8 +2276,8 @@ ahead of an interface and of `Any` last).
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 7 of 7 (four with #46),
 `EventAppendCompliance` 11 of 11 (4 with #8, 6 with #43, the conjoined one with #49), `ConjoinedEventTenancyCompliance` 15 of 26 (#49; five are `event-linq-queries`'s, two `stream-lifecycle`'s, two `rebuilds`', one `daemon-core`'s and one `subscriptions-side-effects`'), `StringStreamIdentityCompliance` 20 of 21 (6, 5, the four that
 read a stream's state or a bounded stream with #44, the aggregate at an earlier version with #46, and the four on the fetches with #48; the last archives a stream), `StreamReadCompliance` 11 of 11, `StreamQueryPlanCompliance` 7 of 7
-(each theory alone and in a batch), `EventQueryCompliance` 33 of 53 (every fact that uses no tag; the other twenty
-are `dcb-core`'s; `filters_by_causation_id` sets the session's causation id where the C# fact starts an `Activity`)
+(each theory alone and in a batch), `EventQueryCompliance` 52 of 53 (33 with #44, the tags with #51, and one is about the input of JasperFx's
+`event-query` command, `diagnostics-explorer`'s; `filters_by_causation_id` sets the session's causation id where the C# fact starts an `Activity`)
 and `DocumentSessionEventsCompliance` 5 of 5 (#44; the second on `PendingStreamActionsCompliance`'s store, the document
 fixture with string keys), `EventFailureCategoryCompliance` 6 of 6 (the exclusive
 fetch with #48), `StreamIdentityGuardCompliance` 9 of 12 (the two on live aggregation with #46, three on the fetches with #48; three on compacting are
@@ -2330,8 +2324,8 @@ each theory; four are `daemon-core`'s), `FetchLatestCompliance` 12 of 17 (#48; f
   save: the same answers and rows. Marten's answers are written to `build/spike-results/aggregation-edge-interop.md`.
 - `:interop:test --tests '*AggregationInteropTests*'` (#46): on four configurations (both stream identities, both
   append modes), 12 streams Marten wrote, 12 the JVM wrote and 24 both wrote in turn, each read by both runtimes
-  within every bound, with the snapshot's row after each save: no difference; and what Marten adds to the schema
-  for a strong-typed aggregate id with `AutoDiscoverTagTypes` on (`build/spike-results/aggregation-interop.md`).
+  within every bound, with the snapshot's row after each save: no difference. Both discover the strong-typed
+  id as a tag type since #51 (`build/spike-results/aggregation-interop.md`).
 - `:marten:test --tests '*StrongTypedAggregateId*'` (#46): the wrapped id on a live aggregate, on an inline
   snapshot loaded by the wrapped id and brought forward by a later append, and on the aggregate of a fetch for
   writing, under both append modes and for both stream identities.

@@ -22,7 +22,7 @@ row then says what), so a node's count below is what it really has to port.
 | `aggregation-live-inline` | 48 | 51 | 0 | 0 | 1 | 52 |
 | `fetch-for-writing` | 70 | 79 | 0 | 0 | 0 | 79 |
 | `event-conjoined-tenancy` | 26 | 15 | 0 | 0 | 0 | 15 |
-| `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | 151 | 69 | 0 | 96 | 0 | 165 |
+| `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | 151 | 69 | 0 | 95 | 0 | 164 |
 | `documents-core` ([#36](https://github.com/JasperFx/CritterStackOnTheJVM/issues/36)) | 86 | 67 | 0 | 1 | 0 | 68 |
 | `documents-versioning-metadata` | 68 | 37 | 0 | 0 | 0 | 37 |
 | `query-where-order` | 100 | 0 | 0 | 155 | 0 | 155 |
@@ -41,7 +41,7 @@ row then says what), so a node's count below is what it really has to port.
 | `stream-lifecycle` | 119 | 0 | 0 | 142 | 0 | 142 |
 | `partitioning-tenancy` | 35 | 0 | 0 | 42 | 0 | 42 |
 | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) | 4 | 4 | 0 | 0 | 0 | 4 |
-| `diagnostics-explorer` | 132 | 0 | 0 | 125 | 0 | 125 |
+| `diagnostics-explorer` | 132 | 0 | 0 | 126 | 0 | 126 |
 | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | 0 | 0 | 0 | 5 | 0 | 5 |
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
@@ -71,7 +71,7 @@ row then says what), so a node's count below is what it really has to port.
 | `EventAppendCompliance` | `event-append-complete` | 11 | `event-append-complete` 10, `event-conjoined-tenancy` 1 |
 | `EventFailureCategoryCompliance` | `event-append-complete` | 6 | `event-append-complete` 5, `fetch-for-writing` 1 |
 | `EventProjectionRegistrationCompliance` | `inline-projections` | 9 | `diagnostics-explorer` 4, `inline-projections` 3, `subscriptions-side-effects` 2 |
-| `EventQueryCompliance` | `event-reads` | 53 | `event-reads` 33, `dcb-core` 20 |
+| `EventQueryCompliance` | `event-reads` | 53 | `event-reads` 33, `dcb-core` 19, `diagnostics-explorer` 1 |
 | `EventTypeMappingCompliance` | `event-append-complete` | 5 | `event-append-complete` 3, `aggregation-live-inline` 2 |
 | `FetchForWritingCompliance` | `fetch-for-writing` | 28 | `fetch-for-writing` 24, `daemon-core` 4 |
 | `FetchLatestCompliance` | `fetch-for-writing` | 17 | `fetch-for-writing` 12, `daemon-core` 5 |
@@ -1146,7 +1146,7 @@ Node: `event-reads`. Every fact queries through `QueryEventsAsync(EventQuery)`, 
 | `a_tag_value_matching_nothing_is_an_empty_answer_not_an_error` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `an_unregistered_tag_name_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `supplying_both_tag_spellings_is_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
-| `the_event_query_commands_tags_flag_builds_a_filter_this_store_can_answer` | deferred | `dcb-core` ([#51](https://github.com/JasperFx/CritterStackOnTheJVM/issues/51)) | uses DCB tags |
+| `the_event_query_commands_tags_flag_builds_a_filter_this_store_can_answer` | deferred | `diagnostics-explorer` | Set by hand (#51). The fact is about `EventQueryInput`, the input of JasperFx's `event-query` command, which the JVM does not have. The filter such a flag builds, `EventQuery.tagValues`, is ported and tested (`filters_by_tag_values` and its neighbors) |
 | `a_kitchen_sink_query_with_the_lossy_tag_filter_isolates_exactly_one_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 | `every_filter_alone_returns_an_empty_answer_when_nothing_matches` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventQueryCompliance.kt |  |
 
