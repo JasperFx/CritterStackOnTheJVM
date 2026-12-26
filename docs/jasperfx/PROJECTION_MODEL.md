@@ -3,7 +3,7 @@
 Issue [#29](https://github.com/JasperFx/CritterStackOnTheJVM/issues/29). The `jasperfx` module holds the
 database-free model of projections and of the asynchronous daemon: the names, settings, contracts and rules that
 JasperFx.Events gives Marten on .NET. The source is JasperFx `v3.38.1`; where this page says "JasperFx" it means
-that tag. Nothing here opens a connection or starts a thread. A type that owns a task, a channel or a timer on .NET
+that tag. The flat table model is Marten's, from `V10.7.0`. Nothing here opens a connection or starts a thread. A type that owns a task, a channel or a timer on .NET
 is here as its data and its contract, and the part that runs belongs to the daemon nodes.
 
 This page maps each .NET type to its JVM type, says how the JVM form works where .NET leans on something the JVM
@@ -16,6 +16,7 @@ does not have, and says what the later nodes find ready.
 | `JasperFx.Events` (root) | `net.jasperfx.events` |
 | `JasperFx.Events.Projections`, `.Aggregation`, and `ISubscriptionSource` and `SubscriptionType` | `net.jasperfx.projections` |
 | `JasperFx.Events.Projections.Composite` | `net.jasperfx.projections.composite` |
+| `Marten.Events.Projections.Flattened` (Marten `V10.7.0`) | `net.jasperfx.projections.flattened` |
 | `JasperFx.Events.Grouping` | `net.jasperfx.events.grouping` |
 | `JasperFx.Events.Daemon` | `net.jasperfx.events.daemon` |
 | `JasperFx.Events.Daemon.HighWater` | `net.jasperfx.events.daemon.highwater` |
@@ -174,6 +175,25 @@ that names the classes does.
 | `Projections/ProjectionWrapper` | `ProjectionWrapper` and `ProjectionWrapping` |
 | `Subscriptions/ISubscriptionSource` | `SubscriptionSource` (in `net.jasperfx.projections`): the contract a projection source extends; the rest of `Subscriptions` is `subscriptions-side-effects` |
 | `Descriptors/SubscriptionType` | `SubscriptionType` (in `net.jasperfx.projections`), with `dotNetName()`; the rest of `Descriptors` is `diagnostics-explorer` |
+
+### Flat-table projections (Marten)
+
+| Marten | JVM |
+|---|---|
+| `Flattened/FlatTableProjection` | `flattened.FlatTableProjection`: the declaration, the handler per event class, `configureForStore`, and the statements of a page of events as data; the schema objects and the parameter binding are the store's |
+| `Flattened/FlatTableProjection.Validation` | `FlatTableProjection.assembleAndAssertValidity()`, Marten's two messages |
+| `Flattened/StatementMap` | `flattened.StatementMap<T>`: `map`, `incrementBy`, `increment`, `decrementBy`, `decrement`, `setValue`, the function's name and its parameter values in order |
+| `Flattened/MemberMap` | `ColumnMap.Member`, with the column name rule in `FlatTableNames.columnNameFor` |
+| `Flattened/IncrementMap` | `ColumnMap.Increment` |
+| `Flattened/DecrementMap` | `ColumnMap.Decrement` |
+| `Flattened/SetValueMap` | `ColumnMap.SetString`, `ColumnMap.SetInt` |
+| `Flattened/IColumnMap` | `ColumnMap`, a sealed interface of records; the SQL fragments of its members are the store's |
+| `Flattened/ColumnMapType` | `ColumnMap.Kind` |
+| `Flattened/EventDeleter` | `flattened.EventDeleter<T>` |
+| `Flattened/IEventHandler` | `flattened.FlatTableEventHandler` |
+| `Flattened/SchemaNameSource` | `flattened.SchemaNameSource` |
+| `Flattened/SqlOperation` | `flattened.FlatTableStatement` (`Upsert`, `Delete`) and `FlatTableOperations`, which a store's session implements |
+| `Flattened/FlatTableUpsertFunction` | only `StatementMap.isPartialMapping()`; the function's text is the store's |
 
 ### Grouping and slicing
 
@@ -415,6 +435,62 @@ the names its dead letters are stored under. A composite's plan covers its membe
 out (`teardownDataOnRebuild(false)`) clears nothing of its own. `resolveTables(resolver)` turns the plan into
 table names through the store's `ProjectionTableResolver`.
 
+## A flat table projection
+
+JasperFx.Events has no flat table type: the model is Marten's (`Marten.Events.Projections.Flattened`, `V10.7.0`),
+built on a table, on functions and on SQL. By the lead's answer on the issue, `net.jasperfx.projections.flattened`
+holds the part with no database in it, and the node that runs flat tables in the store
+(`inline-projections`) builds the schema objects and the statements from it.
+
+```java
+public final class OrderTotals extends FlatTableProjection {
+    public OrderTotals() {
+        super("order_totals", SchemaNameSource.DOCUMENT_SCHEMA);
+        table().addColumn("id", UUID.class).asPrimaryKey();
+
+        project(OrderPlaced.class, map -> {
+            map.map("customer.name");                                     // column customer_name
+            map.map("amount");
+            map.setValue("status", "open");
+            map.setValue("lines", 0);
+        });
+        project(LineAdded.class, map -> {
+            map.incrementBy("amount", BigDecimal.class, LineAdded::price); // a function, no reflection
+            map.increment("lines");
+        }, LineAdded::orderId);
+        delete(OrderCancelled.class, "orderId");
+    }
+}
+```
+
+- **A member is named by a path of the names the event class declares**, where Marten takes a member expression:
+  `map("amount")`, `map("address.city")`. The members are found when the path is declared (a record component, a
+  method of that name, a getter, a field) and a path the class does not have is refused there. **The explicit
+  form** names the column, the value's type and a function, and reads nothing by reflection. The row is the
+  event's stream unless the declaration names a member or a function for the primary key.
+- **The names are Marten's text**, because both runtimes share the table (`FlatTableNames`): a column is each
+  member name of the path in System.Text.Json's lower snake case, joined with an underscore, which is the same
+  text for `customerName` as for .NET's `CustomerName`; the function of an event type is
+  `mt_upsert_<table>_<event>` in lower case, the event named as .NET's `NameInCode` names it (a nested class with
+  the classes around it) and sanitized as JasperFx sanitizes it. A generic event class has another function name
+  on each runtime, since only .NET's name carries the type arguments.
+- **`incrementBy` and `decrementBy` read a value; `increment` and `decrement` count by one.** Marten has one name
+  for both forms, told apart by a member expression against a column name; here both are strings.
+- **A column** carries its name, the JVM type of its values, whether it is the key and whether it takes nulls
+  (`FlatTable`, `FlatTableColumn`). A column map declares its column if the table has none of that name, whatever
+  the case of its letters. The database type of a column is the store's decision.
+- **Validity** is Marten's: exactly one primary key column, and at least one event type. An event envelope, an
+  interface or an abstract class is refused as an event type where it is declared.
+- **What an event does is data**: `statementFor(event)` gives a `FlatTableStatement.Upsert` (the function's
+  name, then the primary key and each value a map reads, in the order declared) or a `Delete` (the key column
+  and the key), and `apply` hands each to the session through `FlatTableOperations`. Every value is for a bound
+  parameter; a value is as the event holds it, and the store turns an enum or a wrapped identifier into what its
+  column takes. `StatementMap.isPartialMapping()` is Marten's rule for which event types only update a row.
+- **`configureForStore(documentSchema, eventSchema, streamIdentity)`** is what Marten reads from the store when
+  it builds the schema objects: it moves the table to the schema its `SchemaNameSource` names, fixes the primary
+  key of a row that is its stream, and registers the table to be emptied by a rebuild.
+- An event class is matched exactly, as in Marten, and the last declaration for a class counts.
+
 ## What works differently from .NET
 
 - **`AsyncOptions`** keeps every setting and every starting-position rule (`subscribeFromPresent`,
@@ -504,6 +580,13 @@ table names through the store's `ProjectionTableResolver`.
   `ProjectionSource.buildForInline()` for the save. The store's existing single-stream registration
   (`projections.add(projection, lifecycle)`, `projections.snapshot(...)`) stays as it is beside the graph until a
   node gives single-stream projections a source.
+- **Flat tables in the store** (`inline-projections`): `FlatTableProjection` whole. The store calls
+  `configureForStore`, builds the table from `table()` (the columns in order, the key, the nulls, a database
+  type per value type) and one function per `StatementMap` under `functionName()` from its `columnMaps()` and
+  `isPartialMapping()`, and implements `FlatTableOperations` on its session to queue an `Upsert` as a call of the
+  function and a `Delete` as a delete by the key, in the unit of work's composite. A text or a number of a
+  `setValue` goes into the function's body as an escaped literal. What a store adds for its own tables
+  (indexes, foreign keys, a column's database type by hand) is the store's API over the same declaration.
 - **Composite projections** (`daemon-core`): `CompositeProjection` with its stages and member shard names,
   `ExecutionStage.memberRange` and `propagate`, `CompositeProjectionSource.processRange`, `membersToTearDown`,
   and under them `EventRange.upstream`, `AggregateCacheSource`, `SliceGroup.upstream`, `Updated<T>` and
@@ -548,4 +631,6 @@ Of the files that were translated, these parts were left to the node that runs t
 | the conventional `Project` / `Create` / `Transform` methods of an event projection | not ported | handlers registered by event class are the JVM form |
 | the container-scoped wrappers (`ContainerScoped/`) and the parts of the teardown plan that read through them | a framework integration | they resolve a projection from a service container |
 | `CompositeExecution`, `CompositeReplayExecutor`, the once-only logging of a composite's warnings | `daemon-core`, `rebuilds` | threads, a database |
+| Marten's `FlatTableUpsertFunction` text, `ParameterSetter`, `RelayParameterSetter`, `IParameterSetter`, `EventForwarder`, and the enum and value-type storage of a flat table's parameters | `inline-projections` | SQL and parameter binding, which read the store's options |
+| Marten's `KebabConverter` | not ported | nothing in Marten 10.7.0 calls it |
 | the conventional steps of an aggregation (`CreateEvent`, `ProjectEvent`, `DeleteEvent` lambdas, method discovery) | not ported | `evolve` is the JVM form; conventional methods are the KSP processor's |
