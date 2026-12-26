@@ -16,6 +16,8 @@ import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.projections.SingleStreamProjection
 import net.jasperfx.projections.SnapshotLifecycle
+import net.jasperfx.weasel.CommandException
+import net.jasperfx.weasel.migrations.DatabaseValidationException
 import net.jasperfx.weasel.schema.AutoCreate
 import net.jasperfx.weasel.schema.SchemaPatchDifference
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -519,6 +521,42 @@ class EventTagSchemaTests : OneOffConfigurationsContext("events_tag_schema") {
         val definition = rows.functionDefinition("mt_quick_append_events")
         val second = definition.indexOf("tag_b_second_values")
         assertTrue(second in 1 until definition.indexOf("tag_a_first_values"), definition)
+    }
+
+    /**
+     * The function takes a tag array for each type, and two stores on one schema may have the types in another order
+     * (JasperFx/marten#6490). The JVM names the parameters in its call, so a store that does not migrate still writes each
+     * tag to its own table; a type the function has no parameter for fails the save, and nothing is written.
+     */
+    @Test
+    fun a_function_with_the_tag_types_in_another_order_never_swaps_two_tags() {
+        fun types(vararg tags: Pair<Class<*>, String>, autoCreate: AutoCreate = AutoCreate.ALL) = storeOptions(cleanAll = autoCreate != AutoCreate.NONE) { options ->
+            options.autoCreate(autoCreate)
+            options.events { events ->
+                events.addEventType(MatchNoted::class.java)
+                for ((type, suffix) in tags) events.registerTagType(type, suffix)
+            }
+        }
+        val team = TeamId(UUID.randomUUID())
+        val student = EnrollmentStudentId(UUID.randomUUID())
+        types(TeamId::class.java to "team", EnrollmentStudentId::class.java to "student")
+        store.storage.applyAllConfiguredChangesToDatabase()
+
+        types(EnrollmentStudentId::class.java to "student", TeamId::class.java to "team", autoCreate = AutoCreate.NONE)
+        assertThrows(DatabaseValidationException::class.java) { store.storage.assertDatabaseMatchesConfiguration() }
+        store.lightweightSession().use {
+            it.events.append(UUID.randomUUID(), it.events.buildEvent(MatchNoted("both")).withTags(listOf(team, student)))
+            it.saveChanges()
+        }
+        assertEquals(listOf(listOf<Any?>(team.value)), rows.select("value", "mt_event_tag_team"))
+        assertEquals(listOf(listOf<Any?>(student.value)), rows.select("value", "mt_event_tag_student"))
+
+        types(EnrollmentStudentId::class.java to "student", EnrollmentCourseId::class.java to "course", autoCreate = AutoCreate.NONE)
+        store.lightweightSession().use {
+            it.events.append(UUID.randomUUID(), it.events.buildEvent(MatchNoted("one unknown")).withTags(listOf(student, EnrollmentCourseId(UUID.randomUUID()))))
+            assertEquals("42883", (assertThrows(CommandException::class.java) { it.saveChanges() }.cause as java.sql.SQLException).sqlState)
+        }
+        assertEquals(1L, rows.count("mt_events"))
     }
 
     /** A suffix is an identifier wherever it is used: quoted in the tables and in the function, escaped in a key. */

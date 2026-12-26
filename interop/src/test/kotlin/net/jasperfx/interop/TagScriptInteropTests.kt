@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.databind.JsonNode
 import java.time.LocalDate
 import java.util.TreeMap
@@ -569,7 +570,7 @@ class TagScriptInteropTests {
         return theirs.anonymous(dotnet(side, listOf(script(theirs))).single()) to mine.anonymous(side.run(script(mine)))
     }
 
-    /** Marten joins the table of every tag type in the query, so an event with one of the tags is not found. */
+    /** Marten joins the table of every tag type in the query, so an event with one of the tags is not found. JasperFx/marten#6487. */
     @Test
     fun events_exist_over_two_tag_types_misses_an_event_with_one_of_them_on_marten() {
         val (marten, jvm) = both(TagShapes.GUIDS) { v ->
@@ -583,7 +584,7 @@ class TagScriptInteropTests {
         assertEquals(marten[2].result, jvm[2].result)
     }
 
-    /** Marten writes the day itself and asks for it with a parameter that Npgsql sends as an infinite date. */
+    /** Marten writes the day itself and asks for it with a parameter that Npgsql sends as an infinite date. JasperFx/marten#6488. */
     @Test
     fun an_event_tagged_with_the_first_or_the_last_day_is_not_found_on_marten() {
         for (day in listOf("0001-01-01", "9999-12-31")) {
@@ -601,11 +602,12 @@ class TagScriptInteropTests {
 
     /**
      * Marten writes the second tag of one type by the event's id and the *session's* tenant, so for an event appended
-     * through `ForTenant` the tag is written nowhere.
+     * through `ForTenant` the tag is written nowhere (JasperFx/marten#6486). Under `Quick` a start writes every tag that way.
      */
-    @Test
-    fun the_second_tag_of_one_type_is_lost_for_a_nested_tenant_on_marten() {
-        val (marten, jvm) = both(TagShapes.CONJOINED) { v ->
+    @ParameterizedTest
+    @ValueSource(strings = [TagShapes.CONJOINED, TagShapes.CONJOINED_KEYS_QUICK])
+    fun the_second_tag_of_one_type_is_lost_for_a_nested_tenant_on_marten(shape: String) {
+        val (marten, jvm) = both(shape) { v ->
             listOf(open(null), append(v.stream(0), taken("ann", v.course(0), v.course(1))).copy(tenant = RED), save, open(RED),
                 Call("query", where = listOf(Where(v.course(0))), tags = true), Call("query", where = listOf(Where(v.course(1))), tags = true))
         }
@@ -614,16 +616,25 @@ class TagScriptInteropTests {
         assertEquals(emptyList<String>(), marten[5].result)
         assertEquals(listOf("seat_taken ann of red v1 tags [course 0, course 1]"), jvm[4].result)
         assertEquals(jvm[4].result, jvm[5].result)
+
+        val (martenStart, jvmStart) = both(shape) { v ->
+            listOf(open(null), start(v.stream(0), taken("ann", v.course(0), v.course(1))).copy(tenant = RED), save, open(RED),
+                Call("query", where = listOf(Where(v.course(0))), tags = true), Call("query", where = listOf(Where(v.course(1))), tags = true))
+        }
+        assertEquals(if (shape == TagShapes.CONJOINED) listOf("seat_taken ann of red v1 tags [course 0]") else emptyList(), martenStart[4].result)
+        assertEquals(emptyList<String>(), martenStart[5].result)
+        assertEquals(jvm.takeLast(2).map { it.result }, jvmStart.takeLast(2).map { it.result })
     }
 
     /**
      * Marten writes the version rows of a save, and checks those of a boundary, for the tenant of the *session* that is
      * saved, whatever tenant its `ForTenant` sessions wrote for. An append of `red` made that way moves no version a
-     * boundary of `red` checks, and the boundary commits over it. The JVM's rows are the events' own tenant's.
+     * boundary of `red` checks, and the boundary commits over it. The JVM's rows are the events' own tenant's. JasperFx/marten#6484.
      */
-    @Test
-    fun an_append_through_a_nested_tenant_does_not_conflict_on_marten() {
-        val (marten, jvm) = both(TagShapes.CONJOINED) { v ->
+    @ParameterizedTest
+    @ValueSource(strings = [TagShapes.CONJOINED, TagShapes.CONJOINED_KEYS_QUICK])
+    fun an_append_through_a_nested_tenant_does_not_conflict_on_marten(shape: String) {
+        val (marten, jvm) = both(shape) { v ->
             listOf(open(RED), open(null, "b"), fetch(*by(v.course(0))), append(v.stream(0), taken("bea", v.course(0))).copy(session = "b", tenant = RED),
                 save.by("b"), decide(taken("ann", v.course(0))), save, Call("query", where = by(v.course(0)).asList()))
         }
@@ -635,10 +646,11 @@ class TagScriptInteropTests {
         assertEquals(1, jvm[7].result.size)
     }
 
-    /** Two decisions on one boundary of `red`, each through `ForTenant`: Marten commits both, and the JVM one. */
-    @Test
-    fun two_boundaries_of_nested_tenants_both_commit_on_marten() {
-        val (marten, jvm) = both(TagShapes.CONJOINED) { v ->
+    /** Two decisions on one boundary of `red`, each through `ForTenant`: Marten commits both, and the JVM one. JasperFx/marten#6484. */
+    @ParameterizedTest
+    @ValueSource(strings = [TagShapes.CONJOINED, TagShapes.CONJOINED_KEYS_QUICK])
+    fun two_boundaries_of_nested_tenants_both_commit_on_marten(shape: String) {
+        val (marten, jvm) = both(shape) { v ->
             fun Call.ofRed(session: String) = copy(session = session, tenant = RED)
             listOf(open(null), open(null, "b"), fetch(*by(v.course(0))).ofRed("a"), fetch(*by(v.course(0))).ofRed("b"),
                 decide(taken("ann", v.course(0))).ofRed("a"), decide(taken("bea", v.course(0))).ofRed("b"), save, save.by("b"))
@@ -650,7 +662,7 @@ class TagScriptInteropTests {
 
     /**
      * With single tenancy a tag's events are everybody's, and the version rows are still the session's tenant's: two
-     * sessions that name different tenants both commit on one boundary. The JVM does what Marten does here; the rows
+     * sessions that name different tenants both commit on one boundary (JasperFx/marten#6485). The JVM does what Marten does here; the rows
      * would differ otherwise.
      */
     @Test

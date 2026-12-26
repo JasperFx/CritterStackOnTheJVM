@@ -1184,30 +1184,32 @@ boundary has one more read on both, of what moved it.
 **The boundaries are the same**, in fourteen scripts of decisions and what they lose to, and two with a session of each
 tenant: which save is refused, the tags, the sequence and the event type its `DcbConcurrencyException` names, its message but for Marten's link
 at the end, and the rows afterwards. **With single tenancy the version rows carry the tenant of the session** on both,
-so two sessions that name different tenants of such a store both commit on one boundary.
+so two sessions that name different tenants of such a store both commit on one boundary (JasperFx/marten#6485).
 
 **The values of a tag type are listed the same**, for each kind of value and by tenant: the text, the order, the counts, the
 first and last sequence and the next page. **A tag that is the stream's identity puts the event into the same stream** on
 both, one either runtime started, and an event with two such values is refused by both.
 
-**What Marten 10.7.0 does on its own** (told to the lead on #51; nothing was filed from here):
+**What Marten 10.7.0 does on its own** (told to the lead on #51, who filed them):
 
 - **`EventsExistAsync` with conditions over two tag types answers false** for an event that has one of the two tags,
   alone and in a batch, where `QueryByTagsAsync` with the same query returns that event. The JVM answers true.
+  JasperFx/marten#6487.
 - **A day tag of 0001-01-01 or 9999-12-31 is stored and never found** by a read by tags; `EventQuery.TagValues` finds it.
   Both runtimes store the day itself. Marten asks for it with a parameter that Npgsql sends as `-infinity` or `infinity`;
-  the JVM finds it.
+  the JVM finds it. JasperFx/marten#6488.
 - **A second tag of one type on an event appended through `ForTenant` of a tenantless session is written nowhere**
-  under conjoined tenancy. The JVM writes it.
+  under conjoined tenancy, and under the `Quick` append mode so is every tag of an event that starts a stream. The JVM
+  writes them. JasperFx/marten#6486.
 - **That save moves the version rows of the outer session's tenant,** `*DEFAULT*`, and not of the event's. So an
   append through `ForTenant("red")` does not conflict with a boundary a session of `red` read, and two boundaries read
-  through `ForTenant` of two sessions both commit. The JVM refuses the second save in both cases.
+  through `ForTenant` of two sessions both commit. The JVM refuses the second save in both cases. JasperFx/marten#6484.
 - **A save that failed and is made again on the same session sends the first attempt's event operations once more,**
   beside the new ones: an appended event is stored twice, as versions 1 and 2, and a stream that was to be started
   collides with itself (`ExistingStreamIdCollisionException`, also where the first failure was a lost boundary). It
   needs no tags. The JVM makes the same save again and stores the event once.
 - **A table suffix with an upper-case letter fails every tagged append and read** over 42P01: the table is created under
-  a quoted name and used under an unquoted one.
+  a quoted name and used under an unquoted one. JasperFx/marten#6489.
 - **Tag types found from `[DcbTag]` members are registered in no order a second store can work out:** for events added as
   Moved, Priced, Aired the order was term, ledger, student, course, room, day, the same in six processes. The order is
-  that of the function's parameters, so both stores name their tag types.
+  that of the function's parameters, so both stores name their tag types. JasperFx/marten#6490.

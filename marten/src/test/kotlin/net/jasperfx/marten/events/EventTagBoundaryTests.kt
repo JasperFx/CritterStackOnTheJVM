@@ -682,6 +682,49 @@ abstract class EventTagBoundaryTestsBase(schema: String, mode: EventAppendMode) 
         }
         assertNotEquals(0, open("red").use { it.events.queryByTags(EventTagQuery().or(course)).size })
     }
+
+    /** Two decisions of one tenant, each through `forTenant` of a session of nobody's: Marten 10.7.0 commits both (JasperFx/marten#6484). */
+    @Test
+    fun two_boundaries_of_one_tenant_through_other_sessions_elect_one_winner() {
+        enrollments(tenancy = TenancyStyle.CONJOINED)
+        val course = CourseId(UUID.randomUUID())
+        val query = EventTagQuery().or(course)
+
+        store.lightweightSession().use { first ->
+            store.lightweightSession("blue").use { second ->
+                for (session in listOf(first, second)) {
+                    val red = session.forTenant("red")
+                    red.events.fetchForWritingByTags<StudentCourseEnrollment>(query)
+                        .appendOne(red.events.buildEvent(StudentEnrolled("Alice", "Math")).withTag(course))
+                }
+                second.saveChanges()
+                conflictOf(first)
+            }
+        }
+        assertEquals(1, open("red").use { it.events.queryByTags(query) }.size)
+    }
+
+    /**
+     * With single tenancy the version rows are the tenant's the session names, as Marten's are, so sessions that name
+     * two tenants do not see one another's decisions: a gap of both runtimes (JasperFx/marten#6485).
+     */
+    @Test
+    fun sessions_that_name_two_tenants_of_a_single_tenancy_store_both_commit() {
+        enrollments()
+        val course = CourseId(UUID.randomUUID())
+        open("red").use { red ->
+            open("blue").use { blue ->
+                for (session in listOf(red, blue)) {
+                    boundary(session, EventTagQuery().or(course))
+                    // each to a stream of its own: through the boundary both would go to the course's, which has one tenant
+                    session.events.append(UUID.randomUUID(), tagged(session, StudentEnrolled("Alice", "Math"), course))
+                }
+                red.saveChanges()
+                blue.saveChanges()
+            }
+        }
+        assertEquals(2, store.querySession().use { it.events.queryByTags(EventTagQuery().or(course)) }.size)
+    }
 }
 
 class EventTagBoundaryTests : EventTagBoundaryTestsBase("events_tag_boundaries", EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS)

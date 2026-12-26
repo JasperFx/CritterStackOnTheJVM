@@ -250,20 +250,28 @@ The aggregate needs no id. It is folded by a registered projection, which is the
 conventional methods; a Kotlin class with no id member carries `@Aggregate`, the counterpart of `[BoundaryAggregate]`.
 
 **Tenants.** Under conjoined tenancy a boundary reads and checks its own tenant's events, also through
-`forTenant(…)`. With single tenancy the version rows carry the tenant the *session* names, as in Marten, so two
-sessions that name different tenants of such a store do not see one another's decisions: name no tenant there.
+`forTenant(…)`: a version row belongs to the tenant of the stream the event was appended to, and a boundary to the tenant
+of the session, or of the `forTenant` session, that fetched it.
+
+**With single tenancy, name no tenant on a session that decides over tags.** The version rows carry the tenant the *session* names,
+as in Marten, while the reads find every tenant's events. So two sessions that name different tenants of such a store both
+commit over one boundary, on either runtime (measured; JasperFx/marten#6485). The stored value stays Marten's: a change on
+one side alone would hide each runtime's decisions from the other.
 
 ## With a .NET store on the same schema
 
 - **The same tag types, with the same suffixes, in the same order.** They are parameters of
   `mt_quick_append_events`, so two stores that differ replace one another's function as stores with
-  [different event settings](EVENTS.md#with-a-net-store-on-the-same-schema) do. The error of a mismatch says so.
+  [different event settings](EVENTS.md#with-a-net-store-on-the-same-schema) do. The error of a mismatch says so. The JVM's
+  assert reports another order of the types, and its append names each tag parameter, so a function in another order never
+  puts a tag into another type's table; a type the function does not know fails the save over 42883 (tested). Marten passes
+  the arrays by position *(from its source; JasperFx/marten#6490)*.
 - **Name every tag type in both stores.** Each store finds the types of its `[DcbTag]` / `@DcbTag` members and of its
   aggregates' ids in an order of its own: Marten's is neither the order of the registrations nor the alphabet
-  (measured).
+  (measured; JasperFx/marten#6490).
 - **The same `DcbConflictScope`.**
 - **A suffix in lower case.** Marten quotes the table's name when it creates it and not when it writes to it, so a
-  suffix with an upper-case letter fails every tagged append there over 42P01 (measured). The JVM quotes both.
+  suffix with an upper-case letter fails every tagged append there over 42P01 (measured; JasperFx/marten#6489). The JVM quotes both.
 - The names of the event types are part of the version rows, so both stores
   [name an event alike](EVENTS.md#event-type-names).
 
@@ -275,15 +283,16 @@ configurations, and finds the same events, tags, aggregates, listed values and r
 Each of the first five was measured on the released package.
 
 - **`eventsExist` over tags of several types counts an event with any of them.** Marten's answers true only for an
-  event that carries a tag of each type, where its own query finds the event.
+  event that carries a tag of each type, where its own query finds the event (JasperFx/marten#6487).
 - **A day tag of 0001-01-01 or 9999-12-31 is found.** Both runtimes store the day itself. Marten's
-  reads by tags then ask for it with a parameter that Npgsql sends as `-infinity` or `infinity`, and never find it.
+  reads by tags then ask for it with a parameter that Npgsql sends as `-infinity` or `infinity`, and never find it (JasperFx/marten#6488).
 - **A second tag of one type on an event of `forTenant(…)` is stored.** Marten, from a session with no tenant of its
-  own under conjoined tenancy, looks for the event under the outer session's tenant and writes the tag nowhere.
+  own under conjoined tenancy, looks for the event under the outer session's tenant and writes the tag nowhere. Under its `Quick` append mode every tag
+  of an event that starts a stream is lost that way (measured; JasperFx/marten#6486).
 - **The version rows a save moves are those of the events' tenant,** also through `forTenant(…)`; Marten moves the
   outer session's. The table and its columns are the same. So on Marten an append through `ForTenant("red")` does not
   conflict with a boundary of `red`, and two boundaries read through `ForTenant` both commit; on the JVM the second
-  one is refused.
+  one is refused (the owner's decision on #51; JasperFx/marten#6484).
 - **A save that failed and is made again on the same session is the same save.** Marten sends the first attempt's
   event operations a second time: an appended event is stored twice, and a stream that was to be started collides
   with itself, which hides a lost decision behind an `ExistingStreamIdCollisionException`.
@@ -297,9 +306,8 @@ Each of the first five was measured on the released package.
 
 ### Choices the owner can overrule
 
-1. The four differences above that answer what Marten does not: `eventsExist` over several types, the two extreme
-   days, the surplus tag and the version rows through `forTenant`. The tenant of a version row waits for the answer
-   to the question on the issue.
+1. The three differences above that answer what Marten does not: `eventsExist` over several types, the two extreme
+   days and the surplus tag. (The tenant of a version row is the owner's own decision.)
 2. A tag type's value is one of Marten's six kinds. JasperFx's `ushort` and `uint` have no JVM twin.
 3. The tag types a store finds are registered after the explicit ones, the aggregates' ids in the order of the
    projections and then the members in the order of the event types.

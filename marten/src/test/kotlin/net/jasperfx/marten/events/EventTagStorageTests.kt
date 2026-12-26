@@ -445,6 +445,29 @@ abstract class EventTagStorageTestsBase(schema: String, mode: EventAppendMode) :
         assertNotNull(version("team", team.value, "two"))
     }
 
+    /**
+     * Every tag of an event made through `forTenant` is that tenant's, whether the append function writes it or a
+     * statement behind it, for an append and for a start, and so are the versions the save moves. Marten 10.7.0 loses
+     * the ones it writes behind the function (JasperFx/marten#6486) and moves another tenant's versions (#6484).
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun every_tag_of_an_event_of_another_tenant_is_that_tenants(started: Boolean) {
+        teams(conjoined = true)
+        val tags = List(3) { TeamId(UUID.randomUUID()) }
+        store.lightweightSession().use { outer ->
+            val red = outer.forTenant("red").events
+            val event = red.buildEvent(MatchNoted("red")).withTags(tags + SeasonCode("2027"))
+            if (started) red.startStream(UUID.randomUUID(), event) else red.append(UUID.randomUUID(), event)
+            outer.saveChanges()
+        }
+
+        for (tag in tags) assertEquals(1, eventsTaggedWith(tag, "red").size)
+        assertEquals(List(3) { listOf<Any?>("red") }, rows.select("tenant_id", "mt_event_tag_team"))
+        assertEquals(listOf(listOf<Any?>("red")), rows.select("distinct tenant_id", "mt_dcb_tag_version"))
+        assertEquals(8, rows.select("version", "mt_dcb_tag_version").size)
+    }
+
     // =========== Marten: deleting_tagged_events.cs and Bug_6078_operations_move_dcb_tag_versions.cs
 
     @Test

@@ -724,6 +724,10 @@ let's keep a separate test run for the migrations and low level database executi
   order (`dcbConflictScope` says which). `queryByTags`, `aggregateByTags` and `eventsExist`, on a session and in a batch, and
   the tag filters of `EventQuery`, are one round trip each. **Marten's bugs are not copied:** `eventsExist` over two tag
   types, the two extreme days, and a second tag through `forTenant` (each measured, `interop/README.md`'s twentieth finding).
+  **A version row's tenant (the owner, 2026-12-26):** conjoined, the stream's, and a boundary's the tenant of the session or
+  `forTenant` session that fetched it, where Marten 10.7.0 writes the outer session's (JasperFx/marten#6484); with single tenancy the
+  session's, as Marten, so two sessions naming different tenants both commit (JasperFx/marten#6485). The append names its
+  tag parameters, so a function with the types in another order never swaps two tags.
 - **Fetch for writing by tags (#51, second push, `docs/marten/DCB.md`):** `session.events.fetchForWritingByTags(type, query)`,
   alone and in a batch, returns an `EventBoundary<T>`: one round trip, the version rows first and then the events. **The
   check is part of the save's own composite,** in the one ordered pass that moves the save's version rows, so it costs no
