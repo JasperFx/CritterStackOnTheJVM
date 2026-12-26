@@ -704,7 +704,7 @@ let's keep a separate test run for the migrations and low level database executi
   weasel table for an index, a default or a column type. Where the JVM differs (marten#6468, each measured): a name
   with upper-case letters is quoted, where every save of such a table fails on Marten; the statements exist under
   `AutoCreate.NONE`; and two event types that would share a function are refused when the store is built, where Marten
-  writes the first with the second one's mapping (the owner, 2026-12-26: "do not recreate the Marten bug").
+  writes both with the mapping of one of them (the owner, 2026-12-26: "do not recreate the Marten bug").
 - **Metadata, soft delete and hierarchies (#37, `docs/marten/DOCUMENTS.md`):** the table has Marten 10's metadata
   columns with Marten 10's defaults: `mt_version`, `mt_last_modified` and `mt_dotnet_type` on, `mt_created_at`,
   `correlation_id`, `causation_id`, `last_modified_by` and `headers` opt-in. A member annotation

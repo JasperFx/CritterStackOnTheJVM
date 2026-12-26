@@ -214,10 +214,11 @@ holds the weasel table itself.
   JasperFx/marten#6468). The JVM's function for such a table therefore has another text than Marten's, and each
   runtime's migration replaces the other's: share a table under a lower-case name.
 - **Two event types that would share a function are refused** when the store is built. The function's name has the event
-  type's simple name, so `sales.OrderPlaced` and `web.OrderPlaced` in one table collide. Marten 10.7.0 replaces the
-  first function with the second and writes the first event with the second one's mapping, with no error (measured,
-  [JasperFx/marten#6468](https://github.com/JasperFx/marten/issues/6468)). The owner's decision (2026-12-26): "do not recreate the Marten bug". The refusal
-  names both types and the function; give one class another name, or a table of its own.
+  type's simple name, so `sales.OrderPlaced` and `web.OrderPlaced` in one table collide. Marten 10.7.0 lets one
+  function replace the other and writes both events with the mapping that is left, with no error; which one is left
+  differs from process to process (measured, [JasperFx/marten#6468](https://github.com/JasperFx/marten/issues/6468)).
+  The owner's decision (2026-12-26): "do not recreate the Marten bug". The refusal names both types and the function;
+  give one class another name, or a table of its own.
 - **The statements are built with the store.** Marten builds them while it lists its schema objects: under
   `AutoCreate.None`, in a process where nothing has listed them, every save with an event of the projection fails
   (measured, JasperFx/marten#6468).
