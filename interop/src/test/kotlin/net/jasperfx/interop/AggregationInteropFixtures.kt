@@ -106,12 +106,6 @@ object AggregationInteropShapes {
     const val KEYS = "aggregation-interop-string"
     const val KEYS_QUICK = "aggregation-interop-string-quick"
 
-    /**
-     * [GUIDS] on the .NET side with `Events.AutoDiscoverTagTypes` left on, Marten's default: the JVM store's settings
-     * are those of [GUIDS], and the test records what Marten's schema has more.
-     */
-    const val GUIDS_DISCOVERED_TAGS = "aggregation-interop-discovered-tags"
-
     /** The shapes both runtimes hold the same schema for. */
     val names: List<String> = listOf(GUIDS, GUIDS_QUICK, KEYS, KEYS_QUICK)
 
@@ -120,8 +114,8 @@ object AggregationInteropShapes {
     fun quick(shape: String): Boolean = shape == GUIDS_QUICK || shape == KEYS_QUICK
 
     /**
-     * As `AggregationInteropShapes` in the console, which also turns `Events.AutoDiscoverTagTypes` off: the JVM
-     * store has no tag tables, and Marten makes one for a strong-typed aggregate id unless told not to.
+     * As `AggregationInteropShapes` in the console. Neither store registers a tag type, and each finds one: the
+     * strong-typed id of an aggregate, with its tag table and its parameter of the append function (#51).
      */
     fun configure(shape: String, options: StoreOptions.Builder) {
         options.events { events ->

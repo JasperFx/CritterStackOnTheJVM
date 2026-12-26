@@ -4,12 +4,9 @@ import com.zaxxer.hikari.HikariDataSource
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.QuerySession
 import net.jasperfx.marten.testing.TestDataSource
-import net.jasperfx.weasel.schema.SchemaObjects
-import net.jasperfx.weasel.testing.Db
 import net.jasperfx.weasel.testing.Results
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.JsonNode
@@ -317,58 +314,6 @@ class AggregationInteropTests {
         }
 
         assertTrue(differences.isEmpty(), "${differences.size} differences on $shape:\n  - " + differences.joinToString("\n  - "))
-    }
-
-    /**
-     * The four configurations turn `Events.AutoDiscoverTagTypes` off on the .NET side. Left on, Marten's default, a
-     * strong-typed aggregate id is a DCB tag type: this is what Marten then has that the JVM store has not, pinned
-     * so that the requirement stays true (`interop/README.md`, finding 16).
-     */
-    @Test
-    fun `left on its default, Marten makes a tag type of a strong-typed aggregate id, which the JVM store has not`() {
-        DotnetHarness.assumeAvailable()
-        val shape = AggregationInteropShapes.GUIDS_DISCOVERED_TAGS
-
-        // the schema Marten creates: three objects the JVM store does not define, and another form of the function
-        val byDotnet = InteropShapes.schemaFor(shape)
-        DotnetHarness.run("create-schema", shape, byDotnet)
-        val objects = JvmStoreSchema.objectsFor(shape, byDotnet)
-        val (unknown, changed) = Db.connect().use { conn ->
-            val known = objects.map { it.identifier.name.value }.toSet()
-            SchemaSnapshot.read(conn, byDotnet).names.filter { it.substringAfter(' ') !in known }.map { it.substringAfter(' ') }.sorted() to
-                SchemaDiff.of(conn, objects).toString()
-        }
-        assertEquals(listOf("mt_dcb_tag_version", "mt_dcb_tag_version_sequence", "mt_event_tag_edge_typed_id"), unknown)
-        assertEquals("mt_quick_append_events: UPDATE", changed.trim())
-        val parameters = Db.connect().use { conn ->
-            conn.prepareStatement(
-                "select pg_get_function_identity_arguments(p.oid) from pg_proc p join pg_namespace n on n.oid = p.pronamespace " +
-                    "where n.nspname = ? and p.proname = 'mt_quick_append_events'",
-            ).use { ps ->
-                ps.setString(1, byDotnet)
-                ps.executeQuery().use { rs -> rs.next(); rs.getString(1) }
-            }
-        }
-        assertTrue("tag_edge_typed_id_values character varying[]" in parameters, parameters)
-
-        // and the schema the JVM store creates, as Marten sees it
-        val byJvm = InteropShapes.schemaFor(shape, "_jvm")
-        Db.connect().use { conn -> SchemaObjects.dropSchema(conn, byJvm) }
-        JvmStoreSchema.storeFor(shape, byJvm).use { it.storage.applyAllConfiguredChangesToDatabase() }
-        val deltas = DotnetHarness.run("assert-schema", shape, byJvm)["deltas"].items()
-            .filter { it["difference"].asString() != "None" }
-            .map { it["name"].asString().substringAfter('.') + ": " + it["difference"].asString() }.sorted()
-        assertEquals(
-            listOf("mt_dcb_tag_version: Create", "mt_dcb_tag_version_sequence: Create", "mt_event_tag_edge_typed_id: Create", "mt_quick_append_events: Update"),
-            deltas,
-        )
-
-        Results.line(file, "# A strong-typed aggregate id with `Events.AutoDiscoverTagTypes` left on: Marten ${DotnetHarness.martenVersion} (PostgreSQL ${postgresMajor()})")
-        Results.line(file, "")
-        Results.line(file, "- Marten's schema has, beyond the JVM store's objects: ${unknown.joinToString(", ") { "`$it`" }}.")
-        Results.line(file, "- Its `mt_quick_append_events` is `($parameters)`.")
-        Results.line(file, "- Against the schema the JVM store creates, Marten's migration is: ${deltas.joinToString("; ")}.")
-        Results.line(file, "")
     }
 
     companion object {
