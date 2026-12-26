@@ -1,0 +1,3 @@
+net.jasperfx.critterstack.spring.boot.CritterStackAutoConfiguration
+net.jasperfx.critterstack.spring.boot.CritterStackHealthContributorAutoConfiguration
+net.jasperfx.critterstack.spring.boot.CritterStackEndpointAutoConfiguration

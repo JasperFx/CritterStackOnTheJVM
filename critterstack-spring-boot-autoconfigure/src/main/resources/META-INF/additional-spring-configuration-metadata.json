@@ -1,0 +1,10 @@
+{
+  "properties": [
+    {
+      "name": "management.health.critterstack.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Whether to enable the document store's health check.",
+      "defaultValue": true
+    }
+  ]
+}
