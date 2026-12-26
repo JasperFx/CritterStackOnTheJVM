@@ -141,6 +141,7 @@ The rules, each a test of `TransactionBoundSessionTests`; those that depend on t
 | `saveChanges()` flushes in the middle | one round trip, no commit. The documents carry their new versions at once, so they can be stored again. A save that fails dooms the transaction, also when its caller swallows the exception |
 | Outside a transaction every call throws | `IllegalTransactionStateException`, reads included; `store`, `serializer`, `close()` and `toString()` work |
 | The transaction must be the store's `DataSource`'s | one of another `DataSource` is refused: the store's work would run in autocommit |
+| The aggregate write cache is read and never filled | a fetch for writing takes the aggregate a session of the store's own put there (`events.cacheAggregatesForWriting`), and nothing goes back, because the commit is Spring's and comes after the save (#48) |
 | Listeners hear of the real commit | `afterCommit` runs after Spring's commit, never after a rollback |
 
 `new TransactionBoundSession(store, options)` takes a `SessionOptions` (tenant, tracking, timeout, listeners). An

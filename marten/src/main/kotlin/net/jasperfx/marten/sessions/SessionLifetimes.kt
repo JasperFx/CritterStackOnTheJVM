@@ -41,6 +41,12 @@ internal interface SessionLifetime {
     fun afterWrite(action: Runnable) = afterCommit(action)
 
     /**
+     * True while a transaction is open that outlives the call: one this lifetime holds from an earlier read, or a
+     * caller's. Marten's `HasSurvivingTransaction`. False right after a [commit] this lifetime ended itself.
+     */
+    val transactionIsOpen: Boolean
+
+    /**
      * Send the one statement in [builder] and read its rows through a server cursor, a page at a time (#41). What
      * the read took is given back when the cursor is closed.
      */
@@ -136,6 +142,8 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
     }
 
     override fun afterCommit(action: Runnable) = action.run()
+
+    override val transactionIsOpen: Boolean get() = held?.transactionIsOpen == true
 
     /**
      * On a connection of its own, with autocommit off for as long as the cursor is open: the driver reads a result
@@ -243,6 +251,8 @@ internal class HeldTransactionLifetime(
 
     override fun afterCommit(action: Runnable) = action.run()
 
+    override val transactionIsOpen: Boolean get() = connection != null
+
     /** The cursors open in the held transaction: they end with it. */
     private var cursors: ArrayList<SessionCursor>? = null
 
@@ -322,6 +332,8 @@ internal class BoundLifetime(
 
     override fun afterCommit(action: Runnable) = strategy.afterCommit(context, action)
 
+    override val transactionIsOpen: Boolean get() = true
+
     /** On the attempt's connection, in its transaction. */
     override fun openCursor(builder: CommandBuilder): SessionCursor =
         SessionCursor(RowCursor.open(connection, builder, CURSOR_FETCH_SIZE, timeoutMillis, context.observer, store.sqlLogger), null)
@@ -383,6 +395,9 @@ internal class JoinedLifetime(
     }
 
     override fun afterCommit(action: Runnable) = strategy.afterCommit(context, action)
+
+    /** The framework ends it. */
+    override val transactionIsOpen: Boolean get() = true
 
     /**
      * At once for a save in the middle of the transaction: the row holds the new version from here on, for this

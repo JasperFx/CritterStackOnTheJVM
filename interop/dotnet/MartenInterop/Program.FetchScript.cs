@@ -19,7 +19,8 @@ public static partial class Program
     /// latest in one batched query), "many" (the stream and "second", with no other), "append" ("events", on the last
     /// handle; "handle" picks another of "many"), "append-plain", "append-expected" ("expected"), "start", "latest",
     /// "project", "project-for-commit", "write" ("expected"?, "exclusive"?), "forward", "eject", "save", and "other",
-    /// which appends "events" in a session of its own.
+    /// which appends "events" in a session of its own, and "session", which disposes the session and goes on in a new
+    /// one of the same store.
     /// </summary>
     private static Task<object> ScriptStep(DocumentStore store, bool keyed, string stream, JsonNode step) =>
         (step["aggregate"]!.GetValue<string>(), keyed) switch
@@ -33,8 +34,8 @@ public static partial class Program
 
     private static async Task<object> Script<T>(DocumentStore store, string key, Guid? id, JsonNode step) where T : class
     {
-        await using var session = store.LightweightSession();
         var counter = new CountingSessionLogger();
+        var session = store.LightweightSession();
         session.Logger = counter;
         var events = session.Events;
         IReadOnlyList<IEventStream<T>> handles = [];
@@ -142,6 +143,13 @@ public static partial class Program
                     case "save":
                         await session.SaveChangesAsync();
                         break;
+                    case "session":
+                        await session.DisposeAsync();
+                        session = store.LightweightSession();
+                        session.Logger = counter;
+                        events = session.Events;
+                        handles = [];
+                        break;
                     case "other":
                         await using (var other = store.LightweightSession())
                         {
@@ -163,7 +171,16 @@ public static partial class Program
             answers.Add(new { call, versions = handle, aggregates = aggregate, error, commands = counter.Commands - before });
         }
 
+        await session.DisposeAsync();
         return new { op = "script", stream = key, ok = true, answers };
+    }
+
+    private static void CacheScriptAggregates(StoreOptions options)
+    {
+        options.Events.CacheAggregatesForWriting<InteropTrip>();
+        options.Events.CacheAggregatesForWriting<InteropTripLog>();
+        options.Events.CacheAggregatesForWriting<InteropKeyedTrip>();
+        options.Events.CacheAggregatesForWriting<InteropKeyedTripLog>();
     }
 
     private static long[] Versions<T>(IReadOnlyList<IEventStream<T>> handles) where T : notnull =>

@@ -240,7 +240,19 @@ internal class SessionCore(
 
     fun pendingOperations(): List<StorageOperation> = unitOfWorkField?.operations ?: emptyList()
 
-    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear(); projected = null }
+    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear(); projected = null; aggregateWrites?.discard() }
+
+    /** What this session owes the aggregate write cache (#48); null while no type it fetched for writing opted in. */
+    var aggregateWrites: AggregateWrites? = null
+
+    /**
+     * A save that had nothing to write, or whose write has committed: what was fetched goes to the cache. Inside a
+     * transaction that is still open nobody can say that yet, and it is dropped: Marten's `publishAggregateWrites`.
+     */
+    fun publishAggregateWrites() {
+        val writes = aggregateWrites ?: return
+        if (lifetime.transactionIsOpen) writes.discard() else writes.flush()
+    }
 
     fun assertOpen() = check(!closed) { "This session is closed" }
 
@@ -834,10 +846,24 @@ internal open class SessionImpl(
      * events are prepared by then. Marten 10.7.0 writes such an event unprepared when its stream is one of the save
      * (a timestamp of `-infinity`, no session metadata) and loses a stream the listener starts (measured,
      * `docs/marten/EVENTS.md`).
+     *
+     * The aggregates fetched for writing whose types opted in to the write cache go to it once the save has committed,
+     * or had nothing to write, before the after-commit listeners; a save that failed drops them (#48).
      */
     final override fun saveChanges() {
         assertWritable()
-        if (!core.hasPendingWork) return
+        if (!core.hasPendingWork) return core.publishAggregateWrites()
+        val writes = core.aggregateWrites
+        if (writes == null) return save()
+        try {
+            save()
+        } catch (e: Throwable) {
+            writes.discard() // a no-op when the save committed and a listener failed behind it
+            throw e
+        }
+    }
+
+    private fun save() {
         val session = root
         val listeners = core.listeners
         val unitOfWork = core.unitOfWork
@@ -860,7 +886,7 @@ internal open class SessionImpl(
         }
         // a patch nobody added an action to has no statement to write: it is left out, and the rest is saved (marten#6361)
         unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }
-        if (!core.hasPendingWork) return
+        if (!core.hasPendingWork) return core.publishAggregateWrites()
         unitOfWork.build()
         core.requestCount += unitOfWork.pageCount
         try {
@@ -878,14 +904,19 @@ internal open class SessionImpl(
             throw e
         }
         val streams = if (events) core.pendingStreams() else emptyList()
+        val writes = core.aggregateWrites
+        val written = if (writes != null && events) ArrayList(core.streams!!) else emptyList()
         core.streams?.clear()
         core.forgetProjected()
         if (core.hasAfterCommitWork) {
             core.hasAfterCommitWork = false
             // the versions a write put reach the documents and the session only now that they are stored
-            val written = ArrayList<AfterCommit>()
-            for (operation in unitOfWork.operations) ((operation as? DocumentOperation)?.inner as? AfterCommit)?.let(written::add)
-            core.lifetime.afterWrite { for (i in written.indices) written[i].committed() }
+            val versioned = ArrayList<AfterCommit>()
+            for (operation in unitOfWork.operations) ((operation as? DocumentOperation)?.inner as? AfterCommit)?.let(versioned::add)
+            core.lifetime.afterWrite { for (i in versioned.indices) versioned[i].committed() }
+        }
+        if (writes != null) {
+            if (core.lifetime.transactionIsOpen) writes.discard() else writes.committed(written, unitOfWork.operations)
         }
         if (listeners.isEmpty()) {
             unitOfWork.reset()

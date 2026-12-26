@@ -58,6 +58,8 @@ There is no page-size setting: paging at 255 statements and 65,535 parameters is
 | `enableUniqueIndexOnEventId` | off | `Events.EnableUniqueIndexOnEventId` |
 | `enableEventTypeIndex` | off | `Events.EnableEventTypeIndex` |
 | `useIdentityMapForAggregates` | on | `Events.UseIdentityMapForAggregates` ([sessions](SESSIONS.md)) |
+| `cacheAggregatesForWriting(type)`, `…(type, sizeLimit)` | no type | `Events.CacheAggregatesForWriting<T>()`: aggregates of the type are kept between sessions for `fetchForWriting`, at most 1,000 of all types unless a limit is given ([events](EVENTS.md#keeping-aggregates-between-sessions)) |
+| `aggregateWriteCache` | the store's own | `Events.AggregateWriteCaching.Cache`: the application's `AggregateWriteCache` in place of the store's |
 | `useMandatoryStreamTypeDeclaration` | off | `Events.UseMandatoryStreamTypeDeclaration`: every new stream names its stream type ([events](EVENTS.md#a-store-that-asks-every-stream-for-its-type)) |
 | `streamIdType(type)` | none | The JVM's own: a type of the application's that names a stream, wrapping one `UUID` or one `String` ([events](EVENTS.md#a-stream-id-of-the-applications-own-type)). Marten finds a strong-typed id by the aggregate's identity member |
 | `ignoreIndex(name)` | none | `Events.IgnoreIndex`: an index on the event store's tables that a migration leaves alone ([events](EVENTS.md#indexes-on-the-event-tables)) |

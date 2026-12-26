@@ -21,6 +21,9 @@ import net.jasperfx.marten.test.WireCounter
 import net.jasperfx.weasel.testing.Db
 import net.jasperfx.weasel.testing.Results
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.fetching.AggregateCacheKey
+import net.jasperfx.events.fetching.AggregateWriteCache
+import net.jasperfx.events.fetching.CachedAggregate
 import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.projections.SingleStreamProjection
 import org.junit.jupiter.api.AfterAll
@@ -59,6 +62,15 @@ internal data class BoundTally(val shipped: Int)
 internal class BoundTallyProjection : SingleStreamProjection<BoundTally, UUID, Any>() {
     override fun evolve(snapshot: BoundTally?, id: UUID, event: EventEnvelope<*>): BoundTally? =
         if (event.data() is BoundShipped) BoundTally((snapshot?.shipped ?: 0) + 1) else snapshot ?: BoundTally(0)
+}
+
+/** What is in it, for the tests: an [AggregateWriteCache] over a map. */
+private class CountingWriteCache : AggregateWriteCache {
+    private val entries = HashMap<AggregateCacheKey, CachedAggregate>()
+    val size: Int get() = entries.size
+    override fun take(key: AggregateCacheKey): CachedAggregate? = entries.remove(key)
+    override fun store(key: AggregateCacheKey, aggregate: Any, version: Long) { entries[key] = CachedAggregate(aggregate, version) }
+    override fun evict(key: AggregateCacheKey) { entries.remove(key) }
 }
 
 /** Mode C's [TransactionBoundSession] (#11), on a plain Spring Framework context: one test per rule. */
@@ -555,6 +567,33 @@ class TransactionBoundSessionTests {
             assertEquals(BoundTally(1), session.events.fetchLatest(BoundTally::class.java, stream), "after the rollback, saved: $saved")
         }
         assertEquals(2, events(stream))
+    }
+
+    /** The transaction is the framework's to commit, after the save, so nobody can say yet that the aggregate is stored. */
+    @Test
+    fun an_aggregate_fetched_in_a_frameworks_transaction_is_taken_from_the_write_cache_and_never_put_back() {
+        val cache = CountingWriteCache()
+        val cached = StoreOptions.builder(ds).databaseSchemaName(SCHEMA)
+            .resilience { it.writeRetryRules(WriteRetryRuleSet.MARTEN_PARITY) }
+            .events { it.addEventType(BoundPlaced::class.java).addEventType(BoundShipped::class.java).cacheAggregatesForWriting(BoundTally::class.java).aggregateWriteCache(cache) }
+            .projections { it.add(BoundTallyProjection(), ProjectionLifecycle.LIVE) }
+            .buildStore()
+        cached.use { store ->
+            val bound = TransactionBoundSession(store)
+            val stream = UUID.randomUUID()
+            svc.inTransaction { bound.events.startStream(stream, BoundPlaced("ada")) }
+            // the store's own transaction: the aggregate goes to the cache
+            store.lightweightSession().use { own -> own.events.fetchForWriting(BoundTally::class.java, stream).appendOne(BoundShipped("ups")); own.saveChanges() }
+            assertEquals(1, cache.size)
+            svc.inTransaction {
+                val handle = bound.events.fetchForWriting(BoundTally::class.java, stream)
+                assertEquals(BoundTally(1), handle.aggregate())
+                handle.appendOne(BoundShipped("dhl"))
+            }
+            assertEquals(0, cache.size, "taken by the fetch, and not put back by a save somebody else commits")
+            svc.inTransaction { assertEquals(BoundTally(2), bound.events.fetchForWriting(BoundTally::class.java, stream).aggregate()) }
+            assertEquals(0, cache.size, "nor by one with nothing to write")
+        }
     }
 
     @Test

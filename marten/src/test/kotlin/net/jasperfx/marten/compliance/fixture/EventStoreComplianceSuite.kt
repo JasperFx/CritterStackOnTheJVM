@@ -58,8 +58,12 @@ import net.jasperfx.marten.compliance.TrailStarted
 import net.jasperfx.marten.compliance.TypeMappingV2
 import net.jasperfx.marten.compliance.VersionedParcel
 import net.jasperfx.marten.compliance.WithdrawableParcel
+import net.jasperfx.marten.compliance.CachedJournal
+import net.jasperfx.marten.compliance.CachedLedger
 import net.jasperfx.marten.compliance.ComplianceManifest
 import net.jasperfx.marten.compliance.ComplianceManifestByKey
+import net.jasperfx.marten.compliance.RecordingAggregateWriteCache
+import net.jasperfx.marten.compliance.UncachedLedger
 import net.jasperfx.marten.compliance.ComplianceTab
 import net.jasperfx.marten.compliance.DrinkOrdered
 import net.jasperfx.marten.compliance.StringComplianceTab
@@ -551,5 +555,24 @@ class ComplianceEnforceConsistencyStringFixture : StoreFixture("compliance_enfor
     override fun configure(options: StoreOptions.Builder) {
         options.events { it.streamIdentity(StreamIdentity.AS_STRING) }
         options.projections { it.snapshot(ComplianceManifestByKey::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/**
+ * `AggregateWriteCacheCompliance`'s configuration, in the schema `compliance_aggregate_cache`. C#'s `CachedJournal` is
+ * an asynchronous snapshot; until the daemon is built it is aggregated live here, and only its fact that is not about
+ * that lifecycle runs. One cache is handed to every type, so that "not enrolled" is about the store's check.
+ */
+class ComplianceAggregateCacheFixture : StoreFixture("compliance_aggregate_cache") {
+    internal val cache = RecordingAggregateWriteCache()
+
+    override fun configure(options: StoreOptions.Builder) {
+        options.projections {
+            it.snapshot(CachedLedger::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(UncachedLedger::class.java, SnapshotLifecycle.INLINE)
+        }
+        options.events {
+            it.aggregateWriteCache(cache).cacheAggregatesForWriting(CachedLedger::class.java).cacheAggregatesForWriting(CachedJournal::class.java)
+        }
     }
 }
