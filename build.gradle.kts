@@ -34,8 +34,9 @@ tasks.register("databaseLayerTest") {
 }
 
 // The interop harness (issue #24): the checks against released .NET Marten. `interopTest` is its stable entry point.
-// It is also part of `modulesTest`, because it is fast (seconds) and schema parity is worth guarding on every push;
-// where there is no .NET SDK it is skipped with a message and fails nothing (interop/README.md).
+// It is also part of `modulesTest`, because schema parity is worth guarding on every push. It is the slowest suite there:
+// 9 to 10 minutes in localGate's four lanes, 25 to 35 in one JVM (measured with 4 cores, #25). Where there is no .NET SDK
+// it is skipped with a message and fails nothing (interop/README.md).
 val interopProjects = listOf(":interop")
 
 tasks.register("interopTest") {

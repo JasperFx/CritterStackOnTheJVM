@@ -32,8 +32,9 @@ Run from an IDE, without Gradle's build of the console, every test is skipped wi
 ./gradlew interopTest -Dspike.pg=15
 ```
 
-`interopTest` is the stable entry point (today `:interop:test`). The harness is also part of `modulesTest`: the whole
-run takes seconds, and schema parity is worth guarding on every push. It injects no faults and restarts nothing, so
+`interopTest` is the stable entry point (today `:interop:test`). The harness is also part of `modulesTest`,
+because schema parity is worth guarding on every push. The whole run takes 9 to 10 minutes in `localGate`'s four lanes
+and 25 to 35 in one JVM (measured with 4 cores, #25). It injects no faults and restarts nothing, so
 `-PskipDisruptive` leaves nothing of it out.
 
 It works in schemas of its own inside the test database (`Db.database`, so a Bobcat lane's database when one is set).
