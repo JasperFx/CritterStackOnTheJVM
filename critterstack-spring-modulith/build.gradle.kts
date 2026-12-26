@@ -14,19 +14,23 @@ kotlin { jvmToolchain(25) }
 // The core uses slf4j-nop; Spring Boot brings Logback.
 configurations.all { exclude(group = "org.slf4j", module = "slf4j-nop") }
 
+@Suppress("UNCHECKED_CAST")
+val modulith = "org.springframework.modulith:spring-modulith-bom:${(rootProject.extra["modulithVersions"] as List<String>).first()}"
+
 dependencies {
     api(project(":critterstack-spring"))
     implementation(project(":marten"))
-    implementation(platform("org.springframework.modulith:spring-modulith-bom:2.2.0"))
+    implementation(platform(modulith))
     implementation("org.springframework.modulith:spring-modulith-events-api")
     implementation("org.springframework.modulith:spring-modulith-events-core")
 
     testImplementation(testFixtures(project(":critterstack-spring")))
     testImplementation(testFixtures(project(":marten")))
     testImplementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.1"))
-    testImplementation(platform("org.springframework.modulith:spring-modulith-bom:2.2.0"))
+    testImplementation(platform(modulith))
     testImplementation("org.springframework.boot:spring-boot-starter-jdbc")
     testImplementation("org.springframework.modulith:spring-modulith-starter-jdbc")
+    testImplementation("org.springframework.modulith:spring-modulith-events-jdbc") // JdbcRepositorySettings; the starter has it at runtime only
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("tools.jackson.core:jackson-databind") // to define a JsonMapper bean (Q5)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -46,3 +50,6 @@ tasks.test {
         systemProperty("spike.profile", "true")
     }
 }
+
+// modulithCompatibilityTest: these tests on every supported Modulith
+apply(from = rootProject.file("gradle/modulith-compatibility.gradle.kts"))

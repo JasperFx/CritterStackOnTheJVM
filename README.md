@@ -26,12 +26,12 @@ group id is `net.jasperfx`, and every package sits under `net.jasperfx`.
 | `weasel` | `net.jasperfx.weasel` | Weasel: low-level JDBC, the schema model and migrations |
 | `marten` | `net.jasperfx.marten` | Marten: the event store and document database |
 | `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring Framework integration: transaction modes B and C, and mode C's `DocumentSession` for the current transaction |
-| `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | the Spring Modulith event sink and publication fold-in |
+| `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | the Spring Modulith event sink, publication fold-in and event serializer |
 | `critterstack-micrometer` | `net.jasperfx.critterstack.micrometer` | Micrometer: observations, Marten's metric names, trace context onto events (`docs/micrometer/README.md`) |
 | `critterstack-spring-boot-starter`, `critterstack-spring-boot-autoconfigure` | `net.jasperfx.critterstack.spring.boot` | the Spring Boot 4 starter, with the `critterstack.*` properties (`docs/spring/README.md`); `critterstack-spring-boot-sample` is an application on it |
+| `critterstack-spring-boot-starter-modulith` | none | the starter with Spring Modulith's JDBC registry; `critterstack-spring-boot-sample-modulith` is an application on it |
 
-Planned: `critterstack-spring-boot-starter-modulith`, `wolverine-critterwatch` (the CritterWatch agent) and `wolverine` (the
-minimal Wolverine).
+Planned: `wolverine-critterwatch` (the CritterWatch agent) and `wolverine` (the minimal Wolverine).
 
 ## Running them
 
@@ -40,6 +40,7 @@ docker compose up -d       # PostgreSQL latest and 15, plus Toxiproxy (ports 154
 ./gradlew :weasel:test :marten:test :spikes:test                           # spike 1 (weasel, marten) and spike 2 Q1, and the experiments
 ./gradlew :critterstack-spring:test :critterstack-spring-modulith:test    # the Spring and Spring Modulith modules (spike 2)
 ./gradlew :critterstack-spring-boot-autoconfigure:test :critterstack-spring-boot-sample:test # the Spring Boot starter
+./gradlew modulithCompatibilityTest :critterstack-spring-boot-sample-modulith:test # the Spring Modulith starter
 ./gradlew :jasperfx:test :jasperfx-kotlin:test                             # the jasperfx event model (#7), no database
 ./gradlew :jasperfx-ksp:test :jasperfx-ksp-it:test :jasperfx-javac-it:test # spike 3, no database
 ./gradlew :spikes:jmh :jasperfx-ksp-it:jmh                                 # the JMH benchmarks

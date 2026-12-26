@@ -34,7 +34,9 @@ Modulith 2.2.0 with the JDBC event publication registry (schema V2), and Jackson
     Framework context; the shared fault-matrix harness and the mode-C service are its `testFixtures`
     (`net.jasperfx.critterstack.spring.testing`).
 - **`critterstack-spring-modulith/`** (package `net.jasperfx.critterstack.spring.modulith`, #11):
-  - `ModulithIntegration.kt`: `SpringEventSink` and the fold-in `FoldingEventPublicationRepository`.
+  - `ModulithIntegration.kt`: `SpringEventSink`. The spike's fold-in, `FoldingEventPublicationRepository`, is `PublicationFoldIn`
+    since #13: the spike's class passed only `create` and Modulith's abstract methods on, and eleven default methods
+    (failed and abandoned publications, resubmission) never reached Modulith's repository.
   - Tests: Q4 (`ModulithFaultMatrixTests`), Q5 (`CostPerCommandTests`), Q1 in mode B with Modulith
     (`ModulithConcurrencyTests`), the smoke test and the allocation profile, on Spring Boot with Modulith.
 - **Shared test fixtures** (`weasel/` and `marten/src/testFixtures`): `Db`, `Toxi`, `WireCounter`, `Results` and the `Accounts` decider.
@@ -223,8 +225,9 @@ Publications after the run: 30246; incomplete after draining the async listener 
   synchronizations.
 - **Modulith adds one round trip per event on the command path** (+23 ms per command at 20 ms latency: 93.5 vs 70.2 ms). The listener
   then does 2–4 more round trips on its own connection, asynchronously: 4 normally, 2 in the folded-in runs. I did
-  not investigate why the count differs.
-- **The fold-in works.** `FoldingEventPublicationRepository` is registered `@Primary`, which Modulith's JDBC bean
+  not investigate why the count differs. Since #13 *(inferred)*: the spike's fold-in did not pass on the calls with which
+  Modulith marks a publication as processing and completed, so those statements were never sent.
+- **The fold-in works.** (#13 rebuilt it as `PublicationFoldIn`, which wraps Modulith's bean in place.) `FoldingEventPublicationRepository` is registered `@Primary`, which Modulith's JDBC bean
   allows because it is not `@ConditionalOnMissingBean`. It adds Modulith's own V2 `INSERT` to the store's composite
   when a unit of work is being built on the publishing thread. Results:
   - The command is back to **3 round trips**, matching mode A's latency at 20 ms (69.8 vs 70.2 ms).

@@ -32,6 +32,8 @@ public class CritterStackProperties {
 
     private final Datasource datasource = new Datasource();
 
+    private final Modulith modulith = new Modulith();
+
     public String getStoreName() { return storeName; }
 
     public void setStoreName(String storeName) { this.storeName = storeName; }
@@ -53,6 +55,8 @@ public class CritterStackProperties {
     public Transactions getTransactions() { return transactions; }
 
     public Datasource getDatasource() { return datasource; }
+
+    public Modulith getModulith() { return modulith; }
 
     /** The store's schema objects. */
     public static class Schema {
@@ -116,5 +120,15 @@ public class CritterStackProperties {
         public String getPassword() { return password; }
 
         public void setPassword(String password) { this.password = password; }
+    }
+
+    /** Spring Modulith, where critterstack-spring-modulith is on the classpath. */
+    public static class Modulith {
+        /** Whether the store writes the publications of Modulith's JDBC registry in its own round trip. When it is off, Modulith writes them, one round trip for each. */
+        private boolean foldIn = true;
+
+        public boolean isFoldIn() { return foldIn; }
+
+        public void setFoldIn(boolean foldIn) { this.foldIn = foldIn; }
     }
 }

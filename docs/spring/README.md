@@ -1,7 +1,8 @@
 # The store in a Spring application
 
-Two layers: `critterstack-spring-boot-starter` for a Spring Boot 4 application (#12), and under it `critterstack-spring`,
-which needs only the Spring Framework and has mode C's `DocumentSession` (#11). The transaction modes themselves are
+Two layers: `critterstack-spring-boot-starter` for a Spring Boot 4 application (#12), with
+`critterstack-spring-boot-starter-modulith` in its place where the events go to Spring Modulith (#13), and under them
+`critterstack-spring`, which needs only the Spring Framework and has mode C's `DocumentSession` (#11). The transaction modes themselves are
 spike 2's: `docs/spikes/02-transaction-ownership/FINDINGS.md`.
 
 ## The Spring Boot starter
@@ -80,7 +81,7 @@ The startup fails, with what to change, when
 - the mode is opt-in and there is no transaction manager, several with none named, or one of another `DataSource`;
 - the mode is opt-in and the store has a connection pool of its own;
 - the mode is `owned` and there is a Spring Modulith event sink, whose publications would not be part of the store's
-  transaction (spike 2 Q4).
+  transaction (spike 2 Q4). [Spring Modulith](#spring-modulith) has refusals of its own.
 
 A transaction manager that does not say which `DataSource` it manages passes the startup, and is checked at each command.
 
@@ -110,9 +111,92 @@ spring.datasource.hikari.data-source-properties.options=-c idle_in_transaction_s
 
 ### Not there yet
 
-- Spring Modulith's own starter (#13) and named stores (#21).
+- Named stores (#21).
 - Lifecycle components. The store has nothing to start today; `close()` stops its background work. The daemon will be a
   `SmartLifecycle` in a phase below the web server's.
+
+## Spring Modulith
+
+One dependency, `net.jasperfx:critterstack-spring-boot-starter-modulith`: the starter above, with Spring Modulith and its
+JDBC event publication registry. Set the transaction mode, and the events a command appends reach module listeners:
+
+```properties
+critterstack.transactions.mode=spring-started
+```
+
+```java
+@ApplicationModuleListener
+void on(StreamEvent event) { … }
+```
+
+The `CommandPipeline` publishes each event it appends as a `StreamEvent` (`net.jasperfx.critterstack.spring.modulith`: the
+stream's id, the event type name, its JSON and its version) in the transaction that appends it. Modulith's rows commit
+with the events or not at all: a command that is refused, run again or rolled back leaves no publication. After the
+commit Modulith runs the listener on another thread in a transaction of its own, and keeps the publication until it
+returns.
+
+**Only the pipeline publishes.** Events appended through a session (`session.events.append`, mode C's `DocumentSession`)
+reach no listener. **Open:** whether they should, and whether a listener should receive the event's own class rather than
+`StreamEvent`, are questions to the maintainers on #13.
+
+`critterstack-spring-boot-sample-modulith` is an application of two modules on this starter alone, tested in both modes.
+
+### The round trips
+
+The store writes Modulith's publications in its own composite, so a command costs three round trips whatever the number
+of events and listeners. Without the fold-in Modulith sends each insert by itself.
+Counted on the wire, with two listeners:
+
+| Events in the command | Fold-in on (the default) | `critterstack.modulith.fold-in=false` |
+|---|---|---|
+| 1 | 3 | 5 |
+| 5 | 3 | 13 |
+
+A composite holds at most 255 statements, a publication is one of them, and each further page is a round trip more.
+
+The row is the one Modulith's own insert writes, column by column (`PublicationFoldInTests`). Only the publications of the
+event being published by the store are folded in. Modulith writes the others itself, as before: those of the
+application's own events, and those a synchronous listener causes. Finding, completing and resubmitting publications are
+Modulith's own code.
+
+### The beans
+
+| Bean | When | |
+|---|---|---|
+| `SpringEventSink` | the application has no `CommandPipeline.EventSink` | what the pipeline publishes through |
+| `EventSerializer` | the application has none; it replaces Modulith's default | the store's JSON for publications, with the context's `JacksonModule` beans added. The modules change nothing the store itself writes |
+| `PublicationFoldIn` | Modulith's JDBC registry is there, and `critterstack.modulith.fold-in` is not `false` | put in front of Modulith's repository bean, which stays the only one |
+
+The serializer writes **every** publication, those of the application's own events included, in the store's format: with
+`EnumStorage.AS_STRING` not set, an enum is a number. It reads the rows Modulith's default serializer left, except a
+`java.time.Duration` (`PT1H30M` there, `01:30:00` here). An application that has incomplete publications with one either
+completes them before it moves to this starter, or declares an `EventSerializer` bean of its own that reads them.
+
+### What is refused at startup
+
+| | What to do |
+|---|---|
+| the mode `owned`, the default | set `spring-started` or `joined` |
+| Modulith's registry for MongoDB or Neo4j, or its JDBC registry on another `DataSource` than the store's: its rows would not be in the store's transaction | use the JDBC registry on the store's `DataSource`. To accept it, declare the `SpringEventSink` bean yourself |
+| `spring.modulith.events.jdbc.use-legacy-structure=true` with the fold-in on | move to Modulith's current table, or turn the fold-in off |
+| a `spring.modulith.events.jdbc.schema` that is not one name, with the fold-in on | give one name, in double quotes when it is not all lower case, or turn the fold-in off |
+
+Modulith's **JPA registry** is accepted. It writes its own rows, in the store's transaction, with no fold-in. Modulith
+2.2's events do not start without some registry.
+
+### The table
+
+`event_publication` is Modulith's. The store neither creates, migrates nor checks it. Modulith creates it, unless
+`spring.modulith.events.jdbc.schema-initialization.enabled=false`, and then a migration of the application's does. The order at startup is
+Flyway, Modulith's initializer, the store's schema, then the beans that use the database. Name its schema
+(`spring.modulith.events.jdbc.schema`); Modulith's initializer needs two connections of the pool at once.
+
+### Supported versions
+
+Spring Modulith 2.2, the line of Spring Boot 4.2. The insert is a copy of Modulith's, so each supported minor is compared
+with it: `./gradlew modulithCompatibilityTest` runs the tests of the integration on each version in `modulithVersions`
+(root `build.gradle.kts`, one line for each), and is part of `localGate`. `-PmodulithVersion=…` tries one that is not in the list.
+There is no check of Modulith's version at run time.
 
 ## One `DocumentSession` for the current transaction (mode C)
 

@@ -176,6 +176,6 @@ class TransactionModeTests {
 
     @Configuration(proxyBeanMethods = false)
     static class ModulithSink {
-        @Bean SpringEventSink sink(ApplicationEventPublisher publisher) { return new SpringEventSink(publisher, false); }
+        @Bean SpringEventSink sink(ApplicationEventPublisher publisher) { return new SpringEventSink(publisher); }
     }
 }

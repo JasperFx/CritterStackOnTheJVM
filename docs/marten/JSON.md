@@ -240,6 +240,9 @@ infinities are refused** with a message: they are not JSON numbers, and System.T
   introspector, a mix-in or a serializer modifier, and it is registered after the store's own module, so its
   serializer for a type the store handles would win. Nothing can check that for every module: the check is the
   application's own round trip against its stored data, or against .NET Marten as the interop harness does.
+- **JSON that is not stored by the store**: `store.serializer.withModules(modules)` is a second serializer with the same
+  settings, those modules added and a mapper of its own. The store's does not change. Spring Modulith's publications are
+  written with one (#13).
 - **Nothing else.** There is no callback on the mapper and the mapper is not handed out. The store never uses the
   application's Spring `JsonMapper` bean, and it never discovers modules from the classpath (`findAndAddModules` is
   not called; `StoreSerializerTests` checks the exact list).

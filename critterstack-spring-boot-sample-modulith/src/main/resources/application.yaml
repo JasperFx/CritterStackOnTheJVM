@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: shop
+  modulith:
+    events:
+      jdbc:
+        # Modulith's table, in a schema of its own. Modulith creates it, and the store writes its rows
+        schema: modulith
+
+critterstack:
+  database-schema-name: shop
+  # spring-started or joined: the tests run the application in both. The default, owned, is refused with Modulith
+  transactions:
+    mode: spring-started

@@ -51,7 +51,7 @@ class CostPerCommandTests {
     private fun invoker(v: Variant): (UUID, Long) -> Unit {
         val ds = v.ctx.getBean(DataSource::class.java)
         val p = PipelineStore.pipeline(ds, opts)
-        if (v.modulith) p.eventSink = SpringEventSink(v.ctx, foldIn = v.ctx === fold || v.ctx === mappedFold)
+        if (v.modulith) p.eventSink = SpringEventSink(v.ctx, if (v.ctx === fold || v.ctx === mappedFold) v.ctx.getBean(PublicationFoldIn::class.java) else null)
         return when (v.mode) {
             'A' -> { s, a -> p.handle(Accounts, Accounts.Deposit(s, a)) }
             'B' -> { p.transactions = SpringStartedTransactions(v.ctx.getBean(PlatformTransactionManager::class.java), ds); { s, a -> p.handle(Accounts, Accounts.Deposit(s, a)) } }

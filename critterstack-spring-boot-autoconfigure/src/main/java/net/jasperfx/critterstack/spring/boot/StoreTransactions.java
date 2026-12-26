@@ -104,7 +104,7 @@ class StoreTransactions {
     }
 
     /** As Spring compares the keys of its transaction resources. */
-    private static Object unwrap(DataSource dataSource) { return TransactionSynchronizationUtils.unwrapResourceIfNecessary(dataSource); }
+    static Object unwrap(DataSource dataSource) { return TransactionSynchronizationUtils.unwrapResourceIfNecessary(dataSource); }
 
     static String text(TransactionMode mode) { return mode.name().toLowerCase(java.util.Locale.ROOT).replace('_', '-'); }
 

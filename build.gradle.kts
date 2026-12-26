@@ -8,6 +8,19 @@ plugins {
 // Issue #17: the Maven group id. Every artifact is net.jasperfx:<module>.
 allprojects { group = "net.jasperfx" }
 
+// The supported Spring Modulith versions, one per minor (#13). The first is what the modules compile with and their `test`
+// runs on; `modulithCompatibilityTest` runs the same tests on each of the others. To support a minor, add its line.
+extra["modulithVersions"] = listOf(
+    "2.2.0",
+) + listOfNotNull(providers.gradleProperty("modulithVersion").orNull)
+val modulithProjects = listOf(":critterstack-spring-modulith", ":critterstack-spring-boot-starter-modulith")
+
+tasks.register("modulithCompatibilityTest") {
+    group = "verification"
+    description = "The Spring Modulith integration on every supported Modulith: its rows, its repository, its settings (#13)."
+    dependsOn(modulithProjects.map { "$it:modulithCompatibilityTest" })
+}
+
 // CI's two test runs (issue #3), and their stable local entry points. Owner direction: the low-level database code
 // keeps a test run of its own, whatever its module ends up being called or wherever its code moves. Today that code is
 // the `weasel` module; when it moves, change the list here and nothing else.
@@ -35,10 +48,11 @@ tasks.register("modulesTest") {
     group = "verification"
     description = "Every other module's tests (everything but databaseLayerTest's)."
     dependsOn(subprojects.map { it.path }.filter { it !in databaseLayerProjects }.map { "$it:test" })
+    dependsOn("modulithCompatibilityTest")
 }
 
 // Issue #1's build gate (SQL injection by construction). CI runs it as its own job; `check` runs it too.
-val sqlGateDirs = listOf("jasperfx", "jasperfx-kotlin", "jasperfx-ksp", "jasperfx-ksp-it", "jasperfx-javac-it", "marten-javac-it", "weasel", "marten", "marten-test", "critterstack-spring", "critterstack-spring-modulith", "critterstack-spring-boot-autoconfigure", "critterstack-spring-boot-sample", "critterstack-micrometer", "spikes", "interop")
+val sqlGateDirs = listOf("jasperfx", "jasperfx-kotlin", "jasperfx-ksp", "jasperfx-ksp-it", "jasperfx-javac-it", "marten-javac-it", "weasel", "marten", "marten-test", "critterstack-spring", "critterstack-spring-modulith", "critterstack-spring-boot-autoconfigure", "critterstack-spring-boot-sample", "critterstack-spring-boot-starter-modulith", "critterstack-spring-boot-sample-modulith", "critterstack-micrometer", "spikes", "interop")
     .flatMap { m -> listOf("main", "test", "testFixtures", "jmh").map { "$m/src/$it" } }
 tasks.register<JavaExec>("sqlInjectionGate") {
     group = "verification"

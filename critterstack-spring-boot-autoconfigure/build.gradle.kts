@@ -11,6 +11,8 @@ java { toolchain { languageVersion.set(JavaLanguageVersion.of(25)) } }
 configurations.all { exclude(group = "org.slf4j", module = "slf4j-nop") }
 
 val boot = "org.springframework.boot:spring-boot-dependencies:4.2.1"
+@Suppress("UNCHECKED_CAST")
+val modulith = "org.springframework.modulith:spring-modulith-bom:${(rootProject.extra["modulithVersions"] as List<String>).first()}"
 
 dependencies {
     api(project(":marten"))
@@ -28,6 +30,9 @@ dependencies {
     compileOnly("org.springframework.boot:spring-boot-health")
     compileOnly("org.springframework.boot:spring-boot-actuator-autoconfigure")
     compileOnly(project(":critterstack-spring-modulith"))
+    compileOnly(platform(modulith))
+    compileOnly("org.springframework.modulith:spring-modulith-events-core")
+    compileOnly("org.springframework.modulith:spring-modulith-events-jdbc")
 
     annotationProcessor(platform(boot))
     annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")

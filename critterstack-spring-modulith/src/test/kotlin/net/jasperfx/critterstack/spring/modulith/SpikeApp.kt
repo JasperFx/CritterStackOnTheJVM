@@ -17,6 +17,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.modulith.events.ApplicationModuleListener
 import org.springframework.modulith.events.core.EventPublicationRepository
 import org.springframework.modulith.events.core.EventSerializer
+import org.springframework.modulith.events.jdbc.JdbcRepositorySettings
 import org.springframework.scheduling.annotation.EnableAsync
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.sql.DataSource
@@ -36,11 +37,16 @@ open class SpikeApp {
     @ConditionalOnProperty("spike.json-mapper-bean", havingValue = "true")
     open fun jsonMapper(): tools.jackson.databind.json.JsonMapper = tools.jackson.databind.json.JsonMapper.builder().build()
 
+    /** The fold-in by hand, as an application without the starter has it. */
+    @Bean
+    @ConditionalOnProperty("spike.fold-in", havingValue = "true")
+    open fun foldIn(serializer: EventSerializer, settings: JdbcRepositorySettings) = PublicationFoldIn(serializer, PublicationFoldIn.schemaOf(settings.schema))
+
     @Bean
     @Primary
     @ConditionalOnProperty("spike.fold-in", havingValue = "true")
-    open fun foldingRepository(@Qualifier("jdbcEventPublicationRepository") delegate: EventPublicationRepository, serializer: EventSerializer) =
-        FoldingEventPublicationRepository(delegate, serializer)
+    open fun foldingRepository(@Qualifier("jdbcEventPublicationRepository") modulith: EventPublicationRepository, foldIn: PublicationFoldIn): EventPublicationRepository =
+        foldIn.wrap(modulith)
 }
 
 /** The Modulith listener: @Async, REQUIRES_NEW, after commit. */

@@ -3,6 +3,7 @@ package net.jasperfx.marten
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.internal.KeyLookup
 import net.jasperfx.marten.json.StoreMapper
+import tools.jackson.databind.JacksonModule
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.json.JsonMapper
@@ -17,7 +18,7 @@ import java.lang.reflect.Type
  * The store builds it from its [SerializationOptions] and owns the mapper inside. The mapper is not handed out, and
  * no mapper of the application's is ever used. Safe for any number of threads.
  */
-class StoreSerializer internal constructor(options: SerializationOptions) {
+class StoreSerializer internal constructor(private val options: SerializationOptions) {
     /** Marten's `ISerializer.EnumStorage`. */
     val enumStorage: EnumStorage = options.enumStorage
 
@@ -25,6 +26,18 @@ class StoreSerializer internal constructor(options: SerializationOptions) {
     val casing: Casing = options.casing
 
     private val mapper: JsonMapper = StoreMapper.build(options)
+
+    /**
+     * A serializer with this one's settings and [modules] after its own, on a mapper of its own: for an integration
+     * that writes JSON as the store does, beside the store (Spring Modulith's publications, #13). This one is not
+     * changed, and is returned itself when there are no modules to add.
+     */
+    fun withModules(modules: Collection<JacksonModule>): StoreSerializer {
+        if (modules.isEmpty()) return this
+        val builder = options.toBuilder()
+        modules.forEach { builder.addModule(it) }
+        return StoreSerializer(builder.build())
+    }
 
     /** [value] as JSON text: Marten's `ToJson`. A null is the JSON `null`. */
     fun toJson(value: Any?): String = mapper.writeValueAsString(value)
