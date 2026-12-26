@@ -311,6 +311,27 @@ internal class EventStorage(
         return builder.append(" and d.is_archived = FALSE and d.is_skipped = FALSE")
     }
 
+    /** [appendTaggedEvents] of a boundary: only the events its aggregate reads. The fetch selects them, and a save may count them again. */
+    fun appendBoundaryEvents(builder: CommandBuilder, boundary: BoundaryRead): CommandBuilder {
+        appendTaggedEvents(builder, boundary.conditions, boundary.tenantId)
+        val names = boundary.eventTypeNames ?: return builder
+        return builder.append(" and d.type = any(").appendParameter(names).append("::varchar[])")
+    }
+
+    /** What `fetchForWritingByTags` is about to read for an aggregate of [type]: Marten's `FetchForWritingByTagsHandler`. */
+    fun boundary(type: Class<*>, query: EventTagQuery, tenantId: String): BoundaryRead =
+        BoundaryRead(TagConditions(this, query), tenantId, eventTypeNamesReadBy(type))
+
+    /**
+     * The names under which the events an aggregate of [type] handles are stored, or null when it handles every event
+     * or one it knows by a base class or an interface alone: Marten's `resolveAggregatorEventTypeNames`.
+     */
+    private fun eventTypeNamesReadBy(type: Class<*>): Array<String?>? {
+        val handled = evolverFor(type).handledEventTypes()
+        if (handled.isEmpty() || handled.any { it == Any::class.java || it.isInterface || Modifier.isAbstract(it.modifiers) }) return null
+        return handled.map { registry.eventMappingFor(it).eventTypeName() }.distinct().toTypedArray()
+    }
+
     /** One page of the events [query] matches, with the number it matches: Marten's `QueryEventsAsync`. */
     fun eventQuery(query: EventQuery, tenantId: String): EventQueryRead = EventQueryRead(this, query, tenantId)
 

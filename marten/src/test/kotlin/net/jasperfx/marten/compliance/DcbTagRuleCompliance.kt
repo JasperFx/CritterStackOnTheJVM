@@ -1,18 +1,20 @@
 package net.jasperfx.marten.compliance
 
+import java.math.BigDecimal
+import java.util.UUID
+import net.jasperfx.events.DcbConcurrencyException
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.compliance.fixture.ComplianceDcbTagRuleTypesFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceDcbTagRulesFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
+import net.jasperfx.marten.events.fetchForWritingByTags
 import net.jasperfx.projections.Aggregate
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.math.BigDecimal
-import java.util.UUID
 
 interface RuleInvoiceEvent {
     val invoice: UUID
@@ -205,5 +207,47 @@ class DcbTagRuleCompliance : EventStoreComplianceSuite<ComplianceDcbTagRulesFixt
 
         assertTrue(ex.message!!.contains("not a registered tag type"), ex.message)
         assertTrue(ex.message!!.contains("RuleUnregisteredId"), ex.message)
+    }
+
+    @Test
+    fun a_rule_tags_what_a_boundary_appends() {
+        val invoice = UUID.randomUUID()
+        val query = EventTagQuery().or(RuleInvoiceId(invoice))
+
+        openSession().use { session ->
+            session.events.startStream(UUID.randomUUID(), RuleInvoiceRaised(invoice, BigDecimal.TEN))
+            session.saveChanges()
+        }
+
+        openSession().use { session ->
+            val boundary = session.events.fetchForWritingByTags<RuleInvoiceTotal>(query)
+            assertEquals(0, BigDecimal.TEN.compareTo(shouldNotBeNull(boundary.aggregate()).total))
+
+            // No withTag: the rules tag it, and the boundary routes by those tags
+            boundary.appendOne(RuleLineInvoiced(invoice, UUID.randomUUID()))
+            session.saveChanges()
+        }
+
+        val total = shouldNotBeNull(openSession().events.aggregateByTags(RuleInvoiceTotal::class.java, query))
+        assertEquals(0, BigDecimal.TEN.compareTo(total.total))
+        assertEquals(1, total.lines)
+    }
+
+    @Test
+    fun a_rule_derived_tag_is_part_of_the_consistency_boundary() {
+        val invoice = UUID.randomUUID()
+
+        val session1 = openSession()
+        val boundary = session1.events.fetchForWritingByTags<RuleInvoiceTotal>(EventTagQuery().or(RuleInvoiceId(invoice)))
+
+        // Someone else raises the invoice, tagged only by the rule
+        openSession().use { session2 ->
+            session2.events.startStream(UUID.randomUUID(), RuleInvoiceRaised(invoice, BigDecimal.ONE))
+            session2.saveChanges()
+        }
+
+        boundary.appendOne(RuleLineInvoiced(invoice, UUID.randomUUID()))
+
+        assertThrows<DcbConcurrencyException> { session1.saveChanges() }
     }
 }

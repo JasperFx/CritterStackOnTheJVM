@@ -10,7 +10,9 @@ import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamLockedException
 import net.jasperfx.events.StreamState
+import net.jasperfx.events.tags.EventBoundary
 import net.jasperfx.events.tags.EventTagQuery
+import net.jasperfx.events.tags.TaggedEventBoundary
 import net.jasperfx.marten.NewEvent
 import net.jasperfx.marten.events.EventOperation
 import net.jasperfx.marten.events.EventStorage
@@ -467,6 +469,18 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     override fun <T : Any> fetchManyForWriting(aggregateType: Class<T>, streamIds: Collection<*>): List<EventStream<T>> =
         fetches.manyForWriting(aggregateType, streamIds)
 
+    override fun <T : Any> fetchForWritingByTags(aggregateType: Class<T>, query: EventTagQuery): EventBoundary<T> {
+        val fetch = BoundaryFetch(session, this, aggregateType, query)
+        try {
+            fetch.enlist(core.batch)
+        } catch (e: Throwable) {
+            core.batch.reset()
+            throw e
+        }
+        core.read()
+        return fetch.complete()
+    }
+
     override fun <T : Any> fetchLatest(aggregateType: Class<T>, id: UUID): T? = fetches.fetchLatest(aggregateType, id)
     override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamKey: String): T? = fetches.fetchLatest(aggregateType, streamKey)
     override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamId: Any): T? = fetches.fetchLatest(aggregateType, streamId)
@@ -502,6 +516,15 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     private fun <T : Any> write(stream: EventStream<T>, writing: Consumer<EventStream<T>>) {
         writing.accept(stream)
         session.saveChanges()
+    }
+
+    /** Where a boundary's appends go: this session's streams, of its tenant. */
+    val boundaryStreams: TaggedEventBoundary.Streams = object : TaggedEventBoundary.Streams {
+        override fun append(stream: Any, event: Event<*>): StreamAction =
+            if (stream is UUID) appendTo(stream, arrayOf<Any>(event)) else appendTo(stream as String, arrayOf<Any>(event))
+
+        override fun startStream(stream: Any, event: Event<*>): StreamAction =
+            if (stream is UUID) start(null, stream, arrayOf<Any>(event)) else start(null, stream as String, arrayOf<Any>(event))
     }
 
     /** The stream [identity] of this session's tenant as the next save writes it, or null. */
@@ -615,7 +638,8 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                 // the snapshots of the inline projections, written after the events by the same composite
                 InlineProjections.apply(core, streams)
                 // the tags as the projections left them, and then the version of each (#51)
-                tagWrites?.queue(unitOfWork)
+                // boundaries are a condition on an append: a save that writes no event checks none
+                tagWrites?.queue(unitOfWork, if (streams.isEmpty()) emptyList() else core.boundaries?.assertAll() ?: emptyList())
             } catch (e: Throwable) {
                 unqueue(core, unitOfWork)
                 throw e

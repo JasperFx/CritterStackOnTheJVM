@@ -10,7 +10,17 @@ import net.jasperfx.weasel.QueryHandler
 import java.sql.ResultSet
 
 /** One condition of an [EventTagQuery] against a store: the tag's table, the text of its value and the event type's alias. */
-internal class TagCondition(@JvmField val type: EventTagType, @JvmField val value: String, @JvmField val eventTypeName: String?)
+internal class TagCondition(
+    @JvmField val type: EventTagType,
+    @JvmField val value: String,
+    @JvmField val eventTypeName: String?,
+    /** The tag as the caller gave it. */
+    @JvmField val tag: EventTag,
+) {
+    /** The version row that tells of an event this condition selects: of its event type alone where the store checks those. */
+    fun versionKey(scope: DcbConflictScope, tenantId: String): TagVersionKey =
+        TagVersionKey.of(type, value, if (scope == DcbConflictScope.TAG_VALUE_AND_EVENT_TYPE) eventTypeName else null, tenantId)
+}
 
 /**
  * An [EventTagQuery] resolved against a store, as it was when the call was made: Marten's `TagTablesDcbQueryFragment`.
@@ -18,13 +28,36 @@ internal class TagCondition(@JvmField val type: EventTagType, @JvmField val valu
  * Each condition is one probe of its tag table's key, and the probes are combined on the sequence. An event that
  * meets several conditions is one row, and PostgreSQL drives every probe from an index (marten#5897).
  */
-internal class TagConditions(private val storage: EventStorage, query: EventTagQuery) {
-    @JvmField val conditions: List<TagCondition> = run {
-        require(query.conditions().isNotEmpty()) { "EventTagQuery must have at least one condition." }
-        query.conditions().map { condition ->
-            val type = storage.tagTypeOf(condition.tagType())
-            val value = requireNotNull(type.textOf(condition.tagValue())) { "The tag query names a ${condition.tagType().name} that holds no value." }
-            TagCondition(type, value, condition.eventType()?.let { storage.registry.eventMappingFor(it).eventTypeName() })
+internal class TagConditions private constructor(
+    private val storage: EventStorage,
+    @JvmField val query: EventTagQuery,
+    @JvmField val conditions: List<TagCondition>,
+) {
+    constructor(storage: EventStorage, query: EventTagQuery) : this(storage, query, resolve(storage, query))
+
+    /**
+     * The conditions whose version row is in [rows], or null when there is none. Where a row stands for every event of
+     * its tag, an event of any type can have moved it, so the condition is left without its event type.
+     */
+    fun moved(scope: DcbConflictScope, tenantId: String, rows: Set<TagVersionKey>): TagConditions? {
+        val typed = scope == DcbConflictScope.TAG_VALUE_AND_EVENT_TYPE
+        val moved = conditions.filter { it.versionKey(scope, tenantId) in rows }
+            .map { if (typed) it else TagCondition(it.type, it.value, null, it.tag) }
+        return if (moved.isEmpty()) null else TagConditions(storage, query, moved)
+    }
+
+    /** Each tag asked for, once. */
+    fun tags(): List<EventTag> = conditions.map { it.tag }.distinct()
+
+    private companion object {
+        fun resolve(storage: EventStorage, query: EventTagQuery): List<TagCondition> {
+            require(query.conditions().isNotEmpty()) { "EventTagQuery must have at least one condition." }
+            return query.conditions().map { condition ->
+                val type = storage.tagTypeOf(condition.tagType())
+                val value = requireNotNull(type.textOf(condition.tagValue())) { "The tag query names a ${condition.tagType().name} that holds no value." }
+                val eventTypeName = condition.eventType()?.let { storage.registry.eventMappingFor(it).eventTypeName() }
+                TagCondition(type, value, eventTypeName, EventTag(condition.tagType(), condition.tagValue()))
+            }
         }
     }
 
