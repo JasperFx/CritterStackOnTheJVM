@@ -2,14 +2,30 @@ package net.jasperfx.projections.ksp
 
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.processing.KSPLogger
+import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.Modifier
 
 /**
  * Emits one Kotlin evolver per candidate: a `when` over the event's data, no reflection, no allocation of its own.
  * The arms follow AggregateEvolverGenerator's rules: deletes first (an unconditional @DeleteOn, then a shouldDelete
- * predicate that falls through when false), then creates while there is no snapshot, then applies (building the
- * aggregate first when an apply is the first event), then the snapshot unchanged.
+ * predicate that falls through when false), then the creates and the applies, then the snapshot unchanged.
+ *
+ * **Which method an event reaches is the .NET generator's answer, and it has two** (measured on Marten 10.7.0 through
+ * the interop harness, `AggregationEdgeInteropTests`; they differ only where one event could go to handlers of two
+ * related types):
+ *
+ * - **A projection class** ([Candidate.isProjection]): while there is no snapshot, the creates and then the applies
+ *   no create covers (building the aggregate first); with a snapshot, the applies. So a `create(Base)` takes a
+ *   derived event that has an `apply` of its own, and an event with a `create` of its own still reaches an
+ *   `apply(Base)` once the aggregate exists.
+ * - **A self-aggregating type**: one arm per event type that any `create` or `apply` names, and the first arm an
+ *   event matches owns it. In that arm: the `create` while there is no snapshot, else the `apply` of that same
+ *   type if there is one, else nothing. So an event with an `apply` of its own is never created through a
+ *   `create(Base)`, and an event with a `create` of its own never reaches an `apply(Base)`.
+ *
+ * In both, a more derived class comes before its base, and every class before every interface, whatever the order
+ * of the declarations.
  */
 internal class Emitter(private val logger: KSPLogger) {
 
@@ -60,48 +76,53 @@ internal class Emitter(private val logger: KSPLogger) {
             out.appendLine("            else -> {}")
             out.appendLine("        }")
         }
-        // 2. creates, while there is no snapshot.
+        // 2 and 3. the creates and the applies: the two paths of the .NET generator (the class comment).
         val creates = c.handlers.filter { it.kind == Kind.CREATE }
-        if (creates.isNotEmpty()) {
-            out.appendLine("        if (snapshot == null) {")
-            out.appendLine("            when (data) {")
-            for (h in sortHandlers(creates)) out.appendLine("                is ${h.eventType} -> return ${call(c, h, "null")}")
-            out.appendLine("                else -> {}")
-            out.appendLine("            }")
-            out.appendLine("        }")
-        }
-        // 3. applies. With no snapshot, an apply-only event builds the aggregate first, unless a create already
-        // owns that event type through a supertype (RequiredMemberConstructionTests: IsHandledByCreate).
-        val applies = c.handlers.filter { it.kind == Kind.APPLY }
         val evolveTypes = c.explicitEvolveTypes
-        if (applies.isNotEmpty()) {
-            out.appendLine("        when (data) {")
-            for (h in sortHandlers(applies)) {
-                val coveredByCreate = creates.any { isAssignable(h.eventDecl, it.eventDecl) }
-                val needsBuild = !coveredByCreate
-                if (needsBuild && construct == NONE && creates.isEmpty() && c.explicitEvolve == null) {
-                    // Never constructible: no create of any kind and no no-arg constructor (Q5: a build error).
-                    logger.error("${Diag.CANNOT_CONSTRUCT}: '${c.aggregate.simpleName.asString()}' can never be created: it has no create, no event constructor and no no-arg constructor, so '${h.name}(${h.eventDecl.simpleName.asString()})' has nothing to apply to. Add a create, or a no-arg constructor (or default values for every constructor parameter).", h.node)
-                    return null
-                }
-                // An apply-only event arriving before any create, on an aggregate with no no-arg constructor, is a
-                // data error at runtime (.NET builds an uninitialized object here; the JVM refuses to).
-                val missing = "throw IllegalStateException(\"${'$'}{event.data()?.javaClass?.name} arrived before any event that creates ${c.aggregate.simpleName.asString()}\")"
-                val s = if (!needsBuild) "snapshot!!" else if (construct == NONE) "(snapshot ?: $missing)" else "(snapshot ?: $construct)"
-                out.appendLine("            is ${h.eventType} -> {")
-                out.appendLine("                val s: $agg = $s")
-                val alsoEvolve = c.explicitEvolve != null && (evolveTypes == null || evolveTypes.any { isAssignable(h.eventDecl, it) })
-                if (h.returnsUnit) {
-                    out.appendLine("                ${call(c, h, "s")}")
-                    out.appendLine("                return ${if (alsoEvolve) evolveCall(c, "s") else "s"}")
-                } else {
-                    if (alsoEvolve) out.appendLine("                val next: $agg = ${call(c, h, "s")}\n                return ${evolveCall(c, "next")}")
-                    else out.appendLine("                return ${call(c, h, "s")}")
-                }
+        if (!c.isProjection) {
+            if (!emitSelfAggregatingArms(out, c, construct, creates)) return null
+        } else {
+            // creates, while there is no snapshot.
+            if (creates.isNotEmpty()) {
+                out.appendLine("        if (snapshot == null) {")
+                out.appendLine("            when (data) {")
+                for (h in sortHandlers(creates)) out.appendLine("                is ${h.eventType} -> return ${call(c, h, "null")}")
+                out.appendLine("                else -> {}")
                 out.appendLine("            }")
+                out.appendLine("        }")
             }
-            out.appendLine("            else -> {}")
-            out.appendLine("        }")
+            // applies. With no snapshot, an apply-only event builds the aggregate first, unless a create already
+            // owns that event type through a supertype (RequiredMemberConstructionTests: IsHandledByCreate).
+            val applies = c.handlers.filter { it.kind == Kind.APPLY }
+            if (applies.isNotEmpty()) {
+                out.appendLine("        when (data) {")
+                for (h in sortHandlers(applies)) {
+                    val coveredByCreate = creates.any { isAssignable(h.eventDecl, it.eventDecl) }
+                    val needsBuild = !coveredByCreate
+                    if (needsBuild && construct == NONE && creates.isEmpty() && c.explicitEvolve == null) {
+                        // Never constructible: no create of any kind and no no-arg constructor (Q5: a build error).
+                        logger.error("${Diag.CANNOT_CONSTRUCT}: '${c.aggregate.simpleName.asString()}' can never be created: it has no create, no event constructor and no no-arg constructor, so '${h.name}(${h.eventDecl.simpleName.asString()})' has nothing to apply to. Add a create, or a no-arg constructor (or default values for every constructor parameter).", h.node)
+                        return null
+                    }
+                    // An apply-only event arriving before any create, on an aggregate with no no-arg constructor, is a
+                    // data error at runtime (.NET builds an uninitialized object here; the JVM refuses to).
+                    val missing = "throw IllegalStateException(\"${'$'}{event.data()?.javaClass?.name} arrived before any event that creates ${c.aggregate.simpleName.asString()}\")"
+                    val s = if (!needsBuild) "snapshot!!" else if (construct == NONE) "(snapshot ?: $missing)" else "(snapshot ?: $construct)"
+                    out.appendLine("            is ${h.eventType} -> {")
+                    out.appendLine("                val s: $agg = $s")
+                    val alsoEvolve = c.explicitEvolve != null && (evolveTypes == null || evolveTypes.any { isAssignable(h.eventDecl, it) })
+                    if (h.returnsUnit) {
+                        out.appendLine("                ${call(c, h, "s")}")
+                        out.appendLine("                return ${if (alsoEvolve) evolveCall(c, "s") else "s"}")
+                    } else {
+                        if (alsoEvolve) out.appendLine("                val next: $agg = ${call(c, h, "s")}\n                return ${evolveCall(c, "next")}")
+                        else out.appendLine("                return ${call(c, h, "s")}")
+                    }
+                    out.appendLine("            }")
+                }
+                out.appendLine("            else -> {}")
+                out.appendLine("        }")
+            }
         }
         // 4. an explicit evolve takes everything else; otherwise the snapshot is unchanged.
         if (c.explicitEvolve != null) {
@@ -123,6 +144,57 @@ internal class Emitter(private val logger: KSPLogger) {
         out.appendLine("    }")
         out.appendLine("}")
         return out.toString()
+    }
+
+    /**
+     * The creates and the applies of a self-aggregating type: one arm per event type, most specific first, and the
+     * arm an event matches owns it (the .NET generator's `EmitSelfAggregatingEvolve`). An arm that does nothing
+     * (an event with a create of its own, arriving when the aggregate exists) leaves the `when`, so what follows
+     * it decides: an explicit evolve, or the snapshot unchanged. False when the aggregate can never be built.
+     */
+    private fun emitSelfAggregatingArms(out: StringBuilder, c: Candidate, construct: String, creates: List<Handler>): Boolean {
+        val agg = c.aggregateName
+        val applies = c.handlers.filter { it.kind == Kind.APPLY }
+        if (creates.isEmpty() && applies.isEmpty()) return true
+        val evolveTypes = c.explicitEvolveTypes
+        // the first handler of each kind for a type is the one called, as in the projection path
+        val arms = sortHandlers(creates + applies)
+        out.appendLine("        when (data) {")
+        for (arm in arms) {
+            val create = creates.firstOrNull { it.eventType == arm.eventType }
+            val apply = applies.firstOrNull { it.eventType == arm.eventType }
+            out.appendLine("            is ${arm.eventType} -> {")
+            if (create != null) out.appendLine("                if (snapshot == null) return ${call(c, create, "null")}")
+            if (apply != null) {
+                val s = when {
+                    create != null -> "snapshot"
+                    construct == NONE -> {
+                        if (creates.isEmpty() && c.explicitEvolve == null) {
+                            // Never constructible: no create of any kind and no no-arg constructor (Q5: a build error).
+                            logger.error("${Diag.CANNOT_CONSTRUCT}: '${c.aggregate.simpleName.asString()}' can never be created: it has no create, no event constructor and no no-arg constructor, so '${apply.name}(${apply.eventDecl.simpleName.asString()})' has nothing to apply to. Add a create, or a no-arg constructor (or default values for every constructor parameter).", apply.node)
+                            return false
+                        }
+                        // An apply-only event arriving before any create, on an aggregate with no no-arg constructor,
+                        // is a data error at runtime (.NET skips the event here; the JVM says which one it was).
+                        "(snapshot ?: throw IllegalStateException(\"${'$'}{event.data()?.javaClass?.name} arrived before any event that creates ${c.aggregate.simpleName.asString()}\"))"
+                    }
+                    else -> "(snapshot ?: $construct)"
+                }
+                out.appendLine("                val s: $agg = $s")
+                val alsoEvolve = c.explicitEvolve != null && (evolveTypes == null || evolveTypes.any { isAssignable(apply.eventDecl, it) })
+                if (apply.returnsUnit) {
+                    out.appendLine("                ${call(c, apply, "s")}")
+                    out.appendLine("                return ${if (alsoEvolve) evolveCall(c, "s") else "s"}")
+                } else {
+                    if (alsoEvolve) out.appendLine("                val next: $agg = ${call(c, apply, "s")}\n                return ${evolveCall(c, "next")}")
+                    else out.appendLine("                return ${call(c, apply, "s")}")
+                }
+            }
+            out.appendLine("            }")
+        }
+        out.appendLine("            else -> {}")
+        out.appendLine("        }")
+        return true
     }
 
     private fun generateInternal(c: Candidate): Boolean {
@@ -187,7 +259,17 @@ internal class Emitter(private val logger: KSPLogger) {
 
     private fun sortSpecificFirst(ds: List<KSClassDeclaration>) = ds.distinct().sortedByDescending { depth(it) }
 
-    private fun depth(d: KSClassDeclaration): Int = d.getAllSuperTypes().count()
+    /**
+     * The .NET generator's `GetTypeDepth`: a class by the number of types above it, so a derived class comes before
+     * its base; an interface below every class, and among interfaces the one that extends more of them first. `Any`
+     * comes last of all: it takes every event, so an arm behind it would never be reached.
+     */
+    private fun depth(d: KSClassDeclaration): Int {
+        val name = d.qualifiedName?.asString()
+        if (name == "kotlin.Any" || name == "java.lang.Object") return Int.MIN_VALUE
+        if (d.classKind == ClassKind.INTERFACE) return -1_000_000 + d.getAllSuperTypes().count()
+        return d.getAllSuperTypes().count()
+    }
 
     /** Is [sub] the same as, or a subtype of, [sup]? (`Any` matches everything.) */
     private fun isAssignable(sub: KSClassDeclaration, sup: KSClassDeclaration): Boolean {

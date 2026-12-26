@@ -81,7 +81,13 @@ The JVM-specific rules are:
   `SuspendEvolver`. `CancellationToken` has no counterpart, because coroutine cancellation covers it.
 - **Deletes:** `shouldDelete` that returns false still falls through to create or apply (#652). `@DeleteOn`
   (unconditional) replaces .NET's constructor-body `DeleteEvent<T>()`.
-- **Construction:** creates own the missing-snapshot case, including through a supertype or interface. Otherwise the
+- **Dispatch (#46, measured on Marten 10.7.0):** the most specific handled type wins, and a class before an
+  interface, whatever the order of the declarations. Where a `create` and an `apply` take related event types, a
+  self-aggregating type gives the event to the first handled type it matches, for the create and the apply alike,
+  and a projection class asks the creates while there is no aggregate and the applies once there is one, as the
+  .NET generator's two paths do (`docs/marten/EVENTS.md`, "Which method an event reaches").
+- **Construction:** creates own the missing-snapshot case, including through a supertype or interface (on a
+  self-aggregating type, unless the event has an `apply` of its own). Otherwise the
   evolver calls a no-arg constructor. That includes a Kotlin constructor whose parameters all have defaults, so
   initializers run (`required` members' role). It calls a private or protected one through a cached reflective
   constructor (`[UnsafeAccessor]`'s role).

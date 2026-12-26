@@ -41,8 +41,10 @@ The spike is retired (#43, [below](#the-command-pipeline)). The reads (#44) are
 [in a batch](#in-a-batch), the [stream query plans](#query-plans) and
 [a query over the events of every stream](#a-query-over-the-events-of-every-stream) by a criteria object. Aggregation
 (#46) is being completed in pushes; so far [live aggregation within bounds, onto a state and to the last known
-aggregate](#live-aggregation), and aggregates whose id is a
-[strong-typed id](#an-aggregate-with-a-strong-typed-id). The nodes after them own
+aggregate](#live-aggregation), aggregates whose id is a
+[strong-typed id](#an-aggregate-with-a-strong-typed-id), [the handlers of an
+aggregation](#handlers-the-wrapper-the-session-and-asynchronous-code), [which method an event
+reaches](#which-method-an-event-reaches) and [what an ending event does](#an-ending-event). The nodes after them own
 the rest: `fetchLatest`, `fetchManyForWriting`, the fetches for writing in a batch, the write cache, conjoined
 tenancy for events, archiving, multi-stream and async projections, DCB.
 
@@ -1023,6 +1025,54 @@ public class RideAuditProjection extends SingleStreamProjection<RideAudit, UUID,
 - **Marten's `ApplyMetadata(aggregate, lastEvent)` has no twin:** `evolve` is handed every event in its wrapper,
   so the aggregate ends with the last event's metadata. Marten's `using_apply_metadata` tests are ported that way.
 
+### Which method an event reaches
+
+With conventional methods an event may fit several: a `create` and an `apply`, or handlers of a class and of its
+base or of an interface it implements. The KSP processor generates Marten's answer, which was measured on Marten
+10.7.0 for each path its source generator has (`AggregationEdgeInteropTests`: 65 streams folded by both runtimes,
+the same answers) and is pinned without .NET by `JvmConventionTests` in `jasperfx-ksp`:
+
+- **The most specific type wins, and a class before an interface, whatever the order of the declarations.** With
+  an `apply(Base)` and an `apply(Derived)` a derived event reaches the second only. An event that is both a class
+  with an `apply` and an interface with one reaches the class's.
+- **An event with a `create` and no `apply` of its own is a create only.** When it arrives and the aggregate
+  exists, nothing is called and the aggregate is as it was.
+- **An event with an `apply` and no `create` builds the aggregate** through its no-argument constructor when there
+  is none yet, and is applied to it.
+- **A `create` and an `apply` of related types are where Marten has two answers, and so has the JVM:**
+
+  | The handlers | The events | A self-aggregating type | A projection class |
+  |---|---|---|---|
+  | `create(Derived)`, `apply(Base)` | derived, derived | created; the second is not applied | created; the second is applied as a base |
+  | | base, derived | built and applied; the derived one is not applied | built and applied; applied again |
+  | `create(Base)`, `apply(Derived)` | derived | built by the constructor and applied; `create` is not called | created through `create(Base)`; not applied |
+  | | derived, derived | built by the constructor; applied twice | created; applied once |
+
+  On a self-aggregating type the first handled type an event matches owns it, for the create and the apply alike.
+  On a projection class the creates are asked while there is no aggregate and the applies once there is one. Each
+  holds with a `shouldDelete` or a `@DeleteOn` beside the handlers (Marten: `ShouldDelete`, `DeleteEvent<T>()`).
+
+Before this push the JVM gave the projection class's answers on a self-aggregating type too, and an interface
+declared ahead of a class took the event that was both.
+
+### An ending event
+
+An event ends the aggregate when a `shouldDelete` says so, when the type carries `@DeleteOn` for it (Marten's
+`DeleteEvent<T>()`) or when an explicit `evolve` returns null. **The aggregate ends where the event stands, and the
+events behind it go on** (measured on Marten 10.7.0 for the three forms, live and inline; 70 streams folded and
+stored by both runtimes with the same answers and the same rows):
+
+- Live, the answer is what the events behind the ending one made: nothing with none, a new aggregate when one of
+  them creates it (or has an `apply` and the type a no-argument constructor), with nothing of the one that ended.
+  A `version` at the ending event gives null, and the last known aggregate is the one before it.
+- Inline, a save whose last word is the ending event deletes the document; a save with events behind it stores
+  what they made, in the same commit; a later save that creates the aggregate again stores a new document at the
+  stream's version.
+- **A soft-deleted snapshot type keeps its row, marked,** at the revision of the last event that was applied; a
+  load by id returns it. A later event is applied **onto what the marked row held** and the row is live again, so
+  the stored document then differs from the live aggregate, which starts anew behind the ending event. This is
+  Marten's result (measured), kept as it is.
+
 ### Several streams in one round trip
 
 There is none, because Marten has none: `IBatchedQuery.Events` has `Load`, `FetchStreamState` and `FetchStream`
@@ -1145,8 +1195,11 @@ For each inline projection (Marten's `SingleStreamProjection.ValidateConfigurati
 
 - the aggregate's id is the stream identity's kind (`Id type mismatch. …`);
 - the aggregate's tenancy style is the events' (`Tenancy storage style mismatch between the events (…) and the
-  aggregate type … (…)`);
-- a soft-deleted aggregate is built by an explicit `evolve`, not by conventional methods.
+  aggregate type … (…)`).
+
+A soft-deleted aggregate built by conventional methods is taken, as Marten 10.7.0 takes it (measured: Marten's
+check of it is of its reflection path, which the source generator replaced; until this push the JVM refused it).
+What an ending event does to such a document is under [an ending event](#an-ending-event).
 
 **The event tables come first.** A snapshot's write reads `mt_streams`, so in a store that creates its schema as
 it goes the first use of a snapshot type's storage creates the event tables ahead of the snapshot's own table. An
@@ -1626,6 +1679,15 @@ What both runtimes need, for one stream to be shared:
   hands over the `IQuerySession` itself. It grows with the query model.
 - **An asynchronous handler holds the calling thread** (#46) until its stage completes, where .NET awaits it. The
   calls have no asynchronous form, as everywhere in the store.
+- **An event with an `apply` alone, before anything created the aggregate, on a type with no no-argument
+  constructor** is `IllegalStateException` naming the event (spike 3's rule: the JVM never builds an object with
+  no constructor run), where Marten 10.7.0 builds the object uninitialized. A type that can never be built is a
+  build error of the KSP processor. `ConstructionTests` in `jasperfx-ksp` holds both.
+- **A snapshot table whose name is over 63 bytes is refused** when the store is built (weasel's identifiers),
+  where PostgreSQL cuts the name for Marten: the type takes `@DocumentAlias`.
+- **A snapshot's `configure` callback has no twin** (#46): Marten's `Snapshot<T>(lifecycle, configureProjection)`
+  hands over the projection to call `DeleteEvent<T>()` on; the JVM's `snapshot(type, lifecycle)` takes none, and
+  the type carries `@DeleteOn`.
 
 ## Marten's tests
 
@@ -1823,6 +1885,24 @@ Fixed with them, in the KSP processor: two `apply` overloads on `EventEnvelope<V
 `EventEnvelope<V2.Created>` were read as one handler (the analyzer compared signatures without their type
 arguments), so the second was never called. `JvmConventionTests` holds it.
 
+The life of a snapshot and of a live aggregate (#46, third push), in `SnapshotLifecycleTests.kt` (schema
+`events_snapshot_lifecycle`):
+
+| Marten (`src/EventSourcingTests`) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `Projections/inline_snapshot_reads_when_starting_streams.cs` | 4 of 5, each for both values of `useIdentityMapForAggregates`: the reads of the snapshot's table are counted in the composites the store sent, as Marten counts Npgsql's commands | `starting_string_keyed_streams_in_several_tenants_does_not_look_for_snapshots`: conjoined tenancy for events (`event-tenancy`) |
+| `Projections/stream_aggregation.cs` | 5 of 5 that Marten runs: `create_with_static_create_method` (a `suspend` `create` that reads through the session), `create_with_private_constructor`, `create_with_event_constructor`, `use_immutable_apply`, `stream_id_is_set` | `stream_id_is_set_as_string` is skipped in Marten |
+| `Projections/inline_aggregation_with_private_constructor.cs` | `run_inline_aggregation_with_private_constructor` (its seven views; `[JsonConstructor]` is Jackson's `@JsonCreator`), `an_aggregate_with_a_private_parameterless_constructor_runs_it_and_its_initializers`, `an_aggregate_with_a_protected_parameterless_constructor_runs_it_and_its_initializers` | the four that pin an aggregate built with no constructor run (`…_is_built_without_its_initializers`): the JVM never builds one, and `ConstructionTests` in `jasperfx-ksp` holds what it does instead |
+| `Projections/inline_aggregation_with_non_public_setter.cs` | `run_inline_aggregation_with_protected_id_setter` | `run_inline_aggregation_with_private_id_setter`: a Kotlin `private set` declares no setter, so the id is a read-only member (`a_snapshot_with_a_read_only_id_is_stored_under_the_id_its_projection_gave_it`) |
+| `Projections/inline_aggregation_with_base_view_class.cs` | `run_inline_aggregation_with_base_view_class`, `run_inline_aggregation_with_base_class_and_id_overloaded` | `…_and_id_overloaded_with_new`: the same declaration in C#; Kotlin has the override alone |
+| `Projections/inline_aggregation_with_custom_projection_configuration.cs` | `does_delete_document_upon_deleted_event`, with `@DeleteOn` on the type | `does_call_custom_projection_configuration`: `snapshot` takes no callback |
+| `Projections/using_non_concrete_types_in_projections.cs` | 2 of 2: an `apply` for an interface beside one for a class, live and inline | - |
+| `Aggregation/using_event_filtering_within_inline_aggregations.cs`, `Projections/inline_aggregation_by_stream_with_multiples.cs` | in `SnapshotLifecycleCompliance` and `AggregationConventionCompliance` since #8 | the `Conjoined` row of `run_multiple_aggregates_sync`: `event-tenancy` |
+| (the JVM's own) | an ending event in the middle of a stream and of a save, live and inline; a soft-deleted conventional snapshot marked by an ending event and brought back by a later one with what it held. Each is Marten's answer, measured (`AggregationEdgeInteropTests`) | - |
+
+Which method an event reaches is in `jasperfx-ksp`: `JvmConventionTests` (four tests of the two paths, of a class
+ahead of an interface and of `Any` last).
+
 The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 7 of 7 (four with #46),
 `EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 16 (6, 5, the four that
 read a stream's state or a bounded stream with #44, and the aggregate at an earlier version with #46), `StreamReadCompliance` 11 of 11, `StreamQueryPlanCompliance` 7 of 7
@@ -1866,6 +1946,12 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
 - `:marten:test --tests '*AggregationHandlerTests*'` (#46): each kind of handler (a `suspend` function, one
   returning a `CompletionStage`, a projection's `evolveAsync`, a conventional method taking the wrapper, a session)
   through the real store, live, inline and through a fetch for writing; a failure as thrown, with nothing written.
+- `:marten:test --tests '*SnapshotLifecycleTests*'` (#46): a start reads no snapshot and an append reads it once,
+  counted in what the store sent; an aggregate built through a private, a protected or an event constructor; an
+  id declared on a base class; an ending event in the middle of a save.
+- `:interop:test --tests '*AggregationEdgeInteropTests*'` (#46): 135 streams folded live, at each version and to
+  the last known aggregate by Marten 10.7.0 and by the JVM, and for the inline kinds the snapshot's row after each
+  save: the same answers and rows. Marten's answers are written to `build/spike-results/aggregation-edge-interop.md`.
 - `:marten:test --tests '*StrongTypedAggregateId*'` (#46): the wrapped id on a live aggregate, on an inline
   snapshot loaded by the wrapped id and brought forward by a later append, and on the aggregate of a fetch for
   writing, under both append modes and for both stream identities.

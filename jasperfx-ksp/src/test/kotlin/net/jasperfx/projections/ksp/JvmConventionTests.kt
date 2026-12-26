@@ -214,4 +214,95 @@ class JvmConventionTests {
         assertTrue(r.ok, r.messages)
         assertEquals("4", r.scenario())
     }
+
+    // ---- #46: which method an event reaches when two could take it. Measured on Marten 10.7.0 (the interop
+    //      harness, AggregationEdgeInteropTests); the two kinds of aggregate answer differently, as in .NET. ----
+
+    private val relatedEvents = """
+        package t
+        import net.jasperfx.projections.*
+        import net.jasperfx.events.*
+        import java.util.UUID
+        open class Base
+        class Derived : Base()
+        interface Marker
+        class Marked : Marker
+        class DerivedMarked : Base(), Marker
+    """
+
+    @Test
+    fun on_a_self_aggregating_type_the_most_specific_handled_type_owns_the_event() {
+        val r = Harness.run(kotlin(relatedEvents + """
+            class CreateDerived { var id: UUID? = null; var created = 0; var baseApplied = 0
+                fun apply(e: Base) { baseApplied++ }
+                companion object { @JvmStatic fun create(e: Derived) = CreateDerived().also { it.created = 1 } } }
+            class CreateBase { var id: UUID? = null; var created = 0; var derivedApplied = 0
+                fun apply(e: Derived) { derivedApplied++ }
+                companion object { @JvmStatic fun create(e: Base) = CreateBase().also { it.created = 1 } } }
+            fun one(vararg events: Any) = fold(Evolvers.forAggregate(CreateDerived::class.java), *events)!!.let { "${'$'}{it.created}${'$'}{it.baseApplied}" }
+            fun two(vararg events: Any) = fold(Evolvers.forAggregate(CreateBase::class.java), *events)!!.let { "${'$'}{it.created}${'$'}{it.derivedApplied}" }
+            fun scenario() = listOf(one(Derived(), Derived()), one(Derived(), Base()), one(Base()), one(Base(), Derived()),
+                two(Derived()), two(Base(), Derived()), two(Derived(), Derived()), two(Base(), Base())).joinToString(",")
+        """))
+        assertTrue(r.ok, r.messages)
+        // an event with a create of its own reaches no apply of its base; one with an apply of its own is not created by create(Base)
+        assertEquals("10,11,01,01,01,11,02,10", r.scenario())
+    }
+
+    @Test
+    fun on_a_projection_class_a_create_takes_what_it_can_while_there_is_no_aggregate_and_the_applies_after() {
+        val r = Harness.run(kotlin(relatedEvents + """
+            class One { var id: UUID? = null; var created = 0; var baseApplied = 0 }
+            class OneProjection : SingleStreamProjection<One, UUID, Any>() {
+                fun create(e: Derived) = One().also { it.created = 1 }
+                fun apply(e: Base, doc: One) { doc.baseApplied++ } }
+            class Two { var id: UUID? = null; var created = 0; var derivedApplied = 0 }
+            class TwoProjection : SingleStreamProjection<Two, UUID, Any>() {
+                fun create(e: Base) = Two().also { it.created = 1 }
+                fun apply(e: Derived, doc: Two) { doc.derivedApplied++ } }
+            fun one(vararg events: Any) = fold(Evolvers.forProjection<One>(OneProjection()), *events)!!.let { "${'$'}{it.created}${'$'}{it.baseApplied}" }
+            fun two(vararg events: Any) = fold(Evolvers.forProjection<Two>(TwoProjection()), *events)!!.let { "${'$'}{it.created}${'$'}{it.derivedApplied}" }
+            fun scenario() = listOf(one(Derived(), Derived()), one(Derived(), Base()), one(Base()), one(Base(), Derived()),
+                two(Derived()), two(Base(), Derived()), two(Derived(), Derived()), two(Base(), Base())).joinToString(",")
+        """))
+        assertTrue(r.ok, r.messages)
+        assertEquals("11,11,01,02,10,11,11,10", r.scenario())
+    }
+
+    @Test
+    fun a_class_comes_before_an_interface_whatever_the_order_of_the_declarations() {
+        val r = Harness.run(kotlin(relatedEvents + """
+            class InterfaceFirst { var id: UUID? = null; var marker = 0; var base = 0
+                fun apply(e: Marker) { marker++ }
+                fun apply(e: Base) { base++ } }
+            class ClassFirst { var id: UUID? = null; var marker = 0; var base = 0
+                fun apply(e: Base) { base++ }
+                fun apply(e: Marker) { marker++ } }
+            class Doc { var id: UUID? = null; var marker = 0; var base = 0 }
+            class DocProjection : SingleStreamProjection<Doc, UUID, Any>() {
+                fun apply(e: Marker, doc: Doc) { doc.marker++ }
+                fun apply(e: Base, doc: Doc) { doc.base++ } }
+            val events = arrayOf<Any>(Marked(), Base(), Derived(), DerivedMarked())
+            fun scenario() = listOf(
+                fold(Evolvers.forAggregate(InterfaceFirst::class.java), *events)!!.let { "${'$'}{it.marker}${'$'}{it.base}" },
+                fold(Evolvers.forAggregate(ClassFirst::class.java), *events)!!.let { "${'$'}{it.marker}${'$'}{it.base}" },
+                fold(Evolvers.forProjection<Doc>(DocProjection()), *events)!!.let { "${'$'}{it.marker}${'$'}{it.base}" }).joinToString(",")
+        """))
+        assertTrue(r.ok, r.messages)
+        // the event that is both goes to the class's apply
+        assertEquals("13,13,13", r.scenario())
+    }
+
+    @Test
+    fun an_apply_of_any_comes_after_every_other_arm() {
+        val r = Harness.run(kotlin(relatedEvents + """
+            class Agg { var id: UUID? = null; var any = 0; var marker = 0; var base = 0
+                fun apply(e: Any) { any++ }
+                fun apply(e: Marker) { marker++ }
+                fun apply(e: Base) { base++ } }
+            fun scenario() = fold(Evolvers.forAggregate(Agg::class.java), Marked(), Base(), DerivedMarked(), "text")!!.let { "${'$'}{it.any}${'$'}{it.marker}${'$'}{it.base}" }
+        """))
+        assertTrue(r.ok, r.messages)
+        assertEquals("112", r.scenario())
+    }
 }

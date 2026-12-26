@@ -193,6 +193,9 @@ public static class Shapes
             o.Events.StreamIdentity = StreamIdentity.AsString;
         }),
 
+        // What an aggregation does where several methods could take an event, and what a delete does (#46)
+        new("aggregation-edges", "Guid streams with the aggregates of AggregationEdgeFixtures.cs, live and inline.", AggregationEdgeShapes.Configure),
+
         // Event metadata in each combination, the indexes on the event tables and the event type names (#43)
         .. EventOptionShapes.All(),
     ];

@@ -200,9 +200,9 @@ class StoreOptions private constructor(b: Builder) {
             if (mapping.tenancyStyle != events.tenancyStyle) broken.add(
                 "Tenancy storage style mismatch between the events (${events.tenancyStyle}) and the aggregate type " +
                     "${mapping.documentType.name} (${mapping.tenancyStyle})")
-            if (mapping.deleteStyle == DeleteStyle.SOFT_DELETE && registration.projection == null) broken.add(
-                "${mapping.documentType.name} is soft-deleted and its snapshot is built by its conventional methods: a single-stream " +
-                    "projection cannot keep a soft-deleted aggregate that way. Register a projection with an explicit evolve for it")
+            // Marten's third check (a soft-deleted aggregate built by conventional methods) is of its reflection
+            // path only: an aggregate whose evolver was generated passes it (measured on 10.7.0, #46), and every
+            // conventional aggregate here has a generated evolver.
         }
         if (broken.isNotEmpty()) throw InvalidProjectionException(broken)
     }
