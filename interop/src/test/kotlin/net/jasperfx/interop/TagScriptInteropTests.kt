@@ -8,6 +8,7 @@ import net.jasperfx.events.EventTag
 import net.jasperfx.events.tags.EventBoundary
 import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.events.tags.EventTagQueryCondition
+import net.jasperfx.events.tags.TagValueQuery
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.events.EventStoreOperations
@@ -57,7 +58,7 @@ class TagScriptInteropTests {
     }
 
     /** One run's streams and tag values, each written back as its name, so that two runs compare. */
-    private class Values(private val keyed: Boolean) {
+    private class Values(val keyed: Boolean) {
         private val run = runs.incrementAndGet()
         private val salt = UUID.randomUUID().mostSignificantBits
         private val names = HashMap<String, String>()
@@ -99,8 +100,9 @@ class TagScriptInteropTests {
     private data class Call(
         val call: String, val session: String = "a", val tenant: String? = null, val stream: String? = null, val events: List<Event>? = null,
         val where: List<Where>? = null, val values: List<Tag>? = null, val tags: Boolean? = null, val of: String? = null,
+        val type: String? = null, val prefix: String? = null, val after: String? = null, val size: Int? = null,
     ) {
-        val reads: Boolean get() = call in setOf("query", "exists", "aggregate", "batch", "events")
+        val reads: Boolean get() = call in setOf("query", "exists", "aggregate", "batch", "events", "values")
 
         fun json(): Map<String, Any> = buildMap<String, Any> {
             put("call", call)
@@ -122,6 +124,10 @@ class TagScriptInteropTests {
             this@Call.values?.let { all -> put("values", all.map { t -> tag(t) }) }
             tags?.let { put("tags", it) }
             of?.let { put("of", it) }
+            type?.let { put("type", it) }
+            prefix?.let { put("prefix", it) }
+            after?.let { put("after", it) }
+            this@Call.size?.let { put("size", it) } // the map has a size of its own
         }
 
         private fun tag(t: Tag): Map<String, String> = mapOf("type" to t.type, "value" to t.value)
@@ -148,6 +154,9 @@ class TagScriptInteropTests {
             Call("events", values = all.map { it.tag }, tags = true),
         )
     }
+
+    /** The next values of a type behind [tag], of one tenant or of every one. Other runs leave values behind the last of a script's. */
+    private fun values(tag: Tag, of: String? = null, size: Int = 2) = Call("values", type = tag.type, after = tag.value, size = size, of = of)
 
     private fun by(vararg tags: Tag) = tags.map { Where(it) }.toTypedArray()
 
@@ -178,6 +187,23 @@ class TagScriptInteropTests {
         "events with no tag" to { v ->
             listOf(start(v.stream(0), taken("ann"), taken("bob", v.course(0)), dropped("cal")), save, append(v.stream(0), taken("dot")), save) +
                 reads(Where(v.course(0))) + reads(Where(v.course(9)))
+        },
+        "the values of each tag type" to { v ->
+            val kinds: List<(Int) -> Tag> = listOf(v::student, v::course, v::term, v::ledger, v::room, v::day)
+            // the second and the third value of a type are the ones listed, the third on two events
+            listOf(append(v.stream(0), *(0..3).map { n -> taken("ann", *kinds.map { it(n) }.toTypedArray()) }.toTypedArray()),
+                append(v.stream(1), dropped("bob", *kinds.map { it(2) }.toTypedArray())), save) +
+                kinds.map { values(it(0)) } +
+                listOf(v.student(1), v.course(3)).map { Call("values", type = it.type, prefix = it.value.uppercase()) } +
+                Call("values", type = "course", prefix = v.course(0).value.dropLast(1), size = 3) +
+                Call("values", type = "day", prefix = v.day(3).value) + Call("values", type = "nothing")
+        },
+        "streams named by a tag" to { v ->
+            fun named(n: Int) = if (v.keyed) v.course(n) else v.student(n)
+            listOf(fetch(*by(named(0))), decide(taken("ann", named(0), v.term(0)), dropped("ann", named(0))), save, fetch(*by(named(0))), decide(taken("bob", named(0))), save,
+                start(named(1).value, taken("cal", named(1))), save, fetch(*by(named(1))), decide(taken("dot", v.day(0), named(1))), save,
+                fetch(*by(v.term(0))), decide(taken("eve", v.term(0))), save, decide(taken("fay", named(0), named(1)))) +
+                reads(Where(named(0))) + reads(Where(named(1))) + reads(Where(v.term(0)))
         },
         "a stream that is deleted" to { v ->
             listOf(start(v.stream(0), taken("ann", v.course(0), v.student(0))), start(v.stream(1), taken("bob", v.course(0), v.day(1), v.term(1))), save,
@@ -271,6 +297,11 @@ class TagScriptInteropTests {
                 open(BLUE), start(v.stream(0), taken("bea", v.course(0), v.course(1), v.course(2))), save) +
                 listOf(RED, BLUE, null).flatMap { listOf(open(it)) + reads(Where(v.course(0))) + reads(Where(v.course(2))) }
         },
+        "the values of each tenant" to { v ->
+            val before = v.term(0)
+            listOf(open(RED), append(v.stream(0), taken("ann", v.term(1), v.term(2))), save, open(BLUE), append(v.stream(0), taken("bea", v.term(2), v.term(3)), taken("ben", v.term(2))), save) +
+                listOf(values(before, RED, 1), values(before, BLUE, 1), values(before), values(before, "nobody"))
+        },
         "a stream of one tenant deleted" to { v ->
             listOf(open(RED), start(v.stream(0), taken("ann", v.course(0))), save, open(BLUE), start(v.stream(0), taken("bea", v.course(0))), save,
                 Call("delete", stream = v.stream(0), of = RED)) + listOf(RED, BLUE).flatMap { listOf(open(it)) + reads(Where(v.course(0))) }
@@ -314,6 +345,11 @@ class TagScriptInteropTests {
                         } else if (call.call == "delete") {
                             val clean = store.advanced.clean
                             if (keyed) clean.deleteSingleEventStream(call.stream!!, call.of) else clean.deleteSingleEventStream(UUID.fromString(call.stream), call.of)
+                        } else if (call.call == "values") {
+                            val query = TagValueQuery.builder(call.type!!).tenantId(call.of).prefix(call.prefix).after(call.after).pageSize(call.size ?: 100).build()
+                            val page = store.advanced.fetchTagValues(query)
+                            page.values().mapTo(result) { "${call.type}:${it.value()} on ${it.eventCount()}, seq ${it.firstSequence()} to seq ${it.lastSequence()}" }
+                            result.add("next ${page.nextAfter()?.let { "${call.type}:$it" } ?: "none"}")
                         } else {
                             val session = sessions.getOrPut(call.session) { opened(null) }
                             val scope = if (call.tenant == null) session else session.forTenant(call.tenant)
@@ -415,7 +451,8 @@ class TagScriptInteropTests {
     }
 
     private val LEAVE_NOTHING = setOf("an event no tag can be inferred for", "a boundary over a stream that is deleted")
-    private val UNCOUNTED = setOf("open", "delete")
+    // Marten lists tag values on a connection the console does not count; `EventTagValueTests` counts the JVM's
+    private val UNCOUNTED = setOf("open", "delete", "values")
 
     private fun tagOf(tag: Tag): Any = when (tag.type) {
         "student" -> TagStudent(UUID.fromString(tag.value))

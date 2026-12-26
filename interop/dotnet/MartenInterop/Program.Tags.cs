@@ -136,8 +136,8 @@ public static partial class Program
                         After = node["after"]?.GetValue<string>(),
                         PageSize = node["size"]?.GetValue<int>() ?? 100
                     });
-                    result.AddRange(page.Values.Select(v => $"{v.Value} on {v.EventCount}, seq {v.FirstSequence} to seq {v.LastSequence}"));
-                    result.Add($"next {page.NextAfter ?? "none"}");
+                    result.AddRange(page.Values.Select(v => $"{node["type"]}:{v.Value} on {v.EventCount}, seq {v.FirstSequence} to seq {v.LastSequence}"));
+                    result.Add($"next {(page.NextAfter == null ? "none" : $"{node["type"]}:{page.NextAfter}")}");
                 }
                 else
                 {

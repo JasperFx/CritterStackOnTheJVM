@@ -52,7 +52,12 @@ object TagShapes {
     const val BY_VALUE = "tags-by-value"
     const val RECORDING_TYPES = "tags-recording-types"
 
-    val names: List<String> = listOf(GUIDS, GUIDS_QUICK, KEYS, KEYS_QUICK, CONJOINED, CONJOINED_KEYS_QUICK, BY_VALUE, RECORDING_TYPES)
+    /** A tag type that names the stream an event goes to: the student for Guid ids, the course for string keys. */
+    const val STREAMS = "tags-streams"
+    const val STREAMS_KEYS_QUICK = "tags-streams-string-quick"
+
+    val names: List<String> =
+        listOf(GUIDS, GUIDS_QUICK, KEYS, KEYS_QUICK, CONJOINED, CONJOINED_KEYS_QUICK, BY_VALUE, RECORDING_TYPES, STREAMS, STREAMS_KEYS_QUICK)
 
     fun keyed(shape: String): Boolean = "-string" in shape
 
@@ -61,7 +66,8 @@ object TagShapes {
     fun configure(shape: String, options: StoreOptions.Builder) {
         options.events { events ->
             events.addEventTypes(listOf(SeatTaken::class.java, SeatDropped::class.java, SeatMoved::class.java, SeatNoted::class.java))
-            events.registerTagType(TagStudent::class.java, "student").registerTagType(TagCourse::class.java, "course")
+            events.registerTagType(TagStudent::class.java, "student") { if (shape == STREAMS) it.asStreamIdentity() }
+                .registerTagType(TagCourse::class.java, "course") { if (shape == STREAMS_KEYS_QUICK) it.asStreamIdentity() }
                 .registerTagType(TagTerm::class.java, "term").registerTagType(TagLedger::class.java, "ledger")
                 .registerTagType(TagRoom::class.java, "room").registerTagType(TagDay::class.java, "day")
             events.tagWith(SeatNoted::class.java) { TagCourse(it.courseCode) }

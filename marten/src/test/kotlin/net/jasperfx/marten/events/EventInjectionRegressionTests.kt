@@ -7,6 +7,7 @@ import net.jasperfx.events.EventQuery
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.tags.EventTagQuery
+import net.jasperfx.events.tags.TagValueQuery
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.projections.Aggregate
@@ -180,7 +181,7 @@ class EventInjectionRegressionTests : OneOffConfigurationsContext("events_inject
     /**
      * A tag's value (#51), on each path it takes: the append function's parameter, the insert of a second tag of one
      * type, the version rows, every read by tags, the tag filter of an event query, a boundary's fetch, its check and
-     * the read of what moved it, and the deletion of the stream.
+     * the read of what moved it, the listing of a tag's values, and the deletion of the stream.
      * The tenant and the event's type name go with it into the same statements.
      */
     @ParameterizedTest
@@ -230,6 +231,13 @@ class EventInjectionRegressionTests : OneOffConfigurationsContext("events_inject
                 setOf(listOf<Any?>("season", text), listOf<Any?>("season", "again $text"), listOf<Any?>("season:${hostile[0]}", text), listOf<Any?>("season:${hostile[0]}", "again $text")),
                 rows.select("tag_table, tag_value", "mt_dcb_tag_version", "where tenant_id = ?", text).toSet(),
             )
+            val listing = TagValueQuery.builder("season").tenantId(text)
+            assertEquals(setOf(text, "again $text"), store.advanced.fetchTagValues(listing.build()).values().map { it.value() }.toSet())
+            assertEquals("again $text", store.advanced.fetchTagValues(listing.prefix("again $text").build()).values().single().value())
+            val first = store.advanced.fetchTagValues(listing.prefix(null).pageSize(1).build())
+            val second = store.advanced.fetchTagValues(listing.after(first.nextAfter()).build())
+            assertEquals(setOf(text, "again $text"), (first.values() + second.values()).map { it.value() }.toSet())
+            assertThrows(IllegalArgumentException::class.java) { store.advanced.fetchTagValues(TagValueQuery.of(text)) }
         }
         assertEquals(hostile.size * 6L, rows.count("mt_event_tag_season"))
         assertEquals(hostile.size * 4L, rows.count("mt_dcb_tag_version"))

@@ -466,6 +466,24 @@ abstract class EventTagStorageTestsBase(schema: String, mode: EventAppendMode) :
         }
     }
 
+    // Marten: Bug_6078_operations_move_dcb_tag_versions.deleting_a_stream_without_a_tenant_deletes_it_in_every_tenant
+    @Test
+    fun deleting_a_stream_without_a_tenant_deletes_it_in_every_tenant() {
+        teams(conjoined = true)
+        val streamId = UUID.randomUUID()
+        val team = TeamId(UUID.randomUUID())
+        for (tenant in listOf("red", "blue")) {
+            store.lightweightSession(tenant).use {
+                it.events.startStream(streamId, tagged(it, MatchNoted("one"), team))
+                it.saveChanges()
+            }
+        }
+
+        store.advanced.clean.deleteSingleEventStream(streamId)
+
+        for (table in listOf("mt_event_tag_team", "mt_streams", "mt_events")) assertEquals(emptyList<Any?>(), rows.select("1", table), table)
+    }
+
     @Test
     fun deleting_a_single_tagged_stream_of_one_tenant_through_the_cleaner() {
         teams(conjoined = true)
