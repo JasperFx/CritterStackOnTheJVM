@@ -108,11 +108,18 @@ internal class Capture<T>(private val inner: QueryHandler<T>) : QueryHandler<T> 
 }
 
 /** A snapshot of a unit of work: what is pending, or what was just committed. */
-internal class ChangeSetSnapshot(operations: List<StorageOperation>, streams: List<StreamAction>) : PendingChanges {
+internal class ChangeSetSnapshot(operations: List<StorageOperation>, streams: List<StreamAction>, private val store: DocumentStore) : PendingChanges {
     private val all: List<StorageOperation> = ArrayList(operations)
     private val actions: List<StreamAction> = Collections.unmodifiableList(ArrayList(streams))
 
     override fun streams(): List<StreamAction> = actions
+
+    override fun events(): List<EventEnvelope<*>> {
+        if (actions.isEmpty()) return emptyList()
+        val events = ArrayList<EventEnvelope<*>>()
+        for (action in actions) for (event in action.events()) events.add(store.events.withData(event))
+        return Collections.unmodifiableList(events)
+    }
 
     override fun operations(): List<StorageOperation> =
         Collections.unmodifiableList(all.map { if (it is DocumentOperation) it.inner else it })
@@ -365,7 +372,7 @@ internal open class SessionImpl(
 
     final override val concurrencyChecks: ConcurrencyChecks get() = core.options.concurrencyChecks
     final override val listeners: MutableList<DocumentSessionListener> get() = core.listeners
-    final override val pendingChanges: PendingChanges get() = ChangeSetSnapshot(core.pendingOperations(), core.pendingStreams())
+    final override val pendingChanges: PendingChanges get() = ChangeSetSnapshot(core.pendingOperations(), core.pendingStreams(), core.store)
 
     /** The event store on this session (#8): Marten's `session.Events`. A query session's writes are refused at the call. */
     final override val events: EventStoreOperations by lazy(LazyThreadSafetyMode.NONE) { SessionEvents(this) }
@@ -873,7 +880,12 @@ internal open class SessionImpl(
         }
     }
 
-    private fun save() {
+    /**
+     * What a save does before it builds its composite: the streams become statements, the operations are sorted and
+     * the before-save listeners are told. Returns whether the save has events. The command pipeline's batch replay,
+     * which sends the composite itself, calls it too.
+     */
+    internal fun prepareSave(): Boolean {
         val session = root
         val listeners = core.listeners
         val unitOfWork = core.unitOfWork
@@ -890,10 +902,19 @@ internal open class SessionImpl(
         } catch (e: Throwable) {
             // the streams stay pending, and their statements are built again at the next save
             if (events) SessionEvents.unqueue(core, unitOfWork)
+            core.lifetime.saveFailed(e)
             throw e
         } finally {
             core.eventsPrepared = false
         }
+        return events
+    }
+
+    private fun save() {
+        val session = root
+        val listeners = core.listeners
+        val unitOfWork = core.unitOfWork
+        val events = prepareSave()
         // a patch nobody added an action to has no statement to write: it is left out, and the rest is saved (marten#6361)
         unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }
         if (!core.hasPendingWork) return core.publishAggregateWrites()
@@ -903,6 +924,7 @@ internal open class SessionImpl(
             core.lifetime.commit(unitOfWork)
         } catch (e: Throwable) {
             unitOfWork.rewind()
+            core.lifetime.saveFailed(e)
             if (events) {
                 // Marten's tryApplyTombstoneEventsAsync (#43): the sequence numbers this save is known to have
                 // drawn are filled by tombstones, written in the background and never waited for here; the ones
@@ -932,7 +954,7 @@ internal open class SessionImpl(
             unitOfWork.reset()
             return
         }
-        val committed = ChangeSetSnapshot(unitOfWork.operations, streams)
+        val committed = ChangeSetSnapshot(unitOfWork.operations, streams, core.store)
         unitOfWork.reset()
         val after = ArrayList(listeners)
         core.lifetime.afterCommit { for (i in after.indices) after[i].afterCommit(session, committed) }

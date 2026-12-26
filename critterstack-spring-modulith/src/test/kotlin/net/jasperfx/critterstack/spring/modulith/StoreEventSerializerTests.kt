@@ -1,11 +1,15 @@
 package net.jasperfx.critterstack.spring.modulith
 
+import net.jasperfx.events.Event
+import net.jasperfx.events.EventEnvelope
 import net.jasperfx.marten.testing.PipelineStore
 import net.jasperfx.weasel.testing.Db
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.springframework.core.ResolvableType
 import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
@@ -56,8 +60,9 @@ class StoreEventSerializerTests {
         it.lines = listOf("a", "b"); it.counts = mapOf("x" to 1); it.took = took
     }
 
-    private val store = PipelineStore.pipeline(Db.dataSource(maxPool = 1)).store.serializer
-    private val serializer = StoreEventSerializer(store)
+    private val documentStore = PipelineStore.pipeline(Db.dataSource(maxPool = 1)).store
+    private val store = documentStore.serializer
+    private val serializer = StoreEventSerializer(documentStore)
 
     /** As Modulith 2.2 builds its default mapper. */
     private val modulithDefault = JsonMapper.builder().disable(SerializationFeature.FAIL_ON_EMPTY_BEANS).build()
@@ -68,16 +73,41 @@ class StoreEventSerializerTests {
         val text = serializer.serialize(event)
         assertEquals(store.toJson(event), text)
         assertEquals(event.values(), serializer.deserialize(text, Shipped::class.java).values())
-        val stream = StreamEvent(UUID.randomUUID(), "order_placed", """{"note":"it's \"quoted\""}""", 7)
-        assertEquals(stream, serializer.deserialize(serializer.serialize(stream), StreamEvent::class.java))
+    }
+
+    private fun metadata(e: EventEnvelope<*>) = listOf(e.id(), e.eventTypeName(), e.streamId(), e.streamKey(), e.version(), e.sequence(), e.timestamp(), e.tenantId(),
+        e.causationId(), e.correlationId(), e.userName(), e.headers(), e.aggregateTypeName(), e.eventType())
+
+    @Test
+    fun an_event_is_written_and_read_with_its_metadata() {
+        val data = shipped(Duration.ofMinutes(90))
+        val event = Event.of(data).eventTypeName("shipped").streamKey("order/7").version(3).sequence(41).timestamp(Instant.parse("2026-12-26T10:15:30.123456Z"))
+            .tenantId("acme").causationId("cause").correlationId("trace").userName("it's \"me\"").withHeader("region", "north").withHeader("team", "a").aggregateTypeName("order")
+        val text = serializer.serialize(event) as String
+        assertTrue(text.endsWith("\"data\":" + store.toJson(data) + "}"), text)
+
+        val read = serializer.deserialize(text, Event::class.java)
+        assertEquals(metadata(event), metadata(read))
+        assertEquals(data.values(), (read.data() as Shipped).values())
+        assertEquals("EventEnvelope<Shipped>", ResolvableType.forInstance(read).`as`(EventEnvelope::class.java).let { "EventEnvelope<" + it.getGeneric(0).resolve()!!.simpleName + ">" })
+
+        // what is not known is left out, and by the interface it reads too
+        val bare = Event.of(data).streamId(UUID.randomUUID())
+        assertFalse((serializer.serialize(bare) as String).contains(Regex("version|sequence|streamKey|headers|causationId")))
+        assertEquals(bare.streamId(), serializer.deserialize(serializer.serialize(bare), EventEnvelope::class.java).streamId())
+    }
+
+    @Test
+    fun an_event_whose_class_is_gone_or_named_too_late_is_refused() {
+        val text = serializer.serialize(Event.of(shipped(null)).streamId(UUID.randomUUID())) as String
+        assertThrows(Exception::class.java) { serializer.deserialize(text.replace("\$Shipped", "\$Gone"), Event::class.java) }
+        for (broken in listOf("""{"data":{}}""", """{"streamKey":"a"}""")) assertThrows(JacksonException::class.java) { serializer.deserialize(broken, Event::class.java) }
     }
 
     @Test
     fun rows_of_modulith_s_default_serializer_are_read_but_for_a_duration() {
         val event = shipped(null)
         assertEquals(event.values(), serializer.deserialize(modulithDefault.writeValueAsString(event), Shipped::class.java).values())
-        val stream = StreamEvent(UUID.randomUUID(), "order_placed", "{}", 7)
-        assertEquals(stream, serializer.deserialize(modulithDefault.writeValueAsString(stream), StreamEvent::class.java))
 
         val timed = modulithDefault.writeValueAsString(shipped(Duration.ofMinutes(90)))
         assertTrue(timed.contains("\"took\":\"PT1H30M\""), timed)
@@ -99,7 +129,7 @@ class StoreEventSerializerTests {
             })
         val event = Paid().also { it.amount = Money(1250) }
         val before = store.toJson(event)
-        val withModule = StoreEventSerializer(store, listOf(money))
+        val withModule = StoreEventSerializer(documentStore, listOf(money))
         assertEquals("""{"amount":"1250 cents"}""", withModule.serialize(event))
         assertEquals(1250, withModule.deserialize(withModule.serialize(event), Paid::class.java).amount!!.cents)
         assertEquals(before, store.toJson(event))

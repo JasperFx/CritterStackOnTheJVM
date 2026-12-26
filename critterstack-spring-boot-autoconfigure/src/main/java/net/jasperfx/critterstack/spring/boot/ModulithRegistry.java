@@ -17,7 +17,7 @@ abstract class ModulithRegistry {
     static final String JDBC_REPOSITORY = "jdbcEventPublicationRepository";
     private static final String SCHEMA = "spring.modulith.events.jdbc.schema";
     private static final String LEGACY = "spring.modulith.events.jdbc.use-legacy-structure";
-    private static final String OWN_SINK = "declare the sink yourself, @Bean SpringEventSink sink(ApplicationEventPublisher publisher), and accept that";
+    private static final String OWN_LISTENER = "declare the listener yourself, @Bean PublishIncomingEventsBeforeCommit events(ApplicationEventPublisher publisher), and accept that";
 
     private ModulithRegistry() { }
 
@@ -34,7 +34,7 @@ abstract class ModulithRegistry {
                 if (jdbc != null && jdbc.getDataSource() != null && StoreTransactions.unwrap(jdbc.getDataSource()) != StoreTransactions.unwrap(store.getOptions().getDataSource())) {
                     throw new CritterStackConfigurationException(
                         "Spring Modulith's JDBC registry writes its publications to another DataSource than the store's, so they would not be part of the store's transactions.",
-                        "Give Modulith the store's DataSource (its JdbcTemplate is the application's primary one), or " + OWN_SINK + ".");
+                        "Give Modulith the store's DataSource (its JdbcTemplate is the application's primary one), or " + OWN_LISTENER + ".");
                 }
             } else {
                 String type = AopUtils.getTargetClass(beans.getBean(name)).getName();
@@ -42,7 +42,7 @@ abstract class ModulithRegistry {
                 if (database != null) {
                     throw new CritterStackConfigurationException(
                         "Spring Modulith's event publication registry is the one for " + database + ", so its publications would not be part of the store's transactions.",
-                        "Use Modulith's JDBC registry (spring-modulith-events-jdbc) on the store's DataSource, or " + OWN_SINK + ".");
+                        "Use Modulith's JDBC registry (spring-modulith-events-jdbc) on the store's DataSource, or " + OWN_LISTENER + ".");
                 }
             }
         }

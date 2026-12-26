@@ -2,6 +2,7 @@ package net.jasperfx.marten
 
 import net.jasperfx.events.StreamAction
 import net.jasperfx.marten.events.EventStorage
+import net.jasperfx.marten.sessions.BoundLifetime
 import net.jasperfx.marten.sessions.Capture
 import net.jasperfx.marten.sessions.SessionEvents
 import net.jasperfx.marten.sessions.SessionImpl
@@ -184,14 +185,6 @@ class CommandPipeline private constructor(b: Builder) {
     /** Told about every command (#10). The store's observer by default. Mutable for tests. */
     @JvmField var observer: StoreObserver = b.observer ?: store.options.observer
 
-    /**
-     * Receives the appended events INSIDE the transaction, before the append composite is executed, with the session
-     * so it can queue operations for the same composite (the Modulith publication fold-in). Runs on every attempt
-     * that gets that far; only the committed attempt's effects survive.
-     */
-    fun interface EventSink { fun publish(stream: UUID, events: List<NewEvent>, firstVersion: Long, session: DocumentSession) }
-    @JvmField var eventSink: EventSink? = b.eventSink
-
     /** Test hook: runs after load and decide, right before the append composite is sent, with the attempt's connection. */
     fun interface AttemptHook {
         @Throws(Exception::class)
@@ -214,13 +207,16 @@ class CommandPipeline private constructor(b: Builder) {
         internal var strategy: TransactionStrategy? = null
         internal var ambient: AmbientTransactionDetector? = null
         internal var observer: StoreObserver? = null
-        internal var eventSink: EventSink? = null
 
         /** The store's `resilience.pipelineOptions()` by default. */
         fun options(value: PipelineOptions): Builder { options = value; return this }
         /** The store's write retry rules by default. */
         fun rules(value: WriteRetryRules): Builder { rules = value; return this }
-        /** How each attempt's session is opened: tenant, timeout, listeners. The defaults by default. */
+        /**
+         * How each attempt's session is opened: tenant, timeout, listeners. The defaults by default. A listener named
+         * here hears of the pipeline's saves and of no other session's, which is where an integration that publishes
+         * the appended events belongs (Marten's `IDocumentSessionListener`, as Wolverine's outbox adds it).
+         */
         fun sessionOptions(value: SessionOptions): Builder { sessionOptions = value; return this }
         /** Where transactions come from. [OwnedTransactions] (mode A) on the store's data source by default. */
         fun transactionStrategy(value: TransactionStrategy): Builder { strategy = value; return this }
@@ -231,7 +227,6 @@ class CommandPipeline private constructor(b: Builder) {
         fun ambientTransactionDetector(value: AmbientTransactionDetector): Builder { ambient = value; return this }
         /** The store's observer by default. */
         fun observer(value: StoreObserver): Builder { observer = value; return this }
-        fun eventSink(value: EventSink?): Builder { eventSink = value; return this }
         fun build(): CommandPipeline = CommandPipeline(this)
     }
 
@@ -265,11 +260,9 @@ class CommandPipeline private constructor(b: Builder) {
             appended = events.size
             if (events.isEmpty()) return@attempts CommandResult(loaded.version, attempt, 0)
             val append = queueAppend(session, decider, stream, loaded, events)
-            eventSink?.publish(stream, events, loaded.version + 1, session)
             if (options.rerun == RerunMode.BatchReplay) {
                 val uow = session.core.unitOfWork
-                // what a save does before it sends: the stream becomes its statement, ahead of the snapshot's
-                if (SessionEvents.queue(session.core, uow)) uow.sortWith(SessionEvents.EVENTS_FIRST)
+                session.prepareSave() // what a save does before it sends, the before-save listeners included
                 uow.build()
                 built = uow
                 replayed = append
@@ -295,6 +288,8 @@ class CommandPipeline private constructor(b: Builder) {
         attempts(strategy, {}) { ctx, attempt, conn ->
             val session = store.openBoundSession(sessionOptions, conn, strategy, ctx, CommandKind.Command)
             val result = handler.handle(command, session)
+            // a save of the handler's own that failed: part of it may be in the transaction, which must not commit
+            (session.core.lifetime as BoundLifetime).failure?.let { throw it }
             beforeAppend?.run(attempt, conn)
             session.saveChanges()
             result

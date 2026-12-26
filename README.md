@@ -26,7 +26,7 @@ group id is `net.jasperfx`, and every package sits under `net.jasperfx`.
 | `weasel` | `net.jasperfx.weasel` | Weasel: low-level JDBC, the schema model and migrations |
 | `marten` | `net.jasperfx.marten` | Marten: the event store and document database |
 | `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring Framework integration: transaction modes B and C, and mode C's `DocumentSession` for the current transaction |
-| `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | the Spring Modulith event sink, publication fold-in and event serializer |
+| `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | Spring Modulith: the session listener that publishes events, the publication fold-in and the event serializer |
 | `critterstack-micrometer` | `net.jasperfx.critterstack.micrometer` | Micrometer: observations, Marten's metric names, trace context onto events (`docs/micrometer/README.md`) |
 | `critterstack-spring-boot-starter`, `critterstack-spring-boot-autoconfigure` | `net.jasperfx.critterstack.spring.boot` | the Spring Boot 4 starter, with the `critterstack.*` properties (`docs/spring/README.md`); `critterstack-spring-boot-sample` is an application on it |
 | `critterstack-spring-boot-starter-modulith` | none | the starter with Spring Modulith's JDBC registry; `critterstack-spring-boot-sample-modulith` is an application on it |

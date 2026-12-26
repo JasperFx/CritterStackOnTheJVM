@@ -90,6 +90,62 @@ class PipelineOnSessionsTests {
         }
     }
 
+    /** Marten's `IChangeSet.GetEvents()`, which an outbox's listener reads (Wolverine's `PublishIncomingEventsBeforeCommit`). */
+    @Test
+    fun a_listener_is_given_a_deciders_events_as_objects_and_the_deciders_json_is_what_is_stored() {
+        Db.dataSource().use { ds ->
+            for (options in listOf(PipelineOptions.DEFAULTS, PipelineOptions.builder().rerun(RerunMode.BatchReplay).build())) {
+                val before = ArrayList<net.jasperfx.events.EventEnvelope<*>>()
+                val versions = ArrayList<Long>()
+                val listener = object : DocumentSessionListener {
+                    override fun beforeSaveChanges(session: DocumentSession) {
+                        before.addAll(session.pendingChanges.events())
+                        versions.addAll(before.map { it.version() })
+                        // asking again gives the same events
+                        assertEquals(before.map { it.data() }, session.pendingChanges.events().map { it.data() })
+                    }
+                }
+                val stream = UUID.randomUUID().also { PipelineStore.pipeline(ds).handle(Accounts, Accounts.Open(it)) }
+                PipelineStore.pipeline(ds, options, listOf(listener)).handle(Accounts, Accounts.Deposit(stream, 7))
+
+                val event = before.single()
+                assertEquals(Accounts.Deposited(7), event.data())
+                assertEquals("deposited", event.eventTypeName())
+                assertEquals(stream, event.streamId())
+                assertEquals(listOf(2L), versions, "known before the save: the version the command read, and one")
+                // the event is the one the save wrote
+                assertEquals(2L, event.version())
+                assertEquals(event.sequence(), Db.scalarLong("select seq_id from command_pipeline.mt_events where id = ?", event.id()))
+                assertEquals(1L, Db.scalarLong("select count(*) from command_pipeline.mt_events where id = ? and mt_dotnet_type is null and data = '{\"amount\":7}'::jsonb", event.id()))
+            }
+        }
+    }
+
+    @Test
+    fun a_command_is_not_committed_after_a_save_of_its_handler_failed_whatever_the_handler_does() {
+        Db.dataSource().use { ds ->
+            val refusing = object : DocumentSessionListener {
+                override fun beforeSaveChanges(session: DocumentSession) { if (session.pendingChanges.operations().size == 1) error("the listener refuses") }
+            }
+            val pipeline = PipelineStore.pipeline(ds, PipelineOptions.DEFAULTS, listOf(refusing))
+            val id = UUID.randomUUID()
+            fun insert(session: DocumentSession, user: UUID) = session.queueOperation(InsertUser(PipelineStore.USER, user, "{}", UUID.randomUUID(), "user-$user", 30))
+            val failure = assertThrows(IllegalStateException::class.java) {
+                pipeline.execute("", SessionHandler<String, Int> { _, session ->
+                    insert(session, id)
+                    insert(session, UUID.randomUUID())
+                    session.saveChanges() // two operations: accepted, and in the transaction
+                    insert(session, UUID.randomUUID())
+                    assertThrows(IllegalStateException::class.java) { session.saveChanges() }
+                    session.ejectAllPendingChanges()
+                    1
+                })
+            }
+            assertEquals("the listener refuses", failure.message)
+            assertEquals(0L, Db.scalarLong("select count(*) from command_pipeline.mt_doc_user where id = ?", id))
+        }
+    }
+
     @Test
     fun after_commit_waits_for_the_callers_commit_when_the_caller_owns_the_transaction() {
         Db.dataSource().use { ds ->

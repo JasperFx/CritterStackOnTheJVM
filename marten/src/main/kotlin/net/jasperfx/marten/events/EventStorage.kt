@@ -504,6 +504,17 @@ internal class EventStorage(
     @Suppress("UNCHECKED_CAST")
     private fun readHeaders(json: String): Map<String, Any?> = serializer.fromJson(json, LinkedHashMap::class.java) as Map<String, Any?>
 
+    /**
+     * [event] with its data: an event that came as JSON ([SerializedEventBody]) gets the object of the class its type
+     * name is registered for, in place, so that whoever holds the event sees what the save does to it.
+     */
+    fun withData(event: Event<*>): Event<*> {
+        val body = event.data() as? SerializedEventBody ?: return event
+        val mapping = registry.eventMappingForAlias(event.eventTypeName()) ?: throw UnknownEventTypeException(event.eventTypeName())
+        @Suppress("UNCHECKED_CAST")
+        return (event as Event<Any>).data(serializer.fromJson(body.json, mapping.eventType()))
+    }
+
     // ---- aggregating ----
 
     /**
@@ -659,6 +670,11 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
     private val decoded = LongArray(count + 1)
     private var read = false
 
+    // the command pipeline's events come as JSON already, and that JSON is what is stored: kept now, because a
+    // listener that asks for the events gets the data in its place ([EventStorage.withData])
+    private val serialized: Array<String?>? =
+        if (count > 0 && stream.events()[0].data() is SerializedEventBody) Array(count) { (stream.events()[it].data() as? SerializedEventBody)?.json } else null
+
     private fun readEvents() {
         val events = stream.events()
         for (i in 0 until count) {
@@ -666,9 +682,7 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
             ids[i] = event.id()
             types[i] = event.eventTypeName()
             javaTypes[i] = event.javaTypeName()
-            val data = event.data()
-            // the command pipeline's events come as JSON already; everything else is written by the store's serializer
-            bodies[i] = if (data is SerializedEventBody) data.json else storage.serializer.toJson(data)
+            bodies[i] = serialized?.get(i) ?: storage.serializer.toJson(event.data())
             timestamps?.set(i, storage.timestampText(event.timestamp()))
             causationIds?.set(i, event.causationId())
             correlationIds?.set(i, event.correlationId())
@@ -864,7 +878,8 @@ internal class InsertStream(private val storage: EventStorage, val stream: Strea
  * Npgsql cuts it. A start is the one write under `Quick` that the server does not stamp, as in Marten.
  */
 internal class InsertEvent(private val storage: EventStorage, val stream: StreamAction, private val event: Event<*>) : StorageOperation, EventOperation {
-    // read when the statement is first written, as [AppendEvents] reads its events
+    // read when the statement is first written, as [AppendEvents] reads its events; JSON that came as such is kept
+    private val serialized: String? = (event.data() as? SerializedEventBody)?.json
     private var body: String? = null
     private var timestamp: String? = null
     private var headers: String? = null
@@ -872,7 +887,7 @@ internal class InsertEvent(private val storage: EventStorage, val stream: Stream
     private fun readEvent(): String {
         timestamp = storage.timestampText(event.timestamp())
         headers = if (storage.metadata.headersEnabled) event.headers()?.let(storage.serializer::toJson) else null
-        return event.data().let { if (it is SerializedEventBody) it.json else storage.serializer.toJson(it) }.also { body = it }
+        return (serialized ?: storage.serializer.toJson(event.data())).also { body = it }
     }
 
     override val returnsRows get() = true

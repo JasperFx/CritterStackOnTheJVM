@@ -70,7 +70,7 @@ class PublicationFoldInTests {
         val modulith = application.context.getBean("jdbcEventPublicationRepository", EventPublicationRepository::class.java)
         val foldIn = application.context.getBean(PublicationFoldIn::class.java)
         val folding = foldIn.wrap(modulith)
-        val store = PipelineStore.pipeline(application.dataSource).store
+        val store = application.store
         val base = Instant.parse("2026-12-26T10:15:30Z")
         for (nanos in longArrayOf(0, 1_499, 123_456_500, 999_999_999)) {
             val event = Noted(UUID.randomUUID(), "it's \"quoted\" ? \\ \u00e9 \uD83E\uDDAB")
@@ -78,7 +78,7 @@ class PublicationFoldInTests {
             modulith.create(publication)
             val expected = takeRow(application, table, publication.identifier)
             store.lightweightSession().use { session ->
-                foldIn.publish(event, session, ApplicationEventPublisher { folding.create(publication) })
+                foldIn.publish(event, event, session, ApplicationEventPublisher { folding.create(publication) })
                 assertEquals(0L, application.dataSource.connection.use { connection ->
                     connection.prepareStatement("select count(*) from $table where id = ?").use { s -> s.setObject(1, publication.identifier); s.executeQuery().use { it.next(); it.getLong(1) } } // sql-gate: a constant of the test's
                 }, "the publication was sent before the save")
@@ -122,8 +122,9 @@ class PublicationFoldInTests {
             assertEquals(if (folded) 3 else 3 + 2 * count, syncs, "mode $mode, folded in $folded, $count events")
             assertEquals(4L * count, publications(stream))
             eventually("completed") { publications(stream, "COMPLETED") == 4L * count }
-            assertEquals(2 * count, app.listeners.first.count { it.stream == stream })
-            assertEquals((1L..2L * count).toList(), app.listeners.second.filter { it.stream == stream }.map { it.version }.sorted())
+            assertEquals(2 * count, app.listeners.first.count { it.streamId() == stream })
+            assertEquals((1L..2L * count).toList(), app.listeners.first.filter { it.streamId() == stream }.map { it.version() }.sorted())
+            assertEquals((0 until 2 * count).toList(), app.listeners.second.filter { it.stream == stream }.map { it.number }.sorted())
         }
     }
 
@@ -132,12 +133,12 @@ class PublicationFoldInTests {
         val pipeline = app.pipeline('B')
         val stream = UUID.randomUUID()
         app.append('B', pipeline, stream, 1)
-        pipeline.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) PipelineStore.pipeline(app.dataSource, net.jasperfx.marten.PipelineOptions.builder().allowAmbientTransaction(true).build()).handle(Bursts, Bursts.Burst(stream, 1)) }
+        pipeline.beforeAppend = CommandPipeline.AttemptHook { attempt, _ -> if (attempt == 1) app.byAnother(stream) }
         assertEquals(2, app.append('B', pipeline, stream, 3).attempts)
-        assertEquals(5, events(stream)) // the other writer's event has no sink
+        assertEquals(5, events(stream)) // the other writer publishes nothing
         assertEquals(2L * 4, publications(stream))
-        eventually("delivered") { app.listeners.first.count { it.stream == stream } == 4 }
-        assertEquals(listOf(1L, 3L, 4L, 5L), app.listeners.first.filter { it.stream == stream }.map { it.version }.sorted())
+        eventually("delivered") { app.listeners.first.count { it.streamId() == stream } == 4 }
+        assertEquals(listOf(1L, 3L, 4L, 5L), app.listeners.first.filter { it.streamId() == stream }.map { it.version() }.sorted())
     }
 
     @Test
@@ -145,7 +146,7 @@ class PublicationFoldInTests {
         val pipeline = app.pipeline('C')
         val stream = UUID.randomUUID()
         app.append('C', pipeline, stream, 1)
-        pipeline.beforeAppend = CommandPipeline.AttemptHook { _, _ -> PipelineStore.pipeline(app.dataSource, net.jasperfx.marten.PipelineOptions.builder().allowAmbientTransaction(true).build()).handle(Bursts, Bursts.Burst(stream, 1)) }
+        pipeline.beforeAppend = CommandPipeline.AttemptHook { _, _ -> app.byAnother(stream) }
         assertThrows(net.jasperfx.ConcurrencyException::class.java) { app.append('C', pipeline, stream, 1) }
         assertEquals(2, events(stream))
         assertEquals(2, publications(stream))
@@ -157,7 +158,7 @@ class PublicationFoldInTests {
         app.transactions.executeWithoutResult { status -> app.pipeline('C').handle(Bursts, Bursts.Burst(stream, 2)); status.setRollbackOnly() }
         assertEquals(0, events(stream))
         assertEquals(0, publications(stream))
-        assertTrue(app.listeners.first.none { it.stream == stream })
+        assertTrue(app.listeners.first.none { it.streamId() == stream })
     }
 
     @Test
@@ -192,9 +193,11 @@ class PublicationFoldInTests {
         app.context.getBean(FailedEventPublications::class.java).resubmit(ResubmissionOptions.defaults())
         eventually("completed") { publications(stream, "COMPLETED") == 2L }
         // read back by the store's serializer, and equal to the event that was published
-        assertEquals(listOf(StreamEvent(stream, "burst", """{"number":0}""", 1)), app.listeners.first.filter { it.stream == stream })
+        val told = app.listeners.first.single { it.streamId() == stream }
+        assertEquals(BurstCounted(stream, 0), told.data())
+        assertEquals(1, told.version())
         assertEquals(1, Db.scalarLong("select count(*) from modulith_fold_in.event_publication where serialized_event like ? and completion_attempts = 2", "%$stream%"))
-        assertTrue(app.context.getBean(CompletedEventPublications::class.java).findAll().any { (it.event as? StreamEvent)?.stream == stream })
+        assertTrue(app.context.getBean(CompletedEventPublications::class.java).findAll().any { (it.event as? BurstCounted)?.stream == stream })
     }
 
     @Test

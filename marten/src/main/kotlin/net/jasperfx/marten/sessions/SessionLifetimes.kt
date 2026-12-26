@@ -34,6 +34,13 @@ internal interface SessionLifetime {
     /** Write [unitOfWork] and, where the lifetime owns the transaction, commit it. Throws when nothing was committed. */
     fun commit(unitOfWork: UnitOfWork)
 
+    /**
+     * A save failed in a before-save listener, or in [commit]. A transaction that outlives the save must not commit
+     * after that, whatever its owner does with the exception: a listener may have handed work to the transaction
+     * itself (a publication, a callback for its commit) that the save it belongs to did not follow.
+     */
+    fun saveFailed(e: Throwable) {}
+
     /** Run [action] once the transaction [commit] wrote into has really committed. */
     fun afterCommit(action: Runnable)
 
@@ -338,6 +345,12 @@ internal class BoundLifetime(
     private val timeoutMillis: Long,
     private val kind: CommandKind,
 ) : SessionLifetime {
+    /** The first save that failed in the attempt: the pipeline does not commit it, whatever the handler did with the exception. */
+    var failure: Throwable? = null
+        private set
+
+    override fun saveFailed(e: Throwable) { if (failure == null) failure = e }
+
     override fun newBatch(): BatchedQuery {
         val batch = BatchedQuery(store.ownedTransactions, store.readPolicy, store.compositeCache)
         batch.commandTimeoutMillis = timeoutMillis
@@ -420,14 +433,11 @@ internal class JoinedLifetime(
             it.sqlLogger = store.sqlLogger
             executor = it
         }
-        try {
-            ex.execute(unitOfWork)
-        } catch (e: Throwable) {
-            if (failure == null) failure = e
-            throw e
-        }
+        ex.execute(unitOfWork)
         saves++
     }
+
+    override fun saveFailed(e: Throwable) { if (failure == null) failure = e }
 
     override fun afterCommit(action: Runnable) = strategy.afterCommit(context, action)
 

@@ -15,10 +15,10 @@ import java.lang.reflect.Proxy
 import java.sql.Timestamp
 
 /**
- * Folds Modulith's publication INSERT into the store's composite (spike 2 Q5, #13): a command that publishes events
- * costs the round trips of the command alone, whatever the number of events and listeners.
+ * Folds Modulith's publication INSERT into the store's composite (spike 2 Q5, #13): a save that publishes events
+ * costs the round trips of the save alone, whatever the number of events and listeners.
  *
- * Two objects share one instance. [SpringEventSink] publishes through it, so that it knows which event is being
+ * Two objects share one instance. [PublishIncomingEventsBeforeCommit] publishes through it, so that it knows which event is being
  * published on which session, and the application's `EventPublicationRepository` is the one [wrap] returns. When
  * Modulith stores a publication of that very event, the insert is queued on the session
  * ([DocumentSession.queueOperation]) instead of being sent. Every other publication goes to Modulith's repository:
@@ -43,10 +43,10 @@ class PublicationFoldIn @JvmOverloads constructor(
     /** What this thread is publishing: a scope around one synchronous call, not a pool. */
     private val publishing = ThreadLocal<Publishing?>()
 
-    /** Publishes [event], with the publications Modulith stores of it on [session]. */
-    internal fun publish(event: Any, session: DocumentSession, publisher: ApplicationEventPublisher) {
+    /** Publishes [event], whose payload is [payload], with the publications Modulith stores of the payload on [session]. */
+    internal fun publish(payload: Any, event: Any, session: DocumentSession, publisher: ApplicationEventPublisher) {
         val outer = publishing.get()
-        publishing.set(Publishing(event, session, outer))
+        publishing.set(Publishing(payload, session, outer))
         try {
             publisher.publishEvent(event)
         } finally {

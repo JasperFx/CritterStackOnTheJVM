@@ -1,8 +1,7 @@
 package net.jasperfx.critterstack.spring.boot;
 
 import net.jasperfx.critterstack.spring.modulith.PublicationFoldIn;
-import net.jasperfx.critterstack.spring.modulith.SpringEventSink;
-import net.jasperfx.marten.CommandPipeline;
+import net.jasperfx.critterstack.spring.modulith.PublishIncomingEventsBeforeCommit;
 import net.jasperfx.marten.DocumentStore;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -22,23 +21,24 @@ import org.springframework.modulith.events.core.EventSerializer;
 import org.springframework.modulith.events.jdbc.JdbcRepositorySettings;
 
 /**
- * The store's events for Spring Modulith (#13): the {@link SpringEventSink} the {@link CommandPipeline} publishes
- * through, and, with Modulith's JDBC registry, the {@link PublicationFoldIn} that puts Modulith's inserts into the
- * store's own round trip. In the transaction modes {@code spring-started} and {@code joined}; {@link StoreTransactions}
- * refuses the sink in the mode {@code owned}.
+ * The store's events for Spring Modulith (#13): the session listener {@link PublishIncomingEventsBeforeCommit}, which
+ * {@link StoreConfigurations} adds to the sessions of the command pipeline and to the injected one, and, with
+ * Modulith's JDBC registry, the {@link PublicationFoldIn} that puts Modulith's inserts into the store's own round trip.
+ * In the transaction modes {@code spring-started} and {@code joined}; {@link StoreTransactions} refuses the listener in
+ * the mode {@code owned}.
  */
 @AutoConfiguration(after = { CritterStackAutoConfiguration.class, CritterStackEventSerializerAutoConfiguration.class },
     afterName = "org.springframework.modulith.events.jdbc.JdbcEventPublicationAutoConfiguration")
-@ConditionalOnClass({ SpringEventSink.class, EventPublicationRepository.class })
+@ConditionalOnClass({ PublishIncomingEventsBeforeCommit.class, EventPublicationRepository.class })
 @ConditionalOnSingleCandidate(DocumentStore.class)
 public final class CritterStackModulithAutoConfiguration {
-    /** Backs off for any sink of the application's, one that has nothing to do with Modulith included. */
+    /** Beside any other listener: a second outbox is a second {@code DocumentSessionListener} bean. */
     @Bean
-    @ConditionalOnMissingBean(CommandPipeline.EventSink.class)
-    SpringEventSink critterStackEventSink(ApplicationEventPublisher publisher, DocumentStore store, StoreTransactions transactions,
-                                          ObjectProvider<PublicationFoldIn> foldIn, ListableBeanFactory beans) {
+    @ConditionalOnMissingBean
+    PublishIncomingEventsBeforeCommit critterStackPublishIncomingEvents(ApplicationEventPublisher publisher, DocumentStore store, StoreTransactions transactions,
+                                                                        ObjectProvider<PublicationFoldIn> foldIn, ListableBeanFactory beans) {
         if (transactions.mode() != TransactionMode.OWNED) ModulithRegistry.requireInTheStoresTransactions(beans, store);
-        return new SpringEventSink(publisher, foldIn.getIfAvailable());
+        return new PublishIncomingEventsBeforeCommit(publisher, foldIn.getIfAvailable());
     }
 
     /** Modulith's JDBC registry, by the name of its repository: the only one whose insert the store can write. */

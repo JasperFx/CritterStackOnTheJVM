@@ -5,7 +5,7 @@ import net.jasperfx.critterstack.spring.JoinedTransactions;
 import net.jasperfx.critterstack.spring.SpringStartedTransactions;
 import net.jasperfx.critterstack.spring.TransactionBoundSession;
 import net.jasperfx.critterstack.spring.boot.BootTests.Order;
-import net.jasperfx.critterstack.spring.modulith.SpringEventSink;
+import net.jasperfx.critterstack.spring.modulith.PublishIncomingEventsBeforeCommit;
 import net.jasperfx.marten.CommandPipeline;
 import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.weasel.AmbientTransactionException;
@@ -144,11 +144,12 @@ class TransactionModeTests {
     }
 
     @Test
-    void a_modulith_sink_is_refused_in_mode_a_only() {
-        ApplicationContextRunner sink = BootTests.application("boot_sink").withUserConfiguration(ModulithSink.class);
-        sink.run(context -> refused(context, "Spring Modulith event sink", "critterstack.transactions.mode=spring-started"));
+    void publishing_to_modulith_is_refused_in_mode_a_only() {
+        ApplicationContextRunner publishing = BootTests.application("boot_publishing").withUserConfiguration(ModulithListener.class);
+        publishing.run(context -> refused(context, "publishes the store's events to Spring Modulith", "critterstack.transactions.mode=spring-started"));
         for (String mode : new String[] { "spring-started", "joined" }) {
-            sink.withPropertyValues(MODE + mode).run(context -> assertThat(context.getBean(CommandPipeline.class).eventSink).isSameAs(context.getBean(SpringEventSink.class)));
+            publishing.withPropertyValues(MODE + mode).run(context -> assertThat(context.getBean(CommandPipeline.class).sessionOptions.getListeners())
+                .containsExactly(context.getBean(PublishIncomingEventsBeforeCommit.class)));
         }
     }
 
@@ -175,7 +176,7 @@ class TransactionModeTests {
     }
 
     @Configuration(proxyBeanMethods = false)
-    static class ModulithSink {
-        @Bean SpringEventSink sink(ApplicationEventPublisher publisher) { return new SpringEventSink(publisher); }
+    static class ModulithListener {
+        @Bean PublishIncomingEventsBeforeCommit events(ApplicationEventPublisher publisher) { return new PublishIncomingEventsBeforeCommit(publisher); }
     }
 }

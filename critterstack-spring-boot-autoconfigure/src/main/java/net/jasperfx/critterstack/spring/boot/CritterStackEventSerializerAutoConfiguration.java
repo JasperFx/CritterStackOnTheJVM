@@ -25,6 +25,6 @@ public final class CritterStackEventSerializerAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(EventSerializer.class)
     StoreEventSerializer critterStackEventSerializer(DocumentStore store, ObjectProvider<JacksonModule> modules) {
-        return new StoreEventSerializer(store.getSerializer(), modules.orderedStream().toList());
+        return new StoreEventSerializer(store, modules.orderedStream().toList());
     }
 }

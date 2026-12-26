@@ -28,20 +28,16 @@ class CostPerCommandTests {
     companion object {
         lateinit var plain: ConfigurableApplicationContext
         lateinit var fold: ConfigurableApplicationContext
-        lateinit var mapped: ConfigurableApplicationContext
-        lateinit var mappedFold: ConfigurableApplicationContext
         lateinit var direct: DataSource
 
         @JvmStatic @BeforeAll fun start() {
             PipelineStore.reset(); Toxi.clear()
             plain = SpringCtx.start(proxied = true, maxPool = 4)
             fold = SpringCtx.start(proxied = true, maxPool = 4, foldIn = true, extra = mapOf("spring.modulith.events.jdbc.schema-initialization.enabled" to false))
-            mapped = SpringCtx.start(proxied = true, maxPool = 4, extra = mapOf("spike.json-mapper-bean" to true, "spring.modulith.events.jdbc.schema-initialization.enabled" to false))
-            mappedFold = SpringCtx.start(proxied = true, maxPool = 4, foldIn = true, extra = mapOf("spike.json-mapper-bean" to true, "spring.modulith.events.jdbc.schema-initialization.enabled" to false))
             direct = Db.dataSource(maxPool = 2)
         }
 
-        @JvmStatic @AfterAll fun stop() { Toxi.clear(); plain.close(); fold.close(); mapped.close(); mappedFold.close(); (direct as AutoCloseable).close() }
+        @JvmStatic @AfterAll fun stop() { Toxi.clear(); plain.close(); fold.close(); (direct as AutoCloseable).close() }
     }
 
     class Variant(val name: String, val ctx: ConfigurableApplicationContext, val mode: Char, val modulith: Boolean)
@@ -50,8 +46,7 @@ class CostPerCommandTests {
 
     private fun invoker(v: Variant): (UUID, Long) -> Unit {
         val ds = v.ctx.getBean(DataSource::class.java)
-        val p = PipelineStore.pipeline(ds, opts)
-        if (v.modulith) p.eventSink = SpringEventSink(v.ctx, if (v.ctx === fold || v.ctx === mappedFold) v.ctx.getBean(PublicationFoldIn::class.java) else null)
+        val p = if (v.modulith) publishingPipeline(v.ctx, opts, if (v.ctx === fold) v.ctx.getBean(PublicationFoldIn::class.java) else null) else PipelineStore.pipeline(ds, opts)
         return when (v.mode) {
             'A' -> { s, a -> p.handle(Accounts, Accounts.Deposit(s, a)) }
             'B' -> { p.transactions = SpringStartedTransactions(v.ctx.getBean(PlatformTransactionManager::class.java), ds); { s, a -> p.handle(Accounts, Accounts.Deposit(s, a)) } }
@@ -71,8 +66,6 @@ class CostPerCommandTests {
             Variant("B pipeline-started Spring tx", plain, 'B', false),
             Variant("B + Modulith", plain, 'B', true),
             Variant("B + Modulith, publication folded in", fold, 'B', true),
-            Variant("B + Modulith, with a `JsonMapper` bean", mapped, 'B', true),
-            Variant("B + Modulith, `JsonMapper` bean, folded in", mappedFold, 'B', true),
             Variant("C joined (`@Transactional` proxy)", plain, 'C', false),
             Variant("C + Modulith", plain, 'C', true),
             Variant("C + Modulith, publication folded in", fold, 'C', true),
@@ -108,7 +101,7 @@ class CostPerCommandTests {
                 (System.nanoTime() - t0) / 10 / 1e6
             }
             Results.line("s2-q5", "| ${v.name} | $syncs | $allSyncs | ${"%.2f".format(ms[0])} | ${"%.2f".format(ms[1])} | ${"%.1f".format(ms[2])} | ${"%,.0f".format(perCommand)} | ${if (v.mode == 'A') "—" else "%+,.0f".format(perCommand - baseline)} |")
-            if (v.modulith && (v.ctx === fold || v.ctx === mappedFold)) assertEquals(3, syncs, "the fold-in should cost no extra round trip")
+            if (v.modulith && v.ctx === fold) assertEquals(3, syncs, "the fold-in should cost no extra round trip")
         }
         // The fold-in must be a real Modulith publication: completed by the listener like any other.
         val waited = drain()

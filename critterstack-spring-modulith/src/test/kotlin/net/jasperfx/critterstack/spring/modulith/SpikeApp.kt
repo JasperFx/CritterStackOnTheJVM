@@ -1,5 +1,6 @@
 package net.jasperfx.critterstack.spring.modulith
 
+import net.jasperfx.events.EventEnvelope
 import net.jasperfx.marten.testing.PipelineStore
 import net.jasperfx.critterstack.spring.testing.JoinedService
 import net.jasperfx.marten.CommandPipeline
@@ -10,6 +11,7 @@ import org.springframework.boot.WebApplicationType
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.context.ApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Primary
@@ -19,6 +21,7 @@ import org.springframework.modulith.events.core.EventPublicationRepository
 import org.springframework.modulith.events.core.EventSerializer
 import org.springframework.modulith.events.jdbc.JdbcRepositorySettings
 import org.springframework.scheduling.annotation.EnableAsync
+import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.sql.DataSource
 
@@ -29,13 +32,8 @@ open class SpikeApp {
 
     @Bean open fun joined(ds: DataSource, jdbc: JdbcTemplate) = JoinedService(ds, jdbc)
 
-    /**
-     * Modulith's JacksonEventSerializer uses `ObjectProvider<JsonMapper>.getIfAvailable(() -> defaultMapper())`: with
-     * no JsonMapper bean it builds a NEW mapper for every event. This bean is the fix, toggled to measure the cost.
-     */
-    @Bean
-    @ConditionalOnProperty("spike.json-mapper-bean", havingValue = "true")
-    open fun jsonMapper(): tools.jackson.databind.json.JsonMapper = tools.jackson.databind.json.JsonMapper.builder().build()
+    /** Modulith's own serializer does not know the event with its metadata, which the recorder listens to. */
+    @Bean open fun serializer(ds: DataSource): EventSerializer = StoreEventSerializer(PipelineStore.over(ds))
 
     /** The fold-in by hand, as an application without the starter has it. */
     @Bean
@@ -51,9 +49,10 @@ open class SpikeApp {
 
 /** The Modulith listener: @Async, REQUIRES_NEW, after commit. */
 open class Recorder {
-    open val received = ConcurrentLinkedQueue<StreamEvent>()
+    open val received = ConcurrentLinkedQueue<EventEnvelope<*>>()
     @ApplicationModuleListener
-    open fun on(e: StreamEvent) { received.add(e) }
+    open fun on(e: EventEnvelope<*>) { received.add(e) }
+    open fun count(stream: UUID): Int = received.count { it.streamId() == stream }
 }
 
 /** Builds Spring Boot contexts with per-test properties (pool size, proxy, fold-in). */
@@ -77,7 +76,6 @@ object SpringCtx {
             "spring.threads.virtual.enabled" to true,
             "logging.level.root" to "WARN",
             "spike.fold-in" to foldIn,
-            "spike.json-mapper-bean" to false,
         )
         props.putAll(extra)
         val ctx = SpringApplicationBuilder(SpikeApp::class.java).web(WebApplicationType.NONE).properties(props).run()
@@ -87,4 +85,6 @@ object SpringCtx {
     }
 }
 
-fun pipelineFor(ds: DataSource, options: PipelineOptions = PipelineOptions.DEFAULTS): CommandPipeline = PipelineStore.pipeline(ds, options)
+/** A pipeline whose appended events are published in [ctx], with the publications folded in where there is a [foldIn]. */
+fun publishingPipeline(ctx: ApplicationContext, options: PipelineOptions = PipelineOptions.DEFAULTS, foldIn: PublicationFoldIn? = null): CommandPipeline =
+    PipelineStore.pipeline(ctx.getBean(DataSource::class.java), options, listOf(PublishIncomingEventsBeforeCommit(ctx, foldIn)))

@@ -4,7 +4,8 @@ import net.jasperfx.critterstack.spring.boot.CritterStackAutoConfiguration;
 import net.jasperfx.critterstack.spring.boot.CritterStackConfigurationException;
 import net.jasperfx.critterstack.spring.boot.CritterStackEventSerializerAutoConfiguration;
 import net.jasperfx.critterstack.spring.boot.CritterStackModulithAutoConfiguration;
-import net.jasperfx.critterstack.spring.modulith.StreamEvent;
+import net.jasperfx.critterstack.spring.boot.StoreOptionsCustomizer;
+import net.jasperfx.events.EventEnvelope;
 import net.jasperfx.marten.CommandPipeline;
 import net.jasperfx.marten.Decider;
 import net.jasperfx.marten.NewEvent;
@@ -59,6 +60,7 @@ public final class ModulithTests {
                 TransactionAutoConfiguration.class, CritterStackAutoConfiguration.class, CritterStackEventSerializerAutoConfiguration.class, CritterStackModulithAutoConfiguration.class,
                 JACKSON))
             .withBean(Listeners.class)
+            .withBean(StoreOptionsCustomizer.class, () -> options -> options.events(events -> events.addEventType(BurstCounted.class)))
             .withPropertyValues(properties(schema));
     }
 
@@ -75,20 +77,23 @@ public final class ModulithTests {
         return withoutRegistry(schema).withConfiguration(AutoConfigurations.of(JDBC)).withPropertyValues("spring.modulith.events.jdbc.schema=" + publications);
     }
 
-    /** Two module listeners. Public, and read through methods, because Spring proxies the class for {@code @Async}. */
+    /** The event {@link Bursts} appends as JSON. */
+    public record BurstCounted(UUID stream) { }
+
+    /** Two module listeners: one of the event with its metadata, and one of the event alone. Public, and read through methods, because Spring proxies the class for {@code @Async}. */
     public static class Listeners {
-        private final Queue<StreamEvent> first = new ConcurrentLinkedQueue<>();
-        private final Queue<StreamEvent> second = new ConcurrentLinkedQueue<>();
+        private final Queue<EventEnvelope<BurstCounted>> first = new ConcurrentLinkedQueue<>();
+        private final Queue<BurstCounted> second = new ConcurrentLinkedQueue<>();
 
         @ApplicationModuleListener
-        public void first(StreamEvent event) { first.add(event); }
+        public void first(EventEnvelope<BurstCounted> event) { first.add(event); }
 
         @ApplicationModuleListener
-        public void second(StreamEvent event) { second.add(event); }
+        public void second(BurstCounted event) { second.add(event); }
 
-        public Queue<StreamEvent> first() { return first; }
+        public Queue<EventEnvelope<BurstCounted>> first() { return first; }
 
-        public Queue<StreamEvent> second() { return second; }
+        public Queue<BurstCounted> second() { return second; }
     }
 
     record Burst(UUID stream, int count) { }
@@ -102,7 +107,7 @@ public final class ModulithTests {
         @Override public Integer evolve(Integer state, String type, String json) { return state + 1; }
 
         @Override public List<NewEvent> decide(Burst command, Integer state) {
-            return IntStream.range(0, command.count).mapToObj(i -> new NewEvent("burst", "{}")).toList();
+            return IntStream.range(0, command.count).mapToObj(i -> new NewEvent("burst_counted", "{\"stream\":\"" + command.stream + "\"}")).toList();
         }
     }
 

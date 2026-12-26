@@ -39,10 +39,7 @@ class ModulithConcurrencyTests {
     @Test
     fun q1_mode_b_with_modulith_under_contention_loses_nothing_and_publishes_exactly_once() {
         val stream = newStream()
-        val p = PipelineStore.pipeline(ds).also {
-            it.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds)
-            it.eventSink = SpringEventSink(ctx)
-        }
+        val p = publishingPipeline(ctx).also { it.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds) }
         val ok = Collections.synchronizedList(ArrayList<Long>())
         val failed = Collections.synchronizedList(ArrayList<Throwable>())
         val attempts = Collections.synchronizedList(ArrayList<Int>())
@@ -57,8 +54,8 @@ class ModulithConcurrencyTests {
         val pubs = Db.scalarLong("select count(*) from event_publication where serialized_event like ?", "%$stream%")
         val rec = ctx.getBean(Recorder::class.java)
         val deadline = System.currentTimeMillis() + 5000
-        while (rec.received.count { it.stream == stream } < ok.size && System.currentTimeMillis() < deadline) Thread.sleep(25)
-        val received = rec.received.count { it.stream == stream }
+        while (rec.count(stream) < ok.size && System.currentTimeMillis() < deadline) Thread.sleep(25)
+        val received = rec.count(stream)
         Results.line("s2-q1-modeB", "Mode B + Modulith, 8 virtual threads x 25 deposits on one stream: committed ${ok.size}, failed ${failed.size}, attempts mean ${"%.2f".format(attempts.average())} / max ${attempts.maxOrNull()}; events ${db.events - 1}, snapshot ${db.snapshotBalance} = ${ok.sum()}, publication rows $pubs, listener received $received.")
         assertEquals(ok.size.toLong(), db.events - 1); assertEquals(ok.sum(), db.snapshotBalance); assertEquals(ok.size.toLong(), pubs); assertEquals(ok.size, received)
     }

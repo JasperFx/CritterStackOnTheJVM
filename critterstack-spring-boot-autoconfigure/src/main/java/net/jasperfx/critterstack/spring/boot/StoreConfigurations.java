@@ -5,7 +5,9 @@ import net.jasperfx.critterstack.spring.TransactionBoundSession;
 import net.jasperfx.marten.CommandPipeline;
 import net.jasperfx.marten.CorrelationSource;
 import net.jasperfx.marten.DocumentSession;
+import net.jasperfx.marten.DocumentSessionListener;
 import net.jasperfx.marten.DocumentStore;
+import net.jasperfx.marten.SessionOptions;
 import net.jasperfx.marten.StoreOptions;
 import net.jasperfx.weasel.StoreObserver;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -102,16 +104,27 @@ abstract class StoreConfigurations {
 
         @Bean
         @ConditionalOnMissingBean
-        CommandPipeline commandPipeline(StoreTransactions transactions, ObjectProvider<CommandPipeline.EventSink> eventSink) {
-            return transactions.pipeline(eventSink.getIfAvailable());
+        CommandPipeline commandPipeline(StoreTransactions transactions, ObjectProvider<DocumentSessionListener> listeners) {
+            return transactions.pipeline(sessions(listeners));
         }
 
         /** Mode C's session (#11). In the other modes a session belongs to whoever opens it, and there is none to inject. */
         @Bean
         @ConditionalOnProperty(name = "critterstack.transactions.mode", havingValue = "joined")
         @ConditionalOnMissingBean(DocumentSession.class)
-        TransactionBoundSession documentSession(DocumentStore store) {
-            return new TransactionBoundSession(store);
+        TransactionBoundSession documentSession(DocumentStore store, ObjectProvider<DocumentSessionListener> listeners) {
+            return new TransactionBoundSession(store, sessions(listeners));
+        }
+
+        /**
+         * The options of the sessions the starter opens, with the application's {@link DocumentSessionListener} beans in
+         * their order. A session the application opens from the store has none of them: a listener of every session is
+         * the store's ({@code StoreOptions.Builder.listener}, in a {@link StoreOptionsCustomizer}).
+         */
+        private static SessionOptions sessions(ObjectProvider<DocumentSessionListener> listeners) {
+            SessionOptions.Builder options = SessionOptions.builder();
+            listeners.orderedStream().forEach(options::listener);
+            return options.build();
         }
     }
 }

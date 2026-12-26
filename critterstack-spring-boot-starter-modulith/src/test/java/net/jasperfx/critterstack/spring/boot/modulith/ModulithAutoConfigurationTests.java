@@ -3,9 +3,11 @@ package net.jasperfx.critterstack.spring.boot.modulith;
 import com.zaxxer.hikari.HikariDataSource;
 import net.jasperfx.critterstack.spring.boot.modulith.ModulithTests.Listeners;
 import net.jasperfx.critterstack.spring.modulith.PublicationFoldIn;
-import net.jasperfx.critterstack.spring.modulith.SpringEventSink;
+import net.jasperfx.critterstack.spring.modulith.PublishIncomingEventsBeforeCommit;
 import net.jasperfx.critterstack.spring.modulith.StoreEventSerializer;
 import net.jasperfx.marten.CommandPipeline;
+import net.jasperfx.marten.DocumentSession;
+import net.jasperfx.marten.DocumentSessionListener;
 import net.jasperfx.marten.DocumentStore;
 import net.jasperfx.weasel.testing.Db;
 import org.junit.jupiter.api.Test;
@@ -13,15 +15,18 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration;
 import org.springframework.boot.test.context.FilteredClassLoader;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.annotation.Order;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.modulith.events.core.EventPublicationRepository;
 import org.springframework.modulith.events.core.EventSerializer;
 import org.springframework.modulith.events.jdbc.JdbcRepositorySettings;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JacksonModule;
 import tools.jackson.databind.module.SimpleModule;
 
@@ -48,10 +53,10 @@ class ModulithAutoConfigurationTests {
     // --- the beans ---
 
     @Test
-    void the_sink_the_serializer_and_the_fold_in_with_modulith_s_jdbc_registry() {
+    void the_listener_the_serializer_and_the_fold_in_with_modulith_s_jdbc_registry() {
         application("modulith_defaults").run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBean(CommandPipeline.class).eventSink).isSameAs(context.getBean(SpringEventSink.class));
+            assertThat(context.getBean(CommandPipeline.class).sessionOptions.getListeners()).containsExactly(context.getBean(PublishIncomingEventsBeforeCommit.class));
             // one of each: Modulith's own serializer steps aside, and its repository is wrapped where it is
             assertThat(context).getBean(EventSerializer.class).isInstanceOf(StoreEventSerializer.class);
             assertThat(context).getBeanNames(EventPublicationRepository.class).containsExactly("jdbcEventPublicationRepository");
@@ -61,7 +66,7 @@ class ModulithAutoConfigurationTests {
             assertThat(roundTrips(context, 4)).isEqualTo(3);
             UUID stream = append(context, 2);
             Listeners listeners = context.getBean(Listeners.class);
-            eventually(() -> listeners.first().stream().filter(e -> e.getStream().equals(stream)).count() == 2 && listeners.second().stream().filter(e -> e.getStream().equals(stream)).count() == 2);
+            eventually(() -> listeners.first().stream().filter(e -> e.streamId().equals(stream)).count() == 2 && listeners.second().stream().filter(e -> e.stream().equals(stream)).count() == 2);
             eventually(() -> Db.INSTANCE.scalarLong("select count(*) from modulith_defaults_publications.event_publication where status <> 'COMPLETED'") == 0);
         });
     }
@@ -74,7 +79,7 @@ class ModulithAutoConfigurationTests {
     @Test
     void a_property_turns_the_fold_in_off() {
         application("modulith_no_fold").withPropertyValues(FOLD_IN + "false").run(context -> {
-            assertThat(context).doesNotHaveBean(PublicationFoldIn.class).hasSingleBean(SpringEventSink.class);
+            assertThat(context).doesNotHaveBean(PublicationFoldIn.class).hasSingleBean(PublishIncomingEventsBeforeCommit.class);
             assertThat(roundTrips(context, 4)).isEqualTo(3 + 2 * 4); // Modulith's insert for each event and listener
             assertThat(Db.INSTANCE.scalarLong("select count(*) from modulith_no_fold_publications.event_publication")).isEqualTo(16);
         });
@@ -83,9 +88,34 @@ class ModulithAutoConfigurationTests {
     @Test
     void both_step_aside_for_the_applications_own() {
         application("modulith_own").withUserConfiguration(OwnBeans.class).run(context -> {
-            assertThat(context).doesNotHaveBean(SpringEventSink.class).doesNotHaveBean(StoreEventSerializer.class);
-            append(context, 3);
-            assertThat(context.getBean(OwnBeans.Told.class).streams).hasSize(1);
+            assertThat(context).hasSingleBean(PublishIncomingEventsBeforeCommit.class).doesNotHaveBean(StoreEventSerializer.class);
+            assertThat(roundTrips(context, 1)).isEqualTo(3 + 2); // the application's listener knows no fold-in
+        });
+    }
+
+    @Test
+    void every_session_listener_of_the_context_is_on_the_starters_sessions_in_order() {
+        application("modulith_outboxes").withUserConfiguration(TwoOutboxes.class).run(context -> {
+            TwoOutboxes.Outbox first = context.getBean("first", TwoOutboxes.Outbox.class);
+            TwoOutboxes.Outbox second = context.getBean("second", TwoOutboxes.Outbox.class);
+            assertThat(context.getBean(CommandPipeline.class).sessionOptions.getListeners())
+                .containsExactly(first, second, context.getBean(PublishIncomingEventsBeforeCommit.class));
+
+            UUID stream = append(context, 2);
+            assertThat(first.told).containsExactly(stream + " 2");
+            assertThat(second.told).isEqualTo(first.told);
+
+            // the injected session has the same ones, and a session opened from the store has none
+            DocumentSession session = context.getBean(DocumentSession.class);
+            context.getBean(TransactionTemplate.class).executeWithoutResult(status -> session.getEvents().append(stream, new ModulithTests.BurstCounted(stream)));
+            assertThat(first.told).containsExactly(stream + " 2", stream + " 1");
+            assertThat(Db.INSTANCE.scalarLong("select count(*) from modulith_outboxes_publications.event_publication")).isEqualTo(6);
+            try (DocumentSession own = context.getBean(DocumentStore.class).lightweightSession()) {
+                own.getEvents().append(stream, new ModulithTests.BurstCounted(stream));
+                own.saveChanges();
+            }
+            assertThat(first.told).hasSize(2);
+            assertThat(Db.INSTANCE.scalarLong("select count(*) from modulith_outboxes_publications.event_publication")).isEqualTo(6);
         });
     }
 
@@ -93,7 +123,7 @@ class ModulithAutoConfigurationTests {
     void the_fold_in_writes_with_the_applications_serializer() {
         application("modulith_own_serializer").withBean("ownSerializer", EventSerializer.class, UpperCase::new).run(context -> {
             append(context, 1);
-            assertThat(Db.INSTANCE.scalarLong("select count(*) from modulith_own_serializer_publications.event_publication where serialized_event like 'STREAMEVENT%'")).isEqualTo(2);
+            assertThat(Db.INSTANCE.scalarLong("select count(*) from modulith_own_serializer_publications.event_publication where serialized_event like 'EVENT{BURST_COUNTED%' or serialized_event like 'BURSTCOUNTED[%'")).isEqualTo(2);
         });
     }
 
@@ -107,9 +137,9 @@ class ModulithAutoConfigurationTests {
 
     @Test
     void without_the_modules_classes_nothing_is_configured() {
-        application("modulith_absent").withClassLoader(new FilteredClassLoader(SpringEventSink.class, StoreEventSerializer.class)).run(context -> {
+        application("modulith_absent").withClassLoader(new FilteredClassLoader(PublishIncomingEventsBeforeCommit.class, StoreEventSerializer.class)).run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBean(CommandPipeline.class).eventSink).isNull();
+            assertThat(context.getBean(CommandPipeline.class).sessionOptions.getListeners()).isEmpty();
             assertThat(context.getBean(EventSerializer.class).getClass().getName()).startsWith("org.springframework.modulith.events.jackson.");
         });
     }
@@ -177,7 +207,7 @@ class ModulithAutoConfigurationTests {
     @Test
     void without_modulith_s_events_the_listeners_are_told_and_nothing_is_stored() {
         withoutModulithsEvents("modulith_none").run(context -> {
-            assertThat(context).hasSingleBean(SpringEventSink.class).doesNotHaveBean(EventPublicationRepository.class).doesNotHaveBean(PublicationFoldIn.class);
+            assertThat(context).hasSingleBean(PublishIncomingEventsBeforeCommit.class).doesNotHaveBean(EventPublicationRepository.class).doesNotHaveBean(PublicationFoldIn.class);
             append(context, 4);
             assertThat(context.getBean(Listeners.class).first()).hasSize(4);
         });
@@ -186,7 +216,7 @@ class ModulithAutoConfigurationTests {
     @Test
     void the_jdbc_registry_s_classes_are_optional() {
         withoutModulithsEvents("modulith_no_jdbc").withClassLoader(new FilteredClassLoader(JdbcRepositorySettings.class))
-            .run(context -> assertThat(context).hasNotFailed().hasSingleBean(SpringEventSink.class).doesNotHaveBean(PublicationFoldIn.class));
+            .run(context -> assertThat(context).hasNotFailed().hasSingleBean(PublishIncomingEventsBeforeCommit.class).doesNotHaveBean(PublicationFoldIn.class));
     }
 
     @Test
@@ -197,10 +227,12 @@ class ModulithAutoConfigurationTests {
             .withConfiguration(AutoConfigurations.of(HibernateJpaAutoConfiguration.class, modulith("jpa.JpaEventPublicationAutoConfiguration")))
             .withPropertyValues("spring.jpa.hibernate.ddl-auto=update", "spring.jpa.properties.hibernate.default_schema=modulith_jpa_publications")
             .run(context -> {
-                assertThat(context).hasSingleBean(SpringEventSink.class).doesNotHaveBean(PublicationFoldIn.class);
+                assertThat(context).hasSingleBean(PublishIncomingEventsBeforeCommit.class).doesNotHaveBean(PublicationFoldIn.class);
+                // Hibernate makes the column a varchar(255), too short for most events with their metadata
+                Db.INSTANCE.exec("alter table modulith_jpa_publications.event_publication alter column serialized_event type text");
                 append(context, 2);
                 assertThat(Db.INSTANCE.scalarLong("select count(*) from modulith_jpa_publications.event_publication")).isEqualTo(4);
-                context.getBean(org.springframework.transaction.support.TransactionTemplate.class).executeWithoutResult(status -> {
+                context.getBean(TransactionTemplate.class).executeWithoutResult(status -> {
                     context.getBean(CommandPipeline.class).handle(new ModulithTests.Bursts(), new ModulithTests.Burst(UUID.randomUUID(), 2));
                     status.setRollbackOnly();
                 });
@@ -213,12 +245,12 @@ class ModulithAutoConfigurationTests {
         withoutRegistry("modulith_mongodb")
             .withConfiguration(AutoConfigurations.of(org.springframework.boot.mongodb.autoconfigure.MongoAutoConfiguration.class,
                 org.springframework.boot.data.mongodb.autoconfigure.DataMongoAutoConfiguration.class, modulith("mongodb.MongoDbEventPublicationAutoConfiguration")))
-            .run(context -> refused(context, "the one for MongoDB", "spring-modulith-events-jdbc", "@Bean SpringEventSink"));
+            .run(context -> refused(context, "the one for MongoDB", "spring-modulith-events-jdbc", "@Bean PublishIncomingEventsBeforeCommit"));
         withoutRegistry("modulith_neo4j")
             .withConfiguration(AutoConfigurations.of(org.springframework.boot.neo4j.autoconfigure.Neo4jAutoConfiguration.class,
                 org.springframework.boot.data.neo4j.autoconfigure.DataNeo4jAutoConfiguration.class, modulith("neo4j.Neo4jEventPublicationAutoConfiguration")))
             .withPropertyValues("spring.neo4j.uri=bolt://localhost:1", "critterstack.transactions.transaction-manager=transactionManager")
-            .run(context -> refused(context, "the one for Neo4j", "spring-modulith-events-jdbc", "@Bean SpringEventSink"));
+            .run(context -> refused(context, "the one for Neo4j", "spring-modulith-events-jdbc", "@Bean PublishIncomingEventsBeforeCommit"));
     }
 
     @Test
@@ -272,15 +304,26 @@ class ModulithAutoConfigurationTests {
 
     @Configuration(proxyBeanMethods = false)
     static class OwnBeans {
-        static class Told {
-            final java.util.Queue<UUID> streams = new java.util.concurrent.ConcurrentLinkedQueue<>();
-        }
-
-        @Bean Told told() { return new Told(); }
-
-        @Bean CommandPipeline.EventSink ownSink(Told told) { return (stream, events, firstVersion, session) -> told.streams.add(stream); }
+        @Bean PublishIncomingEventsBeforeCommit own(ApplicationEventPublisher publisher) { return new PublishIncomingEventsBeforeCommit(publisher); }
 
         @Bean EventSerializer ownSerializer() { return new UpperCase(); }
+    }
+
+    /** Two outboxes that have nothing to do with Modulith. */
+    @Configuration(proxyBeanMethods = false)
+    static class TwoOutboxes {
+        static class Outbox implements DocumentSessionListener {
+            final List<String> told = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+            @Override public void beforeSaveChanges(DocumentSession session) {
+                var events = session.getPendingChanges().events();
+                told.add(events.getFirst().streamId() + " " + events.size());
+            }
+        }
+
+        @Bean @Order(2) Outbox second() { return new Outbox(); }
+
+        @Bean @Order(1) Outbox first() { return new Outbox(); }
     }
 
     /** Writes something nobody else would, and reads nothing. */

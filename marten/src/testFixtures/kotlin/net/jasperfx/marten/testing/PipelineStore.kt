@@ -1,6 +1,7 @@
 package net.jasperfx.marten.testing
 
 import net.jasperfx.marten.CommandPipeline
+import net.jasperfx.marten.DocumentSessionListener
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.PipelineOptions
 import net.jasperfx.marten.SessionOptions
@@ -42,7 +43,7 @@ object PipelineStore {
     @JvmStatic
     fun builder(dataSource: DataSource): StoreOptions.Builder = configure(StoreOptions.builder(dataSource).databaseSchemaName(SCHEMA))
 
-    private fun configure(options: StoreOptions.Builder): StoreOptions.Builder = options.addSchemaObject(target()).addSchemaObject(user())
+    private fun configure(options: StoreOptions.Builder): StoreOptions.Builder = options.addSchemaObject(target()).addSchemaObject(user()).events { it.addEventTypes(Accounts.EVENT_TYPES) }
 
     /** `mt_doc_target`: the snapshot of the pipeline's deciders, and the plain upsert's table. */
     private fun target(): Table {
@@ -115,6 +116,12 @@ object PipelineStore {
     @JvmOverloads
     fun pipeline(dataSource: DataSource, options: PipelineOptions = PipelineOptions.DEFAULTS): CommandPipeline =
         pipelineBuilder(dataSource).options(options).build()
+
+    /** The same with [listeners] on the pipeline's sessions, where an outbox joins the save. */
+    @JvmStatic
+    fun pipeline(dataSource: DataSource, options: PipelineOptions, listeners: List<DocumentSessionListener>): CommandPipeline =
+        pipelineBuilder(dataSource).options(options)
+            .sessionOptions(NO_TIMEOUT.toBuilder().also { listeners.forEach(it::listener) }.build()).build()
 
     private val NO_TIMEOUT: SessionOptions = SessionOptions.builder().timeout(Duration.ZERO).build()
 }

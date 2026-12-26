@@ -4,6 +4,7 @@ import net.jasperfx.critterstack.spring.JoinedTransactions;
 import net.jasperfx.critterstack.spring.SpringStartedTransactions;
 import net.jasperfx.marten.CommandPipeline;
 import net.jasperfx.marten.DocumentStore;
+import net.jasperfx.marten.SessionOptions;
 import net.jasperfx.weasel.TransactionStrategy;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -23,7 +24,7 @@ class StoreTransactions {
     private static final String MODE = "critterstack.transactions.mode";
     private static final String MANAGER = "critterstack.transactions.transaction-manager";
     private static final boolean JPA = ClassUtils.isPresent("org.springframework.orm.jpa.JpaTransactionManager", StoreTransactions.class.getClassLoader());
-    private static final boolean MODULITH = ClassUtils.isPresent("net.jasperfx.critterstack.spring.modulith.SpringEventSink", StoreTransactions.class.getClassLoader());
+    private static final boolean MODULITH = ClassUtils.isPresent("net.jasperfx.critterstack.spring.modulith.PublishIncomingEventsBeforeCommit", StoreTransactions.class.getClassLoader());
 
     private final DocumentStore store;
     private final TransactionMode mode;
@@ -53,14 +54,15 @@ class StoreTransactions {
         };
     }
 
-    CommandPipeline pipeline(CommandPipeline.EventSink sink) {
-        if (mode == TransactionMode.OWNED && MODULITH && ModulithSink.is(sink)) {
+    /** The pipeline of the mode, with these options for its sessions. */
+    CommandPipeline pipeline(SessionOptions sessions) {
+        if (mode == TransactionMode.OWNED && MODULITH && ModulithListener.isIn(sessions)) {
             throw new CritterStackConfigurationException(
-                "The application has a Spring Modulith event sink (" + sink.getClass().getName() + "), and " + MODE + " is 'owned'. The store then commits "
+                "The application publishes the store's events to Spring Modulith (a PublishIncomingEventsBeforeCommit bean), and " + MODE + " is 'owned'. The store then commits "
                     + "transactions Spring knows nothing about: Modulith would write its publications outside them, and a command that is run again would leave publications of events that were never stored.",
                 "Set " + MODE + "=spring-started, or " + MODE + "=joined to join the transaction of the calling @Transactional method.");
         }
-        CommandPipeline.Builder builder = CommandPipeline.builder(store).eventSink(sink);
+        CommandPipeline.Builder builder = CommandPipeline.builder(store).sessionOptions(sessions);
         TransactionStrategy strategy = strategy();
         if (strategy != null) builder.transactionStrategy(strategy);
         return builder.build();
@@ -116,7 +118,9 @@ class StoreTransactions {
     }
 
     /** Loaded only where critterstack-spring-modulith is present. */
-    private static class ModulithSink {
-        static boolean is(CommandPipeline.EventSink sink) { return sink instanceof net.jasperfx.critterstack.spring.modulith.SpringEventSink; }
+    private static class ModulithListener {
+        static boolean isIn(SessionOptions sessions) {
+            return sessions.getListeners().stream().anyMatch(net.jasperfx.critterstack.spring.modulith.PublishIncomingEventsBeforeCommit.class::isInstance);
+        }
     }
 }

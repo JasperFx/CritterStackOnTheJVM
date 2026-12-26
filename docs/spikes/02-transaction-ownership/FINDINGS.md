@@ -10,6 +10,10 @@
 > Modulith, added by #11) and `s2-q4.md` (the Modulith rows). Re-run after the split, every Q2 and Q4 row below came out
 > the same.
 
+> **Renamed (issue #13, 2026-12-26).** The pipeline's `EventSink` is gone: publishing is a `DocumentSessionListener`,
+> `PublishIncomingEventsBeforeCommit`, and a listener takes the event or its `EventEnvelope`, no longer a `StreamEvent`.
+> `SpringEventSink` below is that listener's first form. The numbers of Q4 and Q5 were not measured again.
+
 > **Code moved (issue #2, 2026-12-21).** The paths and commands below have been updated to the module layout: the low-level JDBC layer is `weasel/` (package `critterstack.weasel`), the Marten-shaped operations and handler pipeline `storage/` (package `critterstack.storage`), the Spring integration `spring/` (package `critterstack.spring`). The numbers were measured before the move.
 
 **Date:** 2026-12-21. **Plan:** [`spike_plan.md`](spike_plan.md).
@@ -34,7 +38,7 @@ Modulith 2.2.0 with the JDBC event publication registry (schema V2), and Jackson
     Framework context; the shared fault-matrix harness and the mode-C service are its `testFixtures`
     (`net.jasperfx.critterstack.spring.testing`).
 - **`critterstack-spring-modulith/`** (package `net.jasperfx.critterstack.spring.modulith`, #11):
-  - `ModulithIntegration.kt`: `SpringEventSink`. The spike's fold-in, `FoldingEventPublicationRepository`, is `PublicationFoldIn`
+  - `PublishIncomingEventsBeforeCommit.kt` (the spike's `SpringEventSink`). The spike's fold-in, `FoldingEventPublicationRepository`, is `PublicationFoldIn`
     since #13: the spike's class passed only `create` and Modulith's abstract methods on, and eleven default methods
     (failed and abandoned publications, resubmission) never reached Modulith's repository.
   - Tests: Q4 (`ModulithFaultMatrixTests`), Q5 (`CostPerCommandTests`), Q1 in mode B with Modulith
