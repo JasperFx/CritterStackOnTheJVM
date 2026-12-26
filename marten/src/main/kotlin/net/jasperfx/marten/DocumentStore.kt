@@ -4,6 +4,7 @@ import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.events.EventStorage
+import net.jasperfx.marten.events.StoreEventRegistry
 import net.jasperfx.marten.events.TombstoneWriter
 import net.jasperfx.marten.events.schema.EventTables
 import net.jasperfx.marten.sessions.AggregateWriteCaching
@@ -61,7 +62,10 @@ class DocumentStore private constructor(
      */
     val serializer: StoreSerializer = StoreSerializer(options.serialization)
 
-    internal val database = MartenDatabase(options, serializer)
+    /** The event types and the tag types this store knows. Built first: the schema follows from the tag types. */
+    private val eventRegistry = StoreEventRegistry(options)
+
+    internal val database = MartenDatabase(options, serializer, eventRegistry.tagTypes())
 
     /** The schema: apply, assert, migrate, export. Marten's `store.Storage`. */
     val storage: StoreStorage = StoreStorage(database)
@@ -83,7 +87,7 @@ class DocumentStore private constructor(
     internal val documents = DocumentStorageRegistry(database, serializer)
 
     /** The store's event side (#8): its registry, and what a session appends and reads with. */
-    internal val events = EventStorage(options, serializer, database)
+    internal val events = EventStorage(options, serializer, database, eventRegistry)
 
     /** The aggregates kept between sessions for `fetchForWriting` (#48), for the types that opted in. */
     internal val aggregateWriteCaching = AggregateWriteCaching(options)
