@@ -167,7 +167,7 @@ object InteropShapes {
     val parity: List<String> =
         listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
             INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS + search + EVENT_SLICE_LIVE + EVENT_SLICE_LIVE_STRING +
-            EVENT_SLICE + EVENT_SLICE_STRING + EventOptionShapes.INDEXES + AGGREGATION_EDGES
+            EVENT_SLICE + EVENT_SLICE_STRING + EventOptionShapes.INDEXES + AGGREGATION_EDGES + AggregationInteropShapes.names
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix
@@ -239,6 +239,8 @@ object JvmStoreSchema {
                     InteropShapes.EVENT_SLICE_STRING -> EventSliceShapes.configure(options, keyed = true)
                     // #46: the aggregates of AggregationEdgeFixtures.cs, as AggregationEdgeShapes.Configure
                     InteropShapes.AGGREGATION_EDGES -> AggregationEdgeShapes.configure(options)
+                    // #46: the aggregates both runtimes fold over one another's streams, as AggregationInteropShapes in the console
+                    in AggregationInteropShapes.names, AggregationInteropShapes.GUIDS_DISCOVERED_TAGS -> AggregationInteropShapes.configure(shape, options)
                     // #43: event metadata in each combination, the indexes on the event tables, the event type names
                     in EventOptionShapes.names -> EventOptionShapes.configure(shape, options)
                 }
@@ -279,7 +281,9 @@ object JvmStoreSchema {
                     InteropShapes.SEARCH_WEIGHTED_ON_VARCHAR_COLUMN, InteropShapes.SEARCH_TWO_INDEXES_OF_ONE_NAME, in InteropShapes.foreignKeyDeclaredTwice, in InteropShapes.foreignKeyProbes,
                     // set where the shape's documents are, above: the event types, and the stream identity of the keyed shape
                     InteropShapes.EVENT_SLICE_LIVE, InteropShapes.EVENT_SLICE_LIVE_STRING,
-                    InteropShapes.EVENT_SLICE, InteropShapes.EVENT_SLICE_STRING, InteropShapes.AGGREGATION_EDGES, in EventOptionShapes.names -> {}
+                    InteropShapes.EVENT_SLICE, InteropShapes.EVENT_SLICE_STRING, InteropShapes.AGGREGATION_EDGES, in AggregationInteropShapes.names,
+                    AggregationInteropShapes.GUIDS_DISCOVERED_TAGS,
+                    in EventOptionShapes.names -> {}
                     InteropShapes.METADATA -> events.enableAllMetadata()
                     InteropShapes.STRING_STREAMS -> events.streamIdentity(StreamIdentity.AS_STRING)
                     InteropShapes.CONJOINED -> events.tenancyStyle(TenancyStyle.CONJOINED)

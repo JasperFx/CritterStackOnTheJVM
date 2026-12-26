@@ -40,7 +40,7 @@ The spike is retired (#43, [below](#the-command-pipeline)). The reads (#44) are
 [a stream within its bounds, a stream's state and one event by its id](#reads), the same
 [in a batch](#in-a-batch), the [stream query plans](#query-plans) and
 [a query over the events of every stream](#a-query-over-the-events-of-every-stream) by a criteria object. Aggregation
-(#46) is being completed in pushes; so far [live aggregation within bounds, onto a state and to the last known
+(#46): [live aggregation within bounds, onto a state and to the last known
 aggregate](#live-aggregation), aggregates whose id is a
 [strong-typed id](#an-aggregate-with-a-strong-typed-id), [the handlers of an
 aggregation](#handlers-the-wrapper-the-session-and-asynchronous-code), [which method an event
@@ -977,6 +977,11 @@ Payment stored  = session.load(Payment.class, new PaymentId(streamId)); // an in
 - The stream is still named by a `UUID` or a `String` in every call, or by a
   [declared stream id type](#a-stream-id-of-the-applications-own-type); the aggregate's id type need not be declared
   as one, and declaring it lets the calls take it.
+- **With a .NET store** (`AggregationInteropTests`): the `id` column holds the wrapped value from both runtimes
+  and the JSON an object, `"id": {"value": "…"}`, from a .NET record struct with one `Value` under camel casing
+  and from a JVM class or record with the one member `value`; each loads the other's snapshot by its own wrapped
+  id. **The .NET store turns `Events.AutoDiscoverTagTypes` off:** Marten makes a DCB tag type of a strong-typed
+  aggregate id unless told not to, which the JVM store has not ([below](#with-a-net-store-on-the-same-schema)).
 
 ### Handlers: the wrapper, the session and asynchronous code
 
@@ -1404,6 +1409,14 @@ for string keys:
   server's), each appends to the other's stream, and an append by either waits behind a key-share lock on the
   stream's row only under the exclusive lock.
 
+- **Aggregation gives the same answers and the same snapshot rows from both** (#46, `AggregationInteropTests`,
+  four shapes: Guid ids and string keys, each under both append modes). Over streams Marten wrote, the JVM wrote
+  and both wrote in turn, for a live aggregate, an inline snapshot and an inline snapshot with a strong-typed
+  id: the live aggregate, the aggregate up to each version, from each version and up to each event's timestamp,
+  the last known aggregate alone and within a bound, and the snapshot loaded by its id are the same from both;
+  the snapshot's row after each save is the one a single writer leaves, whoever wrote the saves before; and a
+  snapshot that an ending event of one runtime deleted is started again by the other's next save.
+
 What both runtimes need, for one stream to be shared:
 
 - **The same append mode and the same lock setting.** Both are in `mt_quick_append_events`; with different values
@@ -1414,6 +1427,11 @@ What both runtimes need, for one stream to be shared:
   writes those under `Casing.CamelCase`. See [JSON](JSON.md).
 - **Each registers the event types it reads.** Neither can load the other's class from `mt_dotnet_type`.
 - **The same aggregate alias,** where the stream's `type` is read: the aggregate classes carry the same short name.
+- **No tag type made of a strong-typed aggregate id.** A .NET store whose aggregate has a strong-typed id sets
+  `Events.AutoDiscoverTagTypes = false`: left on, Marten's default, it adds a tag table, two DCB objects and a
+  parameter of `mt_quick_append_events` that the JVM store has not, and the two stores replace one another's
+  function as stores with different event settings do (measured; `interop/README.md`, finding 16). Tags are the
+  DCB node's.
 
 ## Where the JVM differs from Marten 10.7.0
 
@@ -1685,6 +1703,10 @@ What both runtimes need, for one stream to be shared:
   build error of the KSP processor. `ConstructionTests` in `jasperfx-ksp` holds both.
 - **A snapshot table whose name is over 63 bytes is refused** when the store is built (weasel's identifiers),
   where PostgreSQL cuts the name for Marten: the type takes `@DocumentAlias`.
+- **A strong-typed aggregate id is not a tag type** (#46): Marten 10.7.0 registers the strong-typed id of an
+  aggregate as a DCB tag type (`Events.AutoDiscoverTagTypes`, on by default), with a tag table and a parameter of
+  the append function. The JVM store has no tags until its DCB node, so its schema is that of a Marten store with
+  the setting off, which a .NET store on the same schema sets (measured, `AggregationInteropTests`).
 - **A snapshot's `configure` callback has no twin** (#46): Marten's `Snapshot<T>(lifecycle, configureProjection)`
   hands over the projection to call `DeleteEvent<T>()` on; the JVM's `snapshot(type, lifecycle)` takes none, and
   the type carries `@DeleteOn`.
@@ -1952,6 +1974,10 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
 - `:interop:test --tests '*AggregationEdgeInteropTests*'` (#46): 135 streams folded live, at each version and to
   the last known aggregate by Marten 10.7.0 and by the JVM, and for the inline kinds the snapshot's row after each
   save: the same answers and rows. Marten's answers are written to `build/spike-results/aggregation-edge-interop.md`.
+- `:interop:test --tests '*AggregationInteropTests*'` (#46): on four configurations (both stream identities, both
+  append modes), 12 streams Marten wrote, 12 the JVM wrote and 24 both wrote in turn, each read by both runtimes
+  within every bound, with the snapshot's row after each save: no difference; and what Marten adds to the schema
+  for a strong-typed aggregate id with `AutoDiscoverTagTypes` on (`build/spike-results/aggregation-interop.md`).
 - `:marten:test --tests '*StrongTypedAggregateId*'` (#46): the wrapped id on a live aggregate, on an inline
   snapshot loaded by the wrapped id and brought forward by a later append, and on the aggregate of a fetch for
   writing, under both append modes and for both stream identities.

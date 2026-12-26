@@ -195,6 +195,18 @@ public static class Shapes
 
         // What an aggregation does where several methods could take an event, and what a delete does (#46)
         new("aggregation-edges", "Guid streams with the aggregates of AggregationEdgeFixtures.cs, live and inline.", AggregationEdgeShapes.Configure),
+        // #46: the aggregates both runtimes fold and store over one another's streams, for both stream identities
+        // and both append modes.
+        new("aggregation-interop", "Guid streams with a live aggregate, an inline snapshot and one whose id wraps the stream's.",
+            AggregationInteropShapes.Guids),
+        new("aggregation-interop-quick", "aggregation-interop with Events.AppendMode = Quick.",
+            o => { AggregationInteropShapes.Guids(o); o.Events.AppendMode = EventAppendMode.Quick; }),
+        new("aggregation-interop-string", "The same for string-keyed streams.",
+            AggregationInteropShapes.Keys),
+        new("aggregation-interop-string-quick", "aggregation-interop-string with Events.AppendMode = Quick.",
+            o => { AggregationInteropShapes.Keys(o); o.Events.AppendMode = EventAppendMode.Quick; }),
+        new("aggregation-interop-discovered-tags", "aggregation-interop with Events.AutoDiscoverTagTypes left on, Marten's default.",
+            AggregationInteropShapes.GuidsWithDiscoveredTags),
 
         // Event metadata in each combination, the indexes on the event tables and the event type names (#43)
         .. EventOptionShapes.All(),
