@@ -1,6 +1,7 @@
 package net.jasperfx.marten.storage
 
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.tags.TagTypeRegistration
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.internal.KeyLookup
 import net.jasperfx.marten.DocumentMapping
@@ -38,7 +39,12 @@ import java.time.Duration
  *
  * The data source is the application's: [close] leaves it open.
  */
-internal class MartenDatabase(val options: StoreOptions, serializer: StoreSerializer) : PostgresqlDatabase(
+internal class MartenDatabase(
+    val options: StoreOptions,
+    serializer: StoreSerializer,
+    /** The tag types of the store's events (#51), registered and discovered, in the order of their tables. */
+    val tagTypes: List<TagTypeRegistration>,
+) : PostgresqlDatabase(
     options.migrationLogger,
     options.autoCreate,
     PostgresqlMigrator().also { it.nameDataLength = options.nameDataLength },
@@ -51,7 +57,11 @@ internal class MartenDatabase(val options: StoreOptions, serializer: StoreSerial
 
     /** The tables of the store's flat table projections (#50), with their functions. */
     val flatTables = FlatTables(options, serializer)
-    val eventStore = EventStoreFeature(Identifier.of(options.events.databaseSchemaName), options.events, options.projections.schemaObjects(flatTables), migrator)
+    val eventStore = EventStoreFeature(
+        Identifier.of(options.events.databaseSchemaName), options.events, tagTypes, options.projections.schemaObjects(flatTables), migrator)
+
+    /** The parameters of the store's own append function. */
+    val appendSignature: QuickAppendSignature = QuickAppendSignature.expected(options.events, tagTypes)
     private val extended = ExtendedObjectsFeature(options.extendedSchemaObjects, migrator)
     private val hilo = HiloFeature(Identifier.of(options.databaseSchemaName), migrator)
 
@@ -140,7 +150,7 @@ internal class MartenDatabase(val options: StoreOptions, serializer: StoreSerial
         try {
             super.assertDatabaseMatchesConfiguration()
         } catch (e: DatabaseValidationException) {
-            throw StartupCheckMessages.otherForm(findings, options)?.let(e::withNote) ?: e
+            throw StartupCheckMessages.otherForm(findings, options, appendSignature)?.let(e::withNote) ?: e
         }
     }
 
@@ -149,8 +159,8 @@ internal class MartenDatabase(val options: StoreOptions, serializer: StoreSerial
      * store with different event settings shares the schema, or this store's settings changed.
      */
     override fun migrationApplied(migration: SchemaMigration) {
-        val found = StartupCheckMessages.replacedForms(migration, options) ?: return
-        options.observer.eventAppendFunctionReplaced(found, QuickAppendSignature.expected(options.events).arguments)
+        val found = StartupCheckMessages.replacedForms(migration, options, appendSignature) ?: return
+        options.observer.eventAppendFunctionReplaced(found, appendSignature.arguments)
     }
 
     /**

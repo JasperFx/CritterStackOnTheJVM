@@ -520,7 +520,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         if (expectedVersion != null) action.expectedVersionOnServer(expectedVersion)
         for (i in events.indices) {
             val event = events[i]
-            action.addEvent(Event.of(SerializedEventBody(event.json)).eventTypeName(event.type))
+            action.addEvent(storage.tagSerialized(Event.of(SerializedEventBody(event.json)).eventTypeName(event.type)))
         }
         return action
     }
@@ -580,6 +580,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                 storage.lockOperation(streams.map { it.action }, unitOfWork)?.let(unitOfWork::add)
                 // a handle that appended nothing and asked for its version to be checked: Marten's AssertStreamVersion
                 asserting?.forEach { unitOfWork.add(storage.assertVersionOperation(it.action)) }
+                val tagWrites = storage.tags?.writes()
                 for (stream in streams) {
                     val action = stream.action
                     // A save that failed left its events with the sequence numbers it drew, which were rolled back
@@ -587,10 +588,12 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                     // save set is never taken for one it drew.
                     for (event in action.events()) event.sequence(0L)
                     action.prepareEvents(action.expectedVersionOnServer() ?: 0L, storage.registry, null, stream.session.metadataContext)
-                    storage.addAppendOperations(action, unitOfWork)
+                    storage.addAppendOperations(action, unitOfWork, tagWrites)
                 }
                 // the snapshots of the inline projections, written after the events by the same composite
                 InlineProjections.apply(core, streams)
+                // the tags as the projections left them, and then the version of each (#51)
+                tagWrites?.queue(unitOfWork)
             } catch (e: Throwable) {
                 unqueue(core, unitOfWork)
                 throw e
