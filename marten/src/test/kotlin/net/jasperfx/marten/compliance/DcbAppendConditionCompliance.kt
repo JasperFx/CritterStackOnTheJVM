@@ -8,8 +8,10 @@ import net.jasperfx.marten.CommandPipeline
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.SessionHandler
 import net.jasperfx.marten.compliance.fixture.ComplianceDcbAppendFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceDcbAppendTagValueFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
 import net.jasperfx.marten.events.fetchForWritingByTags
+import net.jasperfx.marten.test.StoreFixture
 import net.jasperfx.projections.Aggregate
 import net.jasperfx.weasel.CallerOwnedTransaction
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -119,7 +121,10 @@ class CourseSubscriptions {
  * The store makes no second attempt at a write: a deadlock's victim that commits a moment later would look like a
  * save that waited for a lock. The racers run on threads of their own.
  */
-class DcbAppendConditionCompliance : EventStoreComplianceSuite<ComplianceDcbAppendFixture>(ComplianceDcbAppendFixture::class.java) {
+abstract class DcbAppendConditionComplianceBase<F : StoreFixture>(fixtureType: Class<F>) : EventStoreComplianceSuite<F>(fixtureType) {
+    /** How many claims a race for one username may end with. */
+    protected open val claimsOfARace: IntRange get() = 1..1
+
     private fun tagged(session: DocumentSession, data: Any, vararg tags: Any): Event<*> =
         session.events.buildEvent(data).also { it.withTags(tags.asList()) }
 
@@ -311,7 +316,7 @@ class DcbAppendConditionCompliance : EventStoreComplianceSuite<ComplianceDcbAppe
 
     /** marten#5887's own repro: a reminder lands on the loan of a decision that selects only returns. */
     @Test
-    fun an_event_of_a_type_the_condition_does_not_name_does_not_conflict() {
+    open fun an_event_of_a_type_the_condition_does_not_name_does_not_conflict() {
         val loan = LoanTag(UUID.randomUUID())
 
         val session = openSession()
@@ -350,7 +355,7 @@ class DcbAppendConditionCompliance : EventStoreComplianceSuite<ComplianceDcbAppe
     }
 
     @Test
-    fun a_condition_naming_several_types_conflicts_with_each_of_them_only() {
+    open fun a_condition_naming_several_types_conflicts_with_each_of_them_only() {
         val loan = LoanTag(UUID.randomUUID())
         val query = EventTagQuery().or(loan).andEventsOfType(LoanBookReturned::class.java, LoanReminderSent::class.java)
 
@@ -600,7 +605,7 @@ class DcbAppendConditionCompliance : EventStoreComplianceSuite<ComplianceDcbAppe
     }
 
     @Test
-    fun concurrent_decisions_appending_types_the_others_do_not_select_all_commit() {
+    open fun concurrent_decisions_appending_types_the_others_do_not_select_all_commit() {
         val racers = 16
         repeat(20) {
             val loan = LoanTag(UUID.randomUUID())
@@ -675,7 +680,8 @@ class DcbAppendConditionCompliance : EventStoreComplianceSuite<ComplianceDcbAppe
             shouldAllBeConflicts(race(lookUps, *Array(claimants) { claim }))
             assertEquals(emptyList<Throwable>(), lookUpFailures)
 
-            assertEquals(1, count(EventTagQuery().or(username).andEventsOfType(UsernameClaimed::class.java)))
+            val claimed = count(EventTagQuery().or(username).andEventsOfType(UsernameClaimed::class.java))
+            assertTrue(claimed in claimsOfARace, "$claimed claims")
         }
     }
 
@@ -795,4 +801,29 @@ class DcbAppendConditionCompliance : EventStoreComplianceSuite<ComplianceDcbAppe
             check(open.await(30, TimeUnit.SECONDS)) { "Not every racer arrived" }
         }
     }
+}
+
+/** The suite as C# runs it, in the default conflict scope: a tag value with the event types a condition names. */
+class DcbAppendConditionCompliance : DcbAppendConditionComplianceBase<ComplianceDcbAppendFixture>(ComplianceDcbAppendFixture::class.java)
+
+/**
+ * The suite a second time in the other conflict scope ([net.jasperfx.marten.events.DcbConflictScope.TAG_VALUE]), in
+ * `compliance_dcb_append_tag_value`. Marten 10.7.0 keeps the scope's own rows of six of these facts in
+ * `dcb_append_condition_exploration.cs`; every fact runs here but the three that say an event of a type the condition does
+ * not name is no conflict, which is what this scope gives up (`EventTagBoundaryTests` has it as a conflict).
+ */
+class TagValueScopeAppendConditionTests :
+    DcbAppendConditionComplianceBase<ComplianceDcbAppendTagValueFixture>(ComplianceDcbAppendTagValueFixture::class.java) {
+    /**
+     * Never two, and none when a look-up landed between every claimant's read and its save: a look-up of the name is a
+     * conflict in this scope. Marten's own test says the same (`a_raced_username_is_claimed_exactly_once`).
+     */
+    override val claimsOfARace: IntRange get() = 0..1
+
+    // Not tests here: overrides without @Test
+    override fun an_event_of_a_type_the_condition_does_not_name_does_not_conflict() = Unit
+
+    override fun a_condition_naming_several_types_conflicts_with_each_of_them_only() = Unit
+
+    override fun concurrent_decisions_appending_types_the_others_do_not_select_all_commit() = Unit
 }
