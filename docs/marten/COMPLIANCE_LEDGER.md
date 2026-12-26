@@ -31,7 +31,7 @@ row then says what), so a node's count below is what it really has to port.
 | `event-linq-queries` | 40 | 0 | 0 | 40 | 0 | 40 |
 | `document-indexes-search` | 10 | 0 | 0 | 10 | 0 | 10 |
 | `patching` ([#39](https://github.com/JasperFx/CritterStackOnTheJVM/issues/39)) | 63 | 51 | 0 | 0 | 0 | 51 |
-| `inline-projections` | 43 | 0 | 0 | 31 | 0 | 31 |
+| `inline-projections` | 43 | 18 | 0 | 9 | 0 | 27 |
 | `daemon-core` | 93 | 0 | 0 | 113 | 0 | 113 |
 | `daemon-errors` | 58 | 0 | 0 | 55 | 0 | 55 |
 | `rebuilds` | 54 | 0 | 0 | 63 | 0 | 63 |
@@ -40,13 +40,13 @@ row then says what), so a node's count below is what it really has to port.
 | `natural-keys` | 47 | 0 | 0 | 43 | 0 | 43 |
 | `stream-lifecycle` | 119 | 0 | 0 | 142 | 0 | 142 |
 | `partitioning-tenancy` | 35 | 0 | 0 | 42 | 0 | 42 |
-| `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) | 4 | 0 | 0 | 4 | 0 | 4 |
-| `diagnostics-explorer` | 132 | 0 | 0 | 121 | 0 | 121 |
+| `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) | 4 | 4 | 0 | 0 | 0 | 4 |
+| `diagnostics-explorer` | 132 | 0 | 0 | 125 | 0 | 125 |
 | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | 0 | 0 | 0 | 5 | 0 | 5 |
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 337 | 0 | 1299 | 2 | 1638 |
+| **Total** | 1638 | 359 | 0 | 1277 | 2 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -69,7 +69,7 @@ row then says what), so a node's count below is what it really has to port.
 | `DocumentWriteContractCompliance` | `documents-core` | 15 | `documents-core` 10, `session-exposes-connection` 5 |
 | `EventAppendCompliance` | `event-append-complete` | 11 | `event-append-complete` 10, `event-conjoined-tenancy` 1 |
 | `EventFailureCategoryCompliance` | `event-append-complete` | 6 | `event-append-complete` 5, `fetch-for-writing` 1 |
-| `EventProjectionRegistrationCompliance` | `inline-projections` | 9 | `inline-projections` 7, `subscriptions-side-effects` 2 |
+| `EventProjectionRegistrationCompliance` | `inline-projections` | 9 | `diagnostics-explorer` 4, `inline-projections` 3, `subscriptions-side-effects` 2 |
 | `EventQueryCompliance` | `event-reads` | 53 | `event-reads` 33, `dcb-core` 20 |
 | `EventTypeMappingCompliance` | `event-append-complete` | 5 | `event-append-complete` 3, `aggregation-live-inline` 2 |
 | `FetchForWritingCompliance` | `fetch-for-writing` | 28 | `fetch-for-writing` 24, `daemon-core` 4 |
@@ -124,14 +124,14 @@ has no row below. The owner's scope decisions that are axes, or that no shared f
 
 ## ActivityCorrelationCompliance
 
-Node: `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)). Reads .NET's ambient `System.Diagnostics.Activity`. On the JVM the core has a small source interface for a session's starting correlation and causation ids; the Micrometer module supplies the trace-context implementation and ports these four facts (owner, 2026-12-22).
+Node: `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)). Reads .NET's ambient `System.Diagnostics.Activity`. On the JVM the core has a small source interface for a session's starting correlation and causation ids; the Micrometer module supplies the trace-context implementation and ports these four facts (owner, 2026-12-22), in its own tests. Micrometer Tracing does expose the parent span id, so the causation id is the parent's W3C `traceparent`, as in C# (`docs/micrometer/README.md`).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `session_seeds_correlation_and_causation_from_activity` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
-| `events_appended_in_activity_scope_carry_root_and_parent_ids` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
-| `explicit_caller_value_wins_over_activity` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
-| `no_activity_leaves_correlation_null` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
+| `session_seeds_correlation_and_causation_from_activity` | ported | critterstack-micrometer/src/test/kotlin/net/jasperfx/marten/compliance/ActivityCorrelationCompliance.kt |  |
+| `events_appended_in_activity_scope_carry_root_and_parent_ids` | ported | critterstack-micrometer/src/test/kotlin/net/jasperfx/marten/compliance/ActivityCorrelationCompliance.kt |  |
+| `explicit_caller_value_wins_over_activity` | ported | critterstack-micrometer/src/test/kotlin/net/jasperfx/marten/compliance/ActivityCorrelationCompliance.kt |  |
+| `no_activity_leaves_correlation_null` | ported | critterstack-micrometer/src/test/kotlin/net/jasperfx/marten/compliance/ActivityCorrelationCompliance.kt |  |
 
 ## AggregateStreamStatsCompliance
 
@@ -1069,9 +1069,9 @@ Node: `inline-projections`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `enrichment_sets_data_before_apply_inline` | deferred | `inline-projections` |  |
-| `enrichment_can_read_documents_from_the_store` | deferred | `inline-projections` |  |
-| `enrichment_is_called_before_apply` | deferred | `inline-projections` |  |
+| `enrichment_sets_data_before_apply_inline` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventProjectionEnrichmentCompliance.kt |  |
+| `enrichment_can_read_documents_from_the_store` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventProjectionEnrichmentCompliance.kt |  |
+| `enrichment_is_called_before_apply` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventProjectionEnrichmentCompliance.kt |  |
 
 ## EventProjectionRegistrationCompliance
 
@@ -1079,13 +1079,13 @@ Node: `inline-projections`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `explicit_apply_async_projection_publishes_the_stored_document_type` | deferred | `inline-projections` |  |
-| `conventional_create_projection_publishes_its_return_type` | deferred | `inline-projections` |  |
-| `unregistered_document_type_is_persisted_end_to_end` | deferred | `inline-projections` |  |
-| `usage_reports_the_document_a_single_stream_projection_publishes` | deferred | `inline-projections` |  |
-| `usage_reports_the_document_a_multi_stream_projection_publishes` | deferred | `inline-projections` |  |
-| `usage_reports_every_document_an_event_projection_publishes_in_a_stable_order` | deferred | `inline-projections` |  |
-| `usage_reports_a_document_found_in_an_apply_async_body` | deferred | `inline-projections` |  |
+| `explicit_apply_async_projection_publishes_the_stored_document_type` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventProjectionRegistrationCompliance.kt |  |
+| `conventional_create_projection_publishes_its_return_type` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventProjectionRegistrationCompliance.kt |  |
+| `unregistered_document_type_is_persisted_end_to_end` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventProjectionRegistrationCompliance.kt |  |
+| `usage_reports_the_document_a_single_stream_projection_publishes` | deferred | `diagnostics-explorer` | Set by hand (#50). Asks the store to describe itself (its usage report), which that node builds. `ProjectionRegistrationTests` asserts the published types the report would name |
+| `usage_reports_the_document_a_multi_stream_projection_publishes` | deferred | `diagnostics-explorer` | Set by hand (#50). Asks the store to describe itself (its usage report), which that node builds. `ProjectionRegistrationTests` asserts the published types the report would name |
+| `usage_reports_every_document_an_event_projection_publishes_in_a_stable_order` | deferred | `diagnostics-explorer` | Set by hand (#50). Asks the store to describe itself (its usage report), which that node builds. `ProjectionRegistrationTests` asserts the published types the report would name |
+| `usage_reports_a_document_found_in_an_apply_async_body` | deferred | `diagnostics-explorer` | Set by hand (#50). Asks the store to describe itself (its usage report), which that node builds. `ProjectionRegistrationTests` asserts the published types the report would name |
 | `usage_flattens_what_a_composite_publishes` | deferred | `subscriptions-side-effects` | gated by `SupportsAsyncDaemon`; uses a subscription, a composite projection |
 | `usage_reports_nothing_published_by_a_plain_subscription` | deferred | `subscriptions-side-effects` | gated by `SupportsAsyncDaemon`; uses a subscription, a composite projection |
 
@@ -1774,20 +1774,20 @@ Node: `inline-projections`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `events_from_separate_streams_land_on_one_aggregate` | deferred | `inline-projections` |  |
-| `events_within_one_stream_are_grouped_by_their_identity` | deferred | `inline-projections` |  |
-| `separate_identities_stay_independent` | deferred | `inline-projections` |  |
-| `an_event_can_update_an_aggregate_built_by_an_earlier_commit` | deferred | `inline-projections` |  |
-| `one_event_reaches_every_identity_it_names` | deferred | `inline-projections` |  |
-| `a_fanned_out_event_applies_each_child_inside_its_parents_identity` | deferred | `inline-projections` |  |
-| `a_fanned_out_child_composes_with_ordinary_events_on_the_same_aggregate` | deferred | `inline-projections` |  |
-| `an_identity_that_no_event_names_has_no_aggregate` | deferred | `inline-projections` |  |
+| `events_from_separate_streams_land_on_one_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
+| `events_within_one_stream_are_grouped_by_their_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
+| `separate_identities_stay_independent` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
+| `an_event_can_update_an_aggregate_built_by_an_earlier_commit` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
+| `one_event_reaches_every_identity_it_names` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
+| `a_fanned_out_event_applies_each_child_inside_its_parents_identity` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
+| `a_fanned_out_child_composes_with_ordinary_events_on_the_same_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
+| `an_identity_that_no_event_names_has_no_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
 | `the_async_lifecycle_produces_the_same_aggregate_as_inline` | deferred | `daemon-core` | gated by `SupportsAsyncDaemon`; uses the async daemon |
 | `a_rebuild_reproduces_the_grouping` | deferred | `rebuilds` | gated by `SupportsAsyncDaemon`; uses the async daemon, a projection rebuild |
-| `events_from_every_stream_fold_into_one_global_document` | deferred | `inline-projections` |  |
+| `events_from_every_stream_fold_into_one_global_document` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
 | `the_events_of_one_save_fold_in_order_inline_and_on_a_rebuild` | deferred | `rebuilds` | gated by `SupportsAsyncDaemon`; uses the async daemon, a projection rebuild |
 | `an_event_a_custom_grouping_made_up_folds_first_inline_and_on_a_rebuild` | deferred | `rebuilds` | gated by `SupportsAsyncDaemon`; uses the async daemon, a projection rebuild |
-| `an_identity_can_be_read_off_the_event_envelope` | deferred | `inline-projections` |  |
+| `an_identity_can_be_read_off_the_event_envelope` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/MultiStreamProjectionCompliance.kt |  |
 
 ## NaturalKeyCompliance
 
@@ -2114,12 +2114,12 @@ Node: `inline-projections`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `two_projections_with_one_name_are_refused` | deferred | `inline-projections` |  |
+| `two_projections_with_one_name_are_refused` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ProjectionValidationCompliance.kt |  |
 | `a_version_bumped_single_stream_projection_on_the_prior_mark_is_refused` | deferred | `daemon-core` | uses the async daemon |
 | `a_version_bumped_multi_stream_projection_on_the_prior_mark_is_refused` | deferred | `daemon-core` | uses the async daemon |
 | `a_version_bumped_aggregate_without_the_mark_is_accepted` | deferred | `daemon-core` | uses the async daemon |
 | `the_first_version_of_an_aggregate_with_the_mark_is_accepted` | deferred | `daemon-core` | uses the async daemon |
-| `an_inline_aggregate_with_the_mark_is_accepted` | deferred | `inline-projections` |  |
+| `an_inline_aggregate_with_the_mark_is_accepted` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/ProjectionValidationCompliance.kt |  |
 | `a_version_bumped_event_projection_with_the_mark_is_accepted` | deferred | `daemon-core` | uses the async daemon |
 
 ## ReadYourWritesCompliance

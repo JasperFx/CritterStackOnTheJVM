@@ -28,6 +28,10 @@ dependencies {
     testFixturesApi("org.springframework:spring-tx")
 
     testImplementation(testFixtures(project(":marten")))
+    // Mode B under JpaTransactionManager (#14): JPA on the TEST classpath only, never in main or in the fixtures.
+    // Hibernate at the version Spring Boot 4.2.1 manages.
+    testImplementation("org.springframework:spring-orm")
+    testImplementation("org.hibernate.orm:hibernate-core:7.4.18.Final")
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

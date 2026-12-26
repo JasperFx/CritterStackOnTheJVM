@@ -1,6 +1,7 @@
 package net.jasperfx.marten.sessions
 
 import net.jasperfx.ConcurrencyException
+import net.jasperfx.events.daemon.AggregationScope
 import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
@@ -250,6 +251,10 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
      * only be lost or written unprepared. Marten 10.7.0 does one or the other (measured, `docs/marten/EVENTS.md`).
      */
     fun assertAppendable() {
+        check(!core.projecting) {
+            "Events cannot be appended from an inline projection: this save's events were prepared before its projections ran. " +
+                "Append them before saveChanges(), or in a unit of work of their own"
+        }
         check(!core.eventsPrepared) {
             "Events cannot be appended from a before-save listener: this save's events were prepared before its listeners ran. " +
                 "Append before saveChanges(), or from a SessionHandler of the command pipeline"
@@ -457,7 +462,11 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         }
         val identity: Any = id ?: key!!
         storage.ensureStorage()
-        val inline = core.store.options.projections.registrationFor(type)?.lifecycle == ProjectionLifecycle.INLINE
+        val projection = core.store.options.projections.aggregateFor(type)
+        val inline = projection?.lifecycle() == ProjectionLifecycle.INLINE
+        // Marten's order (marten 10.7.0): the inline plan is asked first, and takes an inline projection of either scope
+        if (!inline && projection?.scope() == AggregationScope.MULTI_STREAM) throw IllegalStateException(
+            "The aggregate type ${type.name} is the subject of a multi-stream projection and cannot be used with fetchForWriting")
         val aggregate: T?
         val starting: Long
         try {
@@ -631,22 +640,23 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                 // the snapshots of the inline projections, written after the events by the same composite
                 InlineProjections.apply(core, streams)
             } catch (e: Throwable) {
-                unqueue(unitOfWork)
+                unqueue(core, unitOfWork)
                 throw e
             }
             return true
         }
 
         /**
-         * Take this save's event operations out again, and the snapshot writes of its inline projections: they are
-         * built anew, from the streams, at the next save. A snapshot the save put into a session's identity map
+         * Take this save's event operations out again, and everything its inline projections queued: they are
+         * built anew, from the streams, at the next save. A document a projection put into a session's identity map
          * goes too, so the next save reads the stored one and applies the events to it once.
          */
-        fun unqueue(unitOfWork: UnitOfWork) {
+        fun unqueue(core: SessionCore, unitOfWork: UnitOfWork) {
+            val projected = core.takeProjected()
             unitOfWork.removeIf { operation ->
                 if (operation is EventOperation) return@removeIf true
-                val projected = (operation as? DocumentOperation)?.projectedBy ?: return@removeIf false
-                projected.forgetProjected(operation.documentType, operation.id!!)
+                if (projected == null || operation !in projected) return@removeIf false
+                (operation as? DocumentOperation)?.let { it.session.forgetProjected(it.documentType, it.id!!) }
                 true
             }
         }

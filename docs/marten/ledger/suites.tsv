@@ -1,6 +1,6 @@
 # Which node owns each compliance suite. The third column is the build plan's assignment where the ledger changed it.
 # suite (the C# file name)	node	the plan's node (- when the same)	note
-ActivityCorrelationCompliance	micrometer	-	Reads .NET's ambient `System.Diagnostics.Activity`. On the JVM the core has a small source interface for a session's starting correlation and causation ids; the Micrometer module supplies the trace-context implementation and ports these four facts (owner, 2026-12-22).
+ActivityCorrelationCompliance	micrometer	-	Reads .NET's ambient `System.Diagnostics.Activity`. On the JVM the core has a small source interface for a session's starting correlation and causation ids; the Micrometer module supplies the trace-context implementation and ports these four facts (owner, 2026-12-22), in its own tests. Micrometer Tracing does expose the parent span id, so the causation id is the parent's W3C `traceparent`, as in C# (`docs/micrometer/README.md`).
 AggregateStreamStatsCompliance	diagnostics-explorer	-	
 AggregateToLinqOperatorCompliance	event-linq-queries	-	
 AggregateToManyCompliance	event-linq-queries	-	

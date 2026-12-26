@@ -266,12 +266,11 @@ interface QuerySession : AutoCloseable {
 }
 
 /**
- * A session that writes: Marten's `IDocumentSession`. Work is queued on the session and written by [saveChanges] as
- * one unit of work: one composite statement in one round trip, in one transaction.
- *
- * There is no automatic dirty checking: a document is written because it was stored, never because it changed.
+ * What a session reads and writes, without saving it: Marten's `IDocumentOperations`. [DocumentSession] adds the save;
+ * a projection is handed one that has none ([net.jasperfx.marten.events.ProjectionOperations]), because the save that
+ * runs the projection writes what the projection queued (#50). A helper that only queues work takes this type.
  */
-interface DocumentSession : QuerySession, DocumentSessionOperations {
+interface DocumentOperations : QuerySession {
     /**
      * The event store as this session writes it (#8, `docs/marten/EVENTS.md`): Marten's `session.Events`. A stream
      * started or appended to here is written by [saveChanges], in the same round trip as the documents.
@@ -410,15 +409,6 @@ interface DocumentSession : QuerySession, DocumentSessionOperations {
     val concurrencyChecks: ConcurrencyChecks
 
     /**
-     * The session's listeners, in calling order: the store's, then the session's own. A listener may be added while
-     * the session is open.
-     */
-    val listeners: MutableList<DocumentSessionListener>
-
-    /** What [saveChanges] would write now: Marten's `PendingChanges`. */
-    val pendingChanges: PendingChanges
-
-    /**
      * Queue any operation into this session's unit of work: Marten's `QueueOperation`. It is written by the same
      * composite, in the same transaction, as everything else the session saves. This is how an outbox joins the unit
      * of work.
@@ -438,6 +428,28 @@ interface DocumentSession : QuerySession, DocumentSessionOperations {
      */
     fun queueSqlCommand(placeholder: Char, sql: String, vararg parameters: Any?)
 
+    /** Keep an identity map for [type] in this session, whatever its tracking: Marten's `UseIdentityMapFor<T>`. */
+    fun useIdentityMapFor(type: Class<*>)
+
+    override fun forTenant(tenantId: String): DocumentOperations
+}
+
+/**
+ * A session that writes: Marten's `IDocumentSession`. Work is queued on the session and written by [saveChanges] as
+ * one unit of work: one composite statement in one round trip, in one transaction.
+ *
+ * There is no automatic dirty checking: a document is written because it was stored, never because it changed.
+ */
+interface DocumentSession : DocumentOperations, DocumentSessionOperations {
+    /**
+     * The session's listeners, in calling order: the store's, then the session's own. A listener may be added while
+     * the session is open.
+     */
+    val listeners: MutableList<DocumentSessionListener>
+
+    /** What [saveChanges] would write now: Marten's `PendingChanges`. */
+    val pendingChanges: PendingChanges
+
     /** Forget [document]: out of the identity map, and its pending writes out of the unit of work. */
     fun eject(document: Any)
 
@@ -446,9 +458,6 @@ interface DocumentSession : QuerySession, DocumentSessionOperations {
 
     /** Discard everything queued and not yet saved. The identity map is kept. */
     fun ejectAllPendingChanges()
-
-    /** Keep an identity map for [type] in this session, whatever its tracking: Marten's `UseIdentityMapFor<T>`. */
-    fun useIdentityMapFor(type: Class<*>)
 
     /**
      * Write everything queued, as one unit of work, and commit. With nothing queued it does nothing: no round trip,

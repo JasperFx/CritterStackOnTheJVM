@@ -1,17 +1,18 @@
 package net.jasperfx.marten.sessions
 
 import net.jasperfx.events.Event
-import net.jasperfx.marten.storage.DocumentStorage
+import net.jasperfx.events.StreamAction
 import net.jasperfx.marten.events.AggregateEvolver
+import net.jasperfx.marten.events.SingleStreamSource
+import net.jasperfx.marten.storage.DocumentStorage
 import net.jasperfx.weasel.QueryHandler
 
 /**
- * The inline projections of one save (#8): Marten's `JasperFxSingleStreamProjectionBase.ApplyAsync` for a projection
- * whose lifecycle is inline. It runs when the save's streams have been prepared and before its unit of work is
- * built, so the snapshots are written by the composite that appends the events, after them.
+ * The inline projections of one save (#8, #50). They run when the save's streams have been prepared and before its
+ * unit of work is built, so what they write is written by the composite that appends the events, after them.
  *
- * For each inline projection and each stream of the save that holds an event the projection handles (whatever
- * aggregate type the stream was started with):
+ * A single-stream projection is Marten's `JasperFxSingleStreamProjectionBase.ApplyAsync`. For each one and each stream
+ * of the save that holds an event the projection handles (whatever aggregate type the stream was started with):
  *
  * 1. the stored snapshot is read for a stream that is appended to, never for one that is started. Every such read
  *    of the save goes in ONE round trip. A session that keeps an identity map for the type (an identity session,
@@ -28,15 +29,43 @@ import net.jasperfx.weasel.QueryHandler
  * gives the member the column's value.
  */
 internal object InlineProjections {
-    /** Queue the snapshot writes of [streams], each of which has events and has been prepared. */
+    /**
+     * Run every inline projection of the store over [streams], each of which has events and has been prepared, in the
+     * order they were registered: Marten's `ProcessEventsAsync`. Single-stream projections that were registered next
+     * to one another read their snapshots together, in one round trip (Marten reads each projection's apart); any
+     * other kind runs alone between them, since it may read what an earlier one queued.
+     */
     fun apply(core: SessionCore, streams: List<PendingStream>) {
-        val registrations = core.store.options.projections.inline
-        if (registrations.isEmpty()) return
+        val sources = core.store.options.projections.inline
+        if (sources.isEmpty() || streams.isEmpty()) return
+        core.projecting {
+            var operations: SessionProjectionOperations? = null
+            var actions: List<StreamAction>? = null
+            var i = 0
+            while (i < sources.size) {
+                val source = sources[i]
+                if (source is SingleStreamSource) {
+                    var end = i + 1
+                    while (end < sources.size && sources[end] is SingleStreamSource) end++
+                    @Suppress("UNCHECKED_CAST")
+                    snapshots(core, sources.subList(i, end) as List<SingleStreamSource>, streams)
+                    i = end
+                } else {
+                    val all = actions ?: java.util.List.copyOf(streams.map { it.action }).also { actions = it }
+                    source.buildForInline().apply(operations ?: streams[0].session.root.projectionOperations.also { operations = it }, all)
+                    i++
+                }
+            }
+        }
+    }
+
+    /** Queue the snapshot writes of [streams] for each of [sources]. */
+    fun snapshots(core: SessionCore, sources: List<SingleStreamSource>, streams: List<PendingStream>) {
         var slices: ArrayList<Slice<*>>? = null
-        for (registration in registrations) {
+        for (source in sources) {
             @Suppress("UNCHECKED_CAST")
-            val type = registration.aggregateType as Class<Any>
-            val evolver = core.store.events.evolverFor(type)
+            val type = source.aggregateType() as Class<Any>
+            val evolver = source.evolver
             var storage: DocumentStorage<Any>? = null
             for (stream in streams) {
                 if (!appliesTo(evolver, stream.action.events())) continue

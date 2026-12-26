@@ -3,6 +3,7 @@ package net.jasperfx.marten.events.schema
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.EventStoreOptions
+import net.jasperfx.marten.ProjectionOptions
 import net.jasperfx.marten.storage.DeadLetterEventFeature
 import net.jasperfx.marten.storage.SqlHoles
 import net.jasperfx.marten.storage.SqlResources
@@ -109,10 +110,15 @@ internal object EventFunctions {
  * Marten's order. The daemon's tables and the progression functions are always created, as in Marten, so two stores
  * over one schema never disagree about them (marten#5309, #5765), whether or not this store runs a daemon.
  *
+ * What the projections bring ([net.jasperfx.marten.events.ProjectionSchemaSource], #50) comes after the append function, in the order the
+ * projections were registered, whatever their lifecycle.
+ *
  * Marten's `EventSequenceOwnershipRelease` is not here: it releases an `mt_events_sequence` an older Marten made
  * `OWNED BY mt_events.seq_id`, which a store on the JVM never did.
  */
-internal class EventStoreFeature(schema: Identifier, events: EventStoreOptions, migrator: Migrator) : FeatureSchemaBase("eventstore", migrator) {
+internal class EventStoreFeature(
+    schema: Identifier, events: EventStoreOptions, projections: ProjectionOptions, migrator: Migrator,
+) : FeatureSchemaBase("eventstore", migrator) {
     private val all: List<SchemaObject> = listOf(
         ignoring(events, EventTables.streams(schema, events)),
         ignoring(events, EventTables.events(schema, events)),
@@ -128,6 +134,7 @@ internal class EventStoreFeature(schema: Identifier, events: EventStoreOptions, 
         EventFunctions.archiveStream(schema, events, unarchive = false),
         EventFunctions.archiveStream(schema, events, unarchive = true),
         EventFunctions.quickAppend(schema, events),
+    ) + projections.schemaObjects() + listOf(
         EventTables.highWaterSkips(schema),
         EventTables.lateEvents(schema),
         SystemFunction.of(schema, EventFunctions.MARK_PROGRESSION_WITH_SKIP, "varchar, bigint, bigint"),

@@ -46,7 +46,7 @@ internal class MartenDatabase(val options: StoreOptions) : PostgresqlDatabase(
 ) {
     val systemFunctions = SystemFunctionsFeature(Identifier.of(options.databaseSchemaName), migrator)
     val deadLetterEvents = DeadLetterEventFeature(Identifier.of(options.events.databaseSchemaName), migrator)
-    val eventStore = EventStoreFeature(Identifier.of(options.events.databaseSchemaName), options.events, migrator)
+    val eventStore = EventStoreFeature(Identifier.of(options.events.databaseSchemaName), options.events, options.projections, migrator)
     private val extended = ExtendedObjectsFeature(options.extendedSchemaObjects, migrator)
     private val hilo = HiloFeature(Identifier.of(options.databaseSchemaName), migrator)
 

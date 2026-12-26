@@ -301,8 +301,9 @@ Spring transaction on another database does not trip it.
 ## Not done, and caveats
 
 - No JMH for the Spring modes. Allocation comes from the same `ThreadMXBean` counter, on the calling thread only.
-- JPA was not tested. With `JpaTransactionManager`, a flush failing inside `doCommit` would be classified `Unknown` (not
-  re-run) even though nothing committed *(inferred)*.
+- JPA was not tested here. #14 measured mode B under `JpaTransactionManager`: [`JPA_FINDINGS.md`](JPA_FINDINGS.md). What
+  this document inferred, that a flush failing inside `doCommit` is classified `Unknown`, holds only when the
+  connection dies in the flush; a failure with a SQLSTATE is classified by it.
 - Spring Boot auto-configuration polish, coroutines, the daemon and LINQ are out of scope, as planned.
 
 **Test runs.**

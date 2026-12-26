@@ -422,9 +422,9 @@ projections.assertValidity(storeOptions);
 - **Not here**: the live aggregators and the discovery of generated evolvers (single-stream aggregation is the
   store's own, issue #46), natural keys, the step-through of a projection, and the queue and the governor of a
   tenanted daemon.
-- **A single-stream projection is not a `ProjectionSource` yet.** `SingleStreamProjection` is the interface the
-  store's live and inline aggregation use, and this node does not change it. The node that runs single-stream
-  projections in the daemon gives it a source (a wrapper is enough: name, version, one shard, the inline form).
+- **A single-stream projection is not itself a `ProjectionSource`.** `SingleStreamProjection` is an `evolve` and
+  nothing else, and an aggregate with conventional methods is its own projection. The store wraps either in a source
+  (name, version, one shard, the inline form) when it is registered: `SingleStreamSource` in `marten` (#50).
 
 ## The teardown plan
 
@@ -572,18 +572,17 @@ public final class OrderTotals extends FlatTableProjection {
 - **The store's event reads**: `UpcastingRegistry` on `EventRegistry.upcasters()`. A read asks
   `findTransformation(eventTypeName)` before it deserializes a row and hands the transformation an `UpcastPayload`
   over the row's body. The shared compliance facts about upcasting are ported by the node that wires this in.
-- **Multi-stream projections in the store** (`inline-projections`, `daemon-core`): `MultiStreamProjection`
-  whole, with its inline pass. A store implements `StorageOperations` (the session a projection writes with),
+- **Multi-stream projections in the store** (inline since #50, [`PROJECTIONS.md`](../marten/PROJECTIONS.md);
+  `daemon-core`): `MultiStreamProjection` whole, with its inline pass. A store implements `StorageOperations` (the session a projection writes with),
   `ProjectionStorage<S, ID>` (load many, store, delete, set the identity; `applyInline` is here), `MessageSink`,
   and for the daemon `ProjectionBatch`. The daemon's runner calls `buildSlicer`, `EventRange.slice`,
   `enrichEvents`, `determineAction`, `tryApplyMetadata`, `raiseSideEffects` and `EventRange.markSliceAction` in
   that order; `SliceBehavior` and `AggregationScope` are its two settings.
-- **The store's projection options** (`inline-projections`): `ProjectionGraph` to extend (it implements
+- **The store's projection options** (built by #50, `ProjectionOptions` in `marten`): `ProjectionGraph` to extend (it implements
   `onAddProjection`, to register a source's document types, and `isRegisteredTagType`), `EventProjectionBase` to
   ship as the store's `EventProjection` with its session type and `storeEntity`, `ProjectionWrapper`, and
-  `ProjectionSource.buildForInline()` for the save. The store's existing single-stream registration
-  (`projections.add(projection, lifecycle)`, `projections.snapshot(...)`) stays as it is beside the graph until a
-  node gives single-stream projections a source.
+  `ProjectionSource.buildForInline()` for the save. The store's single-stream registrations
+  (`projections.add(projection, lifecycle)`, `projections.snapshot(...)`) are sources of the same graph.
 - **Flat tables in the store** (`inline-projections`): `FlatTableProjection` whole. The store calls
   `configureForStore`, builds the table from `table()` (the columns in order, the key, the nulls, a database
   type per value type) and one function per `StatementMap` under `functionName()` from its `columnMaps()` and

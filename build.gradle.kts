@@ -12,6 +12,7 @@ allprojects { group = "net.jasperfx" }
 // keeps a test run of its own, whatever its module ends up being called or wherever its code moves. Today that code is
 // the `weasel` module; when it moves, change the list here and nothing else.
 val databaseLayerProjects = listOf(":weasel")
+extra["databaseLayerProjects"] = databaseLayerProjects // read by gradle/local-gate.gradle.kts
 
 tasks.register("databaseLayerTest") {
     group = "verification"
@@ -37,7 +38,7 @@ tasks.register("modulesTest") {
 }
 
 // Issue #1's build gate (SQL injection by construction). CI runs it as its own job; `check` runs it too.
-val sqlGateDirs = listOf("jasperfx", "jasperfx-kotlin", "jasperfx-ksp", "jasperfx-ksp-it", "jasperfx-javac-it", "marten-javac-it", "weasel", "marten", "marten-test", "critterstack-spring", "critterstack-spring-modulith", "spikes", "interop")
+val sqlGateDirs = listOf("jasperfx", "jasperfx-kotlin", "jasperfx-ksp", "jasperfx-ksp-it", "jasperfx-javac-it", "marten-javac-it", "weasel", "marten", "marten-test", "critterstack-spring", "critterstack-spring-modulith", "critterstack-micrometer", "spikes", "interop")
     .flatMap { m -> listOf("main", "test", "testFixtures", "jmh").map { "$m/src/$it" } }
 tasks.register<JavaExec>("sqlInjectionGate") {
     group = "verification"
@@ -49,3 +50,14 @@ tasks.register<JavaExec>("sqlInjectionGate") {
     args(listOf(rootDir.absolutePath, file("config/sql-gate-allowlist.txt").absolutePath) + sqlGateDirs.map { file(it).absolutePath })
     inputs.files(sqlGateDirs.map { fileTree(it) })
 }
+
+// Issue #25: -PtestLanes=4 runs :marten:test and :interop:test in up to four test JVMs, each with a database of its own
+// (Lanes.kt in weasel's test fixtures). One JVM without it, and always when the disruptive tests are included: those
+// restart containers and add faults that every lane would feel.
+extra["suiteLanes"] = providers.gradleProperty("testLanes").orNull.let { asked ->
+    val lanes = if (asked == null) 1 else requireNotNull(asked.toIntOrNull()?.takeIf { it >= 1 }) { "-PtestLanes takes a number from 1, not '$asked'" }
+    if (hasProperty("skipDisruptive")) lanes else 1
+}
+
+// Issue #25: everything a push is checked with, in one command.
+apply(from = "gradle/local-gate.gradle.kts")

@@ -5,6 +5,7 @@ import net.jasperfx.projections.AsyncEvolver
 import net.jasperfx.projections.Evolver
 import net.jasperfx.projections.Evolvers
 import net.jasperfx.projections.HandledEvents
+import net.jasperfx.projections.InvalidProjectionException
 import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.projections.SingleStreamProjection
 import java.util.concurrent.CompletionException
@@ -70,11 +71,28 @@ internal abstract class AggregateEvolver<T : Any> {
             return Synchronous(Evolvers.forProjection(projection))
         }
 
-        /** True when a class between [type] and [SingleStreamProjection] declares `evolveAsync`. */
-        private fun overridesEvolveAsync(type: Class<*>): Boolean {
+        /**
+         * Refuse a [projection] that has nothing to apply an event with, or two ways of doing it (#50): JasperFx's
+         * `AssembleAndAssertValidity`, for the projections nothing was generated for.
+         */
+        fun assertAppliesEvents(projection: SingleStreamProjection<*, *, *>) {
+            val type = projection.javaClass
+            if (Evolvers.generatedFor(type, projection) != null) return
+            val async = overridesEvolveAsync(type)
+            val sync = overrides(type, "evolve", 3)
+            if (sync && async) throw InvalidProjectionException("Only one of these methods can be overridden: evolve, evolveAsync")
+            if (!sync && !async) throw InvalidProjectionException(
+                "${type.name} applies no events: override evolve or evolveAsync, or give it conventional create and apply methods and " +
+                    "apply the jasperfx-ksp processor to the module that declares it")
+        }
+
+        private fun overridesEvolveAsync(type: Class<*>): Boolean = overrides(type, "evolveAsync", 4)
+
+        /** True when a class between [type] and [SingleStreamProjection] declares [method] with that many parameters. */
+        private fun overrides(type: Class<*>, method: String, parameters: Int): Boolean {
             var current: Class<*>? = type
             while (current != null && current != SingleStreamProjection::class.java) {
-                if (current.declaredMethods.any { it.name == "evolveAsync" && !it.isBridge && !it.isSynthetic && it.parameterCount == 4 }) return true
+                if (current.declaredMethods.any { it.name == method && !it.isBridge && !it.isSynthetic && it.parameterCount == parameters }) return true
                 current = current.superclass
             }
             return false

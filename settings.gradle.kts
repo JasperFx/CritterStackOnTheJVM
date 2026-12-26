@@ -15,6 +15,7 @@ include("jasperfx-kotlin")     // Kotlin-only additions to jasperfx (suspend evo
 include("jasperfx-ksp")        // the KSP processor for conventional projections (spike 3)
 include("critterstack-spring")          // the Spring Framework integration: transaction modes B and C (spike 2, #11)
 include("critterstack-spring-modulith") // the Spring Modulith event sink and publication fold-in (spike 2 Q4, #11)
+include("critterstack-micrometer")      // the Micrometer integration: observations, meters, trace context (#15). No Spring.
 
 // Tests that need their own build shape, and spike-only code:
 include("jasperfx-ksp-it")     // aggregates compiled through the KSP processor in a real Gradle build

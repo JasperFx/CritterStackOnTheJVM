@@ -33,6 +33,7 @@ import net.jasperfx.marten.storage.DocumentMembers
 import net.jasperfx.marten.storage.IdColumnType
 import net.jasperfx.marten.storage.MartenDatabase
 import net.jasperfx.marten.storage.NpgsqlMoments
+import net.jasperfx.projections.EventFilterable
 import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.CommandException
@@ -134,6 +135,16 @@ internal class EventStorage(
     val registry: StoreEventRegistry = StoreEventRegistry(settings, streamIdTypes.keys) { options.projections.aggregateTypes }
 
     init {
+        // JasperFx's AssertValidity: the events a projection says it reads are event types of the store, so an event
+        // it wrote in another process is read as its class
+        for (source in options.projections.all()) {
+            if (source !is EventFilterable) continue
+            for (type in source.includedEventTypes()) {
+                // an interface or an abstract class a handler takes is no event's class; a sealed one names them
+                if (!type.isSealed && (type.isInterface || java.lang.reflect.Modifier.isAbstract(type.modifiers))) continue
+                registry.addEventType(type)
+            }
+        }
         for (type in streamIdTypes.keys) require(!registry.isEventTypeRegistered(type)) {
             "${type.name} is declared as a stream id type (events.streamIdType) and registered as an event type: it is one or the other"
         }
@@ -518,6 +529,11 @@ internal class EventStorage(
     private fun <T : Any> stamp(type: Class<T>, snapshot: T, identity: Any, lastVersion: Long) {
         val member = identityOf(type)
         if (member != null && member.isSettable) member.ofStream(identity)?.let { member.assign(snapshot, it) }
+        stampVersion(type, snapshot, lastVersion)
+    }
+
+    /** JasperFx's `AggregateVersioning.TrySetVersion`: put [lastVersion] onto the version member of [snapshot], if [type] has one. */
+    fun stampVersion(type: Class<*>, snapshot: Any, lastVersion: Long) {
         val version = versionMember(type)
         if (version != null) {
             version.write!!.invoke(snapshot, if (DocumentMembers.box(version.type) == Int::class.javaObjectType) lastVersion.toInt() else lastVersion)
@@ -550,7 +566,7 @@ internal class EventStorage(
     @Suppress("UNCHECKED_CAST")
     fun <T : Any> evolverFor(type: Class<T>): AggregateEvolver<T> {
         evolvers.get(type)?.let { return it as AggregateEvolver<T> }
-        val evolver: AggregateEvolver<T> = AggregateEvolver.of(type, options.projections.projectionFor(type))
+        val evolver: AggregateEvolver<T> = options.projections.singleStreamFor(type)?.evolver as AggregateEvolver<T>? ?: AggregateEvolver.of(type, null)
         return (evolvers.putIfAbsent(type, evolver) ?: evolver) as AggregateEvolver<T>
     }
 
@@ -604,7 +620,10 @@ internal class EventStorage(
  * The answer is `[the stream's version, seq_1 .. seq_n]`: the events take their versions and sequences from it.
  *
  * Built once per save, after the stream is prepared, with everything it sends held in arrays rented from the unit of
- * work: [configureCommand] writes the same statement however often the page builder asks.
+ * work. The events are read when the statement is first written, after the save's inline projections and its
+ * before-save listeners, as Marten reads them: what an event projection's enrichment puts on an event's data is in
+ * the stored event (#50, measured on 10.7.0). [configureCommand] then writes the same statement however often the page
+ * builder asks.
  */
 internal class AppendEvents(private val storage: EventStorage, val stream: StreamAction, unitOfWork: UnitOfWork) : StorageOperation, EventOperation {
     private val count = stream.events().size
@@ -618,8 +637,9 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
     private val headers = if (storage.metadata.headersEnabled) unitOfWork.rentals.rentStrings(count) else null
     private val userNames = if (storage.metadata.userNameEnabled) unitOfWork.rentals.rentStrings(count) else null
     private val decoded = LongArray(count + 1)
+    private var read = false
 
-    init {
+    private fun readEvents() {
         val events = stream.events()
         for (i in 0 until count) {
             val event = events[i]
@@ -635,11 +655,13 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
             headers?.set(i, event.headers()?.let(storage.serializer::toJson))
             userNames?.set(i, event.userName())
         }
+        read = true
     }
 
     override val returnsRows get() = true
 
     override fun configureCommand(builder: CommandBuilder) {
+        if (!read) readEvents()
         builder.append("select ").appendIdentifier(storage.appendFunction).append('(')
         if (storage.isGuid) builder.appendParameter(stream.id()) else builder.appendParameter(stream.key()).append("::varchar")
         builder.append(", ").appendParameter(stream.aggregateTypeName()).append("::varchar, ")
@@ -808,14 +830,22 @@ internal class InsertStream(private val storage: EventStorage, val stream: Strea
  * Npgsql cuts it. A start is the one write under `Quick` that the server does not stamp, as in Marten.
  */
 internal class InsertEvent(private val storage: EventStorage, val stream: StreamAction, private val event: Event<*>) : StorageOperation, EventOperation {
-    private val body: String = event.data().let { if (it is SerializedEventBody) it.json else storage.serializer.toJson(it) }
-    private val timestamp: String = storage.timestampText(event.timestamp())
-    private val headers: String? = if (storage.metadata.headersEnabled) event.headers()?.let(storage.serializer::toJson) else null
+    // read when the statement is first written, as [AppendEvents] reads its events
+    private var body: String? = null
+    private var timestamp: String? = null
+    private var headers: String? = null
+
+    private fun readEvent(): String {
+        timestamp = storage.timestampText(event.timestamp())
+        headers = if (storage.metadata.headersEnabled) event.headers()?.let(storage.serializer::toJson) else null
+        return event.data().let { if (it is SerializedEventBody) it.json else storage.serializer.toJson(it) }.also { body = it }
+    }
 
     override val returnsRows get() = true
 
     override fun configureCommand(builder: CommandBuilder) {
         val metadata = storage.metadata
+        val data = body ?: readEvent()
         builder.append("insert into ").appendIdentifier(storage.eventsTable)
             .append(" (data, type, mt_dotnet_type, bdata, id, stream_id, version, timestamp, tenant_id")
         // Marten's order: causation, correlation, headers, user name
@@ -823,7 +853,7 @@ internal class InsertEvent(private val storage: EventStorage, val stream: Stream
         if (metadata.correlationIdEnabled) builder.append(", correlation_id")
         if (metadata.headersEnabled) builder.append(", headers")
         if (metadata.userNameEnabled) builder.append(", user_name")
-        builder.append(", seq_id) values (").appendJsonb(body).append(", ")
+        builder.append(", seq_id) values (").appendJsonb(data).append(", ")
             .appendParameter(event.eventTypeName()).append(", ").appendParameter(event.javaTypeName()).append(", null, ")
             .appendParameter(event.id()).append(", ")
         if (storage.isGuid) builder.appendParameter(stream.id()) else builder.appendParameter(stream.key())

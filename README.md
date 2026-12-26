@@ -27,8 +27,9 @@ group id is `net.jasperfx`, and every package sits under `net.jasperfx`.
 | `marten` | `net.jasperfx.marten` | Marten: the event store and document database |
 | `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring Framework integration: transaction modes B and C |
 | `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | the Spring Modulith event sink and publication fold-in |
+| `critterstack-micrometer` | `net.jasperfx.critterstack.micrometer` | Micrometer: observations, Marten's metric names, trace context onto events (`docs/micrometer/README.md`) |
 
-Planned: `critterstack-spring-boot-*` and `critterstack-micrometer` (Spring Boot
+Planned: `critterstack-spring-boot-*` (Spring Boot
 properties keep the `critterstack.*` prefix), `wolverine-critterwatch` (the CritterWatch agent) and `wolverine` (the
 minimal Wolverine).
 
@@ -41,7 +42,8 @@ docker compose up -d       # PostgreSQL latest and 15, plus Toxiproxy (ports 154
 ./gradlew :jasperfx:test :jasperfx-kotlin:test                             # the jasperfx event model (#7), no database
 ./gradlew :jasperfx-ksp:test :jasperfx-ksp-it:test :jasperfx-javac-it:test # spike 3, no database
 ./gradlew :spikes:jmh :jasperfx-ksp-it:jmh                                 # the JMH benchmarks
-./gradlew databaseLayerTest modulesTest -PskipDisruptive                   # what CI runs (add -Dspike.pg=15 for PostgreSQL 15)
+./gradlew databaseLayerTest modulesTest -PskipDisruptive                   # every module's tests (add -Dspike.pg=15 for PostgreSQL 15)
+./gradlew localGate                                                        # what every push is checked with: the SQL gate and the above on both versions
 ```
 
 JDK 25 is required (Gradle toolchain). See [`CLAUDE.md`](CLAUDE.md) for every option, and for the tests that restart

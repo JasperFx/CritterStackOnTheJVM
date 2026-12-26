@@ -61,8 +61,8 @@ internal class DocumentOperation(
     val id: Any?,
     val kind: ChangeKind,
     val inner: StorageOperation,
-    /** The session whose inline projection queued this write of a snapshot (#8); null for a write the application asked for. */
-    val projectedBy: SessionImpl? = null,
+    /** The session that queued it: its identity map holds the document. */
+    val session: SessionImpl,
 ) : StorageOperation by inner
 
 /** A deletion in a [ChangeSet]: the type and the id, never the document. */
@@ -153,6 +153,39 @@ internal class SessionCore(
      * appended now would be lost or written unprepared: [SessionEvents] refuses it.
      */
     var eventsPrepared = false
+
+    /** True while the inline projections of a save run ([InlineProjections]): an event appended by one would be lost, and is refused. */
+    var projecting = false
+
+    // What the inline projections of the save under way queued, whatever it is: a failed save takes it out again.
+    private var projected: List<StorageOperation>? = null
+
+    /** Run [projections], and remember every operation they queue, through whichever session or call, even when they fail. */
+    inline fun projecting(projections: () -> Unit) {
+        val before = pendingOperations().size
+        projecting = true
+        try {
+            projections()
+        } finally {
+            projecting = false
+            rememberProjected(before)
+        }
+    }
+
+    fun rememberProjected(from: Int) {
+        val operations = pendingOperations()
+        if (operations.size > from) projected = ArrayList(operations.subList(from, operations.size))
+    }
+
+    fun forgetProjected() { projected = null }
+
+    /** What [projecting] remembered, by instance, and forget it; null when the projections queued nothing. */
+    fun takeProjected(): Set<StorageOperation>? {
+        val operations = projected ?: return null
+        projected = null
+        return Collections.newSetFromMap(java.util.IdentityHashMap<StorageOperation, Boolean>(operations.size)).also { it.addAll(operations) }
+    }
+
     var closed = false
     var correlationId: String? = store.options.correlationSource.correlationId()
     var causationId: String? = store.options.correlationSource.causationId()
@@ -201,7 +234,7 @@ internal class SessionCore(
 
     fun pendingOperations(): List<StorageOperation> = unitOfWorkField?.operations ?: emptyList()
 
-    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear() }
+    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear(); projected = null }
 
     fun assertOpen() = check(!closed) { "This session is closed" }
 
@@ -262,7 +295,7 @@ internal open class SessionImpl(
     private val parent: SessionImpl?,
 ) : DocumentSession, StorageSession {
     /** The session this one was opened from with `forTenant`, or itself. */
-    protected val root: SessionImpl get() = parent ?: this
+    val root: SessionImpl get() = parent ?: this
 
     /** The Guid versions this session loaded and wrote for its tenant: Marten's `Versions`. */
     final override val versions: VersionTracker = VersionTracker()
@@ -272,6 +305,9 @@ internal open class SessionImpl(
      * Marten hands a handler the `IQuerySession` the aggregation runs in. Made at the first aggregation that needs it.
      */
     val projectionSession: ProjectionSession by lazy(LazyThreadSafetyMode.NONE) { SessionProjectionSession(this) }
+
+    /** What an inline projection other than a snapshot reads and writes through (#50): this session, without its save. */
+    val projectionOperations: SessionProjectionOperations by lazy(LazyThreadSafetyMode.NONE) { SessionProjectionOperations(this) }
 
     final override val checksConcurrency: Boolean get() = core.options.concurrencyChecks == ConcurrencyChecks.ENABLED
 
@@ -520,9 +556,29 @@ internal open class SessionImpl(
         identityMap.find(core.store.documents.identityTypeOf(type))?.remove(id)
     }
 
+    /**
+     * The stored documents with [ids], for an inline projection: Marten's `ProjectionStorage.LoadManyAsync`. One round
+     * trip, or none when there is nothing to read. With `events.useIdentityMapForAggregates` (the default) they are
+     * read as `loadMany` reads them, and without it from the database whatever the session holds.
+     */
+    fun <T : Any> loadProjected(type: Class<T>, storage: DocumentStorage<T>, ids: Collection<*>): List<T> {
+        val tracked = if (core.store.options.events.useIdentityMapForAggregates) trackedDocuments(type) else null
+        val request = LoadManyRequest(type, storage, ids, tracked, core)
+        val handler = request.handler(this) ?: return request.result()
+        core.batch.enlist(handler)
+        core.read()
+        return request.result()
+    }
+
     /** Queue the deletion of the snapshot with [id], which its projection ended: Marten's `ProjectionStorage.Delete`. */
     fun <T : Any> deleteProjected(type: Class<T>, storage: DocumentStorage<T>, id: Any) {
         core.unitOfWork.add(DocumentOperation(type, null, id, ChangeKind.DELETED, storage.delete(id, this), this))
+        forget(storage, id)
+    }
+
+    /** Queue the removal of the row with [id], on a soft-deleted type too: Marten's `ProjectionStorage.HardDelete`. */
+    fun <T : Any> hardDeleteProjected(type: Class<T>, storage: DocumentStorage<T>, id: Any) {
+        core.unitOfWork.add(DocumentOperation(type, null, id, ChangeKind.DELETED, storage.hardDelete(id, this), this))
         forget(storage, id)
     }
 
@@ -583,7 +639,7 @@ internal open class SessionImpl(
 
     /** Queue [operation] for [document], make the document the identity map's instance for its id, and tell the listeners. */
     private fun added(type: Class<*>, document: Any, id: Any, kind: ChangeKind, operation: StorageOperation) {
-        core.unitOfWork.add(DocumentOperation(type, document, id, kind, operation))
+        core.unitOfWork.add(DocumentOperation(type, document, id, kind, operation, this))
         if (operation is AfterCommit) core.hasAfterCommitWork = true
         trackedDocuments(type)?.put(id, document)
         if (core.listeners.isNotEmpty()) core.documentAdded(id, document)
@@ -655,7 +711,7 @@ internal open class SessionImpl(
         val storage = core.store.documents.storageFor(type)
         val id = storage.identity(document)
         val operation = if (hard) storage.hardDelete(id, this) else storage.delete(id, this)
-        core.unitOfWork.add(DocumentOperation(type, document, id, ChangeKind.DELETED, operation))
+        core.unitOfWork.add(DocumentOperation(type, document, id, ChangeKind.DELETED, operation, this))
         // a soft-deleted document says so from here on, as in Marten
         if (!hard) storage.deleting(document)
         forget(storage, id)
@@ -670,7 +726,7 @@ internal open class SessionImpl(
         val storage = core.store.documents.storageFor(type)
         val key = storage.identityKey(id)
         val operation = if (hard) storage.hardDelete(key, this) else storage.delete(key, this)
-        core.unitOfWork.add(DocumentOperation(type, null, key, ChangeKind.DELETED, operation))
+        core.unitOfWork.add(DocumentOperation(type, null, key, ChangeKind.DELETED, operation, this))
         forget(storage, key)
     }
 
@@ -773,7 +829,7 @@ internal open class SessionImpl(
             for (i in listeners.indices) listeners[i].beforeSaveChanges(session)
         } catch (e: Throwable) {
             // the streams stay pending, and their statements are built again at the next save
-            if (events) SessionEvents.unqueue(unitOfWork)
+            if (events) SessionEvents.unqueue(core, unitOfWork)
             throw e
         } finally {
             core.eventsPrepared = false
@@ -793,12 +849,13 @@ internal open class SessionImpl(
                 // it may have drawn and never read are told to the observer
                 core.store.tombstones.enqueueFor(session.tenantId, core.pendingStreams(), e)
                 // the streams stay pending, and their statements are built again at the next save
-                SessionEvents.unqueue(unitOfWork)
+                SessionEvents.unqueue(core, unitOfWork)
             }
             throw e
         }
         val streams = if (events) core.pendingStreams() else emptyList()
         core.streams?.clear()
+        core.forgetProjected()
         if (core.hasAfterCommitWork) {
             core.hasAfterCommitWork = false
             // the versions a write put reach the documents and the session only now that they are stored
