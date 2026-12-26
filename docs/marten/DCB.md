@@ -8,10 +8,9 @@ The reference is Marten 10.7.0 (`src/Marten/Events/Dcb`, `EventStore.Dcb.cs`, `E
 (`JasperFx.Events/Tags`). The tables, the function's parameters and the stored rows are Marten's; the names of the
 API are the JVM's.
 
-**What is built so far:** the tag types and their schema, the tags of an event on every way to append one, the
-versions a boundary is checked by, the reads by tags, the tag filters of a query over events, and
-`fetchForWritingByTags` with its check in the save. **Next, in the same issue:** the listing of a tag's values, and the
-rest of the facts about tenants, day tags and stream identity tags.
+**What is built:** the tag types and their schema, the tags of an event on every way to append one, the versions a
+boundary is checked by, the reads by tags, the tag filters of a query over events, `fetchForWritingByTags` with its
+check in the save, and the listing of a tag's values. What waits for other nodes is [below](#what-is-not-here-and-whose-it-is).
 
 ```java
 record StudentId(UUID value) {}
@@ -166,6 +165,34 @@ with values (any of them), and `tagValue("student", "…")` with a name and a te
 no tag types. The name is the class's or the table's suffix, in any case; the text is compared with the value's text
 without regard to case. A name the store does not know is `IllegalArgumentException` listing the ones it does.
 
+## The values of a tag
+
+`store.advanced.fetchTagValues(query)` lists which values of one tag type have events: Marten's
+`IEventDatabase.FetchTagValuesAsync(TagValueQuery)`. It is **one round trip** on a connection of its own, as Marten's is one
+command.
+
+```java
+TagValueQuery query = TagValueQuery.builder("CourseId").prefix("math-").pageSize(50).build();
+TagValuePage page = store.getAdvanced().fetchTagValues(query);
+for (TagValueSummary course : page.values()) report(course.value(), course.eventCount(), course.lastSequence());
+if (page.nextAfter() != null) page = store.getAdvanced().fetchTagValues(query.toBuilder().after(page.nextAfter()).build());
+```
+
+- The tag type is named by its class (`CourseId`) or its suffix (`course`), in any case. A name nobody registered is
+  `IllegalArgumentException`, never an empty page.
+- The values come as text, in the order of the column's own type: 9 before 20, and days by date. `after` is a value of
+  that type too, so one that is not is the server's error (`SQLException` over 22P02), as in Marten.
+- `prefix` compares the text without regard to case.
+- Archived events do not count. Skipped events do, as in Marten.
+- Under conjoined tenancy `tenantId` counts one tenant's events, and without it every tenant's are counted together.
+  With single tenancy it changes nothing.
+- A page has `nextAfter()` only when there is a value behind it. A store whose tables do not exist answers an empty page.
+
+## Day tags
+
+A tag type that wraps a `LocalDate` has a `date` column. What is stored, compared and listed is the day in ISO form, whatever
+the JVM's default locale and calendar and whatever the order of day and month the session of the database reads.
+
 ## A decision on the events of a tag
 
 `session.events.fetchForWritingByTags(type, query)` is Marten's `FetchForWritingByTags<T>(query)`. It returns an
@@ -240,8 +267,8 @@ sessions that name different tenants of such a store do not see one another's de
 - The names of the event types are part of the version rows, so both stores
   [name an event alike](EVENTS.md#event-type-names).
 
-`TagScriptInteropTests` (`:interop:test`) runs the same scripts on both runtimes over one schema in eight
-configurations, and finds the same events, tags, aggregates and rows; `interop/README.md`, finding 20.
+`TagScriptInteropTests` (`:interop:test`) runs the same scripts on both runtimes over one schema in ten
+configurations, and finds the same events, tags, aggregates, listed values and rows; `interop/README.md`, finding 20.
 
 ## Where the JVM differs from Marten 10.7.0
 
@@ -278,6 +305,24 @@ Each of the first five was measured on the released package.
    projections and then the members in the order of the event types.
 4. `queryByTags` and the other three are on the query session too, as in Marten, and refuse an unregistered tag type
    with `IllegalStateException`.
+5. The listing is on `store.advanced`, where Marten has it on the database object of its monitoring interface, which the
+   JVM has no counterpart of yet.
+
+## Is `hstore` storage worth porting?
+
+**Not now; keep it as the node of its own that the plan has.** Marten's second storage keeps an event's tags in one
+`hstore` column of `mt_events` under one GIN index. What speaks for and against it, from Marten 10.7.0's documentation and source:
+
+- **It buys little speed.** Marten's own numbers on a million tagged events (its `docs/events/dcb.md`, not measured
+  here): 1,449 saves a second against 1,135 from one writer and 5,758 against 5,319 from sixteen; a decision on one tag
+  0.80 ms against 0.89; a boundary over two tag types slower, 4.98 ms against 3.93.
+- **It does less.** An event cannot carry two values of one tag type, every value is text, and a page of a tag's values
+  reads every event of the type.
+- **It is a matter of sharing a schema.** A .NET application that chose `hstore` cannot share its event schema with the
+  JVM until this is built: that is the one reason to port it, when somebody has such a store.
+- **The rest is in place:** the consistency check, the version table, the tag types, the rules and the API do not depend
+  on the storage. What is missing is a column, its index and extension, one parameter of the append function and the
+  second form of each read *(inferred from Marten's source)*.
 
 ## What is not here, and whose it is
 
@@ -294,7 +339,8 @@ Each of the first five was measured on the released package.
 
 In `marten/src/test/kotlin/net/jasperfx/marten/events`: `EventTagStorageTests` (`events_tag_storage`, `…_quick`),
 `EventTagSchemaTests` (`events_tag_schema`), `EventTagReadTests` (`events_tag_reads`, `…_quick`), `EventTagBoundaryTests`
-(`events_tag_boundaries`, `…_quick`); the injection cases are in `EventInjectionRegressionTests`.
+(`events_tag_boundaries`, `…_quick`), `EventTagValueTests` (`events_tag_values`, `…_quick`) and `EventTagDateStyleTests`
+(`events_tag_date_style`); the injection cases are in `EventInjectionRegressionTests`.
 
 | Marten (`src/EventSourcingTests/Dcb`) | Ported | Not ported, and where it goes |
 |---|---|---|
@@ -305,7 +351,7 @@ In `marten/src/test/kotlin/net/jasperfx/marten/events`: `EventTagStorageTests` (
 | `dcb_tag_members_across_storage_modes.cs` | 2 of 3 | bulk import |
 | `hstore_tag_value_types_tests.cs` | every value type, on the tag tables | - |
 | `Bug_6342_tag_values_do_not_change_with_the_culture.cs` | with the JVM's default locale | - |
-| `Bug_6078_operations_move_dcb_tag_versions.cs`, `deleting_tagged_events.cs` | the deletions, the index on the sequence, and a deleted stream moving a boundary | `stream-lifecycle` |
+| `Bug_6078_operations_move_dcb_tag_versions.cs`, `deleting_tagged_events.cs` | the deletions, in one tenant and in every one, the index on the sequence, and a deleted stream moving a boundary | `stream-lifecycle` |
 | `auto_discover_tag_types_from_projections.cs` | 8 of 8 | - |
 | `Bug_5649_tag_type_discovery_diagnostics.cs` | the silence of the discovery | the other is about .NET's ahead-of-time compiler |
 | `Bug_6331_unsupported_tag_value_types_are_refused_at_registration.cs` | 9 of 9 | - |
@@ -322,9 +368,13 @@ In `marten/src/test/kotlin/net/jasperfx/marten/events`: `EventTagStorageTests` (
 | `Bug_6035_tombstone_erases_dcb_tag_values.cs` | 2, through a deletion | `stream-lifecycle` |
 | `dcb_boundary_aggregate_fetch_for_writing_tests.cs`, `dcb_boundary_append_stream_routing.cs` | 2 and 2 | - |
 | `dcb_conflict_scope_by_event_type.cs` | 4 of 5 | `hstore` |
-| `dcb_diagnostics_across_storage_modes.cs` | the 3 of a conflict's details | the listing of a tag's values: the next push |
+| `dcb_diagnostics_across_storage_modes.cs` | 5: a conflict's details, an event's tags, the listing | - |
+| `date_only_tags.cs` | 7 of 7. The date style is `ISO, DMY`: pgJDBC closes a connection with any but ISO | - |
+| `stream_identity_tags.cs` | 6 of 7 | the usage descriptor: `diagnostics-explorer` |
 | `dcb_inferred_boundary_aggregate_tests.cs` | - | out of scope: a JVM annotation processor sees no call sites |
-| `Bug_5280_repeated_boundary_fetch_tests.cs`, `dcb_repeated_boundary_fetch_edge_cases.cs`, `dcb_append_condition_exploration.cs` | their facts are `DcbAppendConditionCompliance`'s | `hstore` |
+| `Bug_5280_repeated_boundary_fetch_tests.cs`, `dcb_repeated_boundary_fetch_edge_cases.cs` | their facts are `DcbAppendConditionCompliance`'s | `hstore` |
+| `dcb_append_condition_exploration.cs` | the default scope's facts are `DcbAppendConditionCompliance`'s; the rows of the scope `TagValue` are `TagValueScopeAppendConditionTests`, that suite again in the other scope | `hstore` |
+| `Bug_6227` (one-value structs that are no strong-typed ids) | - | a projection's identity by a tag: `dcb-queries-projections` |
 | `declarative_event_tag_rules.cs` | its facts are `DcbTagRuleCompliance`'s, under the same names | the bulk insert of events |
 | `Bugs/Schema/Bug_4224_long_identifier_names.cs` (`src/EventSourcingTests`) | the schema | partitioning |
 
@@ -334,7 +384,8 @@ JasperFx's own (`src/EventTests/Tags` and the tag facts of `EventQueryTests`) ar
 compilation, `EventRecord` and `EventTagQuerySpec` (the diagnostics node's).
 
 The compliance facts are in [the ledger](COMPLIANCE_LEDGER.md): `EventTagReadCompliance`, `DcbTagAttributeCompliance`,
-`DcbTagRuleCompliance`, `EventQueryCompliance`, `DcbTagQueryAndConsistencyCompliance` and
+`DcbTagRuleCompliance`, `EventQueryCompliance`, `DcbTagQueryAndConsistencyCompliance`, `DcbConjoinedTenancyCompliance`,
+`DcbDateOnlyTagCompliance`, `DcbStreamIdentityTagCompliance`, `TagValueListingCompliance` and
 `DcbAppendConditionCompliance`, which holds the races: crossed boundaries, an append in flight below what a decision
 read, and many decisions at once.
 
