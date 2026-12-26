@@ -13,8 +13,6 @@ import java.util.regex.Pattern;
  * hyphens, a number in plain digits, a date as {@code yyyy-MM-dd}.
  */
 public final class TagValueCodec {
-    private static final List<Class<?>> SUPPORTED =
-        List.of(String.class, UUID.class, Integer.class, Long.class, Short.class, LocalDate.class);
     private static final Pattern DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
     private static final Pattern NUMBER = Pattern.compile("-?(0|[1-9]\\d{0,18})");
     private static final Pattern GUID =
@@ -23,11 +21,13 @@ public final class TagValueCodec {
     private TagValueCodec() {}
 
     /** {@code String}, {@code UUID}, {@code Integer}, {@code Long}, {@code Short} and {@code LocalDate}. */
-    public static List<Class<?>> supportedValueTypes() { return SUPPORTED; }
+    public static List<Class<?>> supportedValueTypes() {
+        return List.of(String.class, UUID.class, Integer.class, Long.class, Short.class, LocalDate.class);
+    }
 
     /** Whether a tag may wrap the type; a primitive counts as its box. */
     public static boolean isSupportedValueType(Class<?> valueType) {
-        return SUPPORTED.contains(TagWrapper.box(Objects.requireNonNull(valueType, "valueType")));
+        return supportedValueTypes().contains(TagWrapper.box(Objects.requireNonNull(valueType, "valueType")));
     }
 
     /**
@@ -80,6 +80,6 @@ public final class TagValueCodec {
 
     /** The supported types by name, for a message. */
     public static String supportedTypeNames() {
-        return String.join(", ", SUPPORTED.stream().map(Class::getSimpleName).toList());
+        return String.join(", ", supportedValueTypes().stream().map(Class::getSimpleName).toList());
     }
 }

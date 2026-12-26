@@ -8,8 +8,6 @@ import java.util.Set;
  * The filter members of an {@link EventQuery}, used by a store to say which of them it honors: JasperFx's
  * {@code EventQueryFilters}, a flags enum there and a set of these here. Paging is not a filter.
  *
- * <p>The tag filters of JasperFx ({@code TagConditions}, {@code TagValues}) join with the tags themselves.
- *
  * <p>The sets below are built at each call and kept by whoever asks (a store keeps the one it honors): the class
  * holds no collection of its own.
  */
@@ -24,7 +22,9 @@ public enum EventQueryFilter {
     TIMESTAMP_FROM("timestampFrom"),
     TIMESTAMP_TO("timestampTo"),
     SEQUENCE_FLOOR("sequenceFloor"),
-    SEQUENCE_CEILING("sequenceCeiling");
+    SEQUENCE_CEILING("sequenceCeiling"),
+    TAG_CONDITIONS("tagConditions"),
+    TAG_VALUES("tagValues");
 
     private final String member;
 
@@ -50,6 +50,11 @@ public enum EventQueryFilter {
     /** {@link #SEQUENCE_FLOOR} and {@link #SEQUENCE_CEILING}. */
     public static Set<EventQueryFilter> sequenceWindow() {
         return Collections.unmodifiableSet(EnumSet.of(SEQUENCE_FLOOR, SEQUENCE_CEILING));
+    }
+
+    /** Both spellings of the tag filter, of which a query supplies one: {@link #TAG_CONDITIONS} and {@link #TAG_VALUES}. */
+    public static Set<EventQueryFilter> tags() {
+        return Collections.unmodifiableSet(EnumSet.of(TAG_CONDITIONS, TAG_VALUES));
     }
 
     /** Every filter: what a store that honors them all declares. */

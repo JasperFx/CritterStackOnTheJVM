@@ -3,11 +3,13 @@ package net.jasperfx.marten.compliance
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventQuery
 import net.jasperfx.events.PagedEvents
+import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.compliance.fixture.ComplianceEventQueryFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -20,9 +22,15 @@ data class CargoInspected(val inspector: String = "")
 
 data class CargoUnloaded(val port: String = "")
 
+/** The suite's Guid-valued tag, registered under the table suffix `manifest`. */
+data class ManifestId(val value: UUID)
+
+/** A second, string-valued tag, so that the AND across the entries of `tagValues` can be tested. Its suffix is `shipper`. */
+data class ShipperCode(val value: String)
+
 /**
  * A query over the events of every stream by a criteria object (`queryEvents(EventQuery)`): JasperFx.Events.ComplianceTests'
- * `Suites/EventQueryCompliance.cs` at JasperFx 3.35.0, less the facts on its tag filters, which join with the tags.
+ * `Suites/EventQueryCompliance.cs` at JasperFx 3.35.0.
  *
  * Every fact asserts the exact members and the total of its answer, the assertions that fail against a filter a
  * store silently drops, never that the call succeeded. A fact that names a window takes its bounds from the store's
@@ -668,5 +676,380 @@ class EventQueryCompliance : EventStoreComplianceSuite<ComplianceEventQueryFixtu
         assertEquals(3, result.totalCount())
         assertEquals(2, result.events().count { it.data() is CargoLoaded })
         assertEquals(1, result.events().count { it.data() is CargoUnloaded })
+    }
+
+    // ---- tags ----
+
+    private fun appendTagged(data: Any, vararg tags: Any) = openSession().use { appendTaggedEvent(it, UUID.randomUUID(), data, *tags) }
+
+    private fun byTag(vararg tags: Any): EventTagQuery = EventTagQuery().also { query -> tags.forEach { query.or(it) } }
+
+    @Test
+    fun filters_by_tag_conditions() {
+        val matching = ManifestId(UUID.randomUUID())
+
+        appendTagged(CargoLoaded("grain"), matching)
+        appendTagged(CargoInspected("alice"), matching)
+        appendTagged(CargoLoaded("coal"), ManifestId(UUID.randomUUID()))
+
+        // And one event carrying no tag at all, so "returned everything" cannot pass.
+        append(UUID.randomUUID(), CargoUnloaded("Lisbon"))
+
+        val result = query(wide().tagConditions(byTag(matching)))
+
+        assertEquals(2, result.totalCount())
+        assertEquals(2, result.events().size)
+        assertTrue(result.events().any { it.data() is CargoLoaded })
+        assertTrue(result.events().any { it.data() is CargoInspected })
+    }
+
+    /** The tag conditions select events, and that selection is AND-combined with every other filter. */
+    @Test
+    fun tag_conditions_combine_with_the_other_filters_as_and() {
+        val manifest = ManifestId(UUID.randomUUID())
+
+        appendTagged(CargoLoaded("grain"), manifest)
+        appendTagged(CargoInspected("alice"), manifest)
+
+        // Same event type as the expected match, but untagged: caught if the type filter runs and the tag filter is
+        // dropped.
+        append(UUID.randomUUID(), CargoLoaded("coal"))
+
+        val result = query(wide().tagConditions(byTag(manifest)).eventTypeName(eventTypeNameFor<CargoLoaded>()))
+
+        assertEquals(1, result.totalCount())
+        assertEquals("grain", (result.events().single().data() as CargoLoaded).cargo)
+    }
+
+    @Test
+    fun filters_by_tags_and_sequence_window_together() {
+        val manifest = ManifestId(UUID.randomUUID())
+
+        appendTagged(CargoLoaded("tagged-early"), manifest)
+        append(UUID.randomUUID(), CargoInspected("untagged"))
+        appendTagged(CargoUnloaded("tagged-late"), manifest)
+        append(UUID.randomUUID(), CargoLoaded("untagged-late"))
+
+        val sequences = sequences(queryAll().events())
+
+        // The window admits positions 1..3; the tag matches positions 0 and 2. Intersection: 2.
+        val result = query(wide().tagConditions(byTag(manifest)).sequenceFloor(sequences[1]).sequenceCeiling(sequences[3]))
+
+        assertEquals(1, result.totalCount())
+        assertEquals(sequences[2], result.events().single().sequence())
+        assertTrue(result.events().single().data() is CargoUnloaded)
+    }
+
+    private fun kitchenSink(tagFilter: (EventQuery.Builder, ManifestId, ShipperCode) -> EventQuery.Builder) {
+        val manifest = ManifestId(UUID.randomUUID())
+        val shipper = ShipperCode("acme")
+        val streamId = UUID.randomUUID()
+        val correlation = "sink-" + UUID.randomUUID()
+        val causation = "cause-" + UUID.randomUUID()
+
+        openSession().use { session ->
+            session.correlationId = correlation
+            session.causationId = causation
+            session.lastModifiedBy = "sink-user"
+
+            fun tagged(stream: UUID, data: Any, vararg tags: Any) =
+                session.events.append(stream, session.events.buildEvent(data).withTags(tags.asList()))
+
+            tagged(streamId, CargoLoaded("bullseye"), manifest, shipper)
+            // Fails only the event type filter.
+            tagged(streamId, CargoInspected("decoy"), manifest, shipper)
+            // Fails only the tag filter: the trap for a store that stops at the first of two entries.
+            tagged(streamId, CargoLoaded("one-tag"), shipper)
+            // Fails only the stream filter.
+            tagged(UUID.randomUUID(), CargoLoaded("wrong-stream"), manifest, shipper)
+            session.saveChanges()
+        }
+
+        // Fails the tag, correlation, causation and user filters at once.
+        append(streamId, CargoLoaded("untagged"))
+
+        val all = queryAll().events()
+        assertEquals(5, all.size)
+
+        // The windows span everything seeded: present, honored, and deliberately not the thing that decides.
+        val query = wide().streamId(streamId.toString()).eventTypeName(eventTypeNameFor<CargoLoaded>())
+            .eventTypeNames(eventTypeNameFor<CargoUnloaded>()).correlationId(correlation).causationId(causation).userName("sink-user")
+            .timestampFrom(all.minOf { it.timestamp()!! }).timestampTo(all.maxOf { it.timestamp()!! })
+            .sequenceFloor(all.first().sequence()).sequenceCeiling(all.last().sequence())
+        val result = query(tagFilter(query, manifest, shipper))
+
+        assertEquals(1, result.totalCount())
+        assertEquals("bullseye", (result.events().single().data() as CargoLoaded).cargo)
+    }
+
+    /**
+     * Every filter at once, with a decoy for each. C# sets the causation id through an ambient `Activity`, which the
+     * JVM has no twin of: the session is given one.
+     */
+    @Test
+    fun a_kitchen_sink_query_isolates_exactly_one_event() {
+        kitchenSink { query, manifest, _ -> query.tagConditions(byTag(manifest)) }
+    }
+
+    /**
+     * [a_kitchen_sink_query_isolates_exactly_one_event]'s twin in the other tag spelling: every filter the suite's
+     * configuration can express, at once, with each decoy failing a different single one.
+     */
+    @Test
+    fun a_kitchen_sink_query_with_the_lossy_tag_filter_isolates_exactly_one_event() {
+        // Both spellings of a name in one query, so neither is special-cased.
+        kitchenSink { query, manifest, shipper -> query.tagValue("manifest", manifest.value.toString()).tagValue("ShipperCode", shipper.value) }
+    }
+
+    @Test
+    fun overlapping_tag_conditions_do_not_duplicate_events() {
+        val first = ManifestId(UUID.randomUUID())
+        val second = ManifestId(UUID.randomUUID())
+
+        // Carries BOTH tags, so both OR conditions match it.
+        appendTagged(CargoLoaded("both"), first, second)
+        appendTagged(CargoInspected("first-only"), first)
+        append(UUID.randomUUID(), CargoLoaded("untagged"))
+
+        val result = query(wide().tagConditions(byTag(first, second)))
+
+        // The doubly-tagged event appears once. The total counts distinct events, not condition hits: a tag-table
+        // join without a distinct reads three rows here.
+        assertEquals(2, result.totalCount())
+        assertEquals(2, sequences(result.events()).distinct().size)
+        assertTrue(result.events().any { it.data() is CargoLoaded })
+        assertTrue(result.events().any { it.data() is CargoInspected })
+    }
+
+    @Test
+    fun a_tag_condition_scoped_to_an_event_type_narrows_the_unscoped_match() {
+        val manifest = ManifestId(UUID.randomUUID())
+
+        appendTagged(CargoLoaded("grain"), manifest)
+        appendTagged(CargoInspected("alice"), manifest)
+
+        assertEquals(2, query(wide().tagConditions(byTag(manifest))).totalCount())
+
+        // The same tag value, but the condition itself carries the event type, which is not the query's own type
+        // filter.
+        val scoped = query(wide().tagConditions(EventTagQuery().or(CargoLoaded::class.java, manifest)))
+
+        assertEquals(1, scoped.totalCount())
+        assertTrue(scoped.events().single().data() is CargoLoaded)
+    }
+
+    @Test
+    fun tagged_events_across_streams_return_in_global_sequence_order() {
+        val manifest = ManifestId(UUID.randomUUID())
+
+        appendTagged(CargoLoaded("first"), manifest)
+        append(UUID.randomUUID(), CargoInspected("noise-1"))
+        appendTagged(CargoInspected("second"), manifest)
+        append(UUID.randomUUID(), CargoLoaded("noise-2"))
+        appendTagged(CargoUnloaded("third"), manifest)
+
+        val all = sequences(queryAll().events())
+        val result = query(wide().tagConditions(byTag(manifest)))
+
+        // Three streams, so a per-stream or per-tag-table ordering shows here where the single-stream tests cannot
+        // see it.
+        assertEquals(3, result.totalCount())
+        assertEquals(listOf(all[0], all[2], all[4]), sequences(result.events()))
+    }
+
+    // ---- the lossy name/value tag filter (jasperfx#801) ----
+    //
+    // It differs from the tag conditions in two ways this section pins down: entries are AND'd rather than OR'd, and
+    // names and values are matched as text.
+
+    /**
+     * Two tagged events and two decoys: one carrying the same tag type at a different value, one carrying no tag at
+     * all. Both decoys survive a store that drops the filter.
+     */
+    private fun seedTaggedManifests(): ManifestId {
+        val matching = ManifestId(UUID.randomUUID())
+
+        appendTagged(CargoLoaded("grain"), matching)
+        appendTagged(CargoInspected("alice"), matching)
+        appendTagged(CargoLoaded("coal"), ManifestId(UUID.randomUUID()))
+        append(UUID.randomUUID(), CargoUnloaded("Lisbon"))
+
+        return matching
+    }
+
+    @Test
+    fun filters_by_a_tag_name_and_value() {
+        val matching = seedTaggedManifests()
+
+        val result = query(wide().tagValue("manifest", matching.value.toString()))
+
+        assertEquals(2, result.totalCount())
+        assertEquals(2, result.events().size)
+        assertTrue(result.events().any { it.data() is CargoLoaded })
+        assertTrue(result.events().any { it.data() is CargoInspected })
+    }
+
+    /**
+     * Either spelling of the name is the same registered tag type: the class's simple name or the table suffix, which
+     * this suite registers as different strings.
+     */
+    @Test
+    fun a_tag_name_is_either_the_table_suffix_or_the_clr_type_name() {
+        val matching = seedTaggedManifests()
+
+        val bySuffix = query(wide().tagValue("manifest", matching.value.toString()))
+        val byTypeName = query(wide().tagValue("ManifestId", matching.value.toString()))
+
+        assertEquals(2, bySuffix.totalCount())
+        assertEquals(2, byTypeName.totalCount())
+        assertEquals(sequences(bySuffix.events()), sequences(byTypeName.events()))
+    }
+
+    @Test
+    fun tag_name_matching_is_case_insensitive() {
+        val matching = seedTaggedManifests()
+
+        for (name in listOf("MANIFEST", "Manifest", "manifestid", "MANIFESTID")) {
+            val result = query(wide().tagValue(name, matching.value.toString()))
+            assertEquals(2, result.totalCount(), "the tag name spelling '$name' should have resolved")
+        }
+    }
+
+    /** The value is matched against the text of the stored tag value, whatever the case of either. */
+    @Test
+    fun a_tag_value_matches_regardless_of_its_casing() {
+        val matching = seedTaggedManifests()
+
+        val lower = query(wide().tagValue("manifest", matching.value.toString().lowercase()))
+        val upper = query(wide().tagValue("manifest", matching.value.toString().uppercase()))
+
+        assertEquals(2, lower.totalCount())
+        assertEquals(2, upper.totalCount())
+        assertEquals(sequences(lower.events()), sequences(upper.events()))
+    }
+
+    /** Entries are AND'd, the opposite of the tag conditions. */
+    @Test
+    fun multiple_tag_entries_are_combined_with_and() {
+        val manifest = ManifestId(UUID.randomUUID())
+        val shipper = ShipperCode("acme")
+
+        appendTagged(CargoLoaded("both"), manifest, shipper)
+        appendTagged(CargoInspected("manifest-only"), manifest)
+        appendTagged(CargoUnloaded("shipper-only"), shipper)
+
+        val result = query(wide().tagValues(mapOf("manifest" to manifest.value.toString(), "shipper" to shipper.value)))
+
+        // Exactly the event carrying both, once.
+        assertEquals(1, result.totalCount())
+        assertEquals("both", (result.events().single().data() as CargoLoaded).cargo)
+    }
+
+    @Test
+    fun tag_values_combine_with_the_other_filters_as_and() {
+        val manifest = ManifestId(UUID.randomUUID())
+
+        appendTagged(CargoLoaded("tagged-early"), manifest)
+        append(UUID.randomUUID(), CargoLoaded("untagged"))
+        appendTagged(CargoLoaded("tagged-late"), manifest)
+        appendTagged(CargoInspected("wrong-type"), manifest)
+
+        val sequences = sequences(queryAll().events())
+
+        // The window admits positions 1..3, the type filter keeps the two Loaded events of that span, and the tag
+        // filter drops the untagged one. Each decoy fails exactly one filter.
+        val result = query(
+            wide().tagValue("manifest", manifest.value.toString()).eventTypeName(eventTypeNameFor<CargoLoaded>())
+                .sequenceFloor(sequences[1]).sequenceCeiling(sequences[3]),
+        )
+
+        assertEquals(1, result.totalCount())
+        assertEquals(sequences[2], result.events().single().sequence())
+        assertEquals("tagged-late", (result.events().single().data() as CargoLoaded).cargo)
+    }
+
+    /** What jasperfx#801 keeps: a tag query has pages and a truthful total. */
+    @Test
+    fun the_lossy_tag_filter_keeps_paging_and_the_total_count() {
+        val manifest = ManifestId(UUID.randomUUID())
+
+        for (i in 0 until 5) {
+            appendTagged(CargoLoaded("match-$i"), manifest)
+
+            // Interleaved untagged noise, so the matching sequences are non-contiguous and a store paging BEFORE
+            // filtering produces short or bleeding pages.
+            append(UUID.randomUUID(), CargoInspected("noise-$i"))
+        }
+
+        val unpaged = query(wide().tagValue("manifest", manifest.value.toString()))
+        assertEquals(5, unpaged.totalCount())
+
+        val pages = (1..3).map { query(EventQuery.builder().tagValue("manifest", manifest.value.toString()).pageNumber(it).pageSize(2)) }
+
+        for (page in pages) {
+            // The filtered total, identical on every page: not the page size and not the store size.
+            assertEquals(5, page.totalCount())
+            assertTrue(page.events().all { it.data() is CargoLoaded })
+        }
+
+        assertEquals(listOf(2, 2, 1), pages.map { it.events().size })
+        assertEquals(sequences(unpaged.events()), pages.flatMap { sequences(it.events()) })
+    }
+
+    @Test
+    fun a_tag_value_matching_nothing_is_an_empty_answer_not_an_error() {
+        seedTaggedManifests()
+
+        // A registered tag name at a value nothing carries: a truthful zero, never a throw.
+        val result = query(wide().tagValue("manifest", UUID.randomUUID().toString()))
+
+        assertEquals(0, result.totalCount())
+        assertTrue(result.events().isEmpty())
+    }
+
+    /** An unregistered tag name is refused rather than answered empty, and the message names what is registered. */
+    @Test
+    fun an_unregistered_tag_name_is_refused() {
+        seedInterleaved()
+
+        val ex = assertThrows<IllegalArgumentException> { query(wide().tagValue("no_such_tag", "whatever")) }
+
+        assertTrue(ex.message!!.contains("no_such_tag"), ex.message)
+        assertTrue(ex.message!!.contains("ManifestId"), ex.message)
+    }
+
+    /** The two tag spellings are alternatives, not a combination, and supplying both is refused. */
+    @Test
+    fun supplying_both_tag_spellings_is_refused() {
+        val manifest = ManifestId(UUID.randomUUID())
+        appendTagged(CargoLoaded("grain"), manifest)
+
+        assertThrows<IllegalArgumentException> { query(wide().tagConditions(byTag(manifest)).tagValue("manifest", manifest.value.toString())) }
+    }
+
+    // ---- filters against data that contains none of it ----
+
+    /** Every filter, one at a time, against seeded data that matches none of it: a truthful zero each time, never a throw. */
+    @Test
+    fun every_filter_alone_returns_an_empty_answer_when_nothing_matches() {
+        seedInterleaved()
+
+        val nonMatching = listOf(
+            wide().eventTypeName("no_such_event_type"),
+            wide().eventTypeNames("no_such_event_type", "nor_this_one"),
+            wide().streamId(UUID.randomUUID().toString()),
+            wide().correlationId("corr-" + UUID.randomUUID()),
+            wide().causationId("cause-" + UUID.randomUUID()),
+            wide().userName("user-" + UUID.randomUUID()),
+            wide().tagConditions(byTag(ManifestId(UUID.randomUUID()))),
+            wide().tagValue("manifest", UUID.randomUUID().toString()),
+        )
+
+        for (query in nonMatching) {
+            val result = query(query)
+
+            assertEquals(0, result.totalCount(), "the ${query.build().specifiedFilters()} filter should have matched nothing")
+            assertTrue(result.events().isEmpty())
+        }
     }
 }

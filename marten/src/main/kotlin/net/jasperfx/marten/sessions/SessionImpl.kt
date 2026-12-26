@@ -8,6 +8,7 @@ import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamLockedException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamState
+import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.events.BatchEvents
 import net.jasperfx.marten.events.EventStoreOperations
 import net.jasperfx.marten.BatchQueryPlan
@@ -1253,6 +1254,35 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
             is UUID -> fetchStream(id, version, timestamp, fromVersion)
             else -> fetchStream(id as String, version, timestamp, fromVersion)
         }
+
+    // ---- reads by tags (#51) ----
+
+    override fun queryByTags(query: EventTagQuery): BatchResult<List<EventEnvelope<*>>> = queryByTags(query, false)
+
+    override fun queryByTags(query: EventTagQuery, includeTags: Boolean): BatchResult<List<EventEnvelope<*>>> {
+        assertPending()
+        return eventItem<List<EventEnvelope<*>>, List<Event<*>>>(eventStorage.eventsByTags(query, session.tenantId, includeTags), emptyList())
+    }
+
+    override fun <T : Any> aggregateByTags(aggregateType: Class<T>, query: EventTagQuery): BatchResult<T?> {
+        assertPending()
+        val capture = Capture(eventStorage.eventsByTags(query, session.tenantId, false))
+        val result = BatchResult<T?>()
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) {
+                eventStorage.ensureStorage()
+                batch.enlist(capture)
+            }
+            override fun complete() =
+                result.complete(eventStorage.aggregateTagged(aggregateType, capture.value ?: emptyList(), session.projectionSession))
+        })
+        return result
+    }
+
+    override fun eventsExist(query: EventTagQuery): BatchResult<Boolean> {
+        assertPending()
+        return eventItem<Boolean, Boolean>(eventStorage.eventsExist(query, session.tenantId), false)
+    }
 
     // ---- the fetches (#48), each answered where the session's own call is: see Fetches ----
 
