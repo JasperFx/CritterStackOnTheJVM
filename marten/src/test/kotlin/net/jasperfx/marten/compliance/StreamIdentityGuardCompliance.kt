@@ -4,6 +4,7 @@ import net.jasperfx.marten.compliance.fixture.ComplianceStreamIdentityGuardFixtu
 import net.jasperfx.marten.compliance.fixture.ComplianceStreamIdentityGuardStringFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -13,19 +14,24 @@ class GuardLetterA
 class GuardLetterB
 class GuardLetterC
 
-/**
- * The stream type of the Guid-keyed facts. C#'s `GuardLetters` also counts its events; the facts ported here only
- * start and read streams, and the aggregation node gives it its `apply` methods with the facts that fold it.
- */
+/** A Guid-keyed aggregate with no projection registered, so its reads take the live plan. */
 class GuardLetters {
     var id: UUID? = null
     var count: Int = 0
+
+    @Suppress("UNUSED_PARAMETER") fun apply(e: GuardLetterA) { count++ }
+    @Suppress("UNUSED_PARAMETER") fun apply(e: GuardLetterB) { count++ }
+    @Suppress("UNUSED_PARAMETER") fun apply(e: GuardLetterC) { count++ }
 }
 
 /** The string-keyed twin of [GuardLetters]. */
 class GuardKeyedLetters {
     var id: String = ""
     var count: Int = 0
+
+    @Suppress("UNUSED_PARAMETER") fun apply(e: GuardLetterA) { count++ }
+    @Suppress("UNUSED_PARAMETER") fun apply(e: GuardLetterB) { count++ }
+    @Suppress("UNUSED_PARAMETER") fun apply(e: GuardLetterC) { count++ }
 }
 
 /**
@@ -37,8 +43,8 @@ class GuardKeyedLetters {
  * key have two rows, the empty key and null. A Kotlin caller cannot pass null and a Java caller gets the
  * language's `NullPointerException` at the call, so the JVM's one row is the empty key.
  *
- * The facts on aggregating, on `fetchLatest`, on the fetch for writing and on compacting belong to the nodes that
- * build those calls for an empty identity (the ledger names each).
+ * The facts on `fetchLatest`, on the fetch for writing and on compacting belong to the nodes that build those calls
+ * for an empty identity (the ledger names each).
  */
 class StreamIdentityGuardCompliance :
     EventStoreComplianceSuite<ComplianceStreamIdentityGuardFixture>(ComplianceStreamIdentityGuardFixture::class.java) {
@@ -74,6 +80,16 @@ class StreamIdentityGuardCompliance :
         assertTrue(query.events.fetchStream(emptyGuid).isEmpty())
     }
 
+    // Marten: empty_stream_identity_is_not_a_wildcard.aggregating_the_empty_guid_does_not_fold_the_whole_store
+    @Test
+    fun aggregating_the_empty_guid_does_not_fold_the_whole_store() {
+        seedTwoStreams()
+
+        val query = openSession()
+        assertNull(query.events.aggregateStream(GuardLetters::class.java, emptyGuid))
+        assertEquals(3, query.events.aggregateStream(GuardLetters::class.java, first)!!.count)
+    }
+
     // Marten: the remark on empty_stream_identity_is_not_a_wildcard, "Marten refuses both values on Append and
     // StartStream"
     @Test
@@ -95,6 +111,17 @@ class StreamIdentityGuardCompliance :
         val query = openSession()
         assertTrue(query.events.fetchStream(streamKey).isEmpty())
         assertEquals(3, query.events.fetchStream(firstKey).size)
+    }
+
+    // Marten: empty_stream_identity_is_not_a_wildcard.aggregating_an_empty_or_null_key_does_not_fold_the_whole_store
+    @Test
+    fun aggregating_an_empty_or_null_key_does_not_fold_the_whole_store(stringConfiguration: ComplianceStreamIdentityGuardStringFixture) {
+        val streamKey = ""
+        useStringIdentityAndSeed(stringConfiguration)
+
+        val query = openSession()
+        assertNull(query.events.aggregateStream(GuardKeyedLetters::class.java, streamKey))
+        assertEquals(3, query.events.aggregateStream(GuardKeyedLetters::class.java, firstKey)!!.count)
     }
 
     // The string twin of the_empty_guid_cannot_be_started_or_appended_to

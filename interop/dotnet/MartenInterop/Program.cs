@@ -114,6 +114,7 @@ public static partial class Program
                 "foreign-key-calls" => await ForeignKeyCalls(options),
                 "search-calls" => await SearchCalls(options),
                 "event-calls" => await EventCalls(options),
+                "aggregation-calls" => await AggregationCalls(options),
                 "linq-calls" => await LinqCalls(options),
                 "snapshot-before-events" => await SnapshotBeforeEvents(options),
                 "listener-metadata" => await ListenerMetadata(options),

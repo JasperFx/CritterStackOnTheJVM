@@ -1,5 +1,6 @@
 package net.jasperfx.marten.sessions
 
+import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.documents.PatchExpression
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
@@ -265,6 +266,12 @@ internal open class SessionImpl(
 
     /** The Guid versions this session loaded and wrote for its tenant: Marten's `Versions`. */
     final override val versions: VersionTracker = VersionTracker()
+
+    /**
+     * What a projection's handler that asks for a session reads through (#46): this session, for its tenant, as
+     * Marten hands a handler the `IQuerySession` the aggregation runs in. Made at the first aggregation that needs it.
+     */
+    val projectionSession: ProjectionSession by lazy(LazyThreadSafetyMode.NONE) { SessionProjectionSession(this) }
 
     final override val checksConcurrency: Boolean get() = core.options.concurrencyChecks == ConcurrencyChecks.ENABLED
 
@@ -1044,7 +1051,7 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
 
     override fun load(eventId: UUID): BatchResult<EventEnvelope<*>?> {
         assertPending()
-        return eventItem<EventEnvelope<*>?, Event<*>>(eventStorage.singleEvent(eventId), null)
+        return eventItem<EventEnvelope<*>?, Event<*>>(eventStorage.singleEvent(eventId, session.tenantId), null)
     }
 
     override fun fetchStreamState(streamId: UUID): BatchResult<StreamState?> {
@@ -1084,6 +1091,23 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
         )
     }
 
+    // A stream named by a declared stream id type: the value it wraps, then as for that value
+    override fun fetchStreamState(streamId: Any): BatchResult<StreamState?> =
+        when (val id = eventStorage.readStreamIdOf(streamId)) {
+            is UUID -> fetchStreamState(id)
+            else -> fetchStreamState(id as String)
+        }
+
+    override fun fetchStream(streamId: Any): BatchResult<List<EventEnvelope<*>>> = fetchStream(streamId, 0L, null, 0L)
+
+    override fun fetchStream(streamId: Any, version: Long): BatchResult<List<EventEnvelope<*>>> = fetchStream(streamId, version, null, 0L)
+
+    override fun fetchStream(streamId: Any, version: Long, timestamp: Instant?, fromVersion: Long): BatchResult<List<EventEnvelope<*>>> =
+        when (val id = eventStorage.readStreamIdOf(streamId)) {
+            is UUID -> fetchStream(id, version, timestamp, fromVersion)
+            else -> fetchStream(id as String, version, timestamp, fromVersion)
+        }
+
     override fun execute() {
         assertPending()
         session.core.assertOpen()
@@ -1103,4 +1127,10 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
     }
 
     private fun assertPending() = check(!executed) { "This batch has already been executed. Create a new one." }
+}
+
+/** A session as a projection's handler sees it: a load by id, through the session and so through its identity map. */
+private class SessionProjectionSession(private val session: SessionImpl) : ProjectionSession {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> load(type: Class<T>, id: Any): T? = session.load(type as Class<Any>, id) as T?
 }

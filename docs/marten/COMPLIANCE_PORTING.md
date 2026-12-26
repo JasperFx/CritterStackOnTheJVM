@@ -87,6 +87,16 @@ behaviour and cuts the number of schemas:
   schema by the interop harness.
 - **Register only what the ported facts use.** Where a suite's C# configuration registers something a later node
   provides (the ledger says so under the suite's heading), leave it out until that node.
+- **A theory over the projection lifecycle** (`AggregationConventionCompliance`'s `Live`, `Inline`, `Async`) is a
+  `@ParameterizedTest` over `ProjectionLifecycle` with the rows the JVM has (`@EnumSource(names = ["LIVE",
+  "INLINE"])`), and carries the marker for the row it leaves out (`waits daemon-core: the Async row`). The row
+  picks the store: the Live row runs on the suite's default store, which registers the event types and no
+  projection, and the Inline row calls `use(fixture)` with the store that keeps the suite's aggregates as inline
+  snapshots (`ComplianceAggregationConventionsFixture`, `compliance_aggregation_conventions`).
+- **A suite whose aggregates have `suspend` handlers** (`SelfAggregatingEvolveCompliance`) needs nothing more:
+  `marten`'s tests have `jasperfx-kotlin` on their classpath for the generated `SuspendEvolver`. C#'s
+  `Task EvolveAsync(IEvent e, IQuerySession session)` is `suspend fun evolveAsync(e: EventEnvelope<*>, session:
+  ProjectionSession)`.
 - **Every fact starts on an empty store:** the fixture deletes the store's event data and documents before each fact,
   as `CleanEventDataAsync()` does. Facts still use fresh stream ids and keys, as in C#.
 - **One database, one class at a time.** The stores use the `Db` test fixture's DataSource (`weasel` testFixtures),

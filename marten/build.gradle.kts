@@ -29,6 +29,10 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     kspTest(project(":jasperfx-ksp"))
+    // #46: an aggregate of the tests with a suspend handler, or one that takes a session, gets a generated
+    // SuspendEvolver, which is in jasperfx-kotlin. The library itself runs it as jasperfx's AsyncEvolver and has no
+    // coroutine dependency.
+    testImplementation(project(":jasperfx-kotlin"))
 
     // Marten-shaped test fixtures (Fixtures, Matrix, Accounts) on top of weasel's database plumbing; used by :critterstack-spring, :critterstack-spring-modulith and :spikes.
     testFixturesApi(testFixtures(project(":weasel")))

@@ -527,7 +527,9 @@ abstract class EventStreamReadTestsBase(schema: String, mode: EventAppendMode) :
         assertEquals(4L, session.events.fetchStreamState(streamId)!!.version())
     }
 
-    // =========== the JVM's own: the other identity's id, as Marten 10.7.0 answers it (question 2 on the node)
+    // =========== the JVM's own: the other identity's id. The behaviour follows Marten 10.7.0 (the owner's answer on
+    // the node: follow Marten, no guard beyond it). The missing guard is filed upstream as JasperFx/marten#6462:
+    // revisit these two tests when a Marten release with that fix is taken.
 
     /** Marten binds the empty Guid for a key against a store of Guid ids, and finds nothing. The JVM sends nothing. */
     @Test

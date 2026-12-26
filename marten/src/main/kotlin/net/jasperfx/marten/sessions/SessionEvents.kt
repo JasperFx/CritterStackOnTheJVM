@@ -40,20 +40,92 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
 
     // ---- reads ----
 
-    override fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: UUID): T? {
+    override fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: UUID): T? =
+        aggregateStream(aggregateType, streamId, 0L, null, null, 0L)
+
+    override fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: UUID, version: Long): T? =
+        aggregateStream(aggregateType, streamId, version, null, null, 0L)
+
+    override fun <T : Any> aggregateStream(
+        aggregateType: Class<T>, streamId: UUID, version: Long, timestamp: Instant?, state: T?, fromVersion: Long,
+    ): T? {
         core.assertOpen()
         storage.assertGuidIdentity()
-        return aggregate(aggregateType, streamId, storage.streamEvents(streamId, null, session.tenantId))
+        return aggregate(aggregateType, streamId, version, state, storage.streamEvents(streamId, null, session.tenantId, version, timestamp, fromVersion))
     }
 
-    override fun <T : Any> aggregateStream(aggregateType: Class<T>, streamKey: String): T? {
+    override fun <T : Any> aggregateStream(aggregateType: Class<T>, streamKey: String): T? =
+        aggregateStream(aggregateType, streamKey, 0L, null, null, 0L)
+
+    override fun <T : Any> aggregateStream(aggregateType: Class<T>, streamKey: String, version: Long): T? =
+        aggregateStream(aggregateType, streamKey, version, null, null, 0L)
+
+    override fun <T : Any> aggregateStream(
+        aggregateType: Class<T>, streamKey: String, version: Long, timestamp: Instant?, state: T?, fromVersion: Long,
+    ): T? {
         core.assertOpen()
         storage.assertStringIdentity()
-        return aggregate(aggregateType, streamKey, storage.streamEvents(null, streamKey, session.tenantId))
+        return aggregate(aggregateType, streamKey, version, state, storage.streamEvents(null, streamKey, session.tenantId, version, timestamp, fromVersion))
     }
 
-    private fun <T : Any> aggregate(type: Class<T>, identity: Any, handler: QueryHandler<List<Event<*>>>): T? =
-        storage.aggregate(type, identity, events(handler))
+    // A stream named by a declared stream id type: the value it wraps, then as for that value
+    override fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: Any): T? =
+        aggregateStream(aggregateType, streamId, 0L, null, null, 0L)
+
+    override fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: Any, version: Long): T? =
+        aggregateStream(aggregateType, streamId, version, null, null, 0L)
+
+    override fun <T : Any> aggregateStream(
+        aggregateType: Class<T>, streamId: Any, version: Long, timestamp: Instant?, state: T?, fromVersion: Long,
+    ): T? =
+        when (val id = storage.readStreamIdOf(streamId)) {
+            is UUID -> aggregateStream(aggregateType, id, version, timestamp, state, fromVersion)
+            else -> aggregateStream(aggregateType, id as String, version, timestamp, state, fromVersion)
+        }
+
+    override fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamId: UUID): T? =
+        aggregateStreamToLastKnown(aggregateType, streamId, 0L, null)
+
+    override fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamId: UUID, version: Long, timestamp: Instant?): T? {
+        core.assertOpen()
+        storage.assertGuidIdentity()
+        return aggregateToLastKnown(aggregateType, streamId, version, storage.streamEvents(streamId, null, session.tenantId, version, timestamp, 0L))
+    }
+
+    override fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamKey: String): T? =
+        aggregateStreamToLastKnown(aggregateType, streamKey, 0L, null)
+
+    override fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamKey: String, version: Long, timestamp: Instant?): T? {
+        core.assertOpen()
+        storage.assertStringIdentity()
+        return aggregateToLastKnown(aggregateType, streamKey, version, storage.streamEvents(null, streamKey, session.tenantId, version, timestamp, 0L))
+    }
+
+    override fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamId: Any): T? =
+        aggregateStreamToLastKnown(aggregateType, streamId, 0L, null)
+
+    override fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamId: Any, version: Long, timestamp: Instant?): T? =
+        when (val id = storage.readStreamIdOf(streamId)) {
+            is UUID -> aggregateStreamToLastKnown(aggregateType, id, version, timestamp)
+            else -> aggregateStreamToLastKnown(aggregateType, id as String, version, timestamp)
+        }
+
+    // Marten's AggregateStreamAsync: the one round trip is the bounded read of the stream (#44's statement)
+    private fun <T : Any> aggregate(type: Class<T>, identity: Any, version: Long, state: T?, handler: QueryHandler<List<Event<*>>>): T? {
+        val read = events(handler)
+        if (read.isEmpty()) return state
+        // a version past the end of the stream is no version of it
+        if (version != 0L && version > read[read.size - 1].version()) return null
+        return storage.aggregate(type, identity, read, session.projectionSession, state)
+    }
+
+    // Marten's AggregateStreamToLastKnownAsync
+    private fun <T : Any> aggregateToLastKnown(type: Class<T>, identity: Any, version: Long, handler: QueryHandler<List<Event<*>>>): T? {
+        val read = events(handler)
+        if (read.isEmpty()) return null
+        if (version != 0L && version > read[read.size - 1].version()) return null
+        return storage.aggregateToLastKnown(type, identity, read, session.projectionSession)
+    }
 
     override fun fetchStream(streamId: UUID): List<EventEnvelope<*>> = fetchStream(streamId, 0L, null, 0L)
 
@@ -75,6 +147,23 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         return events(storage.streamEvents(null, streamKey, session.tenantId, version, timestamp, fromVersion))
     }
 
+    // A stream named by a declared stream id type: the value it wraps, then as for that value (what the writes do)
+    override fun fetchStream(streamId: Any): List<EventEnvelope<*>> = fetchStream(streamId, 0L, null, 0L)
+
+    override fun fetchStream(streamId: Any, version: Long): List<EventEnvelope<*>> = fetchStream(streamId, version, null, 0L)
+
+    override fun fetchStream(streamId: Any, version: Long, timestamp: Instant?, fromVersion: Long): List<EventEnvelope<*>> =
+        when (val id = storage.readStreamIdOf(streamId)) {
+            is UUID -> fetchStream(id, version, timestamp, fromVersion)
+            else -> fetchStream(id as String, version, timestamp, fromVersion)
+        }
+
+    override fun fetchStreamState(streamId: Any): StreamState? =
+        when (val id = storage.readStreamIdOf(streamId)) {
+            is UUID -> fetchStreamState(id)
+            else -> fetchStreamState(id as String)
+        }
+
     private fun events(handler: QueryHandler<List<Event<*>>>): List<Event<*>> {
         storage.ensureStorage()
         return session.read(handler) ?: emptyList()
@@ -83,7 +172,8 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     override fun fetchStreamState(streamId: UUID): StreamState? {
         core.assertOpen()
         // Marten 10.7.0 has no guard here, and a Guid against a string store fails in its driver with the same
-        // kind of exception (measured). The question of the guard for a key on a Guid store is the lead's (#44).
+        // kind of exception (measured). A key on a Guid store answers null, below: the owner's answer on #44 is to
+        // follow Marten on both (the missing guard is JasperFx/marten#6462).
         storage.assertGuidIdentity()
         storage.ensureStorage()
         return session.read(storage.streamState(streamId, null, session.tenantId))
@@ -100,14 +190,14 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
     override fun load(eventId: UUID): EventEnvelope<*>? {
         core.assertOpen()
         storage.ensureStorage()
-        return session.read(storage.singleEvent(eventId))
+        return session.read(storage.singleEvent(eventId, session.tenantId))
     }
 
     override fun <T : Any> load(eventType: Class<T>, eventId: UUID): EventEnvelope<T>? {
         core.assertOpen()
         storage.registerLoadedType(eventType)
         storage.ensureStorage()
-        val event = session.read(storage.singleEvent(eventId)) ?: return null
+        val event = session.read(storage.singleEvent(eventId, session.tenantId)) ?: return null
         return storage.typed(eventType, event)
     }
 
@@ -376,7 +466,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
             val version = Capture(storage.streamVersion(id, key, session.tenantId, exclusive))
             if (inline) {
                 val documents = core.store.documents.storageFor(type)
-                val documentId = documents.identityKey(identity)
+                val documentId = documents.streamIdentityKey(identity)
                 if (core.store.options.events.useIdentityMapForAggregates) session.useIdentityMapFor(type)
                 val load = Capture(documents.loadHandler(documentId, session))
                 core.batch.enlist(version)
@@ -401,7 +491,7 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
                 val stored = version.value ?: 0L
                 assertExpectedVersion(type, identity, expected, stored)
                 val read = events.value ?: emptyList()
-                aggregate = storage.aggregate(type, identity, read)
+                aggregate = storage.aggregate(type, identity, read, session.projectionSession)
                 // Marten's completeStream: an append that committed between the two statements is in the events
                 val reached = if (read.isEmpty()) stored else maxOf(stored, read[read.size - 1].version())
                 starting = if (expected == null) reached else stored

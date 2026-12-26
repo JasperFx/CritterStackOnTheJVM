@@ -1,5 +1,8 @@
 package plainjava;
 
+import net.jasperfx.projections.ProjectionSession;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CompletableFuture;
 import net.jasperfx.ConcurrencyException;
 import net.jasperfx.events.EmptyEventStreamException;
 import net.jasperfx.events.Event;
@@ -16,6 +19,7 @@ import net.jasperfx.events.PagedEvents;
 import net.jasperfx.events.StreamAction;
 import net.jasperfx.events.StreamIdentity;
 import net.jasperfx.events.StreamState;
+import net.jasperfx.events.TenancyStyle;
 import net.jasperfx.events.Tombstone;
 import net.jasperfx.marten.BatchResult;
 import net.jasperfx.marten.DocumentSession;
@@ -46,9 +50,11 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
@@ -56,6 +62,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -65,7 +72,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * overload Java can call, with the events one by one or as a collection, and the aggregate is built by an explicit
  * {@code evolve}: the path every language has. The fetches for writing return a handle Java reads and appends
  * through, for an aggregate built live and for one kept inline. The reads (#44) are overloads too: a stream within
- * its bounds, a stream's state as a record, and one event by its id, with or without its type.
+ * its bounds, a stream's state as a record, and one event by its id, with or without its type. Under conjoined
+ * tenancy an event is loaded by its id by a session of its own tenant only (#47).
  */
 class PlainJavaEventTests {
     private static final Instant NOW = Instant.parse("2026-05-06T07:08:09.123456Z");
@@ -147,6 +155,65 @@ class PlainJavaEventTests {
         }
     }
 
+    /** A strong-typed id: a record wrapping the stream's id. The aggregate's id member is of this type. */
+    public record ParcelId(UUID value) {}
+
+    /** An aggregate with a strong-typed id, kept inline: the store wraps the stream's id for it, live and in the document. */
+    public static class Parcel {
+        public ParcelId id;
+        public int version;
+        public int kilometres;
+    }
+
+    public static class ParcelProjection extends SingleStreamProjection<Parcel, ParcelId, Object> {
+        @Override
+        public Parcel evolve(Parcel snapshot, ParcelId id, EventEnvelope<?> event) {
+            Parcel parcel = snapshot == null ? new Parcel() : snapshot;
+            if (event.data() instanceof RideExtended extended) parcel.kilometres += extended.kilometres;
+            return parcel;
+        }
+    }
+
+    /** A document a projection reads through the session it is handed. */
+    public static class RiderProfile {
+        public String id;
+        public String city;
+        public RiderProfile() { }
+        public RiderProfile(String id, String city) { this.id = id; this.city = city; }
+    }
+
+    /** What the asynchronous projection keeps: the rider's city, read from a document, and the last event's metadata. */
+    public static class RideAudit {
+        public UUID id;
+        public long version;
+        public String city;
+        public int events;
+        public UUID lastEventId;
+        public Instant lastEventAt;
+    }
+
+    /**
+     * The asynchronous path a Java caller has: {@code evolveAsync}, handed the event in its wrapper and a session,
+     * completing on another thread. The store waits for each event's stage before it applies the next.
+     */
+    public static class RideAuditProjection extends SingleStreamProjection<RideAudit, UUID, Object> {
+        @Override
+        public CompletionStage<RideAudit> evolveAsync(RideAudit snapshot, UUID id, ProjectionSession session, EventEnvelope<?> event) {
+            if (event.data() instanceof RideCancelled) return CompletableFuture.completedFuture(null);
+            return CompletableFuture.supplyAsync(() -> {
+                RideAudit audit = snapshot == null ? new RideAudit() : snapshot;
+                if (event.data() instanceof RideRequested requested) {
+                    RiderProfile profile = session.load(RiderProfile.class, requested.rider);
+                    audit.city = profile == null ? null : profile.city;
+                }
+                audit.events++;
+                audit.lastEventId = event.id();
+                audit.lastEventAt = event.timestamp();
+                return audit;
+            });
+        }
+    }
+
     private static PGSimpleDataSource dataSource() {
         boolean pg15 = "15".equals(System.getProperty("spike.pg"));
         String database = System.getenv("SPIKE_DATABASE") == null || System.getenv("SPIKE_DATABASE").isBlank() ? "spike" : System.getenv("SPIKE_DATABASE");
@@ -182,7 +249,10 @@ class PlainJavaEventTests {
             .buildStore();
         inlineStore = StoreOptions.builder(dataSource())
             .databaseSchemaName("plain_java_events_inline")
-            .projections(projections -> projections.add(new RideSummaryProjection(), ProjectionLifecycle.INLINE))
+            .projections(projections -> projections
+                .add(new RideSummaryProjection(), ProjectionLifecycle.INLINE)
+                .add(new ParcelProjection(), ProjectionLifecycle.INLINE)
+                .add(new RideAuditProjection(), ProjectionLifecycle.INLINE))
             .buildStore();
     }
 
@@ -319,6 +389,55 @@ class PlainJavaEventTests {
             events.startStream(held, List.of(new RideRequested("mo")));
             session.saveChanges();
             assertEquals(1, events.fetchStream((UUID) held).size());
+        }
+    }
+
+    /** #44: what the writes take, the reads take, alone, in a batch and as a plan. */
+    @Test
+    void a_declared_record_names_the_stream_in_every_read() {
+        UUID value = UUID.randomUUID();
+        RideId id = new RideId(value);
+        try (DocumentSession session = store.lightweightSession()) {
+            EventStoreOperations events = session.getEvents();
+            events.startStream(Ride.class, id, new RideRequested("kit"), new RideExtended(1), new RideExtended(2));
+            session.saveChanges();
+
+            assertEquals(Arrays.asList(1L, 2L, 3L), versions(events.fetchStream(id)));
+            assertEquals(Arrays.asList(1L, 2L), versions(events.fetchStream(id, 2)));
+            assertEquals(Arrays.asList(2L, 3L), versions(events.fetchStream(id, 0, null, 2)));
+            StreamState state = events.fetchStreamState(id);
+            assertEquals(3L, state.version());
+            assertEquals(value, state.id());
+            assertEquals(events.fetchStreamState(value), state);
+            Ride ride = events.aggregateStream(Ride.class, id);
+            assertEquals(value, ride.id);
+            assertEquals(events.aggregateStream(Ride.class, value).rider, ride.rider);
+
+            // in a batch, and as a plan
+            QueryBatch batch = session.createBatchQuery();
+            BatchResult<List<EventEnvelope<?>>> batched = batch.getEvents().fetchStream(id, 2);
+            BatchResult<StreamState> batchedState = batch.getEvents().fetchStreamState(id);
+            BatchResult<List<EventEnvelope<?>>> planned = batch.queryByPlan(new FetchStreamPlan(id, 0, null, 3));
+            batch.execute();
+            assertEquals(Arrays.asList(1L, 2L), versions(batched.get()));
+            assertEquals(3L, batchedState.get().version());
+            assertEquals(Arrays.asList(3L), versions(planned.get()));
+            assertEquals(3L, session.queryByPlan(new FetchStreamStatePlan(id)).version());
+            assertEquals(3, session.queryByPlan(new FetchStreamPlan(id)).size());
+
+            // a value that is no stream id compiles here and is refused at the call: an event, a number, a list
+            IllegalArgumentException refused =
+                assertThrows(IllegalArgumentException.class, () -> events.fetchStream(new RideReassigned(value)));
+            assertTrue(refused.getMessage().startsWith("A plainjava.PlainJavaEventTests$RideReassigned was given where the stream id is expected."),
+                refused.getMessage());
+            assertFalse(refused.getMessage().contains(value.toString()), refused.getMessage());
+            assertThrows(IllegalArgumentException.class, () -> events.fetchStream(2));
+            assertThrows(IllegalArgumentException.class, () -> events.fetchStream(2, 3));
+            assertThrows(IllegalArgumentException.class, () -> events.fetchStreamState(List.of(value)));
+            assertThrows(IllegalArgumentException.class, () -> events.aggregateStream(Ride.class, 2));
+            // a plain id held as an Object is taken
+            Object held = value;
+            assertEquals(3, events.fetchStream(held).size());
         }
     }
 
@@ -693,6 +812,147 @@ class PlainJavaEventTests {
         }
     }
 
+    // ------------------------------------------------------------ #46: live aggregation within bounds
+
+    @Test
+    void a_stream_is_aggregated_up_to_a_version_or_a_time_onto_a_state_and_to_its_last_known_aggregate() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("eve"), new RideExtended(3), new RideExtended(4), new RideCancelled());
+            session.saveChanges();
+        }
+        try (QuerySession session = store.querySession()) {
+            QueryEventStore events = session.getEvents();
+            // every event: the last one ends the aggregate
+            assertNull(events.aggregateStream(Ride.class, id));
+
+            // up to a version
+            Ride atThree = events.aggregateStream(Ride.class, id, 3);
+            assertEquals(7, atThree.kilometres);
+            assertEquals("eve", atThree.rider);
+            assertEquals(id, atThree.id);
+            // a version past the end of the stream is no version of it
+            assertNull(events.aggregateStream(Ride.class, id, 9));
+
+            // Marten's four bounds in Marten's order: version, timestamp, state, fromVersion. The store's clock is
+            // fixed, so every event is at NOW
+            assertEquals(3, events.aggregateStream(Ride.class, id, 2, NOW, null, 0).kilometres);
+            assertNull(events.aggregateStream(Ride.class, id, 0, NOW.minusSeconds(1), null, 0));
+
+            // onto a state, from a version: the events from 3 on, less the last
+            Ride state = new Ride();
+            state.rider = "kept";
+            state.kilometres = 100;
+            Ride evolved = events.aggregateStream(Ride.class, id, 3, null, state, 3);
+            assertSame(state, evolved);
+            assertEquals(104, evolved.kilometres);
+            assertEquals("kept", evolved.rider);
+            // no event in the bounds: the state, as it was handed over
+            Ride untouched = new Ride();
+            assertSame(untouched, events.aggregateStream(Ride.class, id, 0, null, untouched, 5));
+            assertNull(untouched.id);
+
+            // the last aggregate the stream had
+            Ride lastKnown = events.aggregateStreamToLastKnown(Ride.class, id);
+            assertEquals(7, lastKnown.kilometres);
+            assertEquals(id, lastKnown.id);
+            assertEquals(3, events.aggregateStreamToLastKnown(Ride.class, id, 2, null).kilometres);
+            assertNull(events.aggregateStreamToLastKnown(Ride.class, id, 0, NOW.minusSeconds(1)));
+            assertNull(events.aggregateStreamToLastKnown(Ride.class, id, 9, null));
+            assertNull(events.aggregateStreamToLastKnown(Ride.class, UUID.randomUUID()));
+
+            // the stream named by a declared record, in every form
+            RideId rideId = new RideId(id);
+            assertEquals(7, events.aggregateStream(Ride.class, rideId, 3).kilometres);
+            assertEquals(7, events.aggregateStream(Ride.class, rideId, 3, NOW, null, 0).kilometres);
+            assertEquals(7, events.aggregateStreamToLastKnown(Ride.class, rideId).kilometres);
+            assertEquals(3, events.aggregateStreamToLastKnown(Ride.class, rideId, 2, null).kilometres);
+            assertThrows(IllegalArgumentException.class, () -> events.aggregateStreamToLastKnown(Ride.class, 2));
+        }
+    }
+
+    @Test
+    void a_stream_named_by_a_string_is_aggregated_within_the_same_bounds() {
+        String key = "ride/" + UUID.randomUUID();
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            session.getEvents().startStream(KeyedRide.class, key, new RideExtended(1), new RideExtended(2), new RideExtended(4));
+            session.saveChanges();
+        }
+        try (QuerySession session = keyedStore.querySession()) {
+            QueryEventStore events = session.getEvents();
+            assertEquals(3, events.aggregateStream(KeyedRide.class, key, 2).kilometres);
+            assertNull(events.aggregateStream(KeyedRide.class, key, 4));
+            KeyedRide state = new KeyedRide();
+            state.kilometres = 10;
+            assertEquals(16, events.aggregateStream(KeyedRide.class, key, 0, null, state, 2).kilometres);
+            assertEquals(key, state.id);
+            assertEquals(7, events.aggregateStreamToLastKnown(KeyedRide.class, key).kilometres);
+            assertEquals(1, events.aggregateStreamToLastKnown(KeyedRide.class, key, 1, null).kilometres);
+            assertNull(events.aggregateStreamToLastKnown(KeyedRide.class, key + "/nobody"));
+        }
+    }
+
+    @Test
+    void an_aggregate_with_a_strong_typed_id_takes_the_streams_id_live_and_as_an_inline_snapshot() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            session.getEvents().startStream(Parcel.class, id, new RideExtended(5), new RideExtended(6));
+            session.saveChanges();
+            session.getEvents().append(id, new RideExtended(7));
+            session.saveChanges();
+        }
+        try (QuerySession session = inlineStore.querySession()) {
+            // the snapshot is a document keyed by the wrapped id
+            Parcel stored = session.load(Parcel.class, new ParcelId(id));
+            assertEquals(new ParcelId(id), stored.id);
+            assertEquals(18, stored.kilometres);
+            assertEquals(3, stored.version);
+
+            // and a live fold writes the wrapped id and the version of the last event read
+            Parcel live = session.getEvents().aggregateStream(Parcel.class, id, 2);
+            assertEquals(new ParcelId(id), live.id);
+            assertEquals(11, live.kilometres);
+            assertEquals(2, live.version);
+            assertEquals(18, session.getEvents().aggregateStreamToLastKnown(Parcel.class, id).kilometres);
+        }
+    }
+
+    @Test
+    void an_asynchronous_projection_reads_through_the_session_and_takes_the_event_in_its_wrapper_live_and_inline() {
+        UUID id = UUID.randomUUID();
+        UUID lastEventId;
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            session.store(new RiderProfile("zoe", "Oslo"));
+            session.saveChanges();
+            StreamAction started = session.getEvents().startStream(RideAudit.class, id, new RideRequested("zoe"), new RideExtended(5));
+            session.saveChanges();
+            lastEventId = started.events().get(1).id();
+        }
+        try (QuerySession session = inlineStore.querySession()) {
+            // inline: written by the save, by a handler that finished on another thread
+            RideAudit stored = session.load(RideAudit.class, id);
+            assertEquals("Oslo", stored.city);
+            assertEquals(2, stored.events);
+            assertEquals(lastEventId, stored.lastEventId);
+            assertEquals(2L, stored.version);
+
+            // live: the same fold, within bounds and to the last known aggregate
+            RideAudit live = session.getEvents().aggregateStream(RideAudit.class, id);
+            assertEquals("Oslo", live.city);
+            assertEquals(lastEventId, live.lastEventId);
+            // the stored event's time is cut to microseconds, as the column holds it; the save's own event still has the clock's
+            assertEquals(stored.lastEventAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS), live.lastEventAt);
+            assertEquals(1, session.getEvents().aggregateStream(RideAudit.class, id, 1).events);
+        }
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            session.getEvents().append(id, new RideCancelled());
+            session.saveChanges();
+            assertNull(session.load(RideAudit.class, id));
+            assertNull(session.getEvents().aggregateStream(RideAudit.class, id));
+            assertEquals(2, session.getEvents().aggregateStreamToLastKnown(RideAudit.class, id).events);
+        }
+    }
+
     // ------------------------------------------------------------ #44: the reads
 
     @Test
@@ -935,6 +1195,99 @@ class PlainJavaEventTests {
             }
         } finally {
             queried.close();
+        }
+    }
+
+    // ------------------------------------------------------------ #47: one event by its id under conjoined tenancy
+
+    /** A query session of {@code tenant}, or of the default tenant for null. */
+    private static QuerySession querySessionOf(DocumentStore store, String tenant) {
+        return tenant == null ? store.querySession() : store.querySession(tenant);
+    }
+
+    /** A document session of {@code tenant}, or of the default tenant for null. */
+    private static DocumentSession documentSessionOf(DocumentStore store, String tenant) {
+        return tenant == null ? store.lightweightSession() : store.lightweightSession(tenant);
+    }
+
+    /** The rider of the event a tenant writes; the default tenant's is "nobody". */
+    private static String riderOf(String tenant) {
+        return tenant == null ? "nobody" : tenant;
+    }
+
+    /** Every event of {@code eventIds} loaded by {@code session}, alone with and without its type and in one batch. */
+    private static void assertLoadsItsOwnTenantsEventsOnly(QuerySession session, String reader, String[] writers, UUID[] eventIds) {
+        QueryEventStore events = session.getEvents();
+        for (int i = 0; i < writers.length; i++) {
+            String what = "a session of the tenant " + reader + ", the event of the tenant " + writers[i];
+            EventEnvelope<?> untyped = events.load(eventIds[i]);
+            EventEnvelope<RideRequested> typed = events.load(RideRequested.class, eventIds[i]);
+            if (Objects.equals(reader, writers[i])) {
+                assertEquals(eventIds[i], untyped.id(), what);
+                assertEquals(riderOf(writers[i]), typed.data().rider, what);
+            } else {
+                // as an id that names no event
+                assertNull(untyped, what);
+                assertNull(typed, what);
+            }
+        }
+
+        QueryBatch batch = session.createBatchQuery();
+        List<BatchResult<EventEnvelope<?>>> loaded = new ArrayList<>();
+        for (UUID eventId : eventIds) loaded.add(batch.getEvents().load(eventId));
+        long before = session.getRequestCount();
+        batch.execute();
+        assertEquals(before + 1, session.getRequestCount());
+        for (int i = 0; i < writers.length; i++) {
+            String what = "a batch of a session of the tenant " + reader + ", the event of the tenant " + writers[i];
+            if (Objects.equals(reader, writers[i])) assertEquals(eventIds[i], loaded.get(i).get().id(), what);
+            else assertNull(loaded.get(i).get(), what);
+        }
+    }
+
+    @Test
+    void under_conjoined_tenancy_an_event_is_loaded_by_its_id_by_a_session_of_its_tenant_only() throws SQLException {
+        try (Connection conn = dataSource().getConnection(); Statement statement = conn.createStatement()) {
+            statement.execute("drop schema if exists plain_java_events_tenancy cascade");
+            statement.execute("drop schema if exists plain_java_events_tenancy_keyed cascade");
+        }
+        for (StreamIdentity identity : StreamIdentity.values()) {
+            String schema = identity == StreamIdentity.AS_GUID ? "plain_java_events_tenancy" : "plain_java_events_tenancy_keyed";
+            DocumentStore tenanted = StoreOptions.builder(dataSource())
+                .databaseSchemaName(schema)
+                .events(events -> events
+                    .tenancyStyle(TenancyStyle.CONJOINED)
+                    .streamIdentity(identity)
+                    .addEventTypes(List.of(RideRequested.class, RideExtended.class)))
+                .buildStore();
+            try {
+                // one stream id (or key) under two tenants and under the default tenant, which is a session with no tenant
+                UUID stream = UUID.randomUUID();
+                String[] writers = {"red", "blue", null};
+                UUID[] eventIds = new UUID[writers.length];
+                for (int i = 0; i < writers.length; i++) {
+                    try (DocumentSession session = documentSessionOf(tenanted, writers[i])) {
+                        RideRequested requested = new RideRequested(riderOf(writers[i]));
+                        StreamAction start = identity == StreamIdentity.AS_GUID
+                            ? session.getEvents().startStream(stream, requested, new RideExtended(i))
+                            : session.getEvents().startStream("ride/" + stream, requested, new RideExtended(i));
+                        session.saveChanges();
+                        eventIds[i] = start.events().get(0).id();
+                    }
+                }
+
+                // a session of each writer, of a tenant nobody wrote as, and of the default tenant
+                for (String reader : new String[] {"red", "blue", "green", null}) {
+                    try (QuerySession session = querySessionOf(tenanted, reader)) {
+                        assertLoadsItsOwnTenantsEventsOnly(session, reader, writers, eventIds);
+                    }
+                    try (DocumentSession session = documentSessionOf(tenanted, reader)) {
+                        assertLoadsItsOwnTenantsEventsOnly(session, reader, writers, eventIds);
+                    }
+                }
+            } finally {
+                tenanted.close();
+            }
         }
     }
 

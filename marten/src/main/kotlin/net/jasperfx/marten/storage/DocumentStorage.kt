@@ -212,6 +212,13 @@ internal interface DocumentStorage<T : Any> {
      */
     fun identityKey(id: Any): Any = id
 
+    /**
+     * A stream's `UUID` or `String` key as the id of the snapshot built from that stream: the value itself, or the
+     * type the id member wraps it in (a strong-typed id). Refuses a stream id the member cannot hold, as [identityKey]
+     * refuses an id of another type.
+     */
+    fun streamIdentityKey(streamId: Any): Any = identityKey(streamId)
+
     /** The operation that inserts [document], and fails the save with a `DocumentAlreadyExistsException` when its id is stored. */
     fun insert(document: T, session: StorageSession): StorageOperation
 
@@ -280,6 +287,7 @@ internal class SubClassDocumentStorage<T : R, R : Any>(override val documentType
     override fun setIdentity(document: T, id: Any) = root.setIdentity(document, id)
     override fun applyStreamVersion(document: T, version: Long) = root.applyStreamVersion(document, version)
     override fun identityKey(id: Any): Any = root.identityKey(id)
+    override fun streamIdentityKey(streamId: Any): Any = root.streamIdentityKey(streamId)
 
     override fun loadHandler(id: Any, session: StorageSession): QueryHandler<T> {
         val inner = root.loadHandler(id, session)

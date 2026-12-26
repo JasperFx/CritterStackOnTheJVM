@@ -35,6 +35,9 @@ public class Event<T> implements EventEnvelope<T> {
     private boolean archived;
     private boolean skipped;
     private String aggregateTypeName;
+    // The position the event had among the events of one inline pass, which orders events that have no sequence
+    // yet (JasperFx's IInlineOrdinal). Set by EventSlice.markInlineOrder; never stored.
+    private Integer inlineOrdinal;
 
     public Event(T data) {
         this.data = Objects.requireNonNull(data, "data");
@@ -165,11 +168,19 @@ public class Event<T> implements EventEnvelope<T> {
      * {@code WithData}.
      */
     public <U> Event<U> withData(U data) {
-        return new Event<>(data)
+        var clone = new Event<>(data)
                 .id(id).sequence(sequence).tenantId(tenantId).version(version)
                 .streamId(streamId).streamKey(streamKey).timestamp(timestamp).headers(headers)
                 .correlationId(correlationId).causationId(causationId);
+        // a copy folds right behind its source in an inline pass, as it does in the daemon where it shares the
+        // source's sequence
+        clone.inlineOrdinal(inlineOrdinal);
+        return clone;
     }
+
+    Integer inlineOrdinal() { return inlineOrdinal; }
+
+    void inlineOrdinal(Integer inlineOrdinal) { this.inlineOrdinal = inlineOrdinal; }
 
     @Override
     public boolean equals(Object other) {

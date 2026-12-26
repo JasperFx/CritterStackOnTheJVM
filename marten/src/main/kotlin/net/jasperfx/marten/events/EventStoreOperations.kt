@@ -28,8 +28,89 @@ interface QueryEventStore {
      */
     fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: UUID): T?
 
+    /** [aggregateStream] as the stream was at [version]: null when the stream never reached that version. */
+    fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: UUID, version: Long): T?
+
+    /**
+     * [aggregateStream] within the bounds Marten's `AggregateStreamAsync<T>(Guid, long version = 0, DateTimeOffset?
+     * timestamp = null, T? state = null, long fromVersion = 0)` takes, in Marten's order. One round trip.
+     *
+     * - [version]: the events up to that version. A version the stream has not reached gives null, whatever [state] is.
+     * - [timestamp]: the events stamped no later, as [fetchStream] filters them.
+     * - [state]: the aggregate the events are applied to, in place of a new one: a snapshot the application kept.
+     *   When the bounds read no event, [state] itself is returned.
+     * - [fromVersion]: the events from that version on: the version after the one [state] was built at.
+     *
+     * 0 and null are no bound.
+     */
+    fun <T : Any> aggregateStream(
+        aggregateType: Class<T>,
+        streamId: UUID,
+        version: Long = 0,
+        timestamp: Instant? = null,
+        state: T? = null,
+        fromVersion: Long = 0,
+    ): T?
+
     /** [aggregateStream] for a store whose streams are named by a string: Marten's `AggregateStreamAsync<T>(string)`. */
     fun <T : Any> aggregateStream(aggregateType: Class<T>, streamKey: String): T?
+
+    /** [aggregateStream] of a stream named by a string, as the stream was at [version]. */
+    fun <T : Any> aggregateStream(aggregateType: Class<T>, streamKey: String, version: Long): T?
+
+    /** [aggregateStream] of a stream named by a string, within Marten's bounds. */
+    fun <T : Any> aggregateStream(
+        aggregateType: Class<T>,
+        streamKey: String,
+        version: Long = 0,
+        timestamp: Instant? = null,
+        state: T? = null,
+        fromVersion: Long = 0,
+    ): T?
+
+    /** [aggregateStream] with the stream named by a value of a declared stream id type; see [fetchStream]. */
+    fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: Any): T?
+
+    /** [aggregateStream] by a declared stream id type, as the stream was at [version]. */
+    fun <T : Any> aggregateStream(aggregateType: Class<T>, streamId: Any, version: Long): T?
+
+    /** [aggregateStream] by a declared stream id type, within Marten's bounds. */
+    fun <T : Any> aggregateStream(
+        aggregateType: Class<T>,
+        streamId: Any,
+        version: Long = 0,
+        timestamp: Instant? = null,
+        state: T? = null,
+        fromVersion: Long = 0,
+    ): T?
+
+    /**
+     * The aggregate of [aggregateType] as it last was: Marten's `AggregateStreamToLastKnownAsync<T>(Guid)`. Where
+     * [aggregateStream] gives null because the stream's last events deleted the aggregate (an `evolve` or an `apply`
+     * that returns null, a `shouldDelete`), this gives the aggregate built from the longest run of the stream's
+     * first events that leaves one. Null for a stream with no event, and when no event ever made an aggregate. One
+     * round trip.
+     */
+    fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamId: UUID): T?
+
+    /**
+     * [aggregateStreamToLastKnown] within the two bounds Marten's takes (`long version = 0, DateTimeOffset? timestamp
+     * = null`): the events up to [version], stamped no later than [timestamp]. A version the stream has not
+     * reached gives null.
+     */
+    fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamId: UUID, version: Long = 0, timestamp: Instant? = null): T?
+
+    /** [aggregateStreamToLastKnown] for a store whose streams are named by a string. */
+    fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamKey: String): T?
+
+    /** [aggregateStreamToLastKnown] of a stream named by a string, within Marten's two bounds. */
+    fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamKey: String, version: Long = 0, timestamp: Instant? = null): T?
+
+    /** [aggregateStreamToLastKnown] with the stream named by a value of a declared stream id type; see [fetchStream]. */
+    fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamId: Any): T?
+
+    /** [aggregateStreamToLastKnown] by a declared stream id type, within Marten's two bounds. */
+    fun <T : Any> aggregateStreamToLastKnown(aggregateType: Class<T>, streamId: Any, version: Long = 0, timestamp: Instant? = null): T?
 
     /**
      * The events of the stream [streamId] in the order they were appended, archived ones left out; empty for a
@@ -73,6 +154,24 @@ interface QueryEventStore {
     fun fetchStream(streamKey: String, version: Long = 0, timestamp: Instant? = null, fromVersion: Long = 0): List<EventEnvelope<*>>
 
     /**
+     * [fetchStream] with the stream named by a value of a declared stream id type (`events.streamIdType`): a type
+     * of the application's own that wraps one `UUID` or one `String`, whichever names this store's streams. The
+     * stream read is the one the wrapped value names, and everything else is as for that value: what the writes
+     * take, the reads take. A `UUID` or a `String` held in a variable of a wider type is taken too. **Any other
+     * argument is refused** (`IllegalArgumentException`, naming its type and never its value) before anything is
+     * sent: a number, an event, a collection of ids.
+     *
+     * One event is loaded by its own id, a `UUID`, and by nothing else ([load]).
+     */
+    fun fetchStream(streamId: Any): List<EventEnvelope<*>>
+
+    /** [fetchStream] up to a version, with the stream named by a value of a declared stream id type. */
+    fun fetchStream(streamId: Any, version: Long): List<EventEnvelope<*>>
+
+    /** [fetchStream] within bounds, with the stream named by a value of a declared stream id type. */
+    fun fetchStream(streamId: Any, version: Long = 0, timestamp: Instant? = null, fromVersion: Long = 0): List<EventEnvelope<*>>
+
+    /**
      * What the store keeps about the stream [streamId] apart from its events (its version, the aggregate type it
      * was started as, when it was started and last appended to, whether it is archived), or null for a stream that
      * is not stored: Marten's `FetchStreamStateAsync(Guid)`. One round trip, and no event is read.
@@ -85,12 +184,18 @@ interface QueryEventStore {
     /** [fetchStreamState] for a store whose streams are named by a string: Marten's `FetchStreamStateAsync(string)`. */
     fun fetchStreamState(streamKey: String): StreamState?
 
+    /** [fetchStreamState] with the stream named by a value of a declared stream id type; see [fetchStream]. */
+    fun fetchStreamState(streamId: Any): StreamState?
+
     /**
      * The event with the id [eventId], with its metadata, or null when there is none: Marten's `LoadAsync(Guid)`.
      * One round trip.
      *
-     * An event is named by its id alone, as in Marten: an archived event and one marked as skipped are returned
-     * (the event says `isArchived`), and so is an event of another tenant.
+     * An archived event and one marked as skipped are returned (the event says `isArchived`), as in Marten.
+     *
+     * Under conjoined tenancy the event is the session's tenant's: the id of another tenant's event answers null,
+     * as an id no event has, and the default tenant's session reads the default tenant's events only. Marten
+     * 10.7.0 loads an event of any tenant (JasperFx/marten#6464).
      */
     fun load(eventId: UUID): EventEnvelope<*>?
 
@@ -301,11 +406,31 @@ interface EventStoreOperations : QueryEventStore {
     fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamKey: String): EventStream<T>
 }
 
-/** `session.events.aggregateStream<Trip>(id)`. */
-inline fun <reified T : Any> QueryEventStore.aggregateStream(streamId: UUID): T? = aggregateStream(T::class.java, streamId)
+/** `session.events.aggregateStream<Trip>(id)`, and with Marten's bounds by name: `aggregateStream<Trip>(id, version = 3)`. */
+inline fun <reified T : Any> QueryEventStore.aggregateStream(
+    streamId: UUID,
+    version: Long = 0,
+    timestamp: Instant? = null,
+    state: T? = null,
+    fromVersion: Long = 0,
+): T? = aggregateStream(T::class.java, streamId, version, timestamp, state, fromVersion)
 
-/** `session.events.aggregateStream<Trip>(key)`. */
-inline fun <reified T : Any> QueryEventStore.aggregateStream(streamKey: String): T? = aggregateStream(T::class.java, streamKey)
+/** `session.events.aggregateStream<Trip>(key)`, and with Marten's bounds by name. */
+inline fun <reified T : Any> QueryEventStore.aggregateStream(
+    streamKey: String,
+    version: Long = 0,
+    timestamp: Instant? = null,
+    state: T? = null,
+    fromVersion: Long = 0,
+): T? = aggregateStream(T::class.java, streamKey, version, timestamp, state, fromVersion)
+
+/** `session.events.aggregateStreamToLastKnown<Trip>(id)`, and with Marten's two bounds by name. */
+inline fun <reified T : Any> QueryEventStore.aggregateStreamToLastKnown(streamId: UUID, version: Long = 0, timestamp: Instant? = null): T? =
+    aggregateStreamToLastKnown(T::class.java, streamId, version, timestamp)
+
+/** `session.events.aggregateStreamToLastKnown<Trip>(key)`, and with Marten's two bounds by name. */
+inline fun <reified T : Any> QueryEventStore.aggregateStreamToLastKnown(streamKey: String, version: Long = 0, timestamp: Instant? = null): T? =
+    aggregateStreamToLastKnown(T::class.java, streamKey, version, timestamp)
 
 /** [QueryEventStore.load] with the event type from the call site: `session.events.load<TripStarted>(eventId)`. */
 inline fun <reified T : Any> QueryEventStore.load(eventId: UUID): EventEnvelope<T>? = load(T::class.java, eventId)

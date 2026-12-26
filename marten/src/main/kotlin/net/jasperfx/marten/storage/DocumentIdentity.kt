@@ -90,6 +90,23 @@ internal class DocumentIdentity<T : Any> private constructor(
     }
 
     /**
+     * [streamId], a stream's `UUID` or `String` key, as this identity's member holds it: the value itself, or the
+     * wrapping type around it (Marten's `SetIdentityFromGuid` / `SetIdentityFromString` on a value-type identified
+     * storage). Null when the member can hold no id of that kind: another id type, or a wrapping type with no
+     * constructor taking the value.
+     */
+    fun ofStream(streamId: Any): Any? {
+        if (declaredType.isInstance(streamId)) return streamId
+        if (unwrap == null || wrap == null) return null
+        val fits = when (columnType) {
+            IdColumnType.UUID -> streamId is UUID
+            IdColumnType.STRING -> streamId is String
+            else -> false
+        }
+        return if (fits) wrap.invoke(streamId) else null
+    }
+
+    /**
      * True for null, the nil `UUID`, an empty `String`, .NET's default day, a number at zero or below, and a wrapping
      * type that holds one of them (a wrapped number only at zero).
      */

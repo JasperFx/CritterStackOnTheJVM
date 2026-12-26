@@ -97,15 +97,14 @@ class AggregateRepository(private val store: DocumentStore) {
         aggregate.clearUncommittedEvents()
     }
 
-    fun load(id: String): Invoice = store.lightweightSession(serializable()).use { session ->
-        session.events.aggregateStream(Invoice::class.java, id) ?: throw IllegalStateException("No aggregate by id $id.")
+    fun load(id: String, version: Long? = null): Invoice = store.lightweightSession(serializable()).use { session ->
+        session.events.aggregateStream(Invoice::class.java, id, version ?: 0) ?: throw IllegalStateException("No aggregate by id $id.")
     }
 }
 
 /**
  * An aggregate and a repository over the event store (#43), in the schema `events_aggregate_repository`: Marten
- * 10.7.0's `ScenarioAggregateAndRepository`, by name. `CanStoreAndHydrateAggregatePreviousVersion` aggregates a
- * stream at an earlier version, which is the reads node's.
+ * 10.7.0's `ScenarioAggregateAndRepository`, by name.
  */
 class ScenarioAggregateAndRepositoryTests : OneOffConfigurationsContext("events_aggregate_repository") {
     private fun theStore(): DocumentStore = storeOptions { options ->
@@ -132,6 +131,17 @@ class ScenarioAggregateAndRepositoryTests : OneOffConfigurationsContext("events_
 
         assertEquals(invoice.toString(), invoiceFromRepository.toString())
         assertEquals(0, invoice.total.compareTo(invoiceFromRepository.total))
+    }
+
+    @Test
+    fun CanStoreAndHydrateAggregatePreviousVersion() {
+        val repository = AggregateRepository(theStore())
+        val invoice = createInvoice()
+        repository.store(invoice)
+
+        val invoiceFromRepository = repository.load(invoice.id, 2)
+
+        assertEquals(0, BigDecimal(124).compareTo(invoiceFromRepository.total))
     }
 
     @Test

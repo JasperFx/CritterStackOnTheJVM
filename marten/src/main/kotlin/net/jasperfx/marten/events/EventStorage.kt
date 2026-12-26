@@ -21,6 +21,7 @@ import net.jasperfx.events.UnknownEventTypeException
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.marten.EventMetadataOptions
 import net.jasperfx.marten.EventStoreOptions
+import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.marten.Version
@@ -32,9 +33,7 @@ import net.jasperfx.marten.storage.DocumentMembers
 import net.jasperfx.marten.storage.IdColumnType
 import net.jasperfx.marten.storage.MartenDatabase
 import net.jasperfx.marten.storage.NpgsqlMoments
-import net.jasperfx.projections.Evolver
-import net.jasperfx.projections.Evolvers
-import net.jasperfx.projections.Identity
+import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.DbObjectName
@@ -170,10 +169,10 @@ internal class EventStorage(
 
     // How the events of a type are applied, by aggregate type. Written once per type, at its first aggregation; read
     // on every aggregation. Per store: two stores may register different projections for one type.
-    private val evolvers = ClassLookup<Evolver<*>>()
+    private val evolvers = ClassLookup<AggregateEvolver<*>>()
 
-    // The member a live aggregate's stream id is written to, by aggregate type; NO_MEMBER for a type with none.
-    private val identities = ClassLookup<DocumentMember>()
+    // The id of a live aggregate, by aggregate type (a DocumentIdentity); NO_IDENTITY for a type with none.
+    private val identities = ClassLookup<Any>()
 
     // The member a live aggregate's version is written to, by aggregate type; NO_MEMBER for a type with none.
     private val versions = ClassLookup<DocumentMember>()
@@ -203,13 +202,27 @@ internal class EventStorage(
      * (`events.streamIdType`). Any other argument is refused, by its type and never by its value: where a stream id
      * is expected, a value of a type nobody declared is most often the first event of a call that left the id out.
      */
-    fun streamIdOf(streamId: Any): Any {
+    fun streamIdOf(streamId: Any): Any = streamIdOf(streamId, reading = false)
+
+    /**
+     * [streamIdOf] for a read (#44): the same values are taken and the same refused, and the refusal says what a
+     * read is given, where a write's says that the id is probably missing ahead of the events.
+     */
+    fun readStreamIdOf(streamId: Any): Any = streamIdOf(streamId, reading = true)
+
+    private fun streamIdOf(streamId: Any, reading: Boolean): Any {
         if (streamId is UUID || streamId is String) return streamId
         val type = streamId.javaClass
         val unwrap = streamIdTypes[type] ?: throw IllegalArgumentException(
-            "A ${type.typeName} was given where the stream id is expected. The stream id is probably missing from this call: " +
-                "it comes first, and the events follow it. If ${type.typeName} is the type of a stream id, declare it " +
-                "where the store is configured, with events.streamIdType(...)",
+            if (reading) {
+                "A ${type.typeName} was given where the stream id is expected. A stream is read by its UUID or its String key, " +
+                    "or by a value of a declared stream id type. If ${type.typeName} is the type of a stream id, declare it " +
+                    "where the store is configured, with events.streamIdType(...)"
+            } else {
+                "A ${type.typeName} was given where the stream id is expected. The stream id is probably missing from this call: " +
+                    "it comes first, and the events follow it. If ${type.typeName} is the type of a stream id, declare it " +
+                    "where the store is configured, with events.streamIdType(...)"
+            },
         )
         return unwrap(streamId) ?: throw IllegalArgumentException("The ${type.typeName} given as the stream id wraps null")
     }
@@ -319,8 +332,11 @@ internal class EventStorage(
     /** The stream's row as its state, or null: Marten's `FetchStreamStateAsync`. */
     fun streamState(id: UUID?, key: String?, tenantId: String): QueryHandler<StreamState> = StreamStateRead(this, id, key, tenantId)
 
-    /** The event of that id, or null: Marten's `LoadAsync(Guid)`. */
-    fun singleEvent(eventId: UUID): QueryHandler<Event<*>> = SingleEvent(this, eventId)
+    /**
+     * The event of that id, or null: Marten's `LoadAsync(Guid)`. Under conjoined tenancy only an event of
+     * [tenantId], the session's tenant (#47).
+     */
+    fun singleEvent(eventId: UUID, tenantId: String): QueryHandler<Event<*>> = SingleEvent(this, eventId, tenantId)
 
     /**
      * The filters of an [EventQuery] this store honors: every one, less each metadata filter whose column the store
@@ -463,26 +479,53 @@ internal class EventStorage(
     // ---- aggregating ----
 
     /**
-     * [events] applied in order to a new aggregate of [type]: Marten's `AggregatorFor<T>().BuildAsync`, then the
-     * stream's id written to the aggregate's id member when it has a settable one of the stream's kind, and the
-     * version of the last event to its version member when it has one (JasperFx's `AggregateVersioning`). Null for
-     * no events, and when the last event deleted the aggregate.
+     * [events] applied in order to [state], or to a new aggregate of [type] when there is none: Marten's
+     * `AggregatorFor<T>().BuildAsync(events, session, state)`, then the stream's id written to the aggregate's id
+     * member when it has a settable one of the stream's kind (bare or wrapped in a strong-typed id), and the version
+     * of the last event to its version member when it has one (JasperFx's `AggregateVersioning`). [state] for no
+     * events, and null when the last event deleted the aggregate. [session] is what a handler that asks for a
+     * session reads through.
      */
-    fun <T : Any> aggregate(type: Class<T>, identity: Any, events: List<Event<*>>): T? {
-        if (events.isEmpty()) return null
+    fun <T : Any> aggregate(type: Class<T>, identity: Any, events: List<Event<*>>, session: ProjectionSession, state: T? = null): T? {
+        if (events.isEmpty()) return state
         val evolver = evolverFor(type)
-        var snapshot: T? = null
-        for (event in events) snapshot = evolver.evolve(snapshot, identity, event)
-        if (snapshot != null) {
-            identityMember(type)?.write?.invoke(snapshot, identity)
-            val version = versionMember(type)
-            if (version != null) {
-                val last = events[events.size - 1].version()
-                version.write!!.invoke(snapshot, if (DocumentMembers.box(version.type) == Int::class.javaObjectType) last.toInt() else last)
-            }
-        }
+        val id = aggregateIdentity(type, identity)
+        var snapshot: T? = state
+        for (event in events) snapshot = evolver.evolve(snapshot, id, session, event)
+        if (snapshot != null) stamp(type, snapshot, identity, events[events.size - 1].version())
         return snapshot
     }
+
+    /**
+     * The aggregate of the longest run of [events] from the first that leaves one: Marten 10.7.0's
+     * `buildToLastKnownAsync`. One fold forward finds the last event after which there is an aggregate, and that
+     * prefix is then built once from nothing, so the aggregate is the one a walk back from the end would find.
+     */
+    fun <T : Any> aggregateToLastKnown(type: Class<T>, identity: Any, events: List<Event<*>>, session: ProjectionSession): T? {
+        if (events.isEmpty()) return null
+        val evolver = evolverFor(type)
+        val id = aggregateIdentity(type, identity)
+        var state: T? = null
+        var lastKnown = 0
+        for (i in events.indices) {
+            state = evolver.evolve(state, id, session, events[i])
+            if (state != null) lastKnown = i + 1
+        }
+        if (lastKnown == 0) return null
+        return aggregate(type, identity, if (lastKnown == events.size) events else events.subList(0, lastKnown), session)
+    }
+
+    private fun <T : Any> stamp(type: Class<T>, snapshot: T, identity: Any, lastVersion: Long) {
+        val member = identityOf(type)
+        if (member != null && member.isSettable) member.ofStream(identity)?.let { member.assign(snapshot, it) }
+        val version = versionMember(type)
+        if (version != null) {
+            version.write!!.invoke(snapshot, if (DocumentMembers.box(version.type) == Int::class.javaObjectType) lastVersion.toInt() else lastVersion)
+        }
+    }
+
+    /** The id an evolver is handed for the stream [identity]: the aggregate's own id type when that wraps the stream's, as JasperFx's `TId`. */
+    private fun aggregateIdentity(type: Class<*>, identity: Any): Any = identityOf(type)?.ofStream(identity) ?: identity
 
     /**
      * JasperFx's `AggregateVersioning.VersionMemberFor`: a settable `int` or `long` member annotated [Version], else
@@ -500,28 +543,40 @@ internal class EventStorage(
         return member
     }
 
-    /** The evolver of [type]: the projection registered for it, else the one generated for its conventional methods. */
+    /**
+     * The evolver of [type]: the projection registered for it, else the one generated for the type's conventional
+     * methods or its own `evolve`, synchronous or asynchronous ([AggregateEvolver]).
+     */
     @Suppress("UNCHECKED_CAST")
-    fun <T : Any> evolverFor(type: Class<T>): Evolver<T> {
-        evolvers.get(type)?.let { return it as Evolver<T> }
-        val projection = options.projections.projectionFor(type)
-        val evolver: Evolver<T> = if (projection != null) Evolvers.forProjection(projection) else Evolvers.forAggregate(type)
-        return (evolvers.putIfAbsent(type, evolver) ?: evolver) as Evolver<T>
+    fun <T : Any> evolverFor(type: Class<T>): AggregateEvolver<T> {
+        evolvers.get(type)?.let { return it as AggregateEvolver<T> }
+        val evolver: AggregateEvolver<T> = AggregateEvolver.of(type, options.projections.projectionFor(type))
+        return (evolvers.putIfAbsent(type, evolver) ?: evolver) as AggregateEvolver<T>
     }
 
-    private fun identityMember(type: Class<*>): DocumentMember? {
+    /**
+     * The id of a live aggregate of [type], by the document id rule, or null for a type with no id member the rule
+     * takes: Marten's `TryGetStorageForLiveAggregation`, which asks for the type's document storage and leaves the
+     * identity of a type that cannot be a document alone. No storage is made here, so aggregating a stream live
+     * creates no table.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : Any> identityOf(type: Class<T>): DocumentIdentity<T>? {
         val known = identities.get(type)
-        if (known != null) return if (known === NO_MEMBER) null else known
-        val wanted: Class<*> = if (isGuid) UUID::class.java else String::class.java
-        val member = (DocumentMembers.annotated(type, Identity::class.java) ?: DocumentMembers.called(type, "id"))
-            ?.takeIf { it.isSettable && it.type == wanted }
-        identities.putIfAbsent(type, member ?: NO_MEMBER)
-        return member
+        if (known != null) return if (known === NO_IDENTITY) null else known as DocumentIdentity<T>
+        val identity: DocumentIdentity<T>? = try {
+            if (DocumentIdentity.hasIdMember(type)) DocumentIdentity.resolve(type, null) else null
+        } catch (_: InvalidDocumentException) {
+            null
+        }
+        identities.putIfAbsent(type, identity ?: NO_IDENTITY)
+        return identity
     }
 
     private companion object {
         val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
         val NO_MEMBER = DocumentMember("", Void.TYPE, { null }, null)
+        val NO_IDENTITY = Any()
 
         /** 0001-01-01T00:00:00Z and 10000-01-01T00:00:00Z in seconds of the epoch: the years a `DateTimeOffset` holds lie between them. */
         const val FIRST_SECOND_OF_YEAR_1 = -62_135_596_800L
@@ -883,12 +938,21 @@ internal class StreamEvents(
 }
 
 /**
- * One event by its id: Marten's `SingleEventQueryHandler`, `<the event select> where id = ?` and nothing else. No
- * filter on the tenant, on archived or on skipped events: an id names one row.
+ * One event by its id: Marten's `SingleEventQueryHandler`, `<the event select> where id = ?`, with no filter on
+ * archived or on skipped events: an id names one row.
+ *
+ * Under conjoined tenancy the row is the session's tenant's (#47): `and d.tenant_id = ?`, the tenant bound as the
+ * document load binds it, so an event of another tenant is not found, as an id nobody has. Marten 10.7.0 has no
+ * such filter and loads any tenant's event (JasperFx/marten#6464).
  */
-internal class SingleEvent(private val storage: EventStorage, private val eventId: UUID) : QueryHandler<Event<*>> {
+internal class SingleEvent(
+    private val storage: EventStorage,
+    private val eventId: UUID,
+    private val tenantId: String,
+) : QueryHandler<Event<*>> {
     override fun configureCommand(builder: CommandBuilder) {
         storage.appendEventSelect(builder).append(" where d.id = ").appendParameter(eventId)
+        if (storage.conjoined) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
     }
 
     override fun handle(rs: ResultSet, index: Int): Event<*>? = if (rs.next()) storage.readEvent(rs) else null

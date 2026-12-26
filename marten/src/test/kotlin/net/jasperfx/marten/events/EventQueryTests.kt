@@ -4,11 +4,14 @@ import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventQuery
 import net.jasperfx.events.PagedEvents
+import net.jasperfx.events.StorageConstants
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.Tombstone
 import net.jasperfx.events.UnknownEventTypeException
+import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.QuerySession
 import net.jasperfx.marten.SessionOptions
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.test.OneOffConfigurationsContext
@@ -22,12 +25,14 @@ import net.jasperfx.weasel.schema.AutoCreate
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.EnumSource
 import java.sql.SQLException
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -375,8 +380,9 @@ abstract class EventQueryTestsBase(schema: String, mode: EventAppendMode) : Appe
     /**
      * Marten 10.7.0, measured: on a store of string keys a text that is a Guid's is read as a Guid id, which the
      * store has none of, so a stream whose key is such a text (what `startNewStream` gives a stream) is not found
-     * by this filter. Kept as Marten answers it until the lead answers question 3 of the node; the JVM sends
-     * nothing where Marten sends a statement that finds nothing.
+     * by this filter. **The behaviour follows Marten 10.7.0** (the owner's answer on the node: follow Marten), and
+     * is filed upstream as JasperFx/marten#6461: revisit this test when a Marten release with that fix is taken.
+     * The JVM sends nothing where Marten sends a statement that finds nothing.
      */
     @Test
     fun a_key_that_is_a_guids_text_is_not_found_on_a_store_of_string_keys_as_in_marten() {
@@ -636,8 +642,12 @@ class QuickEventQueryTests : EventQueryTestsBase("events_query_quick", EventAppe
 /**
  * Every read of events on a store whose events are conjoined by tenant (#44), in the schema `events_read_tenancy`:
  * Marten 10.7.0's two facts on the query by name, and the JVM's own for what Marten's other reads were measured to
- * do (the throwaway console of the node's plan): a stream and a stream's state are the session's tenant's, an event
- * loaded by its id is anybody's, and a query is the session's tenant's unless it names one.
+ * do (the throwaway console of the node's plan): a stream and a stream's state are the session's tenant's, and a
+ * query is the session's tenant's unless it names one.
+ *
+ * **An event loaded by its id is the session's tenant's too (#47), where Marten 10.7.0 loads anybody's**
+ * (`SingleEventQueryHandler` is `where id = ?` and nothing else; JasperFx/marten#6464). The tests of that are the
+ * JVM's own.
  *
  * - `EventSourcingTests/Explorer/event_store_explorer_tests.cs`:
  *   `query_events_honours_event_query_tenant_id_on_conjoined_store`.
@@ -771,19 +781,177 @@ class EventReadTenancyTests : OneOffConfigurationsContext("events_read_tenancy")
         }
     }
 
-    /** Marten's `LoadAsync` is `where id = ?` and nothing else: an event is named by its id alone. */
-    @Test
-    fun an_event_is_loaded_by_its_id_from_any_tenant() {
-        val store = conjoined()
-        val id = sharedStream(store)
-        val redEvent = store.querySession("red").use { it.events.fetchStream(id)[0] }
+    // =========== #47: an event by its id is the session's tenant's. Marten 10.7.0 loads anybody's (JasperFx/marten#6464)
 
-        store.querySession("blue").use { blue ->
-            val loaded = blue.events.load(redEvent.id())!!
-            assertEquals("red", loaded.tenantId())
-            assertEquals(1L, loaded.version())
-            assertEquals("red", blue.events.load(QuestStarted::class.java, redEvent.id())!!.tenantId())
+    /** The tenants that write here; null is the default tenant, a session opened with no tenant. */
+    private val writers: List<String?> = listOf("red", "blue", null)
+
+    /** The sessions that read: of each tenant that wrote, of a tenant nobody wrote as, and of the default tenant. */
+    private val readers: List<String?> = listOf("red", "blue", "green", null)
+
+    private fun querySession(store: DocumentStore, tenant: String?): QuerySession =
+        if (tenant == null) store.querySession() else store.querySession(tenant)
+
+    private fun documentSession(store: DocumentStore, tenant: String?): DocumentSession =
+        if (tenant == null) store.lightweightSession() else store.lightweightSession(tenant)
+
+    /** A query session and a document session of [tenant], one after the other. */
+    private fun eachKindOfSession(store: DocumentStore, tenant: String?, read: (String, QuerySession) -> Unit) {
+        querySession(store, tenant).use { read("a query session of the tenant $tenant", it) }
+        documentSession(store, tenant).use { read("a document session of the tenant $tenant", it) }
+    }
+
+    /**
+     * One stream id (or key) started by each of [writers] with a `QuestStarted` that carries the writer's name and
+     * a `MonsterSlayed`: the id of each writer's first event, by writer.
+     */
+    private fun oneEventOfEachTenant(store: DocumentStore, identity: StreamIdentity): Map<String?, UUID> {
+        val id = UUID.randomUUID()
+        val events = LinkedHashMap<String?, UUID>()
+        for (writer in writers) {
+            documentSession(store, writer).use { session ->
+                val name = writer ?: "nobody"
+                val start = if (identity == StreamIdentity.AS_GUID) session.events.startStream(id, QuestStarted(name), MonsterSlayed(name))
+                else session.events.startStream("shared-$id", QuestStarted(name), MonsterSlayed(name))
+                session.saveChanges()
+                events[writer] = start.events()[0].id()
+            }
         }
+        return events
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamIdentity::class)
+    fun an_event_is_loaded_by_its_id_by_a_session_of_its_tenant_only(identity: StreamIdentity) {
+        val store = conjoined(identity)
+        val events = oneEventOfEachTenant(store, identity)
+
+        for (reader in readers) eachKindOfSession(store, reader) { session, read ->
+            for ((writer, eventId) in events) {
+                val what = "$session, the event of the tenant $writer"
+                val untyped = read.events.load(eventId)
+                val typed = read.events.load(QuestStarted::class.java, eventId)
+                if (reader == writer) {
+                    assertEquals(eventId, untyped!!.id(), what)
+                    assertEquals(writer ?: StorageConstants.DEFAULT_TENANT_ID, untyped.tenantId(), what)
+                    assertEquals(writer ?: "nobody", typed!!.data().name, what)
+                } else {
+                    // as an id that names no event
+                    assertNull(untyped, "$what, with no type")
+                    assertNull(typed, "$what, with its type")
+                }
+            }
+            assertNull(read.events.load(UUID.randomUUID()), session)
+        }
+
+        // a session nested for another tenant reads as that tenant
+        store.querySession("red").use { red ->
+            val blue = red.forTenant("blue")
+            assertEquals("blue", blue.events.load(events.getValue("blue"))!!.tenantId())
+            assertNull(blue.events.load(events.getValue("red")))
+            assertEquals("red", red.events.load(events.getValue("red"))!!.tenantId())
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamIdentity::class)
+    fun an_event_loaded_in_a_batch_is_the_sessions_tenants(identity: StreamIdentity) {
+        val store = conjoined(identity)
+        val events = oneEventOfEachTenant(store, identity)
+
+        for (reader in readers) eachKindOfSession(store, reader) { session, read ->
+            val batch = read.createBatchQuery()
+            val loaded = events.mapValues { batch.events.load(it.value) }
+            val missing = batch.events.load(UUID.randomUUID())
+            batch.execute()
+
+            for ((writer, result) in loaded) {
+                val what = "$session, the event of the tenant $writer"
+                if (reader == writer) assertEquals(events[writer], result.get()!!.id(), what) else assertNull(result.get(), what)
+            }
+            assertNull(missing.get(), session)
+        }
+    }
+
+    /** An event keeps the id its application gave it, and nothing makes that id the only one of the store. */
+    @Test
+    fun two_events_of_one_id_under_two_tenants_are_each_loaded_by_their_own_tenant() {
+        val store = conjoined()
+        val eventId = UUID.randomUUID()
+        for (tenant in listOf("red", "blue")) {
+            store.lightweightSession(tenant).use { session ->
+                session.events.startStream(UUID.randomUUID(), session.events.buildEvent(QuestStarted(tenant)).id(eventId))
+                session.saveChanges()
+            }
+        }
+
+        for (tenant in listOf("red", "blue")) {
+            store.querySession(tenant).use { session ->
+                assertEquals(tenant, session.events.load(eventId)!!.tenantId())
+                assertEquals(tenant, session.events.load(QuestStarted::class.java, eventId)!!.data().name)
+                val batch = session.createBatchQuery()
+                val loaded = batch.events.load(eventId)
+                batch.execute()
+                assertEquals(tenant, loaded.get()!!.tenantId())
+            }
+        }
+        store.querySession().use { assertNull(it.events.load(eventId)) }
+    }
+
+    /** The tenant is a value of the session's, and only ever bound: the injection gate's rule, on a hostile tenant id. */
+    @Test
+    fun the_statement_of_a_load_binds_the_sessions_tenant() {
+        val store = conjoined()
+        val events = oneEventOfEachTenant(store, StreamIdentity.AS_GUID)
+        val red = events.getValue("red")
+
+        store.querySession("red").use { session ->
+            sql.clear()
+            assertNotNull(session.events.load(red))
+            assertNotNull(session.events.load(QuestStarted::class.java, red))
+            val batch = session.createBatchQuery()
+            val loaded = batch.events.load(red)
+            batch.execute()
+            assertNotNull(loaded.get())
+        }
+        val statements = sql.statements()
+        assertEquals(3, statements.size, statements.joinToString("\n"))
+        for (statement in statements) {
+            assertTrue(statement.startsWith("select "), statement)
+            assertTrue(statement.endsWith(" as d where d.id = ? and d.tenant_id = ?"), statement)
+        }
+
+        for (hostile in listOf("red' or '1'='1", "red'; drop table mt_events; --", "red\" or \"\"=\"", "%", "red\\")) {
+            store.querySession(hostile).use { session ->
+                sql.clear()
+                assertNull(session.events.load(red), "the tenant $hostile is no tenant of the event")
+                assertFalse(sql.executedSql().contains(hostile), "a tenant id is never text of the statement")
+            }
+        }
+        store.querySession("red").use { assertNotNull(it.events.load(red)) }
+    }
+
+    /** With single tenancy the statement is what it was: `where id = ?` and nothing else, whatever the session's tenant. */
+    @Test
+    fun with_single_tenancy_a_load_names_the_id_alone() {
+        val store = storeOptions { options -> options.events { it.addEventType(QuestStarted::class.java) } }
+        val start = store.lightweightSession().use { session ->
+            session.events.startStream(UUID.randomUUID(), QuestStarted("single")).also { session.saveChanges() }
+        }
+        val eventId = start.events()[0].id()
+
+        sql.clear()
+        for (reader in readers) eachKindOfSession(store, reader) { session, read ->
+            assertEquals(eventId, read.events.load(eventId)!!.id(), session)
+            assertEquals("single", read.events.load(QuestStarted::class.java, eventId)!!.data().name, session)
+            val batch = read.createBatchQuery()
+            val loaded = batch.events.load(eventId)
+            batch.execute()
+            assertEquals(eventId, loaded.get()!!.id(), session)
+        }
+        val statements = sql.statements()
+        assertEquals(3 * 2 * readers.size, statements.size)
+        for (statement in statements) assertTrue(statement.endsWith(" as d where d.id = ?"), statement)
     }
 
     @Test
@@ -791,18 +959,21 @@ class EventReadTenancyTests : OneOffConfigurationsContext("events_read_tenancy")
         val store = conjoined()
         val id = sharedStream(store)
         val redEvent = store.querySession("red").use { it.events.fetchStream(id)[0] }
+        val blueEvent = store.querySession("blue").use { it.events.fetchStream(id)[0] }
 
         store.querySession("blue").use { blue ->
             val batch = blue.createBatchQuery()
             val events = batch.events.fetchStream(id)
             val state = batch.events.fetchStreamState(id)
-            val loaded = batch.events.load(redEvent.id())
+            val reds = batch.events.load(redEvent.id())
+            val own = batch.events.load(blueEvent.id())
             batch.execute()
 
             assertEquals(1, events.get().size)
             assertEquals("blue", events.get()[0].tenantId())
             assertEquals(1L, state.get()!!.version())
-            assertEquals("red", loaded.get()!!.tenantId())
+            assertNull(reds.get(), "red's event is no event of blue's (#47)")
+            assertEquals("blue", own.get()!!.tenantId())
         }
     }
 
@@ -940,3 +1111,102 @@ class EventQueryRoundTripsFixture : StoreFixture("events_query_round_trips") {
         store.lightweightSession().use { it.events.startStream(UUID.randomUUID(), AEvent()); it.saveChanges() }
     }
 }
+
+/**
+ * What a load of one event sends under conjoined tenancy, counted on the wire (#47), over ONE connection, in the
+ * schemas `events_read_tenancy_round_trips` (Guid ids) and `events_read_tenancy_round_trips_keyed` (string keys):
+ * the tenant filter is part of the one statement, so a load is one round trip whether the event is the session's
+ * tenant's or not, and a batch of loads is one.
+ */
+abstract class EventReadTenancyRoundTripTestsBase<F : EventReadTenancyRoundTripsFixtureBase>(fixtureType: Class<F>) : StoreContext<F>(fixtureType) {
+    private fun oneRoundTrip(what: String, work: () -> Unit) {
+        WireCounter().use { wire ->
+            work()
+            assertEquals(1, wire.roundTrips(), what + ":\n" + wire.messages().joinToString("\n"))
+        }
+    }
+
+    /** One event of red's and one of blue's, in streams of one id (or key). */
+    private fun stored(): Pair<UUID, UUID> {
+        val id = UUID.randomUUID()
+        val ids = listOf("red", "blue").map { tenant ->
+            store.lightweightSession(tenant).use { session ->
+                val start = if (fixture.identity == StreamIdentity.AS_GUID) session.events.startStream(id, QuestStarted(tenant), AEvent())
+                else session.events.startStream("shared-$id", QuestStarted(tenant), AEvent())
+                session.saveChanges()
+                start.events()[0].id()
+            }
+        }
+        return ids[0] to ids[1]
+    }
+
+    @Test
+    fun a_load_is_one_round_trip_whoever_the_event_belongs_to() {
+        val (red, blue) = stored()
+        store.querySession("red").use { query ->
+            val before = fixture.connection.checkouts()
+            oneRoundTrip("the tenant's own event") { assertEquals("red", query.events.load(red)!!.tenantId()) }
+            oneRoundTrip("the tenant's own event, of a type") { assertEquals("red", query.events.load(QuestStarted::class.java, red)!!.data().name) }
+            oneRoundTrip("another tenant's event") { assertNull(query.events.load(blue)) }
+            oneRoundTrip("another tenant's event, of a type") { assertNull(query.events.load(QuestStarted::class.java, blue)) }
+            oneRoundTrip("an event that is not stored") { assertNull(query.events.load(UUID.randomUUID())) }
+            assertEquals(5, query.requestCount)
+            // each load took the connection and gave it back
+            assertEquals(before + 5, fixture.connection.checkouts())
+        }
+        store.lightweightSession().use { default ->
+            oneRoundTrip("the default tenant's session, a document session") { assertNull(default.events.load(red)) }
+            assertEquals(1, default.requestCount)
+            assertFalse(default.pendingChanges.hasOutstandingWork())
+        }
+    }
+
+    @Test
+    fun a_batch_of_loads_is_one_round_trip() {
+        val (red, blue) = stored()
+        store.querySession("blue").use { query ->
+            val batch = query.createBatchQuery()
+            val own = batch.events.load(blue)
+            val reds = batch.events.load(red)
+            val missing = batch.events.load(UUID.randomUUID())
+            oneRoundTrip("three loads in one batch") { batch.execute() }
+            assertEquals(1, query.requestCount)
+            assertEquals("blue", own.get()!!.tenantId())
+            assertNull(reds.get())
+            assertNull(missing.get())
+        }
+    }
+}
+
+class EventReadTenancyRoundTripTests : EventReadTenancyRoundTripTestsBase<EventReadTenancyRoundTripsFixture>(EventReadTenancyRoundTripsFixture::class.java)
+
+class KeyedEventReadTenancyRoundTripTests :
+    EventReadTenancyRoundTripTestsBase<KeyedEventReadTenancyRoundTripsFixture>(KeyedEventReadTenancyRoundTripsFixture::class.java)
+
+abstract class EventReadTenancyRoundTripsFixtureBase(schema: String, val identity: StreamIdentity) : StoreFixture(schema) {
+    /** The one connection every session of the fixture's store works on. */
+    val connection = SingleConnectionDataSource()
+
+    override fun dataSource(): DataSource = connection
+
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.tenancyStyle(TenancyStyle.CONJOINED).streamIdentity(identity)
+            it.addEventTypes(listOf(QuestStarted::class.java, AEvent::class.java))
+        }
+    }
+
+    override fun initialize(store: DocumentStore) {
+        TestSchemas.drop(TestDataSource(), schemaName)
+        store.storage.applyAllConfiguredChangesToDatabase()
+        // the store's first use of the events checks their schema, on a connection of its own
+        store.lightweightSession().use {
+            if (identity == StreamIdentity.AS_GUID) it.events.startStream(UUID.randomUUID(), AEvent()) else it.events.startStream("warm-up", AEvent())
+            it.saveChanges()
+        }
+    }
+}
+
+class EventReadTenancyRoundTripsFixture : EventReadTenancyRoundTripsFixtureBase("events_read_tenancy_round_trips", StreamIdentity.AS_GUID)
+
+class KeyedEventReadTenancyRoundTripsFixture : EventReadTenancyRoundTripsFixtureBase("events_read_tenancy_round_trips_keyed", StreamIdentity.AS_STRING)

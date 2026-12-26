@@ -18,7 +18,7 @@ import java.util.UUID
  * A call is checked where it is made: one with the other identity's id fails as the session's call does.
  */
 interface BatchEvents {
-    /** The event with [eventId], or null: [QueryEventStore.load]. */
+    /** The event with [eventId], or null; under conjoined tenancy the session's tenant's only: [QueryEventStore.load]. */
     fun load(eventId: UUID): BatchResult<EventEnvelope<*>?>
 
     /** The state of the stream [streamId], or null: [QueryEventStore.fetchStreamState]. */
@@ -44,58 +44,72 @@ interface BatchEvents {
 
     /** The events of the stream [streamKey] within Marten's three bounds; 0 and null are no bound. */
     fun fetchStream(streamKey: String, version: Long, timestamp: Instant?, fromVersion: Long): BatchResult<List<EventEnvelope<*>>>
+
+    /**
+     * The state of the stream named by a value of a declared stream id type (`events.streamIdType`), as the
+     * session's call takes one. Any other argument is refused at the call, by its type.
+     */
+    fun fetchStreamState(streamId: Any): BatchResult<StreamState?>
+
+    /** The events of the stream named by a value of a declared stream id type. */
+    fun fetchStream(streamId: Any): BatchResult<List<EventEnvelope<*>>>
+
+    /** The events, up to [version], of the stream named by a value of a declared stream id type. */
+    fun fetchStream(streamId: Any, version: Long): BatchResult<List<EventEnvelope<*>>>
+
+    /** The events, within Marten's three bounds, of the stream named by a value of a declared stream id type. */
+    fun fetchStream(streamId: Any, version: Long, timestamp: Instant?, fromVersion: Long): BatchResult<List<EventEnvelope<*>>>
 }
 
 /**
  * A stream's state as a query plan: Marten's `FetchStreamStatePlan`. Run alone
  * (`session.queryByPlan(new FetchStreamStatePlan(id))`) it is [QueryEventStore.fetchStreamState]; in a batch
  * (`batch.queryByPlan(…)`) it is one statement of the batch's round trip.
+ *
+ * The stream is named by a `UUID`, a `String` or a value of a declared stream id type (`events.streamIdType`). A
+ * plan holds no store, so a value of any other type is refused where the plan is run, as the call it makes
+ * refuses it.
  */
-class FetchStreamStatePlan private constructor(private val streamId: UUID?, private val streamKey: String?) :
-    QueryPlan<StreamState?>, BatchQueryPlan<StreamState?> {
+class FetchStreamStatePlan(private val streamId: Any) : QueryPlan<StreamState?>, BatchQueryPlan<StreamState?> {
 
     /** The state of the stream named by a `UUID`. */
-    constructor(streamId: UUID) : this(streamId, null)
+    constructor(streamId: UUID) : this(streamId as Any)
 
     /** The state of the stream named by a string. */
-    constructor(streamKey: String) : this(null, streamKey)
+    constructor(streamKey: String) : this(streamKey as Any)
 
-    override fun fetch(session: QuerySession): StreamState? =
-        if (streamKey != null) session.events.fetchStreamState(streamKey) else session.events.fetchStreamState(streamId!!)
+    override fun fetch(session: QuerySession): StreamState? = session.events.fetchStreamState(streamId)
 
-    override fun fetch(batch: QueryBatch): BatchResult<StreamState?> =
-        if (streamKey != null) batch.events.fetchStreamState(streamKey) else batch.events.fetchStreamState(streamId!!)
+    override fun fetch(batch: QueryBatch): BatchResult<StreamState?> = batch.events.fetchStreamState(streamId)
 }
 
 /**
  * A stream's events as a query plan, whole or within Marten's three bounds: Marten's `FetchStreamPlan`. Run alone it
  * is [QueryEventStore.fetchStream]; in a batch it is one statement of the batch's round trip. 0 and null are no
  * bound.
+ *
+ * The stream is named by a `UUID`, a `String` or a value of a declared stream id type (`events.streamIdType`); a
+ * value of any other type is refused where the plan is run.
  */
-class FetchStreamPlan private constructor(
-    private val streamId: UUID?,
-    private val streamKey: String?,
-    private val version: Long,
-    private val timestamp: Instant?,
-    private val fromVersion: Long,
+class FetchStreamPlan @JvmOverloads constructor(
+    private val streamId: Any,
+    private val version: Long = 0,
+    private val timestamp: Instant? = null,
+    private val fromVersion: Long = 0,
 ) : QueryPlan<List<@JvmSuppressWildcards EventEnvelope<*>>>, BatchQueryPlan<List<@JvmSuppressWildcards EventEnvelope<*>>> {
     // @JvmSuppressWildcards: Java reads the plan's answer as List<EventEnvelope<?>>, the type the calls return
 
     /** The events of the stream named by a `UUID`, within the bounds given. */
     @JvmOverloads
     constructor(streamId: UUID, version: Long = 0, timestamp: Instant? = null, fromVersion: Long = 0) :
-        this(streamId, null, version, timestamp, fromVersion)
+        this(streamId as Any, version, timestamp, fromVersion)
 
     /** The events of the stream named by a string, within the bounds given. */
     @JvmOverloads
     constructor(streamKey: String, version: Long = 0, timestamp: Instant? = null, fromVersion: Long = 0) :
-        this(null, streamKey, version, timestamp, fromVersion)
+        this(streamKey as Any, version, timestamp, fromVersion)
 
-    override fun fetch(session: QuerySession): List<EventEnvelope<*>> =
-        if (streamKey != null) session.events.fetchStream(streamKey, version, timestamp, fromVersion)
-        else session.events.fetchStream(streamId!!, version, timestamp, fromVersion)
+    override fun fetch(session: QuerySession): List<EventEnvelope<*>> = session.events.fetchStream(streamId, version, timestamp, fromVersion)
 
-    override fun fetch(batch: QueryBatch): BatchResult<List<EventEnvelope<*>>> =
-        if (streamKey != null) batch.events.fetchStream(streamKey, version, timestamp, fromVersion)
-        else batch.events.fetchStream(streamId!!, version, timestamp, fromVersion)
+    override fun fetch(batch: QueryBatch): BatchResult<List<EventEnvelope<*>>> = batch.events.fetchStream(streamId, version, timestamp, fromVersion)
 }

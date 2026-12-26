@@ -29,8 +29,12 @@ import java.util.UUID
  * without a tenant of the query's own.
  *
  * What the answers pin, on Marten's side, which the JVM's equal: a stream and its state are the session's tenant's;
- * an event loaded by its id is anybody's; a query is the session's tenant's unless it names one, and then it is
- * that tenant's whatever the session's.
+ * a query is the session's tenant's unless it names one, and then it is that tenant's whatever the session's.
+ *
+ * **One read differs, on purpose (#47):** Marten 10.7.0 loads an event by its id whatever the session's tenant
+ * (`SingleEventQueryHandler`: `where id = ?` and nothing else; JasperFx/marten#6464), and the JVM loads it for a
+ * session of the event's own tenant only, alone and in a batch. The two tests of the loads assert both halves, so
+ * they fail on the day a Marten release filters too: revisit them then, and make the answers equal again.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class EventReadTenancyInteropTests {
@@ -64,6 +68,12 @@ class EventReadTenancyInteropTests {
 
         /** The ids of every stored event, of both streams under both tenants. */
         lateinit var eventIds: List<UUID>
+
+        /** The tenant each stored event was written under, by the event's id. */
+        val tenantOf = HashMap<UUID, String>()
+
+        /** The ids of the four `TripLeg` events: the second event of each stream under each tenant. */
+        lateinit var legIds: List<UUID>
 
         /** Marten's answers: the `reads` step of each stream for each reader, and the `query` step of each reader. */
         val reads = HashMap<Pair<String?, String>, JsonNode>()
@@ -114,12 +124,15 @@ class EventReadTenancyInteropTests {
             )
         })
         val dotnetIds = HashMap<Config, List<UUID>>()
+        val dotnetLegs = HashMap<Config, List<UUID>>()
         all.forEachIndexed { i, c ->
             val written = first[2 * i + 1]["steps"].items()
             for (step in written) assertTrue(step["ok"].asBoolean(), "Marten's write for ${c.shape}: $step")
             dotnetIds[c] = written.flatMap { step -> step["events"].items().map { UUID.fromString(it["id"].asString()) } }
+            dotnetLegs[c] = written.map { step -> UUID.fromString(step["events"].items()[1]["id"].asString()) }
             for (step in written) for (event in step["events"].items()) {
                 assertTrue(event["tenantId"].asString() in setOf(RED, BLUE), "${c.shape}: Marten's event carries its tenant: $event")
+                c.tenantOf[UUID.fromString(event["id"].asString())] = event["tenantId"].asString()
             }
         }
 
@@ -128,6 +141,7 @@ class EventReadTenancyInteropTests {
             c.writer = DocumentStore.forOptions(JvmStoreSchema.optionsFor(c.shape, c.schema, TestDataSource()))
             c.store = DocumentStore.forOptions(JvmStoreSchema.optionsFor(c.shape, c.schema, TestDataSource()))
             val jvmIds = ArrayList<UUID>()
+            val jvmLegs = ArrayList<UUID>()
             for ((tenant, events) in listOf(
                 RED to arrayOf<Any>(TripStarted("ann", 2), TripLeg(4), TripEnded(true)),
                 BLUE to arrayOf<Any>(TripStarted("bea", 1), TripLeg(9)),
@@ -139,11 +153,15 @@ class EventReadTenancyInteropTests {
                     for (event in start.events()) {
                         assertEquals(tenant, event.tenantId(), "${c.shape}: the JVM's event carries its tenant")
                         jvmIds.add(event.id())
+                        c.tenantOf[event.id()] = tenant
                     }
+                    jvmLegs.add(start.events()[1].id())
                 }
             }
             c.eventIds = dotnetIds.getValue(c) + jvmIds
             check(c.eventIds.size == 10) { "${c.shape}: ${c.eventIds.size} events" }
+            c.legIds = dotnetLegs.getValue(c) + jvmLegs
+            check(c.legIds.size == 4) { "${c.shape}: ${c.legIds.size} legs" }
 
             val leg = c.session(RED).use { session -> c.jvmEvents(session, c.jvmStream, bounds[0]).first { it.data() is TripLeg }.eventTypeName() }
             fun wide(): EventQuery.Builder = EventQuery.builder().pageSize(1000)
@@ -166,7 +184,7 @@ class EventReadTenancyInteropTests {
             DotnetHarness.Call("event-calls", c.shape, c.schema, steps(readers.flatMap { tenant ->
                 c.streams.map { stream ->
                     """{"op":"reads","stream":${c.quoted(stream)}${tenantMember(tenant)},"bounds":[${bounds.joinToString(",") { it.json() }}],""" +
-                        """"load":[${c.eventIds.joinToString(",") { "\"$it\"" }}],"loadLegs":[]}"""
+                        """"load":[${c.eventIds.joinToString(",") { "\"$it\"" }}],"loadLegs":[${c.legIds.joinToString(",") { "\"$it\"" }}]}"""
                 } + """{"op":"query","stream":""${tenantMember(tenant)},"queries":[${c.asked.joinToString(",") { eventQueryJson(it.second) }}]}"""
             }))
         })
@@ -235,31 +253,64 @@ class EventReadTenancyInteropTests {
 
     // ---------------------------------------------------------------- one event by its id
 
+    /**
+     * The one read the runtimes answer differently, on purpose (#47). Marten 10.7.0's `LoadAsync` is
+     * `where id = ?` and nothing else (JasperFx/marten#6464): revisit this test when a Marten release has the fix,
+     * for the assertions on Marten's side then fail.
+     */
     @ParameterizedTest(name = "{0}")
     @MethodSource("configs")
-    fun `an event is loaded by its id whatever the session's tenant on both runtimes`(c: Config) {
-        val tenantsSeen = HashSet<String>()
+    fun `Marten loads another tenant's event by its id and the JVM does not`(c: Config) {
+        var own = 0
+        var others = 0
         for (tenant in readers) {
             // the loads of a reader are the same whichever stream its step named: the first one's are compared
-            val dotnet = c.reads.getValue(tenant to c.dotnetStream)["loaded"].items()
+            val step = c.reads.getValue(tenant to c.dotnetStream)
+            val dotnet = step["loaded"].items()
+            val dotnetLegs = step["legs"].items()
             assertEquals(c.eventIds.size, dotnet.size)
+            assertEquals(c.legIds.size, dotnetLegs.size)
             c.session(tenant).use { session ->
                 c.eventIds.forEachIndexed { i, id ->
-                    val what = "${c.shape}, a session of the tenant $tenant, the event $id"
-                    val event = session.events.load(id)
+                    val owner = c.tenantOf.getValue(id)
+                    val what = "${c.shape}, a session of the tenant $tenant, the event $id of the tenant $owner"
+                    // Marten: whatever the session's tenant
                     assertTrue(!dotnet[i].isNull, "$what: Marten loads it")
-                    assertNotNull(event, what)
-                    assertEquals(dotnet[i]["tenantId"].asString(), event!!.tenantId(), "$what: the event's own tenant")
-                    assertEquals(dotnet[i]["version"].asLong(), event.version(), what)
-                    assertEquals(dotnet[i]["sequence"].asLong(), event.sequence(), what)
-                    assertEquals(dotnet[i]["eventTypeName"].asString(), event.eventTypeName(), what)
-                    tenantsSeen.add(event.tenantId())
+                    assertEquals(owner, dotnet[i]["tenantId"].asString(), "$what: the event's own tenant, on Marten")
+
+                    val event = session.events.load(id)
+                    if (tenant == owner) {
+                        assertNotNull(event, what)
+                        assertEquals(owner, event!!.tenantId(), "$what: the event's own tenant")
+                        assertEquals(dotnet[i]["version"].asLong(), event.version(), what)
+                        assertEquals(dotnet[i]["sequence"].asLong(), event.sequence(), what)
+                        assertEquals(dotnet[i]["eventTypeName"].asString(), event.eventTypeName(), what)
+                        own++
+                    } else {
+                        assertNull(event, "$what: the JVM loads no event of another tenant")
+                        others++
+                    }
+                }
+
+                // with the event's type: Marten's `LoadAsync<TripLeg>` and the JVM's `load(TripLeg, id)`
+                c.legIds.forEachIndexed { i, id ->
+                    val owner = c.tenantOf.getValue(id)
+                    val what = "${c.shape}, a session of the tenant $tenant, the leg $id of the tenant $owner"
+                    assertEquals(2L, dotnetLegs[i]["version"]?.asLong(), "$what: Marten loads it by its type: ${dotnetLegs[i]}")
+                    val leg = session.events.load(TripLeg::class.java, id)
+                    if (tenant == owner) assertEquals(dotnetLegs[i]["kilometres"].asInt(), leg!!.data().kilometres, what)
+                    else assertNull(leg, "$what: the JVM loads no event of another tenant by its type")
                 }
             }
         }
-        assertEquals(setOf(RED, BLUE), tenantsSeen)
-        Results.line(file, "- `${c.shape}`: `LoadAsync(Guid)` and `load(id)` give each of the ten events, with the tenant it was written under, to a session " +
-            "of `red`, of `blue` and of the default tenant alike: an event by its id is read whatever the session's tenant, on both runtimes.")
+        // red's six events and blue's four are each loaded by their own tenant's session, and by nobody else's
+        assertEquals(10, own)
+        assertEquals(20, others)
+        Results.line(file, "- `${c.shape}`: **the one read that differs, on purpose (#47).** Marten's `LoadAsync(Guid)` gives each of the ten events, " +
+            "with the tenant it was written under, to a session of `red`, of `blue` and of the default tenant alike, and `LoadAsync<TripLeg>` each of " +
+            "the four legs (30 of 30 loads, 12 of 12 by type): its statement is `where id = ?` and nothing else (JasperFx/marten#6464). The JVM's " +
+            "`load(id)` and `load(TripLeg, id)` give an event to a session of the event's own tenant and null to every other: $own of 30 loads answer, " +
+            "equal to Marten's in tenant, version, sequence and type name, and $others are null, the default tenant's ten among them.")
     }
 
     // ---------------------------------------------------------------- in a batch
@@ -290,13 +341,19 @@ class EventReadTenancyInteropTests {
                     assertEquals(dotnetAlone, versions(batched["bounded"].items()[i]), "$what, $bound: Marten alone and in a batch")
                     assertEquals(dotnetAlone, bounded[i].get().map { it.version() }, "$what, $bound: Marten's and the JVM's batch")
                 }
+                // the loads differ on purpose (#47, JasperFx/marten#6464): Marten's batch loads each event whatever the
+                // session's tenant, the JVM's those of the session's own tenant
                 c.eventIds.forEachIndexed { i, id ->
-                    assertEquals(batched["loaded"].items()[i]["version"].asLong(), loaded[i].get()!!.version(), "$what: the event $id")
+                    val marten = batched["loaded"].items()[i]
+                    assertTrue(!marten.isNull, "$what: Marten's batch loads the event $id")
+                    if (tenant == c.tenantOf.getValue(id)) assertEquals(marten["version"].asLong(), loaded[i].get()!!.version(), "$what: the event $id")
+                    else assertNull(loaded[i].get(), "$what: the JVM's batch loads no event of another tenant, and $id is one")
                 }
             }
         }
         Results.line(file, "- `${c.shape}`: the state, the three bounds and the ten loads of each stream, sent as one batch by a session of each tenant, " +
-            "answer what the single calls answer, on both runtimes.")
+            "answer what the single calls answer, on both runtimes: so Marten's batch loads all ten events for every session, and the JVM's batch the " +
+            "session's own tenant's and null for the others (#47, JasperFx/marten#6464).")
     }
 
     // ---------------------------------------------------------------- a query over the events
