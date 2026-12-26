@@ -9,7 +9,9 @@ rules were settled with issue #23; change them here first, then in `tools/compli
 
 - **Module and package:** the `marten` module's tests, `marten/src/test/kotlin/net/jasperfx/marten/compliance/`,
   package `net.jasperfx.marten.compliance`. There is no store-neutral compliance module on the JVM: the suites run
-  against PostgreSQL only, so the C# suites' generic fixture parameters are dropped.
+  against PostgreSQL only, so the C# suites' generic fixture parameters are dropped. A suite whose subject is another
+  module's lives in that module's tests, in the same package (`ActivityCorrelationCompliance`, in
+  `critterstack-micrometer`); the ledger reads every module.
 - **One Kotlin file per C# suite file, with the same name:** `Suites/EventAppendCompliance.cs` becomes
   `EventAppendCompliance.kt`. A C# partial class spread over two files (`SoftDeleteCompliance.OrPredicates.cs`) is
   one Kotlin class, in the file of the class's name.

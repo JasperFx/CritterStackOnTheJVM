@@ -27,8 +27,9 @@ group id is `net.jasperfx`, and every package sits under `net.jasperfx`.
 | `marten` | `net.jasperfx.marten` | Marten: the event store and document database |
 | `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring Framework integration: transaction modes B and C |
 | `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | the Spring Modulith event sink and publication fold-in |
+| `critterstack-micrometer` | `net.jasperfx.critterstack.micrometer` | Micrometer: observations, Marten's metric names, trace context onto events (`docs/micrometer/README.md`) |
 
-Planned: `critterstack-spring-boot-*` and `critterstack-micrometer` (Spring Boot
+Planned: `critterstack-spring-boot-*` (Spring Boot
 properties keep the `critterstack.*` prefix), `wolverine-critterwatch` (the CritterWatch agent) and `wolverine` (the
 minimal Wolverine).
 

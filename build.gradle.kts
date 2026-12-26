@@ -37,7 +37,7 @@ tasks.register("modulesTest") {
 }
 
 // Issue #1's build gate (SQL injection by construction). CI runs it as its own job; `check` runs it too.
-val sqlGateDirs = listOf("jasperfx", "jasperfx-kotlin", "jasperfx-ksp", "jasperfx-ksp-it", "jasperfx-javac-it", "marten-javac-it", "weasel", "marten", "marten-test", "critterstack-spring", "critterstack-spring-modulith", "spikes", "interop")
+val sqlGateDirs = listOf("jasperfx", "jasperfx-kotlin", "jasperfx-ksp", "jasperfx-ksp-it", "jasperfx-javac-it", "marten-javac-it", "weasel", "marten", "marten-test", "critterstack-spring", "critterstack-spring-modulith", "critterstack-micrometer", "spikes", "interop")
     .flatMap { m -> listOf("main", "test", "testFixtures", "jmh").map { "$m/src/$it" } }
 tasks.register<JavaExec>("sqlInjectionGate") {
     group = "verification"

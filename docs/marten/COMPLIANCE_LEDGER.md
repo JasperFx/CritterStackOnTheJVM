@@ -40,13 +40,13 @@ row then says what), so a node's count below is what it really has to port.
 | `natural-keys` | 47 | 0 | 0 | 43 | 0 | 43 |
 | `stream-lifecycle` | 119 | 0 | 0 | 142 | 0 | 142 |
 | `partitioning-tenancy` | 35 | 0 | 0 | 42 | 0 | 42 |
-| `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) | 4 | 0 | 0 | 4 | 0 | 4 |
+| `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) | 4 | 4 | 0 | 0 | 0 | 4 |
 | `diagnostics-explorer` | 132 | 0 | 0 | 121 | 0 | 121 |
 | `session-exposes-connection` ([#20](https://github.com/JasperFx/CritterStackOnTheJVM/issues/20)) | 0 | 0 | 0 | 5 | 0 | 5 |
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 337 | 0 | 1299 | 2 | 1638 |
+| **Total** | 1638 | 341 | 0 | 1295 | 2 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -124,14 +124,14 @@ has no row below. The owner's scope decisions that are axes, or that no shared f
 
 ## ActivityCorrelationCompliance
 
-Node: `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)). Reads .NET's ambient `System.Diagnostics.Activity`. On the JVM the core has a small source interface for a session's starting correlation and causation ids; the Micrometer module supplies the trace-context implementation and ports these four facts (owner, 2026-12-22).
+Node: `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)). Reads .NET's ambient `System.Diagnostics.Activity`. On the JVM the core has a small source interface for a session's starting correlation and causation ids; the Micrometer module supplies the trace-context implementation and ports these four facts (owner, 2026-12-22), in its own tests. Micrometer Tracing does expose the parent span id, so the causation id is the parent's, as in C#; .NET stores the whole W3C parent and the JVM the span id alone (`docs/micrometer/README.md`).
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `session_seeds_correlation_and_causation_from_activity` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
-| `events_appended_in_activity_scope_carry_root_and_parent_ids` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
-| `explicit_caller_value_wins_over_activity` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
-| `no_activity_leaves_correlation_null` | deferred | `micrometer` ([#15](https://github.com/JasperFx/CritterStackOnTheJVM/issues/15)) |  |
+| `session_seeds_correlation_and_causation_from_activity` | ported | critterstack-micrometer/src/test/kotlin/net/jasperfx/marten/compliance/ActivityCorrelationCompliance.kt |  |
+| `events_appended_in_activity_scope_carry_root_and_parent_ids` | ported | critterstack-micrometer/src/test/kotlin/net/jasperfx/marten/compliance/ActivityCorrelationCompliance.kt |  |
+| `explicit_caller_value_wins_over_activity` | ported | critterstack-micrometer/src/test/kotlin/net/jasperfx/marten/compliance/ActivityCorrelationCompliance.kt |  |
+| `no_activity_leaves_correlation_null` | ported | critterstack-micrometer/src/test/kotlin/net/jasperfx/marten/compliance/ActivityCorrelationCompliance.kt |  |
 
 ## AggregateStreamStatsCompliance
 
