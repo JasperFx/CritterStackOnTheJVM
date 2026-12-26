@@ -26,7 +26,7 @@ class AttemptContext {
     /** What the attempts are for, for the observer's callbacks. */
     @JvmField var kind: CommandKind = CommandKind.UnitOfWork
 
-    fun reset(ownsTransaction: Boolean) { phase = Phase.Acquire; this.ownsTransaction = ownsTransaction; attempts = 0; lastOutcome = null; sqlMayCommit = false; timeoutReplays = 0 }
+    fun reset(ownsTransaction: Boolean) { phase = Phase.Acquire; this.ownsTransaction = ownsTransaction; attempts = 0; lastOutcome = null; sqlMayCommit = false; sentWrites = false; timeoutReplays = 0 }
 }
 
 /**

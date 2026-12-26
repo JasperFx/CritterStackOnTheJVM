@@ -436,7 +436,10 @@ class CommandPipeline private constructor(b: Builder) {
      * Load a stream's version and state through [session]: the load step of [handle], for a [SessionHandler] that
      * decides for itself.
      */
-    fun <C, S> load(session: DocumentSession, decider: Decider<C, S>, stream: UUID): Loaded<S> = load(session as SessionImpl, decider, stream)
+    fun <C, S> load(session: DocumentSession, decider: Decider<C, S>, stream: UUID): Loaded<S> = load(
+        session as? SessionImpl ?: throw IllegalArgumentException(
+            "The pipeline loads through the session it handed to the handler, not through a ${session.javaClass.name}"),
+        decider, stream)
 
     /** The version the append's answer gave its last event. */
     private fun lastVersion(append: StreamAction): Long = append.events().let { it[it.size - 1].version() }

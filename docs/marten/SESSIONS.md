@@ -23,7 +23,9 @@ try (DocumentSession session = store.lightweightSession()) {
   the singleton; a session is cheap to open and is closed by its caller (`AutoCloseable`).
 - **Opening a session opens no connection.** A connection is taken when the session first needs one.
 - **A session exposes no connection and joins none** (#19, #20). There is no `session.connection` and no
-  `forTransaction`.
+  `forTransaction`. In a Spring application, `critterstack-spring`'s `TransactionBoundSession` is a session of the
+  current `@Transactional` transaction (`docs/spring/README.md`); it is built on `JoinedSession`, which is for
+  framework integrations.
 - **No automatic dirty checking.** A document is written because it was stored, never because it changed.
 - **`DocumentOperations` is a session without its save** (#50): every read and every call that queues work, Marten's
   `IDocumentOperations`. `DocumentSession` extends it, and a projection is handed one
@@ -366,7 +368,7 @@ events prepared as a save prepares them.
 
 | Piece | Where | |
 |---|---|---|
-| The lifetimes | `marten/.../sessions/SessionLifetimes.kt` | `AutoClosingLifetime` (read committed), `HeldTransactionLifetime` (repeatable read, serializable), `BoundLifetime` (inside one attempt of a transaction someone else runs: the command pipeline's) |
+| The lifetimes | `marten/.../sessions/SessionLifetimes.kt` | `AutoClosingLifetime` (read committed), `HeldTransactionLifetime` (repeatable read, serializable), `BoundLifetime` (inside one attempt of a transaction someone else runs: the command pipeline's), `JoinedLifetime` (in a framework's transaction, for as long as it lasts: `JoinedSession`'s) |
 | The session | `marten/.../sessions/SessionImpl.kt` | one class for both kinds; a tenant session shares its parent's `SessionCore` |
 | The unit of work | `weasel`'s `UnitOfWork` | `removeIf` (eject) and `rewind` (a failed save keeps its work) were added for sessions |
 | The storage seam | `marten/.../storage/DocumentStorage.kt` | what a session needs from the storage of one document type |

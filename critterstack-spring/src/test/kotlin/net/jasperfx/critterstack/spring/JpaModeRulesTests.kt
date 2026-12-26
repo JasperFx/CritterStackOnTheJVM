@@ -7,18 +7,24 @@ import net.jasperfx.marten.SessionHandler
 import net.jasperfx.marten.testing.Accounts
 import net.jasperfx.marten.testing.PipelineStore
 import net.jasperfx.weasel.CommandBuilder
+import net.jasperfx.weasel.CommandKind
+import net.jasperfx.weasel.Outcome
+import net.jasperfx.weasel.Phase
 import net.jasperfx.weasel.StatementResult
 import net.jasperfx.weasel.StorageOperation
+import net.jasperfx.weasel.StoreObserver
 import net.jasperfx.weasel.testing.*
 import org.junit.jupiter.api.*
 import org.junit.jupiter.api.Assertions.*
 import org.postgresql.PGConnection
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.jdbc.support.JdbcTransactionManager
+import org.springframework.transaction.IllegalTransactionStateException
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.UnexpectedRollbackException
-import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.util.ObjectUtils
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -76,24 +82,58 @@ class JpaModeRulesTests {
     }
 
     @Test
-    fun a_transaction_manager_on_another_data_source_leaves_the_store_outside_the_transaction() {
+    fun mode_b_refuses_a_transaction_manager_on_another_data_source() {
         // The store's pool is not the transaction manager's DataSource object: a second pool, or the pool behind a proxy.
+        // Without the check the store's work committed by itself, whatever became of the transaction (measured by #14).
         for ((name, manager) in listOf(
             "JpaTransactionManager" to jpa.getBean(PlatformTransactionManager::class.java),
             "JdbcTransactionManager" to JdbcTransactionManager(jdbc.getBean(DataSource::class.java)),
         )) {
             val stream = newStream()
             val p = PipelineStore.pipeline(direct)
-            p.transactions = SpringStartedTransactions(manager, direct)
-            p.beforeAppend = CommandPipeline.AttemptHook { _, _ ->
-                TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
-                    override fun beforeCommit(readOnly: Boolean): Unit = throw IllegalStateException("the application refuses the commit")
-                })
+            var attempts = 0
+            p.transactions = SpringStartedTransactions(object : PlatformTransactionManager by manager {
+                override fun getTransaction(definition: TransactionDefinition?) = manager.getTransaction(definition).also { attempts++ }
+            }, direct)
+            val refused = assertThrows(IllegalTransactionStateException::class.java) { p.handle(Accounts, Accounts.Deposit(stream, 1)) }
+            assertTrue(refused.message!!.contains("not a transaction on the store's DataSource"), refused.message)
+            val managers = if (name == "JpaTransactionManager") jpa else jdbc
+            for (side in listOf(direct, managers.getBean(DataSource::class.java))) {
+                assertTrue(refused.message!!.contains(ObjectUtils.identityToString(side)), "names both: ${refused.message}")
             }
-            assertThrows(IllegalStateException::class.java) { p.handle(Accounts, Accounts.Deposit(stream, 1)) }
-            assertEquals(1, deposits(stream), "pins today's behaviour: the append committed on its own (#14, question for the lead)")
-            rule("Mode B whose $name is on another `DataSource` object than the store: the application refused the commit, Spring rolled back, and the store's deposit was committed all the same (1 row). Silent, and not particular to JPA.")
+            assertEquals(0, deposits(stream))
+            assertEquals(1, attempts)
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive())
+            rule("Mode B whose $name is on another `DataSource` object than the store: refused with IllegalTransactionStateException on the first attempt, 0 rows.")
         }
+    }
+
+    /** The flush faults of [JpaFaultMatrixTests] need toxics but for this one: the backend is killed as Hibernate flushes. */
+    @Test
+    fun a_connection_that_dies_in_hibernates_flush_is_run_again() {
+        val ds = jpa.getBean(DataSource::class.java)
+        val em = JpaCtx.entityManager(jpa)
+        val stream = newStream(); val entry = UUID.randomUUID()
+        Db.exec("insert into spring_jpa.app_entry (id, stream_id, code, touched, version) values (?, ?, ?, 0, 0)", entry, stream, "flushed-$stream")
+        val p = PipelineStore.pipeline(ds)
+        p.transactions = SpringStartedTransactions(jpa.getBean(PlatformTransactionManager::class.java), ds)
+        val seen = ArrayList<String>()
+        p.observer = object : StoreObserver {
+            override fun phaseStarted(phase: Phase, attempt: Int) { if (phase == Phase.Commit) seen += "commit $attempt" }
+            override fun attemptFailed(kind: CommandKind, attempt: Int, outcome: Outcome, failure: Throwable) { seen += "attempt $attempt failed: $outcome" }
+        }
+        var attempts = 0
+        p.eventSink = CommandPipeline.EventSink { _, _, _, _ ->
+            val pid = (em.createNativeQuery("select pg_backend_pid()").singleResult as Number).toInt()
+            if (++attempts == 1) AppEntry.beforeUpdate.set { Db.exec("select pg_terminate_backend(?)", pid); Thread.sleep(100) }
+            em.find(AppEntry::class.java, entry).touched += 1
+        }
+        val result = try { p.handle(Accounts, Accounts.Deposit(stream, 1)) } finally { AppEntry.beforeUpdate.set(null) }
+        assertEquals(2, result.attempts)
+        assertEquals(listOf("attempt 1 failed: DiedUncommitted", "commit 2"), seen)
+        assertEquals(1, deposits(stream))
+        assertEquals(1, Db.scalarLong("select touched from spring_jpa.app_entry where id = ?", entry))
+        rule("Mode B under JPA, the connection dies in Hibernate's flush: DiedUncommitted, because mode B flushes before its commit phase; run again, 1 deposit and 1 change of the entity committed.")
     }
 
     /** An operation whose statement succeeds and whose result the store refuses, as a guarded document write is. */
@@ -107,11 +147,11 @@ class JpaModeRulesTests {
 
     /**
      * Mode C marks the transaction rollback-only on the DataSource's connection holder. `JdbcTransactionManager` reads
-     * that mark at commit; `JpaTransactionManager` asks the EntityTransaction only. Pins today's behaviour (#14, question
-     * for the lead): a fix in mode C changes the JPA half of this test.
+     * that mark at commit; `JpaTransactionManager` asks the EntityTransaction only, and is stopped by a synchronization
+     * whose `beforeCommit` throws (#11).
      */
     @Test
-    fun mode_c_rollback_only_is_not_seen_by_jpa_transaction_manager() {
+    fun a_failure_of_mode_c_the_caller_swallowed_fails_the_commit_under_either_manager() {
         for ((name, ctx) in listOf("JdbcTransactionManager" to jdbc, "JpaTransactionManager" to jpa)) {
             val jpaManager = ctx === jpa
             val ds = ctx.getBean(DataSource::class.java)
@@ -128,8 +168,8 @@ class JpaModeRulesTests {
             val refused = PipelineStore.pipeline(ds).also { it.transactions = JoinedTransactions(ds) }
             val target = UUID.randomUUID(); val caller1 = UUID.randomUUID()
             val commit1 = callersCommit(refused, caller1) { it.execute(target, SessionHandler { id, session -> session.queueOperation(RefusedByItsResult(id)) }) }
-            assertEquals(!jpaManager, commit1 is UnexpectedRollbackException)
-            assertEquals(if (jpaManager) 1 else 0, entries(target)); assertEquals(entries(target), entries(caller1))
+            assertEquals(if (jpaManager) SessionFlushException::class.java else UnexpectedRollbackException::class.java, commit1?.javaClass)
+            assertEquals(0, entries(target)); assertEquals(0, entries(caller1))
             rule("Mode C under $name, the store refused a statement's result (no SQL error) and the caller swallowed it: the caller's commit ${outcome(commit1)}; ${entries(target)} row of the failed save and ${entries(caller1)} of the caller's committed.")
 
             // A SQL error: PostgreSQL's transaction is aborted, and COMMIT rolls it back without an error of the driver's.
@@ -137,7 +177,7 @@ class JpaModeRulesTests {
             val conflicted = PipelineStore.pipeline(ds).also { it.transactions = JoinedTransactions(ds) }
             conflicted.beforeAppend = CommandPipeline.AttemptHook { _, _ -> PipelineStore.pipeline(direct).handle(Accounts, Accounts.Deposit(stream, 1000)) }
             val commit2 = callersCommit(conflicted, caller2) { it.handle(Accounts, Accounts.Deposit(stream, 1)) }
-            assertEquals(!jpaManager, commit2 is UnexpectedRollbackException)
+            assertEquals(if (jpaManager) SessionFlushException::class.java else UnexpectedRollbackException::class.java, commit2?.javaClass)
             assertEquals(1, deposits(stream)); assertEquals(0, entries(caller2)) // the interfering deposit only
             rule("Mode C under $name, a version conflict (MT003) the caller swallowed: the caller's commit ${outcome(commit2)}; 0 rows of the failed save and ${entries(caller2)} of the caller's committed.")
         }

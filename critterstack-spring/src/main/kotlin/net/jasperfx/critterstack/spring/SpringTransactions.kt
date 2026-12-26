@@ -7,6 +7,7 @@ import net.jasperfx.weasel.TransactionStrategy
 import org.springframework.core.Ordered
 import org.springframework.jdbc.datasource.ConnectionHolder
 import org.springframework.jdbc.datasource.DataSourceUtils
+import org.springframework.transaction.IllegalTransactionStateException
 import org.springframework.transaction.NoTransactionException
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -14,6 +15,7 @@ import org.springframework.transaction.interceptor.TransactionAspectSupport
 import org.springframework.transaction.support.DefaultTransactionDefinition
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.util.ObjectUtils
 import java.sql.Connection
 import javax.sql.DataSource
 
@@ -24,12 +26,15 @@ import javax.sql.DataSource
  *
  * - `getTransaction()` is [Phase.Acquire]: Hikari exhaustion arrives as `CannotCreateTransactionException` wrapping
  *   `SQLTransientConnectionException`, and nothing was sent.
+ * - `status.flush()` right before the commit sends a JPA `EntityManager`'s changes while the phase is still Execute. With
+ *   nothing to flush it sends nothing.
  * - Our own synchronization, registered LAST with the lowest precedence, sets [Phase.Commit] in `beforeCommit`, so
  *   every other `beforeCommit` callback runs while the phase is still Execute, and only Spring's `doCommit` (the real
  *   COMMIT) runs under Commit.
  * - A second synchronization with the HIGHEST precedence sets [Phase.AfterCommit] first thing in `afterCommit`.
  *
- * It refuses to run inside an existing transaction: joining one is mode C, and its retries would be unsound.
+ * It refuses to run inside an existing transaction: joining one is mode C, and its retries would be unsound. It also
+ * refuses a transaction manager of another DataSource, whose transaction the store's work would not be part of.
  */
 class SpringStartedTransactions(
     private val txManager: PlatformTransactionManager,
@@ -54,12 +59,17 @@ class SpringStartedTransactions(
         ctx.observer.phaseStarted(Phase.Acquire, attempt)
         val status = txManager.getTransaction(definition)
         try {
+            // Still Acquire: a transaction manager that takes its connection late (JPA's, on a pool with auto-commit off) takes it here.
+            requireTransactionOn(dataSource, txManager)
             ctx.phase = Phase.Execute
             ctx.observer.phaseStarted(Phase.Execute, attempt)
             val conn = DataSourceUtils.getConnection(dataSource)
             val r = try { work.run(conn) } finally { DataSourceUtils.releaseConnection(conn, dataSource) }
             TransactionSynchronizationManager.registerSynchronization(CommitStarted(ctx, attempt))
             TransactionSynchronizationManager.registerSynchronization(CommitDone(ctx, attempt))
+            // Still Execute: what other resources of the transaction have queued (a JPA EntityManager's changes) is sent
+            // here and not inside the commit, so a connection that dies on it is known to have committed nothing (#14).
+            status.flush()
             txManager.commit(status)
             ctx.phase = Phase.AfterCommit
             return r
@@ -104,6 +114,7 @@ class JoinedTransactions(private val dataSource: DataSource) : TransactionStrate
         check(TransactionSynchronizationManager.isActualTransactionActive()) {
             "JoinedTransactions needs an active Spring transaction (e.g. @Transactional) to join."
         }
+        requireTransactionOn(dataSource)
         ctx.phase = Phase.Execute
         ctx.observer.phaseStarted(Phase.Execute, attempt)
         val conn = DataSourceUtils.getConnection(dataSource)
@@ -111,7 +122,7 @@ class JoinedTransactions(private val dataSource: DataSource) : TransactionStrate
             return work.run(conn)
         } catch (e: Throwable) {
             // Only when our writes reached the transaction: a refused command (decide threw) left nothing to undo.
-            if (ctx.sentWrites) markRollbackOnly()
+            if (ctx.sentWrites) refuseCommit(e)
             throw e
         } finally {
             DataSourceUtils.releaseConnection(conn, dataSource)
@@ -127,16 +138,53 @@ class JoinedTransactions(private val dataSource: DataSource) : TransactionStrate
     override fun afterCommit(ctx: AttemptContext, action: Runnable) = registerAfterCommit(action)
 
     /**
-     * Global rollback-only on the connection holder, so the caller's commit fails LOUDLY with
-     * UnexpectedRollbackException (measured: a local rollback-only on the declarative status makes Spring roll back
-     * silently at commit, and a caller that swallowed our exception would think it committed). Inside a NESTED scope
-     * (the status holds a savepoint) only that scope is marked, so the outer transaction can go on.
+     * Make the caller's commit fail LOUDLY, whatever it does with the exception. Inside a NESTED scope (the status
+     * holds a savepoint) only that scope is marked, so the outer transaction can go on. Otherwise two marks, because
+     * no single one reaches every transaction manager:
+     *
+     * - Spring's global rollback-only mark on the connection holder: `JdbcTransactionManager`'s commit then throws
+     *   UnexpectedRollbackException. (A local mark on the declarative status rolls back silently: measured.)
+     * - [CommitRefused], for a manager that never reads that mark: `JpaTransactionManager` asks its EntityTransaction
+     *   only, and committed half a unit of work (measured, #14).
      */
-    private fun markRollbackOnly() {
+    private fun refuseCommit(cause: Throwable) {
         val status = try { TransactionAspectSupport.currentTransactionStatus() } catch (_: NoTransactionException) { null }
-        if (status != null && status.hasSavepoint()) status.setRollbackOnly()
-        else (TransactionSynchronizationManager.getResource(dataSource) as? ConnectionHolder)?.setRollbackOnly()
+        if (status != null && status.hasSavepoint()) return status.setRollbackOnly()
+        (TransactionSynchronizationManager.getResource(dataSource) as? ConnectionHolder)?.setRollbackOnly()
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(CommitRefused(cause))
+        }
     }
+
+    /**
+     * Not a Spring `TransactionException`, `UnexpectedRollbackException` included: from a `beforeCommit` callback Spring
+     * takes one for a COMMIT that failed and does not roll back, and giving the connection back then commits (measured).
+     */
+    private class CommitRefused(private val cause: Throwable) : TransactionSynchronization {
+        override fun beforeCommit(readOnly: Boolean): Unit =
+            throw SessionFlushException("The transaction cannot commit, because work of the store in it failed: ${cause.message}", cause)
+    }
+}
+
+/**
+ * Refuse a Spring transaction that is not one on [dataSource]: another DataSource's transaction manager started it.
+ * `DataSourceUtils` would hand out a connection in autocommit there, and every statement would commit by itself.
+ * Nothing is sent: the driver answers `getAutoCommit` from its own state. [startedBy] is the transaction manager when
+ * the store itself used it (mode B).
+ */
+internal fun requireTransactionOn(dataSource: DataSource, startedBy: PlatformTransactionManager? = null) {
+    val holder = TransactionSynchronizationManager.getResource(dataSource) as? ConnectionHolder
+    if (holder == null || holder.connection.autoCommit) throw IllegalTransactionStateException(
+        "A Spring transaction is active, but it is not a transaction on the store's DataSource, so the store's work would commit by itself " +
+            "instead of with it. The store's DataSource is ${ObjectUtils.identityToString(dataSource)}, and the transaction's is ${transactionsOwn(dataSource, startedBy)}. " +
+            "Start the transaction with the transaction manager of the store's DataSource (@Transactional(transactionManager = ...) where there are several).")
+}
+
+/** What the current transaction is on, by class and identity only: a DataSource's own text may hold its URL. */
+private fun transactionsOwn(storesOwn: DataSource, startedBy: PlatformTransactionManager?): String {
+    val others = TransactionSynchronizationManager.getResourceMap().keys.filter { it is DataSource && it !== storesOwn }
+    val bound = if (others.isEmpty()) "not bound to the thread" else others.joinToString { ObjectUtils.identityToString(it) }
+    return if (startedBy == null) bound else "$bound (transaction manager ${ObjectUtils.identityToString(startedBy)})"
 }
 
 /** Spring's connection for [dataSource]: the bound transaction's when one is active, else a pooled one. */

@@ -10,6 +10,7 @@ import net.jasperfx.marten.sessions.AutoClosingLifetime
 import net.jasperfx.marten.sessions.BoundLifetime
 import net.jasperfx.marten.sessions.HeldTransactionLifetime
 import net.jasperfx.marten.sessions.IdentityMap
+import net.jasperfx.marten.sessions.JoinedLifetime
 import net.jasperfx.marten.sessions.ReadOnlySession
 import net.jasperfx.marten.sessions.SessionCore
 import net.jasperfx.marten.sessions.SessionImpl
@@ -165,6 +166,12 @@ class DocumentStore private constructor(
     ): SessionImpl {
         val lifetime = BoundLifetime(this, connection, strategy, context, timeoutMillis(sessionOptions), kind)
         return SessionImpl(SessionCore(this, sessionOptions, sessionOptions.tracking, lifetime), tenantFor(sessionOptions), IdentityMap(), null)
+    }
+
+    /** The session of a [net.jasperfx.marten.sessions.JoinedSession]: every call goes to the transaction [lifetime] finds. */
+    internal fun openJoinedSession(sessionOptions: SessionOptions, strategy: TransactionStrategy): Pair<SessionImpl, JoinedLifetime> {
+        val lifetime = JoinedLifetime(this, strategy, timeoutMillis(sessionOptions))
+        return SessionImpl(SessionCore(this, sessionOptions, sessionOptions.tracking, lifetime), tenantFor(sessionOptions), IdentityMap(), null) to lifetime
     }
 
     // ---- bulk insert: Marten's BulkInsertAsync and BulkInsertDocumentsAsync ----

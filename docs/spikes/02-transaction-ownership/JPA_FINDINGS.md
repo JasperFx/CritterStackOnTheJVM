@@ -25,15 +25,16 @@ the test classpath only. The tests run on plain Spring Framework, configured as 
 The store and the `EntityManager` share one connection and one transaction, so events and entities commit together or
 not at all; no fault left one without the other, and none wrote twice.
 
-What JPA changes is which failures are re-run. Two cases lose a retry mode A has, and neither writes anything wrong:
+What JPA changes is which failures are re-run. Two cases lost a retry mode A has, and neither wrote anything wrong:
 
-- **The connection dies during Hibernate's flush.** It is classified `Unknown` and not re-run, though nothing was
-  committed. One `status.flush()` in mode B, before it commits, restores the retry (measured).
+- **The connection dies during Hibernate's flush.** It was classified `Unknown` and not re-run, though nothing was
+  committed. **Fixed by #11** (the owner's decision): mode B calls `status.flush()` before it commits, and the command is
+  run again.
 - **Open-in-view is on**, which is Boot's default in a web application. A connection that dies is never replaced: all 12
   attempts get the same dead one, and the caller waits about 3.6 s for the failure.
 
-**Recommendation: offer mode B to JPA applications, once `status.flush()` is in it, and document open-in-view.** The
-decision is the owner's. Mode C should not be offered to them as it is: see
+**Recommendation: offer mode B to JPA applications, now that `status.flush()` is in it, and document open-in-view.** The
+decision is the owner's. Mode C could not be offered to them as it was, and #11 fixed that: see
 [Found on the way](#found-on-the-way-mode-c-loses-its-rollback-only-mark).
 
 ## The nine faults
@@ -56,8 +57,8 @@ The same nine faults in three more configurations of a JPA application. Only the
 
 | configuration | what differs from mode A |
 |---|---|
-| the handler persists an entity | Nothing in outcome or attempts; the entity row is there exactly when the event is. In the last fault the lost response is the flush's and not the commit's, because the flush runs after the fault is set: `Unknown`, and 0 rows. The lost COMMIT is in the next table |
-| the pool's auto-commit is off | **Pool exhaustion is `DiedUncommitted`, not `NotStarted`**, and is committed on attempt 2. Boot then sets `hibernate.connection.provider_disables_autocommit`, and Hibernate takes no connection until the first statement, in the Execute phase. It counts as a timeout there, so it is re-run once and not up to 12 times *(inferred from `maxTimeoutReplays`)* |
+| the handler persists an entity | Nothing since #11; the entity row is there exactly when the event is. As #14 measured it, the flush ran inside `doCommit`, after the last fault is set, so the response it lost was the flush's and not the commit's: `Unknown`, and 0 rows |
+| the pool's auto-commit is off | Nothing since #11, whose check of the transaction's `DataSource` takes the connection in the Acquire phase. As #14 measured it: **pool exhaustion is `DiedUncommitted`, not `NotStarted`**, and is committed on attempt 2. Boot then sets `hibernate.connection.provider_disables_autocommit`, and Hibernate takes no connection until the first statement, in the Execute phase. It counts as a timeout there, so it is re-run once and not up to 12 times *(inferred from `maxTimeoutReplays`)* |
 | open-in-view: one `EntityManager` bound around the command | **Connection cut and backend killed: 12 attempts, then failed, 0 rows.** Hibernate keeps the connection until the `EntityManager` is closed, so each re-run begins on the dead one. The caller waited about 3.6 s for its failure, nearly all of it the pipeline's own pauses between attempts (3,550 ms) |
 
 ## Failures of the flush
@@ -67,9 +68,10 @@ phase is `Commit`. Spike 2 inferred that any flush failure would therefore be `U
 connection dies.** A failure the server answers with a SQLSTATE is classified by it, in any phase.
 
 The fault fires inside the flush, on attempt 1. The last column is the same fault with `status.flush()` called right
-before the commit, while the phase is still `Execute`.
+before the commit, while the phase is still `Execute`. **Mode B does that since #11**; the middle column is what #14
+measured before.
 
-| fault in the flush | as shipped | with `status.flush()` before the commit |
+| fault in the flush | the flush inside `doCommit`, before #11 | `status.flush()` before the commit, since #11 |
 |---|---|---|
 | unique violation (23505) | Deterministic, failed, 0 rows | same |
 | lock timeout (55P03) | RolledBack, committed on attempt 2 | same |
@@ -82,7 +84,7 @@ before the commit, while the phase is still `Execute`.
 
 - **`TransactionStatus.flush()` is Spring's own call** and needs no JPA dependency: `JpaTransactionManager` passes it to
   the `EntityManager`, and for `JdbcTransactionManager` it does nothing *(inferred from the source)*.
-- **An application can do the same today** by calling `em.flush()` in its handler: measured, the same outcomes in every
+- **An application could do the same itself** by calling `em.flush()` in its handler: measured, the same outcomes in every
   row.
 - **Left over with either:** an entity changed later, by another `beforeCommit` callback, is still flushed inside
   `doCommit` *(inferred)*.
@@ -92,7 +94,7 @@ before the commit, while the phase is still `Execute`.
 ## Round trips and allocations per command
 
 Spike 2 Q5's workload and counter: one deposit, state from the snapshot, `ThreadMXBean` bytes on the calling thread.
-Every variant is warmed up with 3,000 commands, then measured in three interleaved rounds of 1,000; the figure is the
+The two `status.flush()` rows are what mode B is since #11; the rows without it are as #14 measured them. Every variant is warmed up with 3,000 commands, then measured in three interleaved rounds of 1,000; the figure is the
 median round. Latencies are medians too. PostgreSQL 19.0:
 
 | variant | Syncs / command | ms / command (median) at 0 ms | at 1 ms | at 20 ms | B / command, median of 3 × 1,000 (range) | above A |
@@ -128,6 +130,9 @@ PostgreSQL 15.20:
 
 ## Found on the way: mode C loses its rollback-only mark
 
+**Fixed by #11.** Both rows of the JPA column now fail the commit with a `SessionFlushException`, 0 rows. The table is what
+was measured before.
+
 Not asked for by the issue, and it matters for the same applications. When its own work fails, mode C marks the
 transaction rollback-only on the DataSource's connection holder, so a caller that swallows the exception cannot commit.
 `JdbcTransactionManager` reads that mark. **`JpaTransactionManager` does not:** it asks the `EntityTransaction` only.
@@ -137,21 +142,22 @@ transaction rollback-only on the DataSource's connection holder, so a caller tha
 | a result the store refused, with no SQL error (a test operation; an update of a missing document fails this way too *(inferred)*) | the commit fails with `UnexpectedRollbackException`, 0 rows | **the commit succeeds, and half the unit of work is committed** |
 | a version conflict (MT003) | the commit fails with `UnexpectedRollbackException`, 0 rows | **the commit reports success, and everything was rolled back**, the caller's own rows included |
 
-A mark that does not depend on the transaction manager would close it *(inferred, not built)*: a synchronization
-registered at the failure whose `beforeCommit` throws. `NESTED` scopes would still need the savepoint path they have.
+The fix is a synchronization registered at the failure whose `beforeCommit` throws. It must not throw a Spring
+`TransactionException`: Spring takes that for a failed COMMIT, does not roll back, and the writes are committed (measured
+by #11). `NESTED` scopes keep their savepoint path.
 
 ## Also true, and not particular to JPA
 
+**Fixed by #11:** modes B and C refuse such a transaction manager. What was measured before:
+
 **Mode B is silently not atomic when the transaction manager is on another `DataSource` object than the store.** Spring
 rolled the transaction back, and the store's deposit was committed all the same, under `JpaTransactionManager` and under
-`JdbcTransactionManager`. The store gets a second connection, in auto-commit. A check after `getTransaction()` that
-Spring has a connection bound for the store's DataSource would refuse it *(inferred, not built)*.
+`JdbcTransactionManager`. The store got a second connection, in auto-commit.
 
 ## Questions these raise
 
-They are on issue #14 ("Question for the lead"), with options: `status.flush()` in mode B, a rollback-only mark in mode C
-that no transaction manager can miss, and the DataSource check in mode B. Nothing in `critterstack-spring`'s main code
-was changed. `JpaModeRulesTests` pins today's behaviour for the last two.
+They were on issue #14 ("Question for the lead"). All three are fixed by #11: `status.flush()` in mode B, and the two
+above. `JpaModeRulesTests` holds their rules.
 
 ## Not measured
 

@@ -25,7 +25,7 @@ group id is `net.jasperfx`, and every package sits under `net.jasperfx`.
 | `jasperfx-kotlin`, `jasperfx-ksp` | the same, and `net.jasperfx.projections.ksp` | Kotlin additions, and the KSP processor for conventional projections |
 | `weasel` | `net.jasperfx.weasel` | Weasel: low-level JDBC, the schema model and migrations |
 | `marten` | `net.jasperfx.marten` | Marten: the event store and document database |
-| `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring Framework integration: transaction modes B and C |
+| `critterstack-spring` | `net.jasperfx.critterstack.spring` | the Spring Framework integration: transaction modes B and C, and mode C's `DocumentSession` for the current transaction |
 | `critterstack-spring-modulith` | `net.jasperfx.critterstack.spring.modulith` | the Spring Modulith event sink and publication fold-in |
 | `critterstack-micrometer` | `net.jasperfx.critterstack.micrometer` | Micrometer: observations, Marten's metric names, trace context onto events (`docs/micrometer/README.md`) |
 
