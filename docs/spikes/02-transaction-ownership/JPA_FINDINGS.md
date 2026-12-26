@@ -3,19 +3,16 @@
 Beside [`FINDINGS.md`](FINDINGS.md), which measured mode B through `JdbcTransactionManager` only. Spring Boot creates a
 `JpaTransactionManager` in every JPA application, so this is what mode B would run on there.
 
-> **Draft, work in progress.** The numbers marked _(pending)_ and the PostgreSQL 15 runs are not measured yet; the
-> classifications below were seen on PostgreSQL latest only.
-
-**Date:** 2026-12-26. **Measured in a cloud container** with 4 cores and 15 GiB of memory (_(pending)_ GiB visible to the JVM),
-Java 25.0.5, on PostgreSQL _(pending)_ and _(pending)_, Toxiproxy 2.13.0 built from its source. Compare the numbers here with each other
-and not with spike 2's, which came from another machine: mode A is in every table from the same run.
+**Date:** 2026-12-26. **Measured in a cloud container** with 4 cores and 15 GiB of memory (13 GiB visible to the JVM),
+Java 25.0.5, on PostgreSQL 19.0 and 15.20, with Toxiproxy 2.13.0 built from its source. Compare the numbers here with
+each other and not with spike 2's, which came from another machine: mode A is in every table from the same run.
 
 **Stack:** Spring Framework 7.1.1 (`spring-orm`) and Hibernate 7.4.18.Final, the versions Spring Boot 4.2.1 manages, on
 the test classpath only. The tests run on plain Spring Framework, configured as Boot's `JpaBaseConfiguration` and
 `HibernateJpaConfiguration` do; Boot's own auto-configuration did not run.
 
 **Legend.** Everything is **measured** unless it is marked *(inferred)*. Raw evidence is regenerated into
-`build/spike-results/s2-jpa-*.md`. The rows are to be repeated on PostgreSQL 15.
+`build/spike-results/s2-jpa-*.md`. Every row below came out the same on both PostgreSQL versions.
 
 ```bash
 ./gradlew :critterstack-spring:test --tests '*Jpa*'                  # disruptive tests included
@@ -61,7 +58,7 @@ The same nine faults in three more configurations of a JPA application. Only the
 |---|---|
 | the handler persists an entity | Nothing in outcome or attempts; the entity row is there exactly when the event is. In the last fault the lost response is the flush's and not the commit's, because the flush runs after the fault is set: `Unknown`, and 0 rows. The lost COMMIT is in the next table |
 | the pool's auto-commit is off | **Pool exhaustion is `DiedUncommitted`, not `NotStarted`**, and is committed on attempt 2. Boot then sets `hibernate.connection.provider_disables_autocommit`, and Hibernate takes no connection until the first statement, in the Execute phase. It counts as a timeout there, so it is re-run once and not up to 12 times *(inferred from `maxTimeoutReplays`)* |
-| open-in-view: one `EntityManager` bound around the command | **Connection cut and backend killed: 12 attempts, then failed, 0 rows.** Hibernate keeps the connection until the `EntityManager` is closed, so each re-run begins on the dead one. The caller waited _(pending)_ |
+| open-in-view: one `EntityManager` bound around the command | **Connection cut and backend killed: 12 attempts, then failed, 0 rows.** Hibernate keeps the connection until the `EntityManager` is closed, so each re-run begins on the dead one. The caller waited about 3.6 s for its failure, nearly all of it the pipeline's own pauses between attempts (3,550 ms) |
 
 ## Failures of the flush
 
@@ -96,20 +93,38 @@ before the commit, while the phase is still `Execute`.
 
 Spike 2 Q5's workload and counter: one deposit, state from the snapshot, `ThreadMXBean` bytes on the calling thread.
 Every variant is warmed up with 3,000 commands, then measured in three interleaved rounds of 1,000; the figure is the
-median round. Latencies are medians too. PostgreSQL _(pending)_:
+median round. Latencies are medians too. PostgreSQL 19.0:
 
-_(pending)_
+| variant | Syncs / command | ms / command (median) at 0 ms | at 1 ms | at 20 ms | B / command, median of 3 × 1,000 (range) | above A |
+|---|---|---|---|---|---|---|
+| A owned | 3 | 1.08 | 5.22 | 63.7 | 11,001 (11,000–11,002) | — |
+| B, `JdbcTransactionManager` | 3 | 1.30 | 5.67 | 64.1 | 12,192 (12,192–12,192) | +1,191 |
+| B, `JpaTransactionManager`, the handler never touches JPA | 3 | 1.70 | 5.56 | 64.4 | 13,752 (13,752–13,752) | +2,751 |
+| the same, pool auto-commit off | 3 | 1.47 | 5.58 | 64.0 | 13,720 (13,720–13,720) | +2,720 |
+| the same, `status.flush()` right before the commit | 3 | 1.50 | 5.64 | 64.0 | 13,776 (13,776–13,776) | +2,776 |
+| B, `JpaTransactionManager`, the handler persists one entity | 4 | 1.76 | 7.21 | 85.3 | 17,672 (17,648–17,778) | +6,671 |
+| the same, `status.flush()` right before the commit | 4 | 1.93 | 7.35 | 85.6 | 18,176 (18,176–18,253) | +7,176 |
 
-PostgreSQL _(pending)_:
+PostgreSQL 15.20:
 
-_(pending)_
+| variant | Syncs / command | ms / command (median) at 0 ms | at 1 ms | at 20 ms | B / command, median of 3 × 1,000 (range) | above A |
+|---|---|---|---|---|---|---|
+| A owned | 3 | 0.91 | 4.78 | 63.2 | 11,001 (11,001–11,002) | — |
+| B, `JdbcTransactionManager` | 3 | 1.02 | 5.15 | 63.6 | 12,192 (12,192–12,192) | +1,191 |
+| B, `JpaTransactionManager`, the handler never touches JPA | 3 | 1.12 | 5.34 | 63.6 | 13,752 (13,752–13,752) | +2,751 |
+| the same, pool auto-commit off | 3 | 0.98 | 5.17 | 63.5 | 13,720 (13,720–13,720) | +2,720 |
+| the same, `status.flush()` right before the commit | 3 | 1.00 | 5.03 | 64.0 | 13,776 (13,776–13,776) | +2,776 |
+| B, `JpaTransactionManager`, the handler persists one entity | 4 | 1.18 | 6.34 | 84.7 | 17,726 (17,649–17,741) | +6,726 |
+| the same, `status.flush()` right before the commit | 4 | 1.19 | 6.54 | 84.5 | 18,200 (18,176–18,267) | +7,199 |
 
 - **No extra round trip.** An `EntityManager` is opened for every command, and that sends nothing.
-- **A handler that never touches JPA pays about _(pending)_ KB above mode A**, of which about _(pending)_ KB is mode B itself (the
-  `JdbcTransactionManager` row). The rest is the unused `EntityManager`.
-- **Persisting one entity costs one round trip**, its INSERT, and about _(pending)_ KB more. Hibernate's flush is not part of the
-  store's composite.
-- **`status.flush()` costs no round trip**, about _(pending)_ bytes when there is nothing to flush and about _(pending)_ KB with one entity.
+- **A handler that never touches JPA pays about 2.8 KB above mode A**, of which about 1.2 KB is mode B itself
+  (the `JdbcTransactionManager` row). The rest, about 1.6 KB, is what `JpaTransactionManager` and its unused
+  `EntityManager` add.
+- **Persisting one entity costs one round trip**, its INSERT, and about 4 KB more. Hibernate's flush is not
+  part of the store's composite.
+- **`status.flush()` costs no round trip**, about 24 bytes when there is nothing to flush and
+  about 0.5 KB with one entity.
 
 ## Found on the way: mode C loses its rollback-only mark
 
@@ -132,9 +147,15 @@ rolled the transaction back, and the store's deposit was committed all the same,
 `JdbcTransactionManager`. The store gets a second connection, in auto-commit. A check after `getTransaction()` that
 Spring has a connection bound for the store's DataSource would refuse it *(inferred, not built)*.
 
+## Questions these raise
+
+They are on issue #14 ("Question for the lead"), with options: `status.flush()` in mode B, a rollback-only mark in mode C
+that no transaction manager can miss, and the DataSource check in mode B. Nothing in `critterstack-spring`'s main code
+was changed. `JpaModeRulesTests` pins today's behaviour for the last two.
+
 ## Not measured
 
-All nine faults were produced on PostgreSQL latest; PostgreSQL 15 is pending. Not covered:
+All nine faults were produced on both PostgreSQL versions; none is missing. Not covered:
 
 - Boot's own auto-configuration, a real web request (open-in-view was reproduced by binding the `EntityManager` as its
   interceptor does), and any JPA provider but Hibernate.
