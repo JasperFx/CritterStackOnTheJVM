@@ -47,7 +47,8 @@ data class BatchedNote(val id: UUID = UUID.randomUUID(), var text: String = "")
  * - `empty_stream_identity_is_not_a_wildcard.cs`:
  *   `the_batched_fetch_of_the_empty_guid_reads_nothing_when_there_is_no_such_stream` and
  *   `the_batched_fetch_of_an_empty_or_null_key_reads_nothing` (the empty key; a null key is the language's
- *   refusal). The two on `FetchLatest` and `FetchForWriting` in a batch are `fetch-for-writing`'s.
+ *   refusal). The two on `FetchLatest` and `FetchForWriting` are `StreamIdentityGuardCompliance`'s
+ *   and `FetchLatestRegressionTests`'.
  * - `fetching_stream_query_plans.cs`: 8 of 8.
  *
  * Each batch of Marten's was measured as one command, with the statements the session's own calls send; here the

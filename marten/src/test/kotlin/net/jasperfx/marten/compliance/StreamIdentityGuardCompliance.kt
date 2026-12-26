@@ -43,8 +43,7 @@ class GuardKeyedLetters {
  * key have two rows, the empty key and null. A Kotlin caller cannot pass null and a Java caller gets the
  * language's `NullPointerException` at the call, so the JVM's one row is the empty key.
  *
- * The facts on `fetchLatest`, on the fetch for writing and on compacting belong to the nodes that build those calls
- * for an empty identity (the ledger names each).
+ * The facts on compacting belong to the node that builds it (the ledger names each).
  */
 class StreamIdentityGuardCompliance :
     EventStoreComplianceSuite<ComplianceStreamIdentityGuardFixture>(ComplianceStreamIdentityGuardFixture::class.java) {
@@ -134,5 +133,33 @@ class StreamIdentityGuardCompliance :
         assertThrows(IllegalArgumentException::class.java) { session.events.startStream(streamKey, GuardLetterA()) }
         assertThrows(IllegalArgumentException::class.java) { session.events.append(streamKey, GuardLetterA()) }
         assertTrue(session.pendingChanges.streams().isEmpty())
+    }
+
+    // Marten: empty_stream_identity_is_not_a_wildcard.fetching_the_latest_of_the_empty_guid_does_not_fold_the_whole_store
+    @Test
+    fun fetching_the_latest_of_the_empty_guid_does_not_fold_the_whole_store() {
+        seedTwoStreams()
+
+        val session = openSession()
+        assertNull(session.events.fetchLatest(GuardLetters::class.java, emptyGuid))
+    }
+
+    // Marten: empty_stream_identity_is_not_a_wildcard.fetching_the_latest_of_an_empty_or_null_key_does_not_fold_the_whole_store
+    @Test
+    fun fetching_the_latest_of_an_empty_or_null_key_does_not_fold_the_whole_store(stringConfiguration: ComplianceStreamIdentityGuardStringFixture) {
+        val streamKey = ""
+        useStringIdentityAndSeed(stringConfiguration)
+
+        val session = openSession()
+        assertNull(session.events.fetchLatest(GuardKeyedLetters::class.java, streamKey))
+    }
+
+    @Test
+    fun fetching_an_empty_or_null_key_for_writing_is_refused(stringConfiguration: ComplianceStreamIdentityGuardStringFixture) {
+        val streamKey = ""
+        useStringIdentityAndSeed(stringConfiguration)
+
+        val session = openSession()
+        assertThrows(IllegalArgumentException::class.java) { session.events.fetchForWriting(GuardKeyedLetters::class.java, streamKey) }
     }
 }

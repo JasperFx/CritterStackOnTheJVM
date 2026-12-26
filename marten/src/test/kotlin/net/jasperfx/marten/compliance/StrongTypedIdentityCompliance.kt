@@ -5,11 +5,18 @@ import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
 import net.jasperfx.marten.events.aggregateStream
+import net.jasperfx.marten.events.fetchForExclusiveWriting
+import net.jasperfx.marten.events.fetchForWriting
+import net.jasperfx.marten.events.fetchLatest
 import net.jasperfx.marten.test.StoreFixture
+import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.projections.SnapshotLifecycle
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.math.BigDecimal
 import java.util.UUID
 
@@ -80,6 +87,13 @@ class ComplianceStrongTypedFixture : StoreFixture("compliance_strong_typed") {
     }
 }
 
+/** `_liveConfiguration`: `compliance_strong_typed_live`, the payment built from its events only. */
+class ComplianceStrongTypedLiveFixture : StoreFixture("compliance_strong_typed_live") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addEventTypes(listOf(PaymentRaised::class.java, PaymentSettled::class.java)) }
+    }
+}
+
 /** `_stringConfiguration`: `compliance_strong_typed_string`, string stream keys, the invoice kept as an inline snapshot. */
 class ComplianceStrongTypedStringFixture : StoreFixture("compliance_strong_typed_string") {
     override fun configure(options: StoreOptions.Builder) {
@@ -92,10 +106,10 @@ class ComplianceStrongTypedStringFixture : StoreFixture("compliance_strong_typed
  * An aggregate whose id is a strong-typed identifier, a type wrapping the stream's `UUID` or `String` key:
  * JasperFx.Events.ComplianceTests' `Suites/StrongTypedIdentityCompliance.cs` at JasperFx 3.35.0.
  *
- * The two facts here fold a stream live and find the wrapped id on the aggregate, on stores that also keep the
+ * Two facts fold a stream live and find the wrapped id on the aggregate, on stores that also keep the
  * aggregate as an inline snapshot (so the save that starts the stream writes a document keyed by the wrapped id).
- * The facts on `fetchLatest` and on the fetch for writing by the strong-typed id, and the asynchronous ones, wait
- * for their nodes (the ledger names each).
+ * The fetches take the stream's `UUID` or `String` key, as in C#, or the aggregate's strong-typed id, which the facts
+ * named for it pass here. The asynchronous facts wait for the daemon (the ledger names each).
  */
 class StrongTypedIdentityCompliance :
     EventStoreComplianceSuite<ComplianceStrongTypedFixture>(ComplianceStrongTypedFixture::class.java) {
@@ -131,6 +145,95 @@ class StrongTypedIdentityCompliance :
         assertEquals(0, BigDecimal(60).compareTo(payment.outstanding))
     }
 
+    @Test
+    fun an_inline_snapshot_persists_and_reads_back_by_the_strong_typed_id() {
+        val streamId = aPayment(PaymentRaised(BigDecimal(100)), PaymentSettled(BigDecimal(100)))
+
+        val session = openSession()
+        val payment = shouldNotBeNull(session.events.fetchLatest<CompliancePayment>(streamId))
+
+        assertEquals(streamId, payment.id!!.value)
+        assertTrue(payment.settled)
+        assertEquals(streamId, openSession().events.fetchLatest<CompliancePayment>(CompliancePaymentId(streamId))!!.id!!.value)
+    }
+
+    @Test
+    fun fetch_for_writing_by_the_strong_typed_id() {
+        val streamId = aPayment(PaymentRaised(BigDecimal(100)))
+
+        for (by in listOf(streamId, CompliancePaymentId(streamId))) {
+            val session = openSession()
+            val stream = session.events.fetchForWriting<CompliancePayment>(by)
+
+            val payment = shouldNotBeNull(stream.aggregate())
+            assertEquals(streamId, payment.id!!.value)
+            assertEquals(0, BigDecimal(100).compareTo(payment.outstanding))
+            assertEquals(streamId, stream.id())
+        }
+    }
+
+    @Test
+    fun appending_through_a_strong_typed_write_handle_advances_the_aggregate() {
+        val streamId = aPayment(PaymentRaised(BigDecimal(100)))
+
+        openSession().use { session ->
+            val stream = session.events.fetchForWriting<CompliancePayment>(CompliancePaymentId(streamId))
+            stream.appendOne(PaymentSettled(BigDecimal(25)))
+            session.saveChanges()
+        }
+
+        val payment = openSession().events.fetchLatest<CompliancePayment>(streamId)
+        assertEquals(0, BigDecimal(75).compareTo(payment!!.outstanding))
+    }
+
+    @Test
+    fun fetch_for_exclusive_writing_by_the_strong_typed_id() {
+        val streamId = aPayment(PaymentRaised(BigDecimal(50)))
+
+        openSession().use { session ->
+            val stream = session.events.fetchForExclusiveWriting<CompliancePayment>(CompliancePaymentId(streamId))
+            assertEquals(streamId, shouldNotBeNull(stream.aggregate()).id!!.value)
+
+            stream.appendOne(PaymentSettled(BigDecimal(50)))
+            session.saveChanges()
+        }
+
+        assertTrue(openSession().events.fetchLatest<CompliancePayment>(streamId)!!.settled)
+    }
+
+    @Test
+    fun fetch_for_writing_an_unknown_strong_typed_id_yields_an_empty_handle() {
+        val session = openSession()
+        val stream = session.events.fetchForWriting<CompliancePayment>(CompliancePaymentId(UUID.randomUUID()))
+
+        assertNull(stream.aggregate())
+        assertEquals(0L, stream.startingVersion())
+    }
+
+    // compliance-ledger: waits daemon-core: the Async row
+    @ParameterizedTest
+    @EnumSource(names = ["LIVE", "INLINE"])
+    fun fetch_for_writing_by_strong_typed_id_under_every_lifecycle(lifecycle: ProjectionLifecycle, liveConfiguration: ComplianceStrongTypedLiveFixture) {
+        if (lifecycle == ProjectionLifecycle.LIVE) use(liveConfiguration)
+
+        val streamId = aPayment(PaymentRaised(BigDecimal(100)), PaymentSettled(BigDecimal(40)))
+
+        val session = openSession()
+        val stream = session.events.fetchForWriting<CompliancePayment>(CompliancePaymentId(streamId))
+
+        val fetched = shouldNotBeNull(stream.aggregate())
+        assertEquals(streamId, fetched.id!!.value)
+        assertEquals(0, BigDecimal(60).compareTo(fetched.outstanding))
+        assertEquals(2L, stream.startingVersion())
+
+        stream.appendOne(PaymentSettled(BigDecimal(60)))
+        session.saveChanges()
+
+        val payment = shouldNotBeNull(openSession().events.aggregateStream<CompliancePayment>(streamId))
+        assertEquals(streamId, payment.id!!.value)
+        assertTrue(payment.settled)
+    }
+
     // ---------- String-backed ----------
 
     @Test
@@ -145,5 +248,49 @@ class StrongTypedIdentityCompliance :
         assertEquals(key, invoice.id!!.value)
         assertEquals("Hilda", invoice.customer)
         assertTrue(invoice.paid)
+    }
+
+    @Test
+    fun a_string_backed_inline_snapshot_reads_back_by_the_strong_typed_id(stringConfiguration: ComplianceStrongTypedStringFixture) {
+        use(stringConfiguration)
+
+        val key = anInvoice(InvoiceIssued("Grace"), InvoicePaid())
+
+        val invoice = shouldNotBeNull(openSession().events.fetchLatest<ComplianceInvoice>(ComplianceInvoiceId(key)))
+
+        assertEquals(key, invoice.id!!.value)
+        assertTrue(invoice.paid)
+    }
+
+    @Test
+    fun fetch_for_writing_by_a_string_backed_strong_typed_id(stringConfiguration: ComplianceStrongTypedStringFixture) {
+        use(stringConfiguration)
+
+        val key = anInvoice(InvoiceIssued("Ada"))
+
+        val session = openSession()
+        val stream = session.events.fetchForWriting<ComplianceInvoice>(ComplianceInvoiceId(key))
+
+        val invoice = shouldNotBeNull(stream.aggregate())
+        assertEquals(key, invoice.id!!.value)
+        assertEquals("Ada", invoice.customer)
+
+        stream.appendOne(InvoicePaid())
+        session.saveChanges()
+
+        assertTrue(openSession().events.fetchLatest<ComplianceInvoice>(key)!!.paid)
+    }
+
+    @Test
+    fun the_two_backings_do_not_collide_on_identity(stringConfiguration: ComplianceStrongTypedStringFixture) {
+        use(stringConfiguration)
+
+        val first = anInvoice(InvoiceIssued("First"))
+        val second = anInvoice(InvoiceIssued("Second"))
+
+        val session = openSession()
+
+        assertEquals("First", session.events.fetchLatest<ComplianceInvoice>(first)!!.customer)
+        assertEquals("Second", session.events.fetchLatest<ComplianceInvoice>(second)!!.customer)
     }
 }

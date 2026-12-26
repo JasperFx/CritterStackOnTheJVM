@@ -103,9 +103,7 @@ class WithdrawableParcel {
  * 3.35.0.
  *
  * An inline snapshot is readable the moment its transaction commits. The facts on the asynchronous lifecycle wait
- * for the daemon, and `a_plain_append_moves_the_inline_snapshot_version_with_the_stream` for the stream state and
- * the latest aggregate of the reads node (the document half of it is Marten's `Bug_6230`, ported in
- * `InlineSnapshotTests`).
+ * for the daemon.
  *
  * The suite's own configuration is [ComplianceSnapshotLifecycleFixture]; the facts of jasperfx#1472 ask for the
  * extended one, [ComplianceSnapshotLifecycleExtFixture], as in C#.
@@ -277,6 +275,34 @@ abstract class SnapshotLifecycleComplianceBase<F : StoreFixture>(fixtureType: Cl
         val live = shouldNotBeNull(query.events.aggregateStream<VersionedParcel>(streamId))
         assertEquals(3, live.version)
         assertEquals(2, live.scans)
+    }
+
+    // Marten: Bug_6230_quick_append_inline_snapshot_version
+    @Test
+    fun a_plain_append_moves_the_inline_snapshot_version_with_the_stream(extended: ComplianceSnapshotLifecycleExtFixture) {
+        use(extended)
+
+        val streamId = start(ParcelShipped("Rivendell"))
+
+        openSession().use { query -> assertEquals(1, query.load(VersionedParcel::class.java, streamId)!!.version) }
+
+        append(streamId, ParcelScanned("Bree"))
+
+        openSession().use { query ->
+            val doc = query.load(VersionedParcel::class.java, streamId)!!
+            assertEquals(2L, query.events.fetchStreamState(streamId)!!.version())
+            assertEquals(1, doc.scans)
+            assertEquals(2, doc.version)
+            assertEquals(2, query.events.fetchLatest(VersionedParcel::class.java, streamId)!!.version)
+        }
+
+        append(streamId, ParcelScanned("Weathertop"), ParcelScanned("Moria"))
+
+        openSession().use { query ->
+            val doc = query.load(VersionedParcel::class.java, streamId)!!
+            assertEquals(3, doc.scans)
+            assertEquals(4, doc.version)
+        }
     }
 
     // Marten: when_doing_inline_per_stream_aggregations_with_Guid_stream_identity.maybe_delete_negative

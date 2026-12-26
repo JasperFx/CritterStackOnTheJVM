@@ -107,6 +107,16 @@ internal class DocumentIdentity<T : Any> private constructor(
     }
 
     /**
+     * The reverse of [ofStream]: the `UUID` or the `String` that names the stream of an aggregate with the id [id],
+     * when [id] is of this member's type (or the Kotlin value class around it). Null for any other value.
+     */
+    fun toStream(id: Any): Any? {
+        val held = if (declaredType.isInstance(id)) id else unboxed(id)?.takeIf(declaredType::isInstance) ?: return null
+        val value = if (unwrap == null) held else unwrap.invoke(held)
+        return value.takeIf { it is UUID || it is String }
+    }
+
+    /**
      * True for null, the nil `UUID`, an empty `String`, .NET's default day, a number at zero or below, and a wrapping
      * type that holds one of them (a wrapped number only at zero).
      */

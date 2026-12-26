@@ -25,3 +25,9 @@ class MandatoryStreamTypeAppendException internal constructor(id: Any) : NonExis
         "(StreamAction.aggregateType(type)) before saving.",
     id,
 )
+
+/**
+ * A stream changed after `projectLatestForCommit` said what the save would write for it, so the save would write
+ * something else: Marten's `InvalidStreamOperationException`, raised by the save, which writes nothing.
+ */
+class InvalidStreamOperationException internal constructor(message: String) : RuntimeException(message)

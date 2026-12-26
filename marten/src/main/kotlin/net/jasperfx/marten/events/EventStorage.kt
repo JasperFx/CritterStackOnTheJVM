@@ -221,6 +221,15 @@ internal class EventStorage(
      */
     fun readStreamIdOf(streamId: Any): Any = streamIdOf(streamId, reading = true)
 
+    /**
+     * [readStreamIdOf] where the aggregate is named beside the stream, as every fetch names it (#48): the
+     * aggregate's own id is taken too, declared or not, because an aggregate's id is its stream's. Marten's
+     * `FetchForWriting<T, TId>(TId)`.
+     */
+    fun aggregateStreamIdOf(type: Class<*>, streamId: Any): Any =
+        if (streamId is UUID || streamId is String) streamId
+        else identityOf(type)?.toStream(streamId) ?: streamIdOf(streamId, reading = true)
+
     private fun streamIdOf(streamId: Any, reading: Boolean): Any {
         if (streamId is UUID || streamId is String) return streamId
         val type = streamId.javaClass

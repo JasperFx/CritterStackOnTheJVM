@@ -58,6 +58,13 @@ import net.jasperfx.marten.compliance.TrailStarted
 import net.jasperfx.marten.compliance.TypeMappingV2
 import net.jasperfx.marten.compliance.VersionedParcel
 import net.jasperfx.marten.compliance.WithdrawableParcel
+import net.jasperfx.marten.compliance.ComplianceManifest
+import net.jasperfx.marten.compliance.ComplianceManifestByKey
+import net.jasperfx.marten.compliance.ComplianceTab
+import net.jasperfx.marten.compliance.DrinkOrdered
+import net.jasperfx.marten.compliance.StringComplianceTab
+import net.jasperfx.marten.compliance.TabClosed
+import net.jasperfx.marten.compliance.TabOpened
 import net.jasperfx.marten.compliance.conventionEventTypes
 import net.jasperfx.marten.events.TestRows
 import net.jasperfx.events.EventAppendMode
@@ -498,5 +505,51 @@ class ComplianceEvolveFixture : StoreFixture("compliance_evolve") {
             it.snapshot(AsyncEvolveAggregate::class.java, SnapshotLifecycle.INLINE)
             it.snapshot(ImmutableAsyncEvolveAggregate::class.java, SnapshotLifecycle.INLINE)
         }
+    }
+}
+
+/** `FetchLatestCompliance`'s inline, Guid-keyed configuration, in the schema `compliance_fetch_latest`. */
+class ComplianceFetchLatestFixture : StoreFixture("compliance_fetch_latest") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.projections { it.snapshot(ComplianceTab::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/** Its live configuration, in `compliance_fetch_latest_live`: the tab is registered nowhere. */
+class ComplianceFetchLatestLiveFixture : StoreFixture("compliance_fetch_latest_live") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addEventTypes(listOf(TabOpened::class.java, DrinkOrdered::class.java, TabClosed::class.java)) }
+    }
+}
+
+/** Inline with string stream keys, in `compliance_fetch_latest_string`. */
+class ComplianceFetchLatestStringFixture : StoreFixture("compliance_fetch_latest_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.streamIdentity(StreamIdentity.AS_STRING) }
+        options.projections { it.snapshot(StringComplianceTab::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/** Live with string stream keys, in `compliance_fetch_latest_live_string`. */
+class ComplianceFetchLatestLiveStringFixture : StoreFixture("compliance_fetch_latest_live_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.streamIdentity(StreamIdentity.AS_STRING).addEventTypes(listOf(TabOpened::class.java, DrinkOrdered::class.java, TabClosed::class.java))
+        }
+    }
+}
+
+/** `AlwaysEnforceConsistencyCompliance`'s configuration, in the schema `compliance_enforce_consistency`. */
+class ComplianceEnforceConsistencyFixture : StoreFixture("compliance_enforce_consistency") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.projections { it.snapshot(ComplianceManifest::class.java, SnapshotLifecycle.INLINE) }
+    }
+}
+
+/** The same with string stream keys, in `compliance_enforce_consistency_string`. */
+class ComplianceEnforceConsistencyStringFixture : StoreFixture("compliance_enforce_consistency_string") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.streamIdentity(StreamIdentity.AS_STRING) }
+        options.projections { it.snapshot(ComplianceManifestByKey::class.java, SnapshotLifecycle.INLINE) }
     }
 }

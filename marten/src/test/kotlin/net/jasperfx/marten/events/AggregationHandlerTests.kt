@@ -352,7 +352,7 @@ class SampleInvoice {
  *   `ActionType.StoreThenSoftDelete` and `UnDeleteAndStore`, which an `evolve` cannot say.
  * - `EventSourcingTests/Aggregation/using_apply_metadata.cs`: `apply_metadata`, `apply_metadata_on_record`, and the
  *   `Live` and `Inline` rows of `use_with_fetch_for_writing` and `use_with_fetch_for_writing_for_specific_version`
- *   (`use_with_fetch_latest` is `fetch-for-writing`'s, the `Async` rows `daemon-core`'s). Marten's tests set the
+ *   (`use_with_fetch_latest` is in `FetchLatestTests.kt`, the `Async` rows `daemon-core`'s). Marten's tests set the
  *   `Rich` append mode for the version in the snapshot's JSON; the JVM has no rich append, and the version these
  *   tests read is the one a load and a fetch give, which is the stream's.
  * - `EventSourcingTests/Aggregation/aggregate_stream_samples.cs`: its one fact.
