@@ -27,9 +27,9 @@ public class StubEventStream<T> implements EventStream<T> {
     private long currentVersion;
     private boolean alwaysEnforceConsistency;
 
-    /** Over {@code aggregate}, or over null for a stream that does not exist yet; events are named by the conventions. */
+    /** Over {@code aggregate}, or over null for a stream that does not exist yet; events are named by the conventions, and tagged with whatever they name. */
     public StubEventStream(T aggregate) {
-        this(aggregate, new EventRegistry());
+        this(aggregate, new EventRegistry(false));
     }
 
     /** With the event type names of {@code registry}. */
