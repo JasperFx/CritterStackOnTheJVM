@@ -53,8 +53,7 @@ class StringLedger {
  * analogy. No capability gates: a store that declares string identity owes the same contract on the same methods as
  * it does for Guids; the only thing that changes is which column carries the identity.
  *
- * The facts on `writeToAggregate`, `fetchLatest` and `fetchManyForWriting`, on aggregating at an earlier version and
- * on archiving wait for their nodes.
+ * The facts on `writeToAggregate`, `fetchLatest` and `fetchManyForWriting` and on archiving wait for their nodes.
  */
 class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStringStreamsFixture>(ComplianceStringStreamsFixture::class.java) {
     /**
@@ -204,6 +203,17 @@ class StringStreamIdentityCompliance : EventStoreComplianceSuite<ComplianceStrin
         assertEquals("Hilda", ledger.owner)
         assertEquals(0, BigDecimal(42).compareTo(ledger.balance))
         assertEquals(2, ledger.entryCount)
+    }
+
+    @Test
+    fun aggregate_a_string_keyed_stream_at_an_earlier_version() {
+        val key = aLedger(StringLedgerEntryPosted(BigDecimal(40)), StringLedgerEntryPosted(BigDecimal(2)))
+
+        val query = openSession()
+        val ledger = shouldNotBeNull(query.events.aggregateStream<StringLedger>(key, 2))
+
+        assertEquals(0, BigDecimal(40).compareTo(ledger.balance))
+        assertEquals(1, ledger.entryCount)
     }
 
     @Test

@@ -1,4 +1,4 @@
-# Events: start a stream, append, read it, aggregate it, snapshot it and fetch it for writing (#8, #43, #44)
+# Events: start a stream, append, read it, aggregate it, snapshot it and fetch it for writing (#8, #43, #44, #46)
 
 The first event slice on the real store. A session starts a stream or appends to one through `session.events`; the
 save writes each stream's events with one call of the store's own `mt_quick_append_events`, in the same composite and
@@ -39,8 +39,10 @@ the [`Quick` append mode](#the-quick-append-mode) with the exclusive lock on con
 The spike is retired (#43, [below](#the-command-pipeline)). The reads (#44) are
 [a stream within its bounds, a stream's state and one event by its id](#reads), the same
 [in a batch](#in-a-batch), the [stream query plans](#query-plans) and
-[a query over the events of every stream](#a-query-over-the-events-of-every-stream) by a criteria object. The nodes
-after them own
+[a query over the events of every stream](#a-query-over-the-events-of-every-stream) by a criteria object. Aggregation
+(#46) is being completed in pushes; so far [live aggregation within bounds, onto a state and to the last known
+aggregate](#live-aggregation), and aggregates whose id is a
+[strong-typed id](#an-aggregate-with-a-strong-typed-id). The nodes after them own
 the rest: `fetchLatest`, `fetchManyForWriting`, the fetches for writing in a batch, the write cache, conjoined
 tenancy for events, archiving, multi-stream and async projections, DCB.
 
@@ -109,7 +111,8 @@ StoreOptions.builder(dataSource)
 | `queryEvents(EventQuery)` | `QueryEventsAsync(EventQuery)` (JasperFx's `IReadOnlyEventStore`; [a query over the events of every stream](#a-query-over-the-events-of-every-stream)) |
 | `batch.events`: `load(eventId)`, `fetchStreamState(id \| key)`, `fetchStream(id \| key[, version[, timestamp, fromVersion]])` | `IBatchedQuery.Events`: `Load`, `FetchStreamState`, `FetchStream` ([in a batch](#in-a-batch)) |
 | `session.queryByPlan(plan)`, `batch.queryByPlan(plan)`, `FetchStreamPlan`, `FetchStreamStatePlan` | `QueryByPlanAsync`, `IBatchedQuery.QueryByPlan`, `FetchStreamPlan`, `FetchStreamStatePlan` ([query plans](#query-plans)) |
-| `aggregateStream(aggregateType, id)`, `aggregateStream(aggregateType, key)` | `AggregateStreamAsync<T>(Guid)`, `AggregateStreamAsync<T>(string)`, with no bound; the id may be a value of a declared stream id type |
+| `aggregateStream(aggregateType, id \| key)`, `aggregateStream(aggregateType, id \| key, version)`, `aggregateStream(aggregateType, id \| key, version, timestamp, state, fromVersion)` | `AggregateStreamAsync<T>(Guid \| string, long version = 0, DateTimeOffset? timestamp = null, T? state = null, long fromVersion = 0)` ([live aggregation](#live-aggregation)); the id may be a value of a declared stream id type |
+| `aggregateStreamToLastKnown(aggregateType, id \| key)`, `aggregateStreamToLastKnown(aggregateType, id \| key, version, timestamp)` | `AggregateStreamToLastKnownAsync<T>(Guid \| string, long version = 0, DateTimeOffset? timestamp = null)`; the id may be a value of a declared stream id type |
 | `fetchForWriting(aggregateType, id \| key)`, the same with an expected version | `FetchForWriting<T>(Guid \| string)`, `FetchForWriting<T>(…, long)` ([fetch for writing](#fetch-for-writing)) |
 | `fetchForExclusiveWriting(aggregateType, id \| key)` | `FetchForExclusiveWriting<T>(Guid \| string)` |
 
@@ -882,16 +885,89 @@ here too.
 
 ## Live aggregation
 
-`aggregateStream(type, id)` reads the stream as above and applies its events in order, in one round trip, and stores
-nothing. The result is null for a stream with no event, and when the last event deleted the aggregate (an `evolve`
-or a conventional `apply` that returns null, or a `shouldDelete`).
+`aggregateStream(type, id)` reads a stream and applies its events in order, in one round trip, and stores nothing
+(Marten 10.7.0's `QueryEventStore.AggregateStreamAsync<T>`). The result is null for a stream with no event, and when
+the fold ends with no aggregate (an `evolve` or a conventional `apply` that returns null, or a `shouldDelete`).
+
+```java
+QueryEventStore events = session.getEvents();
+Trip now      = events.aggregateStream(Trip.class, tripId);
+Trip atFive   = events.aggregateStream(Trip.class, tripId, 5);                        // up to version 5
+Trip asOf     = events.aggregateStream(Trip.class, tripId, 0, yesterday, null, 0);    // up to a time
+Trip onwards  = events.aggregateStream(Trip.class, tripId, 0, null, snapshot, 6);     // onto a state, from version 6
+Trip lastSeen = events.aggregateStreamToLastKnown(Trip.class, tripId);                // before whatever ended it
+```
+
+Kotlin names the bounds: `session.events.aggregateStream<Trip>(tripId, timestamp = yesterday)`,
+`aggregateStream<Trip>(tripId, state = snapshot, fromVersion = 6)`, `aggregateStreamToLastKnown<Trip>(tripId)`.
 
 - **How the events are applied.** By the projection registered for the type, else by the evolver the KSP processor
   generated for the type's conventional methods. A type with neither is refused at the call, naming the generated
   class that is missing.
 - **The id.** The stream's id is written to the aggregate's id member (`@Identity`, or `id`) when it is settable and
-  of the stream's kind, as Marten sets the identity from the stream. A read-only id is left as the fold made it. A
-  live aggregate needs no document mapping, and none is made for it.
+  of the stream's kind, or of a type that wraps it ([below](#an-aggregate-with-a-strong-typed-id)), as Marten sets
+  the identity from the stream. A read-only id is left as the fold made it. A type with no id member, or with one
+  the store cannot use as a document's id, is aggregated all the same and left as the fold made it (Marten's
+  `TryGetStorageForLiveAggregation`, which skips a type that cannot be a document). A live aggregate needs no
+  document mapping, and none is made for it: no `mt_doc_` table exists for a type that is only aggregated live.
+- **The version.** The version of the last event applied is written to the version member
+  ([the version member](#the-version-member)).
+
+### Within bounds
+
+The bounds are the bounds of [a stream read](#a-stream-whole-or-within-bounds), in Marten's order, and the events
+are read by that read: the same statement, in the one round trip. There is no second read path.
+
+| | |
+|---|---|
+| `version` | the events up to and including this version; 0 is no bound. **A version past the stream's last event read is null**, not the aggregate at the end: the stream never was at that version (marten#6194's rule in `AggregateStreamToLastKnownAsync`, and the same check in `AggregateStreamAsync`). It is decided on the events read, so with a `timestamp` as well it compares with the last event at or before that time |
+| `timestamp` | the events at or before this instant, as [the stream read](#a-stream-whole-or-within-bounds) compares it (inclusive, cut to microseconds as Npgsql cuts it); null is no bound. A filter, not a cut: an event stamped earlier than the one before it is still read |
+| `state` | the aggregate the fold starts from; null starts from nothing. **With no event in the bounds the answer is the state as it was handed over**, untouched: no id and no version is written to it. The state is evolved, not copied: a mutable aggregate handed over is the instance returned |
+| `fromVersion` | the events from this version on; 0 is no bound. With a `state`, this is how a stored snapshot is brought forward: the state at version *n* and `fromVersion` *n* + 1 |
+
+`aggregateStream(type, id, version)` is the form with one bound, for a Java caller.
+
+### To the last known aggregate
+
+`aggregateStreamToLastKnown(type, id)` answers the last aggregate the stream had: for a stream whose last events
+ended the aggregate, the aggregate as it was before them (Marten's `AggregateStreamToLastKnownAsync<T>`,
+`when_finding_the_last_good_aggregation`). It takes `version` and `timestamp` and no state.
+
+It is one read of the stream and two folds in memory, as in Marten: the events are applied one at a time, and the
+last position at which the aggregate existed is remembered; the answer is the fold of the events up to that
+position, from nothing. A stream with no event in the bounds, a stream that never had an aggregate, and a version
+past the stream's end are null.
+
+### An aggregate with a strong-typed id
+
+An aggregate's id member may be a type wrapping the stream's id, by the document id rule (a class or a record with
+one `UUID` or one `String`, or a Kotlin value class): Marten's `[StronglyTypedId]` aggregate identities
+(`using_guid_based_strong_typed_id_for_aggregate_identity`, `using_string_based_strong_typed_id_for_aggregate_identity`).
+
+```java
+public record PaymentId(UUID value) {}
+public class Payment { public PaymentId id; … }
+
+Payment payment = events.aggregateStream(Payment.class, streamId);     // payment.id is new PaymentId(streamId)
+Payment stored  = session.load(Payment.class, new PaymentId(streamId)); // an inline snapshot, keyed by the wrapped id
+```
+
+- **Live:** the store wraps the stream's id and writes it to the member; an `evolve` is handed the wrapped id.
+- **Inline:** the snapshot is a document whose id is the wrapped value, stored in the column of what it wraps, so
+  the row is the row of a plain id (and Marten's). It is loaded by the wrapped id, as any document with a
+  strong-typed id is; a save finds the stored snapshot of a stream by wrapping the stream's id.
+- **Fetch for writing** takes the stream's `UUID` or `String` and returns the aggregate with the wrapped id, live
+  and inline. Marten's `FetchForWriting<T, TId>(id)`, which takes the strong-typed id, is `fetch-for-writing`'s.
+- The stream is still named by a `UUID` or a `String` in every call, or by a
+  [declared stream id type](#a-stream-id-of-the-applications-own-type); the aggregate's id type need not be declared
+  as one, and declaring it lets the calls take it.
+
+### Several streams in one round trip
+
+There is none, because Marten has none: `IBatchedQuery.Events` has `Load`, `FetchStreamState` and `FetchStream`
+and no `AggregateStream`, and no call of `IQueryEventStore` aggregates more than one stream. A batch reads the
+streams ([in a batch](#in-a-batch)), and the application folds them; the fetches for writing in a batch are
+`fetch-for-writing`'s.
 
 ## Inline snapshots
 
@@ -925,7 +1001,7 @@ annotations and `document(type, …)`:
 | Numeric revisions | on; `mt_version bigint not null default 0`, or `integer` when the type has an `int` member annotated `@Version` (Marten's `IRevisioned`) |
 | Optimistic concurrency on a Guid version | off, and asking for it (`useOptimisticConcurrency`, `@UseOptimisticConcurrency`, a `UUID` version member) is refused when the store is built, with `InvalidDocumentException`, as Marten refuses it |
 | The revision | the version of the stream whose id is the document's id (Marten's `UseVersionFromMatchingStream`) |
-| The id | the stream's id: a `UUID` for Guid streams, a `String` for string keys, or a type wrapping one |
+| The id | the stream's id: a `UUID` for Guid streams, a `String` for string keys, or a type wrapping one ([a strong-typed id](#an-aggregate-with-a-strong-typed-id)) |
 | Tenancy | the events' tenancy style |
 
 The same mapping is given to the aggregate type of a projection registered `LIVE`, when the application registers
@@ -956,7 +1032,8 @@ A snapshot's version is read into, and after a save written onto, one member:
    `AggregateVersioning`; marten#6230), unless it is annotated `@Ignore`. An ordinary document's version member is
    only ever the annotated one.
 
-Live aggregation (`aggregateStream`) writes the version of the last event to the same member.
+Live aggregation (`aggregateStream`, `aggregateStreamToLastKnown`) writes the version of the last event it applied
+to the same member, an `int` or a `long`.
 
 **What the JSON holds.** The member is set, before the document is serialized, to the version of the save's last
 event as the client knows it: the real one for a stream that is started, and 0 for a plain append, whose versions
@@ -1448,6 +1525,17 @@ What both runtimes need, for one stream to be shared:
   operation the server's message singles out ([what a save refuses](#what-a-save-refuses)). The four outcomes that
   theory pins are tested, and the same for an optimistic append and an append that names a version.
 
+- **The live aggregation calls** (#46). Marten's one method with four optional arguments is three overloads for a
+  Java caller (the id; the id and a version; the id and all four bounds) and named arguments in Kotlin; the
+  timestamp is an `Instant`, as on the reads; and each call takes a value of a declared stream id type, as the
+  reads do. No result differs.
+- **An aggregate with no id member is marked `@Aggregate`** (#46), when its conventional methods are to be found by
+  the KSP processor: the processor takes a class with handlers as an aggregate by its id member or by the
+  annotation. Marten's source generator takes any type handed to `AggregateStreamAsync<T>`.
+- **`DetermineAction` has no twin** (#46): a JVM projection answers through `evolve` alone, and null is "no
+  aggregate". Marten's tests that decide by `DetermineAction` are ported with an `evolve` that gives the same
+  aggregates at every version.
+
 ## Marten's tests
 
 Ported by name, in `marten/src/test/kotlin/net/jasperfx/marten/events/EventAppendTests.kt` (schema `events_append`;
@@ -1505,8 +1593,8 @@ The guards, the mandatory stream type and the read failures (#43's second push),
 | `CoreTests/Exceptions/UnknownEventTypeExceptionTests.cs` | 3 of 3, in `jasperfx` | - |
 | `CoreTests/Exceptions/EventFailureContextTests.cs` | 3 of 6, in `jasperfx` | the two on `ShardFailure` and the dead-letter event: the asynchronous daemon's |
 | `empty_stream_identity_is_not_a_wildcard.cs` | `fetching_the_empty_guid_reads_only_that_stream`; the empty key at a fetch for writing was refused since #8 | the three batched fetches: `fetch-for-writing`; compacting: the archiving node |
-| (the JVM's own) | `WrappedStreamIdTests`, schema `events_wrapped_stream_ids`: declared stream id types | Marten's own (`Aggregation/using_guid_based_strong_typed_id_for_aggregate_identity.cs`, its string twin, `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs`) are on aggregates whose id member is the wrapper and on the fetches: `aggregation-live-inline` and `fetch-for-writing` |
-| (the JVM's own) | `WrappedStreamIdReadTests`, schema `events_wrapped_stream_id_reads` (#44): the reads by a declared stream id type, alone, in a batch and as a plan | Marten's own strong-typed stream ids are on aggregates whose id member is the wrapper (`aggregation-live-inline`); `FetchStreamAsync` takes a `Guid` or a `string` only |
+| (the JVM's own) | `WrappedStreamIdTests`, schema `events_wrapped_stream_ids`: declared stream id types | Marten's own are on aggregates whose id member is the wrapper: `Aggregation/using_guid_based_strong_typed_id_for_aggregate_identity.cs` and its string twin are ported with #46 (`StrongTypedAggregateIdTests`), and `FetchForWriting/Bug_5144_strong_typed_id_fetch_overloads.cs` is `fetch-for-writing`'s |
+| (the JVM's own) | `WrappedStreamIdReadTests`, schema `events_wrapped_stream_id_reads` (#44): the reads by a declared stream id type, alone, in a batch and as a plan | Marten's own strong-typed stream ids are on aggregates whose id member is the wrapper (#46, `StrongTypedAggregateIdTests`); `FetchStreamAsync` takes a `Guid` or a `string` only |
 | `determining_the_event_store_identity.cs` | 0 | it tells an ancillary store from the main one in a container; the JVM has no ancillary stores |
 | `Bugs/Bug_4611_mandatory_stream_type_under_partitioning.cs` | 0 | tenant partitioning: the event tenancy node |
 
@@ -1554,7 +1642,7 @@ Metadata, event type names and the indexes on the event tables (#43's third push
 | `EventGraphTests.cs` | 10: the default of the unique index, the four on the naming style, `build_event`, `add_event_directly`, `register_event_types_and_retrieve`, `find_event_by_event_type_name`, `generic_add_event_type_registers_the_same_mapping_as_the_type_overload` | two defaults came with the second push; `switch_to_quick` is `EventExclusiveLockOptionTests.the_append_mode_and_the_lock_are_on_the_options_and_rich_is_refused`, and `switch_to_quick_and_back_to_rich` has no twin, `RICH` being refused; the rest are the daemon's, the archiving node's and settings the JVM does not have |
 | `EventMappingTests.cs` | 1 of 1 | - |
 | `Bugs/EventTypes/Bug_3880_able_to_use_different_event_types_with_same_name.cs` | the theory, for the smarter and the full style | - |
-| `Bugs/EventTypes/Bug_4178_nested_versioned_events_dispatch_to_wrong_projection_apply_overload.cs` | `classic_naming_raw_event_types_round_trip_correctly` | the two that fold the events through a projection's overloads: `aggregation-live-inline` |
+| `Bugs/EventTypes/Bug_4178_nested_versioned_events_dispatch_to_wrong_projection_apply_overload.cs` | `classic_naming_raw_event_types_round_trip_correctly` | the two that fold the events through a projection's overloads are ported with #46 (`LiveAggregationTests`) |
 | `Bugs/EventTypes/Bug_4680_upcaster_shadowed_by_typed_append.cs` | `alt_mapping_swap_still_works_when_no_upcaster_registered` | the upcasters: the event versioning node |
 | `Bugs/EventTypes/Bug_1069_using_generic_event_types_because_why_not.cs` | 2 of 2, with a class of its own for each type argument | - |
 | `Bugs/EventTypes/Bug_2465_make_event_serialization_strategy_be_lazy.cs` | 1 of 1 | - |
@@ -1606,24 +1694,46 @@ conjoined tenancy is `EventReadTenancyTests`, in `events_read_tenancy`; the wire
 | Marten `EventSourcingTests/Dcb/event_query_tag_*`, `event_query_command_end_to_end.cs` | - | `dcb-core`; the command line |
 | (the JVM's own) | the two statements as Marten writes them, in one composite; one type compared and several as an array; the default page of fifty; a page number below one; a page past the end, an offset beyond an `int`, a page of size 0; a negative page size; a Guid in each form .NET reads; a text of the other identity for both identities, sending nothing; a key as it is; a time cut to the microsecond and beyond the years a column holds; sequence bounds at the extremes; a queried event against the same row from a stream read, with its metadata; archived events left out; a skipped event and tombstones returned; a row of a type nobody knows; the tenant filter on a single-tenanted store; every kind of session; the session's pending events; a closed session; a store with no event tables under each `autoCreate`; under conjoined tenancy a stream, its state, an event by id, a batch and a query, with the statements; `GuidTextTests` against 90 texts measured on .NET 10 | - |
 
-`Aggregation/when_doing_live_aggregations.cs` (9) is not ported here: its tests fold events held in memory through
-the generated aggregator, with no store, so their twins are the generator's own tests; the two that bound a version
-and the four with an asynchronous `Create` or `Apply` taking a session are `aggregation-live-inline`'s.
+Live aggregation within bounds and strong-typed aggregate ids (#46), in `LiveAggregationTests.kt` (schemas
+`events_live_aggregation` and `events_live_aggregation_quick`; the wire counts are `LiveAggregationRoundTripTests`,
+in `events_live_aggregation_round_trips`) and `StrongTypedAggregateIdTests.kt` (`events_strong_typed_ids` and
+`events_strong_typed_ids_quick`):
 
-The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 3 of 7,
-`EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 15 (6, 5, and the four that
-read a stream's state or a bounded stream with #44), `StreamReadCompliance` 11 of 11, `StreamQueryPlanCompliance` 7 of 7
+| Marten (`src/EventSourcingTests`) | Ported | Not ported, and where it goes |
+|---|---|---|
+| `Aggregation/aggregate_stream_returns_null_if_the_aggregate_is_null_at_that_point_in_stream.cs` | 4 of 4. Its projections decide by `DetermineAction`, which the JVM does not have; their twins are an explicit `evolve` that answers null where Marten's answers `ActionType.Delete` | - |
+| `Aggregation/when_finding_the_last_good_aggregation.cs` | 4 of 4 | - |
+| `Aggregation/when_doing_live_aggregations.cs` | 2 of 9: `when_requesting_an_aggregate_for_an_invalid_version` and the same with string identifiers | three fold events held in memory through the generated aggregator, with no store: their twins are the generator's own tests; the four with an asynchronous `Create` or `Apply` taking a session are a later push of this node |
+| `Aggregation/time_travelling_samples.cs` | 1 of 1 | - |
+| `Aggregation/aggregate_stream_into_samples.cs` | 1 of 1, and `AggregatingEmptyStreamIntoStateShouldNotReturnNullButState`, which Marten has as a sample that is no fact | - |
+| `Aggregation/live_aggregation_without_an_aggregate_identifier.cs` | 2 of 2, less their `FetchLatest` (`fetch-for-writing`). The aggregate carries `@Aggregate`: the KSP processor takes a class with handlers and no id member only when it is marked | - |
+| `Bugs/EventTypes/Bug_4178_nested_versioned_events_dispatch_to_wrong_projection_apply_overload.cs` | the two that aggregate (the third with #43) | - |
+| `schema_object_management.cs` | `should_not_create_tables_for_live_aggregations_when_registered_directly` | the rest is the schema nodes' |
+| `Aggregation/using_guid_based_strong_typed_id_for_aggregate_identity.cs`, `using_string_based_strong_typed_id_for_aggregate_identity.cs` | 3 of 4 each: live, inline, and `use_fetch_for_writing` for its `Inline` and `Live` rows | the `Async` row and `can_utilize_strong_typed_id_with_async_aggregation`: `daemon-core` |
+| `ScenarioAggregateAndRepository` (`scenarios/`) | `CanStoreAndHydrateAggregatePreviousVersion` (`ScenarioAggregateAndRepositoryTests`), which waited for a version bound | - |
+| (the JVM's own) | a state with `fromVersion` and the other bounds; a state returned untouched when no event is in the bounds; a time before the stream and after it; the last known aggregate of a stream that never had one; a `long` version member and a read-only id; a declared stream id type within every bound, and an undeclared type refused; the other identity's id refused; a strong-typed id and the version written to an aggregate that leaves them alone, and the snapshot loaded by the wrapped id only; every form one round trip | - |
+
+Fixed with them, in the KSP processor: two `apply` overloads on `EventEnvelope<V1.Created>` and
+`EventEnvelope<V2.Created>` were read as one handler (the analyzer compared signatures without their type
+arguments), so the second was never called. `JvmConventionTests` holds it.
+
+The compliance facts (JasperFx 3.35.0, [the ledger](COMPLIANCE_LEDGER.md)): `LiveAggregationCompliance` 7 of 7 (four with #46),
+`EventAppendCompliance` 10 (4 with #8, 6 with #43), `StringStreamIdentityCompliance` 16 (6, 5, the four that
+read a stream's state or a bounded stream with #44, and the aggregate at an earlier version with #46), `StreamReadCompliance` 11 of 11, `StreamQueryPlanCompliance` 7 of 7
 (each theory alone and in a batch), `EventQueryCompliance` 33 of 53 (every fact that uses no tag; the other twenty
 are `dcb-core`'s; `filters_by_causation_id` sets the session's causation id where the C# fact starts an `Activity`)
 and `DocumentSessionEventsCompliance` 5 of 5 (#44; the second on `PendingStreamActionsCompliance`'s store, the document
 fixture with string keys), `EventFailureCategoryCompliance` 5 of 6 (the exclusive
-fetch is `fetch-for-writing`'s), `StreamIdentityGuardCompliance` 4 of 12 (two on live aggregation are
-`aggregation-live-inline`'s, three on the fetch-for-writing family `fetch-for-writing`'s and three on compacting
+fetch is `fetch-for-writing`'s), `StreamIdentityGuardCompliance` 6 of 12 (the two on live aggregation with #46; three on the fetch-for-writing family are
+`fetch-for-writing`'s and three on compacting
 `stream-lifecycle`'s; of the two rows of each theory over a key the JVM has the empty key, a null key being the
 language's refusal), `PendingStreamActionsCompliance` 8 of 9 (the ninth is the document node's),
 `SnapshotLifecycleCompliance` 10,
 `StringIdentitySingleStreamCompliance` 6, `EventMetadataCompliance` 23 of 23 (the typed event wrapper with #44),
-`EventTypeMappingCompliance` 3 of 5 (the two that aggregate live are `aggregation-live-inline`'s),
+`EventTypeMappingCompliance` 5 of 5 (the two that aggregate live with #46), `AggregationConventionCompliance` 10 of
+10 for the Live and Inline rows of each theory (#46; the Async row is `daemon-core`'s) and
+`StrongTypedIdentityCompliance` 2 of 12 (#46: live aggregation and the inline snapshot; eight are
+`fetch-for-writing`'s and two `daemon-core`'s),
 and `FetchForWritingCompliance` 10 of 28 on four leaves (inline and live,
 Guid ids and string keys; the row of each theory that fetches directly, the batched row being `fetch-for-writing`'s). The event half of the compliance fixture is
 `EventStoreComplianceSuite` ([porting](COMPLIANCE_PORTING.md)).
@@ -1640,6 +1750,14 @@ Guid ids and string keys; the row of each theory that fetches directly, the batc
 - `:marten:test --tests '*EventRoundTripTests*'`: counted on the wire, over one connection: a save of events and a
   document is the composite and the `COMMIT`, however many streams it writes; a read of a stream and a live
   aggregation are one round trip each.
+- `:marten:test --tests '*LiveAggregation*'` (#46): each form of `aggregateStream` and
+  `aggregateStreamToLastKnown` against rows written under both append modes, for both stream identities, and
+  counted on the wire over one connection: every form is one round trip, whether it finds a stream or not, with a
+  state, with every bound, and by a declared stream id type; a document session takes the connection for the
+  aggregation and gives it back; and no document table exists for a type that is only aggregated live.
+- `:marten:test --tests '*StrongTypedAggregateId*'` (#46): the wrapped id on a live aggregate, on an inline
+  snapshot loaded by the wrapped id and brought forward by a later append, and on the aggregate of a fetch for
+  writing, under both append modes and for both stream identities.
 - `:marten:test --tests '*EventStreamRead*'` (#44): each read against rows written under both append modes, and
   counted on the wire over one connection: a stream with or without bounds, a stream's state, an event by its id
   with or without its type, each one round trip whether it finds anything or not, on a query session and on a

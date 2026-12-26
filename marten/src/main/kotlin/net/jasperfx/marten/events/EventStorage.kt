@@ -21,6 +21,7 @@ import net.jasperfx.events.UnknownEventTypeException
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.marten.EventMetadataOptions
 import net.jasperfx.marten.EventStoreOptions
+import net.jasperfx.marten.InvalidDocumentException
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.StoreSerializer
 import net.jasperfx.marten.Version
@@ -34,7 +35,6 @@ import net.jasperfx.marten.storage.MartenDatabase
 import net.jasperfx.marten.storage.NpgsqlMoments
 import net.jasperfx.projections.Evolver
 import net.jasperfx.projections.Evolvers
-import net.jasperfx.projections.Identity
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.DbObjectName
@@ -172,8 +172,8 @@ internal class EventStorage(
     // on every aggregation. Per store: two stores may register different projections for one type.
     private val evolvers = ClassLookup<Evolver<*>>()
 
-    // The member a live aggregate's stream id is written to, by aggregate type; NO_MEMBER for a type with none.
-    private val identities = ClassLookup<DocumentMember>()
+    // The id of a live aggregate, by aggregate type (a DocumentIdentity); NO_IDENTITY for a type with none.
+    private val identities = ClassLookup<Any>()
 
     // The member a live aggregate's version is written to, by aggregate type; NO_MEMBER for a type with none.
     private val versions = ClassLookup<DocumentMember>()
@@ -477,26 +477,52 @@ internal class EventStorage(
     // ---- aggregating ----
 
     /**
-     * [events] applied in order to a new aggregate of [type]: Marten's `AggregatorFor<T>().BuildAsync`, then the
-     * stream's id written to the aggregate's id member when it has a settable one of the stream's kind, and the
-     * version of the last event to its version member when it has one (JasperFx's `AggregateVersioning`). Null for
-     * no events, and when the last event deleted the aggregate.
+     * [events] applied in order to [state], or to a new aggregate of [type] when there is none: Marten's
+     * `AggregatorFor<T>().BuildAsync(events, session, state)`, then the stream's id written to the aggregate's id
+     * member when it has a settable one of the stream's kind (bare or wrapped in a strong-typed id), and the version
+     * of the last event to its version member when it has one (JasperFx's `AggregateVersioning`). [state] for no
+     * events, and null when the last event deleted the aggregate.
      */
-    fun <T : Any> aggregate(type: Class<T>, identity: Any, events: List<Event<*>>): T? {
-        if (events.isEmpty()) return null
+    fun <T : Any> aggregate(type: Class<T>, identity: Any, events: List<Event<*>>, state: T? = null): T? {
+        if (events.isEmpty()) return state
         val evolver = evolverFor(type)
-        var snapshot: T? = null
-        for (event in events) snapshot = evolver.evolve(snapshot, identity, event)
-        if (snapshot != null) {
-            identityMember(type)?.write?.invoke(snapshot, identity)
-            val version = versionMember(type)
-            if (version != null) {
-                val last = events[events.size - 1].version()
-                version.write!!.invoke(snapshot, if (DocumentMembers.box(version.type) == Int::class.javaObjectType) last.toInt() else last)
-            }
-        }
+        val id = aggregateIdentity(type, identity)
+        var snapshot: T? = state
+        for (event in events) snapshot = evolver.evolve(snapshot, id, event)
+        if (snapshot != null) stamp(type, snapshot, identity, events[events.size - 1].version())
         return snapshot
     }
+
+    /**
+     * The aggregate of the longest run of [events] from the first that leaves one: Marten 10.7.0's
+     * `buildToLastKnownAsync`. One fold forward finds the last event after which there is an aggregate, and that
+     * prefix is then built once from nothing, so the aggregate is the one a walk back from the end would find.
+     */
+    fun <T : Any> aggregateToLastKnown(type: Class<T>, identity: Any, events: List<Event<*>>): T? {
+        if (events.isEmpty()) return null
+        val evolver = evolverFor(type)
+        val id = aggregateIdentity(type, identity)
+        var state: T? = null
+        var lastKnown = 0
+        for (i in events.indices) {
+            state = evolver.evolve(state, id, events[i])
+            if (state != null) lastKnown = i + 1
+        }
+        if (lastKnown == 0) return null
+        return aggregate(type, identity, if (lastKnown == events.size) events else events.subList(0, lastKnown))
+    }
+
+    private fun <T : Any> stamp(type: Class<T>, snapshot: T, identity: Any, lastVersion: Long) {
+        val member = identityOf(type)
+        if (member != null && member.isSettable) member.ofStream(identity)?.let { member.assign(snapshot, it) }
+        val version = versionMember(type)
+        if (version != null) {
+            version.write!!.invoke(snapshot, if (DocumentMembers.box(version.type) == Int::class.javaObjectType) lastVersion.toInt() else lastVersion)
+        }
+    }
+
+    /** The id an evolver is handed for the stream [identity]: the aggregate's own id type when that wraps the stream's, as JasperFx's `TId`. */
+    private fun aggregateIdentity(type: Class<*>, identity: Any): Any = identityOf(type)?.ofStream(identity) ?: identity
 
     /**
      * JasperFx's `AggregateVersioning.VersionMemberFor`: a settable `int` or `long` member annotated [Version], else
@@ -523,19 +549,29 @@ internal class EventStorage(
         return (evolvers.putIfAbsent(type, evolver) ?: evolver) as Evolver<T>
     }
 
-    private fun identityMember(type: Class<*>): DocumentMember? {
+    /**
+     * The id of a live aggregate of [type], by the document id rule, or null for a type with no id member the rule
+     * takes: Marten's `TryGetStorageForLiveAggregation`, which asks for the type's document storage and leaves the
+     * identity of a type that cannot be a document alone. No storage is made here, so aggregating a stream live
+     * creates no table.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : Any> identityOf(type: Class<T>): DocumentIdentity<T>? {
         val known = identities.get(type)
-        if (known != null) return if (known === NO_MEMBER) null else known
-        val wanted: Class<*> = if (isGuid) UUID::class.java else String::class.java
-        val member = (DocumentMembers.annotated(type, Identity::class.java) ?: DocumentMembers.called(type, "id"))
-            ?.takeIf { it.isSettable && it.type == wanted }
-        identities.putIfAbsent(type, member ?: NO_MEMBER)
-        return member
+        if (known != null) return if (known === NO_IDENTITY) null else known as DocumentIdentity<T>
+        val identity: DocumentIdentity<T>? = try {
+            if (DocumentIdentity.hasIdMember(type)) DocumentIdentity.resolve(type, null) else null
+        } catch (_: InvalidDocumentException) {
+            null
+        }
+        identities.putIfAbsent(type, identity ?: NO_IDENTITY)
+        return identity
     }
 
     private companion object {
         val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
         val NO_MEMBER = DocumentMember("", Void.TYPE, { null }, null)
+        val NO_IDENTITY = Any()
 
         /** 0001-01-01T00:00:00Z and 10000-01-01T00:00:00Z in seconds of the epoch: the years a `DateTimeOffset` holds lie between them. */
         const val FIRST_SECOND_OF_YEAR_1 = -62_135_596_800L

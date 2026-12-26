@@ -5,6 +5,14 @@ import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.compliance.AccountOpened
+import net.jasperfx.marten.compliance.ConventionCounterWithCreate
+import net.jasperfx.marten.compliance.ConventionCounterWithDefaultCtor
+import net.jasperfx.marten.compliance.ConventionCounterWithCreateAndDefaultCtor
+import net.jasperfx.marten.compliance.ConventionTaggedThing
+import net.jasperfx.marten.compliance.ConventionSomething
+import net.jasperfx.marten.compliance.ConventionVersioned
+import net.jasperfx.marten.compliance.ConventionQuestParty
+import net.jasperfx.marten.compliance.conventionEventTypes
 import net.jasperfx.marten.compliance.AppendLedgerCredited
 import net.jasperfx.marten.compliance.AppendLedgerNoted
 import net.jasperfx.marten.compliance.AppendLedgerOpened
@@ -122,8 +130,28 @@ open class ComplianceGuidFixture protected constructor(schemaName: String) : Sto
                     TrailStarted::class.java, MilesWalked::class.java, TrailAbandoned::class.java,
                     // EventAppendCompliance
                     AppendLedgerOpened::class.java, AppendLedgerCredited::class.java, AppendLedgerNoted::class.java,
-                ),
+                ) + conventionEventTypes, // AggregationConventionCompliance, its live configuration
             )
+        }
+    }
+}
+
+/**
+ * `AggregationConventionCompliance`'s inline configuration, in the schema `compliance_aggregation_conventions`: each
+ * of the suite's aggregates kept as an inline snapshot. Its live configuration registers the event types and
+ * nothing else, so the Live rows run on [ComplianceGuidFixture].
+ */
+class ComplianceAggregationConventionsFixture : StoreFixture("compliance_aggregation_conventions") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.addEventTypes(conventionEventTypes) }
+        options.projections {
+            it.snapshot(ConventionCounterWithCreate::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ConventionCounterWithDefaultCtor::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ConventionCounterWithCreateAndDefaultCtor::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ConventionTaggedThing::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ConventionSomething::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ConventionVersioned::class.java, SnapshotLifecycle.INLINE)
+            it.snapshot(ConventionQuestParty::class.java, SnapshotLifecycle.INLINE)
         }
     }
 }
@@ -208,6 +236,7 @@ class ComplianceStringStreamsFixture : StoreFixture("compliance_string_streams")
         options.projections { it.snapshot(StringLedger::class.java, SnapshotLifecycle.INLINE) }
     }
 }
+
 
 /** `SnapshotLifecycleCompliance`'s configuration, in the schema `compliance_snapshot_lifecycle`: one inline snapshot. */
 open class ComplianceSnapshotLifecycleFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {

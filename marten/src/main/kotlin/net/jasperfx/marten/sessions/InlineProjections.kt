@@ -72,7 +72,7 @@ internal object InlineProjections {
     ) {
         private val action = stream.action
         private val session = stream.session
-        private val identity: Any = storage.identityKey(if (guid) action.id() else action.key())
+        private val identity: Any = storage.streamIdentityKey(if (guid) action.id() else action.key())
         private var stored: T? = null
         private var read: Capture<T>? = null
 

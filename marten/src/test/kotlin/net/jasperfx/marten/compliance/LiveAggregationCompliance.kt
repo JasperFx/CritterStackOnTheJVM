@@ -3,9 +3,11 @@ package net.jasperfx.marten.compliance
 import net.jasperfx.marten.compliance.fixture.ComplianceGuidFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
 import net.jasperfx.marten.events.aggregateStream
+import net.jasperfx.marten.events.aggregateStreamToLastKnown
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.util.UUID
 
 // ---- Live aggregation events and aggregate ----
@@ -46,8 +48,6 @@ class ComplianceTrail {
  * Nothing is registered here on purpose: folding an unregistered type is the common ground of the stores. The C#
  * configuration names the schema `compliance_live_aggregation` and registers the event types, so the suite runs on
  * the default Guid store.
- *
- * The facts that bound the fold by a version or a time, and `aggregateStreamToLastKnown`, wait for their nodes.
  */
 class LiveAggregationCompliance : EventStoreComplianceSuite<ComplianceGuidFixture>(ComplianceGuidFixture::class.java) {
     private fun aTrail(vararg events: Any): UUID {
@@ -71,6 +71,36 @@ class LiveAggregationCompliance : EventStoreComplianceSuite<ComplianceGuidFixtur
     }
 
     @Test
+    fun aggregate_stream_bounded_by_version() {
+        val streamId = aTrail(TrailStarted("Pennine Way"), MilesWalked(12), MilesWalked(9))
+
+        val session = openSession()
+        val trail = shouldNotBeNull(session.events.aggregateStream<ComplianceTrail>(streamId, 2))
+
+        assertEquals(12, trail.miles)
+    }
+
+    @Test
+    fun aggregate_stream_bounded_by_timestamp() {
+        val streamId = aTrail(TrailStarted("Pennine Way"), MilesWalked(12))
+
+        Thread.sleep(50)
+
+        openSession().use { writer ->
+            writer.events.append(streamId, MilesWalked(9))
+            writer.saveChanges()
+        }
+
+        val session = openSession()
+        val all = session.events.fetchStream(streamId)
+        val cutoff = all[1].timestamp().plus(Duration.between(all[1].timestamp(), all[2].timestamp()).dividedBy(2))
+
+        val trail = shouldNotBeNull(session.events.aggregateStream<ComplianceTrail>(streamId, timestamp = cutoff))
+
+        assertEquals(12, trail.miles)
+    }
+
+    @Test
     fun aggregate_stream_for_an_unknown_stream_is_null() {
         val session = openSession()
         val trail = session.events.aggregateStream<ComplianceTrail>(UUID.randomUUID())
@@ -86,5 +116,29 @@ class LiveAggregationCompliance : EventStoreComplianceSuite<ComplianceGuidFixtur
         val trail = session.events.aggregateStream<ComplianceTrail>(streamId)
 
         assertNull(trail)
+    }
+
+    @Test
+    fun aggregate_stream_to_last_known_walks_back_past_the_deletion() {
+        val streamId = aTrail(TrailStarted("Pennine Way"), MilesWalked(12), TrailAbandoned())
+
+        val session = openSession()
+        val trail = shouldNotBeNull(session.events.aggregateStreamToLastKnown<ComplianceTrail>(streamId))
+
+        // The whole point of the method: the current fold is null, so the store hands back the last version that
+        // was not.
+        assertEquals("Pennine Way", trail.name)
+        assertEquals(12, trail.miles)
+    }
+
+    @Test
+    fun aggregate_stream_to_last_known_matches_aggregate_stream_when_nothing_is_deleted() {
+        val streamId = aTrail(TrailStarted("Pennine Way"), MilesWalked(12))
+
+        val session = openSession()
+        val lastKnown = shouldNotBeNull(session.events.aggregateStreamToLastKnown<ComplianceTrail>(streamId))
+        val plain = shouldNotBeNull(session.events.aggregateStream<ComplianceTrail>(streamId))
+
+        assertEquals(plain.miles, lastKnown.miles)
     }
 }

@@ -56,6 +56,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -147,6 +148,25 @@ class PlainJavaEventTests {
         }
     }
 
+    /** A strong-typed id: a record wrapping the stream's id. The aggregate's id member is of this type. */
+    public record ParcelId(UUID value) {}
+
+    /** An aggregate with a strong-typed id, kept inline: the store wraps the stream's id for it, live and in the document. */
+    public static class Parcel {
+        public ParcelId id;
+        public int version;
+        public int kilometres;
+    }
+
+    public static class ParcelProjection extends SingleStreamProjection<Parcel, ParcelId, Object> {
+        @Override
+        public Parcel evolve(Parcel snapshot, ParcelId id, EventEnvelope<?> event) {
+            Parcel parcel = snapshot == null ? new Parcel() : snapshot;
+            if (event.data() instanceof RideExtended extended) parcel.kilometres += extended.kilometres;
+            return parcel;
+        }
+    }
+
     private static PGSimpleDataSource dataSource() {
         boolean pg15 = "15".equals(System.getProperty("spike.pg"));
         String database = System.getenv("SPIKE_DATABASE") == null || System.getenv("SPIKE_DATABASE").isBlank() ? "spike" : System.getenv("SPIKE_DATABASE");
@@ -182,7 +202,9 @@ class PlainJavaEventTests {
             .buildStore();
         inlineStore = StoreOptions.builder(dataSource())
             .databaseSchemaName("plain_java_events_inline")
-            .projections(projections -> projections.add(new RideSummaryProjection(), ProjectionLifecycle.INLINE))
+            .projections(projections -> projections
+                .add(new RideSummaryProjection(), ProjectionLifecycle.INLINE)
+                .add(new ParcelProjection(), ProjectionLifecycle.INLINE))
             .buildStore();
     }
 
@@ -739,6 +761,111 @@ class PlainJavaEventTests {
             assertEquals(key, ride.id);
             assertEquals(9, session.getEvents().aggregateStream(KeyedRide.class, key + "/list").kilometres);
             assertTrue(session.getEvents().fetchStream("nobody").isEmpty());
+        }
+    }
+
+    // ------------------------------------------------------------ #46: live aggregation within bounds
+
+    @Test
+    void a_stream_is_aggregated_up_to_a_version_or_a_time_onto_a_state_and_to_its_last_known_aggregate() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = store.lightweightSession()) {
+            session.getEvents().startStream(Ride.class, id, new RideRequested("eve"), new RideExtended(3), new RideExtended(4), new RideCancelled());
+            session.saveChanges();
+        }
+        try (QuerySession session = store.querySession()) {
+            QueryEventStore events = session.getEvents();
+            // every event: the last one ends the aggregate
+            assertNull(events.aggregateStream(Ride.class, id));
+
+            // up to a version
+            Ride atThree = events.aggregateStream(Ride.class, id, 3);
+            assertEquals(7, atThree.kilometres);
+            assertEquals("eve", atThree.rider);
+            assertEquals(id, atThree.id);
+            // a version past the end of the stream is no version of it
+            assertNull(events.aggregateStream(Ride.class, id, 9));
+
+            // Marten's four bounds in Marten's order: version, timestamp, state, fromVersion. The store's clock is
+            // fixed, so every event is at NOW
+            assertEquals(3, events.aggregateStream(Ride.class, id, 2, NOW, null, 0).kilometres);
+            assertNull(events.aggregateStream(Ride.class, id, 0, NOW.minusSeconds(1), null, 0));
+
+            // onto a state, from a version: the events from 3 on, less the last
+            Ride state = new Ride();
+            state.rider = "kept";
+            state.kilometres = 100;
+            Ride evolved = events.aggregateStream(Ride.class, id, 3, null, state, 3);
+            assertSame(state, evolved);
+            assertEquals(104, evolved.kilometres);
+            assertEquals("kept", evolved.rider);
+            // no event in the bounds: the state, as it was handed over
+            Ride untouched = new Ride();
+            assertSame(untouched, events.aggregateStream(Ride.class, id, 0, null, untouched, 5));
+            assertNull(untouched.id);
+
+            // the last aggregate the stream had
+            Ride lastKnown = events.aggregateStreamToLastKnown(Ride.class, id);
+            assertEquals(7, lastKnown.kilometres);
+            assertEquals(id, lastKnown.id);
+            assertEquals(3, events.aggregateStreamToLastKnown(Ride.class, id, 2, null).kilometres);
+            assertNull(events.aggregateStreamToLastKnown(Ride.class, id, 0, NOW.minusSeconds(1)));
+            assertNull(events.aggregateStreamToLastKnown(Ride.class, id, 9, null));
+            assertNull(events.aggregateStreamToLastKnown(Ride.class, UUID.randomUUID()));
+
+            // the stream named by a declared record, in every form
+            RideId rideId = new RideId(id);
+            assertEquals(7, events.aggregateStream(Ride.class, rideId, 3).kilometres);
+            assertEquals(7, events.aggregateStream(Ride.class, rideId, 3, NOW, null, 0).kilometres);
+            assertEquals(7, events.aggregateStreamToLastKnown(Ride.class, rideId).kilometres);
+            assertEquals(3, events.aggregateStreamToLastKnown(Ride.class, rideId, 2, null).kilometres);
+            assertThrows(IllegalArgumentException.class, () -> events.aggregateStreamToLastKnown(Ride.class, 2));
+        }
+    }
+
+    @Test
+    void a_stream_named_by_a_string_is_aggregated_within_the_same_bounds() {
+        String key = "ride/" + UUID.randomUUID();
+        try (DocumentSession session = keyedStore.lightweightSession()) {
+            session.getEvents().startStream(KeyedRide.class, key, new RideExtended(1), new RideExtended(2), new RideExtended(4));
+            session.saveChanges();
+        }
+        try (QuerySession session = keyedStore.querySession()) {
+            QueryEventStore events = session.getEvents();
+            assertEquals(3, events.aggregateStream(KeyedRide.class, key, 2).kilometres);
+            assertNull(events.aggregateStream(KeyedRide.class, key, 4));
+            KeyedRide state = new KeyedRide();
+            state.kilometres = 10;
+            assertEquals(16, events.aggregateStream(KeyedRide.class, key, 0, null, state, 2).kilometres);
+            assertEquals(key, state.id);
+            assertEquals(7, events.aggregateStreamToLastKnown(KeyedRide.class, key).kilometres);
+            assertEquals(1, events.aggregateStreamToLastKnown(KeyedRide.class, key, 1, null).kilometres);
+            assertNull(events.aggregateStreamToLastKnown(KeyedRide.class, key + "/nobody"));
+        }
+    }
+
+    @Test
+    void an_aggregate_with_a_strong_typed_id_takes_the_streams_id_live_and_as_an_inline_snapshot() {
+        UUID id = UUID.randomUUID();
+        try (DocumentSession session = inlineStore.lightweightSession()) {
+            session.getEvents().startStream(Parcel.class, id, new RideExtended(5), new RideExtended(6));
+            session.saveChanges();
+            session.getEvents().append(id, new RideExtended(7));
+            session.saveChanges();
+        }
+        try (QuerySession session = inlineStore.querySession()) {
+            // the snapshot is a document keyed by the wrapped id
+            Parcel stored = session.load(Parcel.class, new ParcelId(id));
+            assertEquals(new ParcelId(id), stored.id);
+            assertEquals(18, stored.kilometres);
+            assertEquals(3, stored.version);
+
+            // and a live fold writes the wrapped id and the version of the last event read
+            Parcel live = session.getEvents().aggregateStream(Parcel.class, id, 2);
+            assertEquals(new ParcelId(id), live.id);
+            assertEquals(11, live.kilometres);
+            assertEquals(2, live.version);
+            assertEquals(18, session.getEvents().aggregateStreamToLastKnown(Parcel.class, id).kilometres);
         }
     }
 

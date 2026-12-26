@@ -309,6 +309,8 @@ internal class MappedDocumentStorage<T : Any>(
 
     override fun identityKey(id: Any): Any = identity.keyOf(id)
 
+    override fun streamIdentityKey(streamId: Any): Any = identity.ofStream(streamId) ?: identity.keyOf(streamId)
+
     override fun setIdentity(document: T, id: Any) = identity.assign(document, id)
 
     override fun applyStreamVersion(document: T, version: Long) {

@@ -19,7 +19,7 @@ row then says what), so a node's count below is what it really has to port.
 |---|---|---|---|---|---|---|
 | `event-append-complete` | 99 | 62 | 0 | 0 | 0 | 62 |
 | `event-reads` | 76 | 55 | 0 | 0 | 0 | 55 |
-| `aggregation-live-inline` | 48 | 21 | 0 | 31 | 0 | 52 |
+| `aggregation-live-inline` | 48 | 42 | 0 | 10 | 0 | 52 |
 | `fetch-for-writing` | 70 | 14 | 0 | 68 | 0 | 82 |
 | `event-conjoined-tenancy` | 26 | 0 | 0 | 15 | 0 | 15 |
 | `dcb-core` | 151 | 0 | 0 | 165 | 0 | 165 |
@@ -46,7 +46,7 @@ row then says what), so a node's count below is what it really has to port.
 | `binary-serialization` | 14 | 0 | 0 | 14 | 0 | 14 |
 | `vector-search` | 15 | 0 | 0 | 15 | 0 | 15 |
 | `sharded-tenancy` | 0 | 0 | 0 | 6 | 0 | 6 |
-| **Total** | 1638 | 307 | 0 | 1330 | 1 | 1638 |
+| **Total** | 1638 | 328 | 0 | 1309 | 1 | 1638 |
 
 ## Suites whose facts are not all on the plan's node
 
@@ -203,16 +203,16 @@ Node: `aggregation-live-inline`.
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `create_handles_the_first_event_and_apply_only_the_rest` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
-| `without_create_the_default_constructor_starts_and_apply_handles_every_event` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
-| `create_wins_over_the_default_constructor_on_its_own_event` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
-| `an_unhandled_first_event_leaves_create_for_the_event_it_takes` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
-| `an_event_constructor_creates_the_aggregate_beside_should_delete` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
-| `should_delete_still_deletes_beside_an_event_constructor` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
-| `apply_methods_resolve_events_through_their_base_types` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
-| `an_apply_on_an_interface_handles_events_no_closer_apply_takes` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
-| `the_version_member_is_stamped_with_the_stream_version` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
-| `events_the_aggregate_does_not_handle_are_ignored_wherever_they_fall` | deferred | `aggregation-live-inline` | theory, 3 rows; gated by `SupportsAsyncDaemon`; its Async row waits for `daemon-core` |
+| `create_handles_the_first_event_and_apply_only_the_rest` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
+| `without_create_the_default_constructor_starts_and_apply_handles_every_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
+| `create_wins_over_the_default_constructor_on_its_own_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
+| `an_unhandled_first_event_leaves_create_for_the_event_it_takes` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
+| `an_event_constructor_creates_the_aggregate_beside_should_delete` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
+| `should_delete_still_deletes_beside_an_event_constructor` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
+| `apply_methods_resolve_events_through_their_base_types` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
+| `an_apply_on_an_interface_handles_events_no_closer_apply_takes` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
+| `the_version_member_is_stamped_with_the_stream_version` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
+| `events_the_aggregate_does_not_handle_are_ignored_wherever_they_fall` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/AggregationConventionCompliance.kt | theory, 3 rows; gated by `SupportsAsyncDaemon`; waits for `daemon-core`: the Async row |
 
 ## AlwaysEnforceConsistencyCompliance
 
@@ -1264,8 +1264,8 @@ Node: `event-append-complete`.
 |---|---|---|---|
 | `events_appended_without_registration_read_back_in_a_store_that_never_saw_them` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTypeMappingCompliance.kt |  |
 | `string_keyed_events_appended_without_registration_read_back_in_a_store_that_never_saw_them` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTypeMappingCompliance.kt |  |
-| `an_event_type_moved_to_another_namespace_reads_back_as_the_type_registered_under_its_name` | deferred | `aggregation-live-inline` | uses live aggregation |
-| `a_renamed_event_type_reads_back_through_an_alias_for_the_name_it_was_stored_under` | deferred | `aggregation-live-inline` | gated by `SupportsEventTypeAliases`; uses live aggregation |
+| `an_event_type_moved_to_another_namespace_reads_back_as_the_type_registered_under_its_name` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTypeMappingCompliance.kt |  |
+| `a_renamed_event_type_reads_back_through_an_alias_for_the_name_it_was_stored_under` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTypeMappingCompliance.kt | gated by `SupportsEventTypeAliases` |
 | `an_aliased_event_type_is_stored_and_reported_under_its_alias` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/EventTypeMappingCompliance.kt | gated by `SupportsEventTypeAliases` |
 
 ## ExtendedProgressionCompliance
@@ -1701,12 +1701,12 @@ Node: `aggregation-live-inline`.
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
 | `aggregate_stream_folds_every_event` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
-| `aggregate_stream_bounded_by_version` | deferred | `aggregation-live-inline` |  |
-| `aggregate_stream_bounded_by_timestamp` | deferred | `aggregation-live-inline` |  |
+| `aggregate_stream_bounded_by_version` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
+| `aggregate_stream_bounded_by_timestamp` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
 | `aggregate_stream_for_an_unknown_stream_is_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
 | `aggregate_stream_is_null_once_the_fold_deletes_the_aggregate` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
-| `aggregate_stream_to_last_known_walks_back_past_the_deletion` | deferred | `aggregation-live-inline` |  |
-| `aggregate_stream_to_last_known_matches_aggregate_stream_when_nothing_is_deleted` | deferred | `aggregation-live-inline` |  |
+| `aggregate_stream_to_last_known_walks_back_past_the_deletion` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
+| `aggregate_stream_to_last_known_matches_aggregate_stream_when_nothing_is_deleted` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/LiveAggregationCompliance.kt |  |
 
 ## MappedNaturalKeyCompliance
 
@@ -2347,13 +2347,13 @@ Node: `event-append-complete`.
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
 | `fetching_the_empty_guid_reads_nothing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamIdentityGuardCompliance.kt |  |
-| `aggregating_the_empty_guid_does_not_fold_the_whole_store` | deferred | `aggregation-live-inline` | uses live aggregation |
+| `aggregating_the_empty_guid_does_not_fold_the_whole_store` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamIdentityGuardCompliance.kt |  |
 | `fetching_the_latest_of_the_empty_guid_does_not_fold_the_whole_store` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
 | `compacting_the_empty_guid_is_refused` | deferred | `stream-lifecycle` | uses stream compacting |
 | `compacting_the_empty_guid_leaves_every_other_stream_alone` | deferred | `stream-lifecycle` | uses stream compacting |
 | `the_empty_guid_cannot_be_started_or_appended_to` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamIdentityGuardCompliance.kt |  |
 | `fetching_an_empty_or_null_key_reads_nothing` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamIdentityGuardCompliance.kt | theory, 2 rows |
-| `aggregating_an_empty_or_null_key_does_not_fold_the_whole_store` | deferred | `aggregation-live-inline` | theory, 2 rows; uses live aggregation |
+| `aggregating_an_empty_or_null_key_does_not_fold_the_whole_store` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StreamIdentityGuardCompliance.kt | theory, 2 rows |
 | `fetching_the_latest_of_an_empty_or_null_key_does_not_fold_the_whole_store` | deferred | `fetch-for-writing` | theory, 2 rows; uses the fetch-for-writing family |
 | `fetching_an_empty_or_null_key_for_writing_is_refused` | deferred | `fetch-for-writing` | theory, 2 rows; uses the fetch-for-writing family |
 | `compacting_an_empty_or_null_key_is_refused_and_leaves_every_stream_alone` | deferred | `stream-lifecycle` | theory, 2 rows; uses stream compacting |
@@ -2456,7 +2456,7 @@ Node: `event-append-complete`. Its shared configuration also registers an inline
 | `fetch_stream_bounded_by_version_on_a_string_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `fetch_stream_from_a_starting_version_on_a_string_key` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `aggregate_a_string_keyed_stream_live` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
-| `aggregate_a_string_keyed_stream_at_an_earlier_version` | deferred | `aggregation-live-inline` | uses live aggregation |
+| `aggregate_a_string_keyed_stream_at_an_earlier_version` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `aggregate_an_unknown_string_key_is_null` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `fetch_for_writing_a_string_keyed_stream_that_does_not_exist_yet` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
 | `fetch_for_writing_an_existing_string_keyed_stream` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StringStreamIdentityCompliance.kt |  |
@@ -2499,7 +2499,7 @@ Node: `event-append-complete`. Its shared configuration also registers an inline
 
 | Fact | State | Owner, where or why | Notes |
 |---|---|---|---|
-| `live_aggregation_hydrates_the_strong_typed_id` | deferred | `aggregation-live-inline` | uses live aggregation |
+| `live_aggregation_hydrates_the_strong_typed_id` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StrongTypedIdentityCompliance.kt |  |
 | `an_inline_snapshot_persists_and_reads_back_by_the_strong_typed_id` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
 | `fetch_for_writing_by_the_strong_typed_id` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
 | `appending_through_a_strong_typed_write_handle_advances_the_aggregate` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
@@ -2507,7 +2507,7 @@ Node: `event-append-complete`. Its shared configuration also registers an inline
 | `fetch_for_writing_an_unknown_strong_typed_id_yields_an_empty_handle` | deferred | `fetch-for-writing` | uses the fetch-for-writing family |
 | `an_async_snapshot_persists_with_the_strong_typed_id` | deferred | `daemon-core` | gated by `SupportsAsyncDaemon`; uses the fetch-for-writing family, the async daemon |
 | `fetch_for_writing_by_strong_typed_id_under_every_lifecycle` | deferred | `daemon-core` | theory, 3 rows; gated by `SupportsAsyncDaemon`, `SupportsLiveAggregationRegistration`; uses live aggregation, an inline snapshot, the fetch-for-writing family, the async daemon |
-| `a_string_backed_strong_typed_id_hydrates_from_a_live_fold` | deferred | `aggregation-live-inline` | uses live aggregation, an inline snapshot |
+| `a_string_backed_strong_typed_id_hydrates_from_a_live_fold` | ported | marten/src/test/kotlin/net/jasperfx/marten/compliance/StrongTypedIdentityCompliance.kt |  |
 | `a_string_backed_inline_snapshot_reads_back_by_the_strong_typed_id` | deferred | `fetch-for-writing` | uses an inline snapshot, the fetch-for-writing family |
 | `fetch_for_writing_by_a_string_backed_strong_typed_id` | deferred | `fetch-for-writing` | uses an inline snapshot, the fetch-for-writing family |
 | `the_two_backings_do_not_collide_on_identity` | deferred | `fetch-for-writing` | uses an inline snapshot, the fetch-for-writing family |
