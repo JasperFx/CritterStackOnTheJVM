@@ -290,6 +290,20 @@ logging. The composite SQL of every save and read is written at debug level, as 
 and **never a bound value**, to the JDK's `System.Logger` named `net.jasperfx.marten.sql`. There is no hook for
 mapping exceptions.
 
+**The order of the observer's callbacks** (`StoreObserverOrderTests`, #15): a save and a pipeline command alike start
+with `commandStarted` and end in exactly one of
+
+- `committed`: its own transaction committed;
+- `commandHandedOver`: it returned in a transaction somebody else has yet to end (a joined one, or a caller's
+  connection), whether or not it wrote anything; `committed` follows if the owner commits;
+- `commandFailed`, after an `attemptFailed` for the last attempt. That includes a handler that throws an `Error`
+  (rethrown as it was, never re-run) and a save the server refuses at the `COMMIT` (a deferred constraint).
+
+A session that holds its transaction (a held level, an exclusive fetch or append) commits it in its save, so that
+save is reported as one at read committed is, without `Phase.Begin`: the transaction began before it.
+`fetchedForWriting` is outside that order: one call per stream fetched for writing, with the plan (`Live`, `Inline`) and the
+number of events read.
+
 ## Correlation
 
 A session carries `correlationId`, `causationId`, `lastModifiedBy` and headers (`setHeader`, `getHeader`,

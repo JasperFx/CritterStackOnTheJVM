@@ -12,8 +12,9 @@ package net.jasperfx.weasel;
  *
  * <p>Order for one command: {@link #commandStarted}; per attempt {@link #phaseStarted} for each phase, then
  * {@link #flushed} once its writes were all sent, or {@link #attemptFailed}; finally exactly one of
- * {@link #committed} or {@link #commandFailed}. Under a strategy that does not own the transaction, {@link #committed}
- * runs after the caller's commit, and not at all after its rollback.
+ * {@link #committed}, {@link #commandHandedOver} or {@link #commandFailed}, whatever was thrown, an {@link Error}
+ * included. Under a strategy that does not own the transaction a command that returns is handed over, and
+ * {@link #committed} comes on top of that after the owner's commit, and not at all after its rollback.
  *
  * <p>Implement only what you need: every method has a no-op default. An observer runs on the command's thread, inside
  * the attempt: keep it short, and never throw, except to inject a fault in a test (a throw fails the attempt in the
@@ -60,6 +61,26 @@ public interface StoreObserver {
 
     /** The command failed for good after {@code attempts} attempts; {@code failure} is what the caller receives. */
     default void commandFailed(CommandKind kind, int attempts, Outcome outcome, Throwable failure) { }
+
+    /**
+     * The command returned to its caller in a transaction somebody else owns and has yet to end (#15): a framework's
+     * ({@code JoinedTransactions}) or a connection of the caller's ({@link CallerOwnedTransaction}). Called on the
+     * command's thread, whether or not the command wrote anything, {@code elapsedNanos} after
+     * {@link #commandStarted}. {@link #committed} follows if the owner commits, on whichever thread does that. Never
+     * called for a command whose own transaction committed: that is {@link #committed} alone.
+     */
+    default void commandHandedOver(CommandKind kind, int attempts, long elapsedNanos) { }
+
+    /**
+     * A fetch for writing read its stream (#15): what Marten's histogram
+     * {@code marten.fetch_for_writing.events_replayed} records. Called once per stream fetched, after its round trip and once
+     * the version it expected was found, before the events are applied; not for a fetch that failed there. It is not
+     * part of a command's order: a fetch usually precedes the save. {@code plan} is Marten's name of the fetch plan,
+     * a constant: {@code Live} (the stream's events were read: all of them,
+     * or those after the version of an aggregate the write cache held) or {@code Inline} (the stored snapshot was
+     * loaded, so {@code eventsReplayed} is 0).
+     */
+    default void fetchedForWriting(Class<?> aggregateType, String plan, int eventsReplayed) { }
 
     /**
      * The background reservation of a HiLo sequence's next block failed (#38). It is not part of any command and
