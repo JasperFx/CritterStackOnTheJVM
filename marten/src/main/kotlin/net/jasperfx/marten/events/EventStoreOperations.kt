@@ -7,6 +7,7 @@ import net.jasperfx.events.PagedEvents
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamState
+import net.jasperfx.events.tags.EventTagQuery
 import java.time.Instant
 import java.util.UUID
 import java.util.function.Consumer
@@ -230,6 +231,47 @@ interface QueryEventStore {
      * is refused with `IllegalArgumentException`.
      */
     fun queryEvents(query: EventQuery): PagedEvents
+
+    /**
+     * The events that carry the tags [query] asks for, whatever stream they are in, by sequence ascending: Marten's
+     * `QueryByTagsAsync(EventTagQuery)`. One round trip.
+     *
+     * ```
+     * val events = session.events.queryByTags(EventTagQuery.forTag(course).or(student))
+     * ```
+     *
+     * An event is returned once, however many conditions it meets. Archived events and events marked as skipped are
+     * left out. On a store with conjoined tenancy the events are the session's tenant's. The tags of the events are
+     * not read: their `tags()` is null.
+     *
+     * A query with no condition is refused with `IllegalArgumentException`, and a tag of a type the store has no
+     * registration for with `IllegalStateException`.
+     */
+    fun queryByTags(query: EventTagQuery): List<EventEnvelope<*>>
+
+    /**
+     * [queryByTags], and with [includeTags] each event carries all of its tags, those it was not selected by too, and
+     * an empty list when it has none: Marten's `QueryByTagsAsync(EventTagQuery, bool)`. Still one round trip, where
+     * Marten sends a second query for the tags.
+     */
+    fun queryByTags(query: EventTagQuery, includeTags: Boolean): List<EventEnvelope<*>>
+
+    /**
+     * The aggregate of [aggregateType] built from the events [queryByTags] returns, or null when there is none:
+     * Marten's `AggregateByTagsAsync<T>`. One round trip, and nothing is stored or checked. To decide on the aggregate
+     * and append, see `fetchForWritingByTags`.
+     *
+     * The events can be of several streams, so the aggregate's id member is left as the fold made it.
+     */
+    fun <T : Any> aggregateByTags(aggregateType: Class<T>, query: EventTagQuery): T?
+
+    /**
+     * Whether [queryByTags] would return an event: Marten's `EventsExistAsync`. One round trip that reads no event.
+     *
+     * With conditions over tags of several types an event with any one of them counts. Marten 10.7.0 answers true
+     * there only for an event that carries a tag of each type.
+     */
+    fun eventsExist(query: EventTagQuery): Boolean
 }
 
 /**
@@ -581,3 +623,6 @@ inline fun <reified T : Any> EventStoreOperations.writeToAggregate(streamId: Any
 /** `session.events.writeExclusivelyToAggregate<Trip>(id) { it.appendOne(ended) }`. */
 inline fun <reified T : Any> EventStoreOperations.writeExclusivelyToAggregate(streamId: Any, writing: Consumer<EventStream<T>>) =
     writeExclusivelyToAggregate(T::class.java, streamId, writing)
+
+/** `session.events.aggregateByTags<CourseCapacity>(EventTagQuery.forTag(course))`. */
+inline fun <reified T : Any> QueryEventStore.aggregateByTags(query: EventTagQuery): T? = aggregateByTags(T::class.java, query)

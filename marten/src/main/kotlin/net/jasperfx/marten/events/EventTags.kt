@@ -10,6 +10,7 @@ import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.StorageOperation
 import net.jasperfx.weasel.UnitOfWork
+import java.time.LocalDate
 import java.util.TreeSet
 import java.util.UUID
 
@@ -23,6 +24,10 @@ internal class EventTagType(@JvmField val registration: TagTypeRegistration, sch
 
     /** The text the append function casts to the column's type, or null for a tag that holds no value. */
     fun textOf(tag: Any): String? = registration.extractValue(tag)?.let(TagValueCodec::format)
+
+    /** `t.value` as the text [TagValueCodec] gives it: Marten's `EventTagTable.ValueAsText`. A date never depends on the server's `DateStyle`. */
+    fun appendValueAsText(builder: CommandBuilder): CommandBuilder =
+        builder.append(if (registration.simpleType() == LocalDate::class.java) "to_char(t.value, 'YYYY-MM-DD')" else "t.value::text")
 }
 
 /**

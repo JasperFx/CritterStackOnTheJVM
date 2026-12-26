@@ -10,6 +10,7 @@ import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamActionType
 import net.jasperfx.events.StreamLockedException
 import net.jasperfx.events.StreamState
+import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.NewEvent
 import net.jasperfx.marten.events.EventOperation
 import net.jasperfx.marten.events.EventStorage
@@ -209,6 +210,27 @@ internal class SessionEvents(private val session: SessionImpl) : EventStoreOpera
         if (read.matchesNothing) return read.emptyPage()
         storage.ensureStorage()
         return session.read(read) ?: read.emptyPage()
+    }
+
+    // ---- reads by tags (#51) ----
+
+    override fun queryByTags(query: EventTagQuery): List<EventEnvelope<*>> = queryByTags(query, false)
+
+    override fun queryByTags(query: EventTagQuery, includeTags: Boolean): List<EventEnvelope<*>> {
+        core.assertOpen()
+        return events(storage.eventsByTags(query, session.tenantId, includeTags))
+    }
+
+    override fun <T : Any> aggregateByTags(aggregateType: Class<T>, query: EventTagQuery): T? {
+        core.assertOpen()
+        return storage.aggregateTagged(aggregateType, events(storage.eventsByTags(query, session.tenantId, false)), session.projectionSession)
+    }
+
+    override fun eventsExist(query: EventTagQuery): Boolean {
+        core.assertOpen()
+        val handler = storage.eventsExist(query, session.tenantId)
+        storage.ensureStorage()
+        return session.read(handler) ?: false
     }
 
     // ---- starting a stream ----

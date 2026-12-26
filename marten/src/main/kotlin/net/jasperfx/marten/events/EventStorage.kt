@@ -19,6 +19,7 @@ import net.jasperfx.events.ArchivedStreamException
 import net.jasperfx.events.EventDeserializationFailureException
 import net.jasperfx.events.UnknownEventTypeException
 import net.jasperfx.events.tags.DcbTagMembers
+import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.marten.EventMetadataOptions
 import net.jasperfx.marten.EventStoreOptions
@@ -291,6 +292,25 @@ internal class EventStorage(
         Collections.unmodifiableSet(filters)
     }
 
+    /** The registered tag type, or a refusal that says how to register it. */
+    fun tagTypeOf(tagType: Class<*>): EventTagType = tags?.ordinalOf(tagType)?.takeIf { it >= 0 }?.let { tags.types[it] }
+        ?: throw IllegalStateException(
+            "Tag type '${tagType.name}' is not registered. Call events.registerTagType(${tagType.simpleName}.class) first.")
+
+    /** The events a tag query selects: Marten's `QueryByTagsAsync`. */
+    fun eventsByTags(query: EventTagQuery, tenantId: String, includeTags: Boolean): QueryHandler<List<Event<*>>> =
+        EventsByTags(this, TagConditions(this, query), tenantId, includeTags)
+
+    /** Whether a tag query selects an event: Marten's `EventsExistAsync`. */
+    fun eventsExist(query: EventTagQuery, tenantId: String): QueryHandler<Boolean> = TaggedEventsExist(this, TagConditions(this, query), tenantId)
+
+    /** The where clause of every read by tags, over `mt_events as d`: archived and skipped events are left out. */
+    fun appendTaggedEvents(builder: CommandBuilder, conditions: TagConditions, tenantId: String): CommandBuilder {
+        conditions.appendTo(builder, "d", tenantId)
+        if (conjoined) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
+        return builder.append(" and d.is_archived = FALSE and d.is_skipped = FALSE")
+    }
+
     /** One page of the events [query] matches, with the number it matches: Marten's `QueryEventsAsync`. */
     fun eventQuery(query: EventQuery, tenantId: String): EventQueryRead = EventQueryRead(this, query, tenantId)
 
@@ -462,6 +482,20 @@ internal class EventStorage(
         var snapshot: T? = state
         for (event in events) snapshot = evolver.evolve(snapshot, id, session, event)
         if (snapshot != null) stamp(type, snapshot, identity, events[events.size - 1].version())
+        return snapshot
+    }
+
+    /**
+     * [events] of any number of streams applied in order to a new aggregate of [type], or null for no events:
+     * Marten's `AggregateByTagsAsync`. There is no one stream, so no id is handed to the evolver or written to the
+     * aggregate; its version member gets the last event's version, as in JasperFx.
+     */
+    fun <T : Any> aggregateTagged(type: Class<T>, events: List<Event<*>>, session: ProjectionSession): T? {
+        if (events.isEmpty()) return null
+        val evolver = evolverFor(type)
+        var snapshot: T? = null
+        for (event in events) snapshot = evolver.evolve(snapshot, null, session, event)
+        if (snapshot != null) stampVersion(type, snapshot, events[events.size - 1].version())
         return snapshot
     }
 
@@ -1000,6 +1034,9 @@ internal class EventQueryRead(
     private val streamId: UUID? = query.streamId()?.let(GuidText::tryParse)
     private val timestampFrom = query.timestampFrom()?.let(storage::timestampBound)
     private val timestampTo = query.timestampTo()?.let(storage::timestampBound)
+    private val tagConditions: TagConditions? = query.tagConditions()?.let { TagConditions(storage, it) }
+    private val tagTexts: TagTexts? = query.tagValues().takeIf { it.isNotEmpty() }?.let { TagTexts(storage, it) }
+    private val tagColumns: EventTagColumns? = if (query.includeTags()) EventTagColumns(storage) else null
     private var total = 0L
 
     /** The stream filter names a stream of the other identity: no event of this store is in such a stream. */
@@ -1014,7 +1051,9 @@ internal class EventQueryRead(
         builder.append("select count(*) as number from ").appendIdentifier(storage.eventsTable).append(" as d")
         appendWhere(builder)
         builder.startNewCommand()
-        storage.appendEventSelect(builder)
+        storage.appendEventColumns(builder.append("select "))
+        tagColumns?.appendTo(builder)
+        builder.append(" from ").appendIdentifier(storage.eventsTable).append(" as d")
         appendWhere(builder)
         // a long, where Marten's offset is an int that wraps
         builder.append(" order by d.seq_id OFFSET ").appendParameter((pageNumber - 1).toLong() * query.pageSize())
@@ -1044,6 +1083,10 @@ internal class EventQueryRead(
         }
         builder.append("d.is_archived = FALSE")
         if (storage.conjoined && query.tenantId() == null) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
+        // the tags of the tenant whose events these are
+        val tagTenant = query.tenantId() ?: tenantId
+        if (tagConditions != null) tagConditions.appendTo(builder.append(" and "), "d", tagTenant)
+        tagTexts?.appendTo(builder, tagTenant)
     }
 
     override fun handle(rs: ResultSet, index: Int): PagedEvents? {
@@ -1053,7 +1096,7 @@ internal class EventQueryRead(
         }
 
         val events = ArrayList<EventEnvelope<*>>()
-        while (rs.next()) events.add(storage.readEvent(rs))
+        while (rs.next()) events.add(storage.readEvent(rs).also { tagColumns?.read(rs, it) })
         return PagedEvents(events, total, pageNumber, query.pageSize())
     }
 }
