@@ -295,7 +295,7 @@ internal class EventStorage(
     /** The registered tag type, or a refusal that says how to register it. */
     fun tagTypeOf(tagType: Class<*>): EventTagType = tags?.ordinalOf(tagType)?.takeIf { it >= 0 }?.let { tags.types[it] }
         ?: throw IllegalStateException(
-            "Tag type '${tagType.name}' is not registered. Call events.registerTagType(${tagType.simpleName}.class) first.")
+            "Tag type ${tagType.name} is not registered. Call events.registerTagType(${tagType.simpleName}.class) first.")
 
     /** The events a tag query selects: Marten's `QueryByTagsAsync`. */
     fun eventsByTags(query: EventTagQuery, tenantId: String, includeTags: Boolean): QueryHandler<List<Event<*>>> =
