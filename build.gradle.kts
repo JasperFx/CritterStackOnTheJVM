@@ -3,6 +3,7 @@ plugins {
     kotlin("jvm") version "2.5.0" apply false
     id("me.champeau.jmh") version "0.7.4" apply false
     id("com.google.devtools.ksp") version "2.3.14" apply false
+    `jvm-toolchains` // sqlInjectionGate's own launcher
 }
 
 // Issue #17: the Maven group id. Every artifact is net.jasperfx:<module>.
@@ -12,6 +13,7 @@ allprojects { group = "net.jasperfx" }
 // keeps a test run of its own, whatever its module ends up being called or wherever its code moves. Today that code is
 // the `weasel` module; when it moves, change the list here and nothing else.
 val databaseLayerProjects = listOf(":weasel")
+extra["databaseLayerProjects"] = databaseLayerProjects // read by gradle/local-gate.gradle.kts
 
 tasks.register("databaseLayerTest") {
     group = "verification"
@@ -46,6 +48,11 @@ tasks.register<JavaExec>("sqlInjectionGate") {
     dependsOn(":sql-gate:classes")
     classpath = files(gate.layout.buildDirectory.dir("classes/kotlin/main"), gate.configurations.getByName("runtimeClasspath"))
     mainClass.set("net.jasperfx.sqlgate.SqlInjectionGateKt")
+    // The gate is compiled for 25; without this it runs on whatever JVM launched Gradle.
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
     args(listOf(rootDir.absolutePath, file("config/sql-gate-allowlist.txt").absolutePath) + sqlGateDirs.map { file(it).absolutePath })
     inputs.files(sqlGateDirs.map { fileTree(it) })
 }
+
+// Issue #25: everything a push is checked with, in one command.
+apply(from = "gradle/local-gate.gradle.kts")
