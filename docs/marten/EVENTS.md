@@ -1711,6 +1711,56 @@ What both runtimes need, for one stream to be shared:
   hands over the projection to call `DeleteEvent<T>()` on; the JVM's `snapshot(type, lifecycle)` takes none, and
   the type carries `@DeleteOn`.
 
+### Aggregation: the choices the owner can overrule
+
+Each of these was made on #46 where Marten's answer could not be taken as it is, and is one decision to change.
+The differences they make are in the list above.
+
+1. **The shape of the calls.** Three overloads of `aggregateStream` for each kind of id (the id; the id and a
+   version; the id and the four bounds, in Marten's order) and two of `aggregateStreamToLastKnown`, with Kotlin
+   naming the bounds; the timestamp is an `Instant`; 0 and null are no bound.
+2. **A declared stream id type is taken by every aggregation call,** and any other value there is refused at the
+   call.
+3. **An aggregate's id may be a type wrapping the stream's id, by the document id rule,** with no registration
+   beyond the aggregate; a fetch for writing takes the stream's plain id and returns the aggregate with the
+   wrapped one.
+4. **No document table for a type that is only aggregated live;** an aggregate with no usable id member is folded
+   and left as the fold made it.
+5. **An aggregate with conventional methods and no id member carries `@Aggregate`.**
+6. **An unregistered aggregate is known at its first use, never at startup** (the lead's answer):
+   `projections.aggregateTypes` holds the registered types only.
+7. **No self-aggregating `evolve` from plain Java** (the lead's answer): the Java form is an explicit `evolve` on
+   a registered `SingleStreamProjection`.
+8. **`evolve` is the one answer of a projection:** no `DetermineAction` and no `ApplyMetadata`; the wrapper of
+   every event is handed over.
+9. **A handler's session is a `ProjectionSession`** over the calling session, and **an asynchronous handler is run
+   to its end on the calling thread;** `AsyncEvolver` is in `jasperfx`, pure Java, so the store needs no
+   coroutines.
+10. **The KSP processor generates the .NET generator's two answers** for a `create` and an `apply` of related event
+    types (a self-aggregating type, a projection class), as measured on Marten 10.7.0, and no third.
+11. **An `apply` alone on a type with no no-argument constructor is refused,** at the build when the type can never
+    be built and otherwise when such an event arrives first; Marten builds the object with no constructor run.
+12. **A soft-deleted snapshot type built by conventional methods is taken,** as Marten takes it: the ending event
+    marks the row and a later event is applied onto what the marked row held.
+13. **A snapshot table whose name is over 63 bytes is refused,** and `snapshot(type, lifecycle)` takes no
+    configure callback (`@DeleteOn` on the type).
+14. **A strong-typed aggregate id is not a tag type** until the DCB node: a .NET store on the same schema turns
+    `Events.AutoDiscoverTagTypes` off.
+
+### Aggregation: what is not here, and whose it is
+
+- The Async rows of the shared theories, and every asynchronous lifecycle: `daemon-core`.
+- `fetchForWriting` / `fetchLatest` by a strong-typed id, `fetchLatest`, `fetchManyForWriting`, the fetches in a
+  batch and the write cache: `fetch-for-writing`.
+- Aggregation under conjoined tenancy for events (Marten's `inline_snapshot_reads_when_starting_streams` on a
+  conjoined store with string keys): the event tenancy node.
+- Multi-stream, event and flat-table projections: their own nodes (#29's model).
+- `ActionType.StoreThenSoftDelete` and `UnDeleteAndStore` (Marten's `StartAndStopProjection`): nothing in `evolve`
+  says them; a node that needs them adds the answer type.
+- Live aggregation of several streams in one round trip: Marten has none.
+- Startup discovery of generated evolvers (`self_aggregating_types_are_auto_discovered`): out of scope by #29's
+  decision.
+
 ## Marten's tests
 
 Ported by name, in `marten/src/test/kotlin/net/jasperfx/marten/events/EventAppendTests.kt` (schema `events_append`;
