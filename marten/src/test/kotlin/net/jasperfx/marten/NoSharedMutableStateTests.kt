@@ -163,6 +163,7 @@ class NoSharedMutableStateTests {
         val expected = listOf(
             "jasperfx/src/main/java/net/jasperfx/events/EventIdentity.java SOURCES",
             "jasperfx/src/main/java/net/jasperfx/events/tags/DcbTagMembers.java MEMBERS",
+            "jasperfx/src/main/java/net/jasperfx/events/tags/EventTagInference.java MEMBERS",
             "jasperfx/src/main/java/net/jasperfx/internal/ClassLookup.java EMPTY",
             "jasperfx/src/main/java/net/jasperfx/internal/KeyLookup.java EMPTY",
             "jasperfx/src/main/java/net/jasperfx/projections/Evolvers.java CACHE",

@@ -1,13 +1,17 @@
 package net.jasperfx.marten.sessions
 
+import net.jasperfx.marten.events.WriteTagVersions
+import net.jasperfx.marten.events.PendingBoundaries
 import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.documents.PatchExpression
+import net.jasperfx.events.DcbConcurrencyException
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamLockedException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamState
+import net.jasperfx.events.tags.EventBoundary
 import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.events.BatchEvents
 import net.jasperfx.marten.events.EventStoreOperations
@@ -248,7 +252,10 @@ internal class SessionCore(
 
     fun pendingOperations(): List<StorageOperation> = unitOfWorkField?.operations ?: emptyList()
 
-    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear(); projected = null; aggregateWrites?.discard() }
+    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear(); projected = null; aggregateWrites?.discard(); boundaries?.ejected() }
+
+    /** The boundaries this session read by their tags (#51), for the save that appends to check; null while it read none. */
+    var boundaries: PendingBoundaries? = null
 
     /** What this session owes the aggregate write cache (#48); null while no type it fetched for writing opted in. */
     var aggregateWrites: AggregateWrites? = null
@@ -260,6 +267,32 @@ internal class SessionCore(
     fun publishAggregateWrites() {
         val writes = aggregateWrites ?: return
         if (lifetime.transactionIsOpen) writes.discard() else writes.flush()
+    }
+
+    /** A save that wrote nothing: what was fetched goes to the cache, and the unit of work a boundary was read for is over. */
+    fun nothingToSave() {
+        boundaries?.clear()
+        publishAggregateWrites()
+    }
+
+    /**
+     * [failure] of a save, and for a boundary that lost, where it moved: Marten reads it once the save's transaction is
+     * over, on a connection of its own. In a transaction somebody else ends, that is the read of the transaction
+     * itself, which nothing has aborted. A read that fails hides nothing: the conflict is then told without it.
+     */
+    fun describe(failure: Throwable, unitOfWork: UnitOfWork): Throwable {
+        if (failure !is DcbConcurrencyException) return failure
+        val conflict = unitOfWork.operations.firstNotNullOfOrNull { (it as? WriteTagVersions)?.conflict() } ?: return failure
+        if (!conflict.isKnown) return failure
+        return try {
+            val batch = lifetime.newBatch()
+            batch.enlist(conflict)
+            if (lifetime.transactionIsOpen) lifetime.executeRead(batch) else batch.execute()
+            conflict.describe()
+        } catch (e: Exception) {
+            failure.addSuppressed(e)
+            failure
+        }
     }
 
     fun assertOpen() = check(!closed) { "This session is closed" }
@@ -870,7 +903,7 @@ internal open class SessionImpl(
      */
     final override fun saveChanges() {
         assertWritable()
-        if (!core.hasPendingWork) return core.publishAggregateWrites()
+        if (!core.hasPendingWork) return core.nothingToSave()
         val writes = core.aggregateWrites
         if (writes == null) return save()
         try {
@@ -918,12 +951,13 @@ internal open class SessionImpl(
         val events = prepareSave()
         // a patch nobody added an action to has no statement to write: it is left out, and the rest is saved (marten#6361)
         unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }
-        if (!core.hasPendingWork) return core.publishAggregateWrites()
+        if (!core.hasPendingWork) return core.nothingToSave()
         unitOfWork.build()
         core.requestCount += unitOfWork.pageCount
         try {
             core.lifetime.commit(unitOfWork)
-        } catch (e: Throwable) {
+        } catch (thrown: Throwable) {
+            val e = core.describe(thrown, unitOfWork)
             unitOfWork.rewind()
             core.lifetime.saveFailed(e)
             if (events) {
@@ -940,6 +974,7 @@ internal open class SessionImpl(
         val writes = core.aggregateWrites
         val written = if (writes != null && events) ArrayList(core.streams!!) else emptyList()
         core.streams?.clear()
+        core.boundaries?.clear()
         core.forgetProjected()
         if (core.hasAfterCommitWork) {
             core.hasAfterCommitWork = false
@@ -1315,6 +1350,17 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
         writing(aggregateType, streamKey, null, true)
     override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamId: Any): BatchResult<EventStream<T>> =
         writing(aggregateType, streamId, null, true)
+
+    override fun <T : Any> fetchForWritingByTags(aggregateType: Class<T>, query: EventTagQuery): BatchResult<EventBoundary<T>> {
+        assertPending()
+        val fetch = BoundaryFetch(session, session.events as SessionEvents, aggregateType, query)
+        val result = BatchResult<EventBoundary<T>>()
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) = fetch.enlist(batch)
+            override fun complete() = result.complete(fetch.complete())
+        })
+        return result
+    }
 
     override fun <T : Any> fetchLatest(aggregateType: Class<T>, id: UUID): BatchResult<T?> = fetchLatest(aggregateType, id as Any)
     override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamKey: String): BatchResult<T?> = fetchLatest(aggregateType, streamKey as Any)

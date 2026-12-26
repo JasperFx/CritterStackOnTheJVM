@@ -110,6 +110,24 @@ import net.jasperfx.marten.compliance.TicketTriaged
 import net.jasperfx.marten.compliance.ToteDelivered
 import net.jasperfx.marten.compliance.ToteNoted
 import net.jasperfx.marten.compliance.ToteScanned
+import net.jasperfx.marten.compliance.CourseSubscribed
+import net.jasperfx.marten.compliance.InvoiceNumbered
+import net.jasperfx.marten.compliance.InvoiceSeriesTag
+import net.jasperfx.marten.compliance.InvoiceSeriesViewed
+import net.jasperfx.marten.compliance.LoanBookReturned
+import net.jasperfx.marten.compliance.LoanExtended
+import net.jasperfx.marten.compliance.LoanReminderSent
+import net.jasperfx.marten.compliance.LoanTag
+import net.jasperfx.marten.compliance.SubscriptionCourseTag
+import net.jasperfx.marten.compliance.SubscriptionStudentTag
+import net.jasperfx.marten.compliance.UsernameClaimed
+import net.jasperfx.marten.compliance.UsernameLookedUp
+import net.jasperfx.marten.compliance.UsernameReleased
+import net.jasperfx.marten.compliance.UsernameTag
+import net.jasperfx.marten.compliance.WorkshopSeatTaken
+import net.jasperfx.marten.compliance.WorkshopSeatsTag
+import net.jasperfx.marten.compliance.WorkshopWaitlistJoined
+import net.jasperfx.marten.compliance.WorkshopWaitlistTag
 import net.jasperfx.marten.compliance.conventionEventTypes
 import net.jasperfx.marten.events.TestRows
 import net.jasperfx.events.EventAppendMode
@@ -372,6 +390,45 @@ class ComplianceDcbFixture : StoreFixture("compliance_dcb") {
             )
             it.registerTagType(StudentId::class.java, "student") { tag -> tag.forAggregate(StudentCourseEnrollment::class.java) }
             it.registerTagType(CourseId::class.java, "course") { tag -> tag.forAggregate(StudentCourseEnrollment::class.java) }
+        }
+    }
+}
+
+/** `DcbTagQueryAndConsistencyCompliance`'s store with a course tag that bounds no aggregate, in `compliance_dcb_unrouted`. */
+class ComplianceDcbUnroutedFixture : StoreFixture("compliance_dcb_unrouted") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(
+                listOf(StudentEnrolled::class.java, AssignmentSubmitted::class.java, StudentDropped::class.java, StudentGraded::class.java),
+            )
+            it.registerTagType(StudentId::class.java, "student") { tag -> tag.forAggregate(StudentCourseEnrollment::class.java) }
+            it.registerTagType(CourseId::class.java, "course")
+        }
+    }
+}
+
+/**
+ * `DcbAppendConditionCompliance`'s configuration, in the schema `compliance_dcb_append`: tag types that bound no
+ * aggregate, and a single attempt at every write (C#'s `DisableWriteRetries`).
+ */
+class ComplianceDcbAppendFixture : StoreFixture("compliance_dcb_append") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.resilience { it.writeMaxAttempts(1) }
+        options.events {
+            it.addEventTypes(
+                listOf(
+                    WorkshopSeatTaken::class.java, WorkshopWaitlistJoined::class.java, LoanBookReturned::class.java, LoanReminderSent::class.java,
+                    LoanExtended::class.java, UsernameClaimed::class.java, UsernameReleased::class.java, UsernameLookedUp::class.java,
+                    InvoiceNumbered::class.java, InvoiceSeriesViewed::class.java, CourseSubscribed::class.java,
+                ),
+            )
+            it.registerTagType(WorkshopSeatsTag::class.java, "workshop_seats")
+            it.registerTagType(WorkshopWaitlistTag::class.java, "workshop_waitlist")
+            it.registerTagType(LoanTag::class.java, "loan")
+            it.registerTagType(UsernameTag::class.java, "username")
+            it.registerTagType(InvoiceSeriesTag::class.java, "invoice_series")
+            it.registerTagType(SubscriptionCourseTag::class.java, "subscription_course")
+            it.registerTagType(SubscriptionStudentTag::class.java, "subscription_student")
         }
     }
 }

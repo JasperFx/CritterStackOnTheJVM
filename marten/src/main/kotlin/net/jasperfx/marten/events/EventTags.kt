@@ -59,6 +59,12 @@ internal data class TagVersionKey(val tagTable: String, val value: String, val t
         if (order == 0) order = value.compareTo(other.value)
         return if (order == 0) tenantId.compareTo(other.tenantId) else order
     }
+
+    companion object {
+        /** The row of [value], or with an [eventTypeName] the one its events of that type move: Marten's `DcbTagVersionKeys`. */
+        fun of(type: EventTagType, value: String, eventTypeName: String?, tenantId: String): TagVersionKey =
+            TagVersionKey(if (eventTypeName == null) type.suffix else type.suffix + ":" + eventTypeName, value, tenantId)
+    }
 }
 
 /**
@@ -77,7 +83,8 @@ internal class EventTagWrites(private val tags: EventTagStorage) {
 
     fun add(stream: StreamAction, append: AppendEvents?) { streams.add(stream to append) }
 
-    fun queue(unitOfWork: UnitOfWork) {
+    /** With [captured], the rows the session's boundaries found: they are checked where the save's own tags are moved. */
+    fun queue(unitOfWork: UnitOfWork, captured: List<CapturedTagVersion>) {
         val versions = TreeSet<TagVersionKey>()
         for ((stream, append) in streams) {
             val byEventId = arrayOfNulls<InsertEventTags>(tags.types.size)
@@ -96,12 +103,12 @@ internal class EventTagWrites(private val tags: EventTagStorage) {
                         (byEventId[ordinal] ?: InsertEventTags(tags.storage, stream, type).also { byEventId[ordinal] = it }).add(value, event.id())
                     }
                     versions.add(TagVersionKey(type.suffix, value, stream.tenantId()))
-                    if (tags.scope.recordsEventTypes) versions.add(TagVersionKey(type.suffix + ":" + event.eventTypeName(), value, stream.tenantId()))
+                    if (tags.scope.recordsEventTypes) versions.add(TagVersionKey.of(type, value, event.eventTypeName(), stream.tenantId()))
                 }
             }
             for (insert in byEventId) if (insert != null) unitOfWork.add(insert)
         }
-        if (versions.isNotEmpty()) unitOfWork.add(MoveTagVersions(tags, versions.toList()))
+        if (versions.isNotEmpty() || captured.isNotEmpty()) unitOfWork.add(WriteTagVersions(tags, versions, captured))
     }
 }
 
@@ -130,22 +137,4 @@ internal class InsertEventTags(private val storage: EventStorage, private val st
     }
 
     override fun toString(): String = "Tag ${values.size} events of stream ${storage.identityOf(stream)} in ${type.table}"
-}
-
-/**
- * Marten's `DcbTagVersionBumpOperation`: a new version for every tag value the save's events carry. The rows are
- * locked in the order of [keys], which is sorted ([TagVersionKey.compareTo]).
- */
-internal class MoveTagVersions(private val tags: EventTagStorage, private val keys: List<TagVersionKey>) : StorageOperation, EventOperation {
-    override fun configureCommand(builder: CommandBuilder) {
-        builder.append("insert into ").appendIdentifier(tags.versionsTable).append(" as v (tag_table, tag_value, tenant_id, version) select k.tag_table, k.tag_value, k.tenant_id, nextval(")
-            .appendEscapedLiteral(tags.versionSequence.sql).append("::regclass) from unnest(")
-            .appendParameter(Array<String?>(keys.size) { keys[it].tagTable }).append("::varchar[], ")
-            .appendParameter(Array<String?>(keys.size) { keys[it].value }).append("::text[], ")
-            .appendParameter(Array<String?>(keys.size) { keys[it].tenantId })
-            .append("::varchar[]) with ordinality as k(tag_table, tag_value, tenant_id, position) order by k.position " +
-                "on conflict (tag_table, tag_value, tenant_id) do update set version = excluded.version")
-    }
-
-    override fun toString(): String = "Move the versions of ${keys.size} tag values"
 }

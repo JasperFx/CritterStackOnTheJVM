@@ -1,10 +1,16 @@
 package net.jasperfx.marten.compliance
 
+import java.util.UUID
+import net.jasperfx.events.DcbConcurrencyException
+import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventTag
+import net.jasperfx.events.tags.EventBoundary
 import net.jasperfx.events.tags.EventTagQuery
+import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.compliance.fixture.ComplianceDcbDiscoveredFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceDcbFixture
+import net.jasperfx.marten.compliance.fixture.ComplianceDcbUnroutedFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
 import net.jasperfx.projections.Aggregate
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -14,7 +20,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.util.UUID
 
 // Strong-typed tag identifiers
 data class StudentId(val value: UUID)
@@ -26,6 +31,9 @@ data class StudentEnrolled(val studentName: String, val courseName: String)
 data class AssignmentSubmitted(val assignmentName: String, val score: Int)
 
 data class StudentDropped(val reason: String)
+
+/** An event with no member of a tag type: nothing can be inferred from it. */
+data class SystemNotification(val message: String)
 
 /** Event carrying tag-typed members, so the store can infer its tags without `withTag()`. */
 data class StudentGraded(val studentId: StudentId, val courseId: CourseId, val grade: Int)
@@ -469,5 +477,311 @@ class DcbTagQueryAndConsistencyCompliance : EventStoreComplianceSuite<Compliance
             setOf(EventTag(StudentId::class.java, studentId), EventTag(CourseId::class.java, courseId)),
             events.single().tags().toSet(),
         )
+    }
+
+    // ---- the boundary: read by its tags, appended to, and checked at the save ----
+
+    private val studentId = StudentId(UUID.randomUUID())
+    private val courseId = CourseId(UUID.randomUUID())
+    private val ofTheStudent = EventTagQuery().or(studentId)
+
+    private fun enroll(streamId: UUID = UUID.randomUUID(), student: StudentId = studentId, course: CourseId = courseId, name: String = "Alice") =
+        appendTaggedEvent(openSession(), streamId, StudentEnrolled(name, "Math"), student, course)
+
+    private fun boundary(session: DocumentSession, query: EventTagQuery = ofTheStudent): EventBoundary<StudentCourseEnrollment> =
+        session.events.fetchForWritingByTags(StudentCourseEnrollment::class.java, query)
+
+    private fun homework(session: DocumentSession, vararg tags: Any): Event<*> =
+        session.events.buildEvent(AssignmentSubmitted("HW1", 95)).also { it.withTags(tags.asList()) }
+
+    private fun conflicting(streamId: UUID) = appendTaggedEvent(openSession(), streamId, AssignmentSubmitted("HW-conflict", 50), studentId, courseId)
+
+    private fun violationOf(session: DocumentSession): DcbConcurrencyException = assertThrows<DcbConcurrencyException> { session.saveChanges() }
+
+    private fun theEventAt(query: EventTagQuery, which: (Any) -> Boolean): EventEnvelope<*> =
+        openSession().events.queryByTags(query).single { which(it.data()) }
+
+    private fun isTheConflict(data: Any) = data is AssignmentSubmitted && data.assignmentName == "HW-conflict"
+
+    @Test
+    fun can_fetch_for_writing_by_tags_with_identity_less_boundary_aggregate() {
+        enroll()
+
+        val session2 = openSession()
+        val boundary = session2.events.fetchForWritingByTags(CourseLoad::class.java, ofTheStudent)
+
+        assertEquals(1, shouldNotBeNull(boundary.aggregate()).enrollments)
+        assertTrue(boundary.lastSeenSequence() > 0)
+
+        boundary.appendOne(homework(session2, studentId, courseId))
+        session2.saveChanges()
+
+        val after = shouldNotBeNull(openSession().events.aggregateByTags(CourseLoad::class.java, ofTheStudent))
+        assertEquals(1, after.enrollments)
+        assertEquals(1, after.assignments)
+    }
+
+    @Test
+    fun can_fetch_for_writing_by_tags_happy_path() {
+        enroll()
+
+        val session2 = openSession()
+        val boundary = boundary(session2)
+        val lastSequence = boundary.lastSeenSequence()
+
+        boundary.appendOne(homework(session2, studentId, courseId))
+        session2.saveChanges()
+
+        assertEquals("Alice", shouldNotBeNull(boundary.aggregate()).studentName)
+        assertEquals(1, boundary.events().size)
+        assertTrue(lastSequence > 0)
+    }
+
+    /** The student's stream is stored under the tag's value, which is where the boundary routes its append. */
+    @Test
+    fun fetch_for_writing_appends_to_existing_tag_derived_stream_without_collision() {
+        appendTaggedEvent(openSession(), studentId.value, StudentEnrolled("Alice", "Math"), studentId)
+
+        val session2 = openSession()
+        boundary(session2).appendOne(homework(session2, studentId))
+        session2.saveChanges()
+
+        assertTrue(openSession().events.queryByTags(ofTheStudent).any { it.data() is AssignmentSubmitted })
+    }
+
+    @Test
+    fun fetch_for_writing_by_tags_detects_concurrency_violation() {
+        val streamId = UUID.randomUUID()
+        enroll(streamId)
+
+        val session1 = openSession()
+        val boundary = boundary(session1)
+
+        // Another session appends a matching event before session 1 saves
+        conflicting(streamId)
+
+        boundary.appendOne(homework(session1, studentId, courseId))
+        violationOf(session1)
+    }
+
+    @Test
+    fun fetch_for_writing_by_tags_no_violation_when_unrelated_events_appended() {
+        enroll()
+
+        val session1 = openSession()
+        val boundary = boundary(session1)
+
+        // A different student's event must not conflict
+        enroll(student = StudentId(UUID.randomUUID()), name = "Bob")
+
+        boundary.appendOne(homework(session1, studentId, courseId))
+        session1.saveChanges()
+    }
+
+    @Test
+    fun fetch_for_writing_with_empty_result_still_enforces_consistency() {
+        val session1 = openSession()
+        val boundary = boundary(session1)
+
+        assertNull(boundary.aggregate())
+        assertEquals(0, boundary.events().size)
+        assertEquals(0L, boundary.lastSeenSequence())
+
+        enroll()
+
+        boundary.appendOne(session1.events.buildEvent(StudentEnrolled("Alice", "Math")).withTag(studentId).withTag(courseId))
+        violationOf(session1)
+    }
+
+    private fun batchedBoundary(session: DocumentSession): EventBoundary<StudentCourseEnrollment> {
+        val batch = session.createBatchQuery()
+        val boundary = batch.events.fetchForWritingByTags(StudentCourseEnrollment::class.java, ofTheStudent)
+        batch.execute()
+        return boundary.get()
+    }
+
+    @Test
+    fun can_fetch_for_writing_by_tags_via_batch_query() {
+        enroll()
+
+        val session2 = openSession()
+        val boundary = batchedBoundary(session2)
+        assertEquals("Alice", shouldNotBeNull(boundary.aggregate()).studentName)
+        assertEquals(1, boundary.events().size)
+        assertTrue(boundary.lastSeenSequence() > 0)
+
+        boundary.appendOne(homework(session2, studentId, courseId))
+        session2.saveChanges()
+    }
+
+    @Test
+    fun batch_query_fetch_for_writing_by_tags_detects_concurrency_violation() {
+        val streamId = UUID.randomUUID()
+        enroll(streamId)
+
+        val session1 = openSession()
+        val boundary = batchedBoundary(session1)
+
+        conflicting(streamId)
+
+        boundary.appendOne(homework(session1, studentId, courseId))
+        violationOf(session1)
+    }
+
+    @Test
+    fun fetch_for_writing_by_tags_throws_on_empty_query() {
+        assertThrows<IllegalArgumentException> { boundary(openSession(), EventTagQuery()) }
+    }
+
+    @Test
+    fun append_event_with_inferred_tags_from_properties() {
+        enroll()
+
+        val session2 = openSession()
+        boundary(session2).appendOne(StudentGraded(studentId, courseId, 95))
+        session2.saveChanges()
+
+        val events = openSession().events.queryByTags(ofTheStudent)
+        assertEquals(2, events.size)
+        assertEquals(95, (events[1].data() as StudentGraded).grade)
+    }
+
+    @Test
+    fun append_event_with_no_tags_and_no_inferable_properties_throws() {
+        enroll()
+
+        val boundary = boundary(openSession())
+
+        assertThrows<IllegalStateException> { boundary.appendOne(SystemNotification("test")) }
+    }
+
+    @Test
+    fun append_already_wrapped_event_with_explicit_tags_works() {
+        enroll()
+
+        val session2 = openSession()
+        val boundary = boundary(session2)
+        boundary.appendOne(session2.events.buildEvent(StudentGraded(studentId, courseId, 88)).withTag(studentId).withTag(courseId))
+
+        session2.saveChanges()
+    }
+
+    /** The course bounds no aggregate in this configuration, so nothing routes the event and it starts a stream of its own. */
+    @Test
+    fun append_event_with_tag_having_no_aggregate_type_creates_new_stream(unrouted: ComplianceDcbUnroutedFixture) {
+        use(unrouted)
+        enroll()
+
+        val session2 = openSession()
+        val boundary = boundary(session2)
+        boundary.appendOne(session2.events.buildEvent(StudentGraded(studentId, courseId, 90)).withTag(courseId))
+
+        session2.saveChanges()
+    }
+
+    // ---- where the boundary moved (jasperfx#1316) ----
+
+    @Test
+    fun a_concurrency_violation_names_the_conflicting_sequence_and_event_type() {
+        val streamId = UUID.randomUUID()
+        enroll(streamId)
+
+        val session1 = openSession()
+        val boundary = boundary(session1)
+        conflicting(streamId)
+        boundary.appendOne(homework(session1, studentId, courseId))
+
+        val violation = violationOf(session1)
+        val conflicting = theEventAt(ofTheStudent, ::isTheConflict)
+
+        assertEquals(boundary.lastSeenSequence(), violation.lastSeenSequence)
+        assertEquals(conflicting.sequence(), violation.conflictingSequence)
+        assertTrue(violation.conflictingSequence > violation.lastSeenSequence)
+        assertEquals(conflicting.eventTypeName(), violation.conflictingEventType)
+
+        // The message is all a dead letter keeps, so it has to carry the same facts
+        val message = shouldNotBeNull(violation.message)
+        assertTrue(message.contains("sequence ${conflicting.sequence()}"), message)
+        assertTrue(message.contains(conflicting.eventTypeName()), message)
+        assertTrue(message.contains("after sequence ${boundary.lastSeenSequence()}"), message)
+    }
+
+    @Test
+    fun a_concurrency_violation_names_only_the_tags_that_moved() {
+        enroll()
+
+        // The boundary is the OR of a student and a course
+        val session1 = openSession()
+        val boundary = boundary(session1, EventTagQuery().or(studentId).or(courseId))
+
+        // ...and only the course moves: another student enrolls in it
+        enroll(student = StudentId(UUID.randomUUID()), name = "Bob")
+
+        boundary.appendOne(homework(session1, studentId, courseId))
+
+        val violation = violationOf(session1)
+        assertEquals(listOf(EventTag(CourseId::class.java, courseId)), violation.conflictingTags)
+        val message = shouldNotBeNull(violation.message)
+        assertTrue(message.contains(courseId.value.toString()), message)
+        assertFalse(message.contains(studentId.value.toString()), message)
+    }
+
+    @Test
+    fun a_concurrency_violation_reports_the_first_conflicting_event_and_every_tag_that_moved() {
+        enroll()
+
+        val query = EventTagQuery().or(studentId).or(courseId)
+        val session1 = openSession()
+        val boundary = boundary(session1, query)
+
+        // Two conflicting saves: first the course moves, then the student
+        enroll(student = StudentId(UUID.randomUUID()), name = "Bob")
+        appendTaggedEvent(openSession(), UUID.randomUUID(), AssignmentSubmitted("HW-late", 70), studentId)
+
+        boundary.appendOne(homework(session1, studentId, courseId))
+
+        val violation = violationOf(session1)
+        val firstConflict = theEventAt(query) { it is StudentEnrolled && it.studentName == "Bob" }
+
+        assertEquals(firstConflict.sequence(), violation.conflictingSequence)
+        assertEquals(firstConflict.eventTypeName(), violation.conflictingEventType)
+        assertEquals(
+            setOf(EventTag(CourseId::class.java, courseId), EventTag(StudentId::class.java, studentId)), violation.conflictingTags.toSet(),
+        )
+        assertEquals(2, violation.conflictingTags.size)
+    }
+
+    @Test
+    fun a_batched_boundary_violation_names_the_conflicting_sequence() {
+        val streamId = UUID.randomUUID()
+        enroll(streamId)
+
+        val session1 = openSession()
+        val boundary = batchedBoundary(session1)
+        conflicting(streamId)
+        boundary.appendOne(homework(session1, studentId, courseId))
+
+        val violation = violationOf(session1)
+
+        assertEquals(theEventAt(ofTheStudent, ::isTheConflict).sequence(), violation.conflictingSequence)
+        assertEquals(listOf(EventTag(StudentId::class.java, studentId)), violation.conflictingTags)
+    }
+
+    @Test
+    fun a_violation_of_an_empty_boundary_names_the_event_that_appeared() {
+        // Nothing matches when the boundary is read
+        val session1 = openSession()
+        val boundary = boundary(session1)
+
+        enroll()
+
+        boundary.appendOne(homework(session1, studentId, courseId))
+
+        val violation = violationOf(session1)
+        val conflicting = theEventAt(ofTheStudent) { it is StudentEnrolled }
+
+        assertEquals(conflicting.sequence(), violation.conflictingSequence)
+        assertEquals(conflicting.eventTypeName(), violation.conflictingEventType)
+        assertEquals(listOf(EventTag(StudentId::class.java, studentId)), violation.conflictingTags)
     }
 }

@@ -1,5 +1,7 @@
 package net.jasperfx.marten.compliance
 
+import java.util.UUID
+import net.jasperfx.events.DcbConcurrencyException
 import net.jasperfx.events.DcbTag
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
@@ -8,13 +10,13 @@ import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.compliance.fixture.ComplianceDcbTagAttributeFixture
 import net.jasperfx.marten.compliance.fixture.ComplianceDcbTagDiscoveredFixture
 import net.jasperfx.marten.compliance.fixture.EventStoreComplianceSuite
+import net.jasperfx.marten.events.fetchForWritingByTags
 import net.jasperfx.projections.Aggregate
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.util.UUID
 
 data class RosterStudentId(val value: UUID)
 
@@ -161,7 +163,6 @@ class DcbTagAttributeCompliance : EventStoreComplianceSuite<ComplianceDcbTagAttr
         assertEquals(1, query(student).size)
     }
 
-    // compliance-ledger: waits dcb-core: its last step appends through a boundary (`fetchForWritingByTags`), which this node's next push builds.
     @Test
     fun a_dcb_tag_member_type_is_discovered_without_registering_it(discovered: ComplianceDcbTagDiscoveredFixture) {
         use(discovered)
@@ -174,6 +175,15 @@ class DcbTagAttributeCompliance : EventStoreComplianceSuite<ComplianceDcbTagAttr
         assertNull(registration.aggregateType())
 
         assertEquals(listOf<Any>(RosterWingAssigned(wing, "101")), query(wing).map { it.data() })
+
+        val session = openSession()
+        val boundary = session.events.fetchForWritingByTags<RosterWingLoad>(EventTagQuery().or(wing))
+        assertEquals(1, shouldNotBeNull(boundary.aggregate()).assignments)
+
+        boundary.appendOne(RosterWingAssigned(wing, "103"))
+        session.saveChanges()
+
+        assertEquals(2, query(wing).size)
     }
 
     @Test
@@ -202,6 +212,41 @@ class DcbTagAttributeCompliance : EventStoreComplianceSuite<ComplianceDcbTagAttr
 
         assertTrue(ex.message!!.contains("not a registered tag type"), ex.message)
         assertTrue(ex.message!!.contains("RosterSectionId"), ex.message)
+    }
+
+    @Test
+    fun a_boundary_appends_by_the_declared_tags() {
+        val course = RosterCourseId(UUID.randomUUID())
+        val query = EventTagQuery().or(course)
+
+        append(RosterSeatReserved(course, 2))
+
+        val session = openSession()
+        val boundary = session.events.fetchForWritingByTags<RosterLoad>(query)
+        assertEquals(2, shouldNotBeNull(boundary.aggregate()).seats)
+
+        // No withTag, and nothing to infer from: the declared tags are what the boundary appends by
+        boundary.appendOne(RosterUpdated(RosterStudentId(UUID.randomUUID()), course, "joined"))
+        session.saveChanges()
+
+        val load = shouldNotBeNull(openSession().events.aggregateByTags(RosterLoad::class.java, query))
+        assertEquals(2, load.seats)
+        assertEquals(1, load.updates)
+    }
+
+    @Test
+    fun a_declared_tag_is_part_of_the_consistency_boundary() {
+        val course = RosterCourseId(UUID.randomUUID())
+
+        val session1 = openSession()
+        val boundary = session1.events.fetchForWritingByTags<RosterLoad>(EventTagQuery().or(course))
+
+        // Someone else reserves a seat in the course, tagged only by its @DcbTag member
+        append(RosterSeatReserved(course, 1))
+
+        boundary.appendOne(RosterSeatReserved(course, 1))
+
+        assertThrows<DcbConcurrencyException> { session1.saveChanges() }
     }
 
     @Test

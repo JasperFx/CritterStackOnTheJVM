@@ -7,6 +7,7 @@ import net.jasperfx.events.PagedEvents
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamState
+import net.jasperfx.events.tags.EventBoundary
 import net.jasperfx.events.tags.EventTagQuery
 import java.time.Instant
 import java.util.UUID
@@ -472,6 +473,30 @@ interface EventStoreOperations : QueryEventStore {
     fun <T : Any> fetchManyForWriting(aggregateType: Class<T>, streamIds: Collection<*>): List<EventStream<T>>
 
     /**
+     * A **dynamic consistency boundary**: the events that carry the tags [query] asks for, whatever stream they are in,
+     * the aggregate of [aggregateType] they make, and a way to append what is decided from it. Marten's
+     * `FetchForWritingByTags<T>`. One round trip.
+     *
+     * ```
+     * val seats = session.events.fetchForWritingByTags<CourseSeats>(EventTagQuery.forTag(course))
+     * if (seats.aggregate()!!.free > 0) seats.appendOne(StudentEnrolled(course, student))
+     * session.saveChanges()
+     * ```
+     *
+     * **`saveChanges()` checks the boundary in the round trip that appends:** when somebody has appended an event with
+     * one of the query's tags since this call, it fails with `DcbConcurrencyException` and writes nothing. A condition
+     * that names event types is broken by events of those types only
+     * ([net.jasperfx.marten.events.DcbConflictScope]). The boundary guards every event the session appends in that
+     * save, through the handle or not; a save that appends none checks nothing.
+     *
+     * Nothing is locked until the save. The events are those of [queryByTags] that the aggregate handles. No event is
+     * an empty boundary: a null aggregate, and a save that fails when a first event has appeared.
+     *
+     * The query is refused as [queryByTags] refuses it, and a type nothing says how to aggregate at this call.
+     */
+    fun <T : Any> fetchForWritingByTags(aggregateType: Class<T>, query: EventTagQuery): EventBoundary<T>
+
+    /**
      * The aggregate of the stream [id] as its committed events leave it, or null for a stream that is not stored:
      * Marten's `FetchLatest<T>(Guid)`, a read only. An aggregate an inline projection keeps is loaded as the
      * document it is; any other is built from the stream's events. One round trip.
@@ -626,3 +651,7 @@ inline fun <reified T : Any> EventStoreOperations.writeExclusivelyToAggregate(st
 
 /** `session.events.aggregateByTags<CourseCapacity>(EventTagQuery.forTag(course))`. */
 inline fun <reified T : Any> QueryEventStore.aggregateByTags(query: EventTagQuery): T? = aggregateByTags(T::class.java, query)
+
+/** `session.events.fetchForWritingByTags<CourseSeats>(EventTagQuery.forTag(course))`. */
+inline fun <reified T : Any> EventStoreOperations.fetchForWritingByTags(query: EventTagQuery): EventBoundary<T> =
+    fetchForWritingByTags(T::class.java, query)

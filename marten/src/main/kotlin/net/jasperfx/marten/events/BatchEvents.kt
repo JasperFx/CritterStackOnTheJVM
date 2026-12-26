@@ -3,6 +3,7 @@ package net.jasperfx.marten.events
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamState
+import net.jasperfx.events.tags.EventBoundary
 import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.BatchQueryPlan
 import net.jasperfx.marten.BatchResult
@@ -102,6 +103,13 @@ interface BatchEvents {
     /** The aggregate of the events that carry the tags asked for: [QueryEventStore.aggregateByTags]. Marten's `AggregateByTags`. */
     fun <T : Any> aggregateByTags(aggregateType: Class<T>, query: EventTagQuery): BatchResult<T?>
 
+    /**
+     * The events that carry the tags asked for, their aggregate and a way to append to them:
+     * [EventStoreOperations.fetchForWritingByTags] in the batch's round trip. Marten's `FetchForWritingByTags<T>`. The
+     * session must be a document session, and its save checks the boundary.
+     */
+    fun <T : Any> fetchForWritingByTags(aggregateType: Class<T>, query: EventTagQuery): BatchResult<EventBoundary<T>>
+
     /** Whether an event carries the tags asked for: [QueryEventStore.eventsExist]. Marten's `EventsExist`. */
     fun eventsExist(query: EventTagQuery): BatchResult<Boolean>
 }
@@ -175,3 +183,7 @@ class FetchStreamPlan @JvmOverloads constructor(
 
     override fun fetch(batch: QueryBatch): BatchResult<List<EventEnvelope<*>>> = batch.events.fetchStream(streamId, version, timestamp, fromVersion)
 }
+
+/** `batch.events.fetchForWritingByTags<CourseSeats>(EventTagQuery.forTag(course))`. */
+inline fun <reified T : Any> BatchEvents.fetchForWritingByTags(query: EventTagQuery): BatchResult<EventBoundary<T>> =
+    fetchForWritingByTags(T::class.java, query)
