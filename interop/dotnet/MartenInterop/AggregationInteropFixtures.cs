@@ -98,20 +98,5 @@ public static class AggregationInteropShapes
         options.Events.AddEventType<EdgeA>();
         options.Events.AddEventType<EdgeB>();
         options.Events.AddEventType<EdgeC>();
-
-        // Marten registers the strong-typed id of an aggregate as a DCB tag type unless told not to: a tag table,
-        // two DCB objects and a parameter of mt_quick_append_events. The JVM store has no tags until its DCB node,
-        // so a .NET store that shares a schema with one turns the discovery off (interop/README.md, finding 16).
-        options.Events.AutoDiscoverTagTypes = false;
-    }
-
-    /// <summary>
-    /// <see cref="Guids"/> as Marten configures it with nothing said: the id of EdgeTypedInline is a tag type. For
-    /// the test that records what that adds to the schema.
-    /// </summary>
-    public static void GuidsWithDiscoveredTags(StoreOptions options)
-    {
-        Guids(options);
-        options.Events.AutoDiscoverTagTypes = true;
     }
 }
