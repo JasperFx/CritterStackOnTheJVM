@@ -287,6 +287,7 @@ class BatchExecutor(
             if (obs !== StoreObserver.NONE) {
                 val attempts = ctx.attempts
                 tx.afterCommit(ctx) { obs.committed(CommandKind.UnitOfWork, attempts, System.nanoTime() - started) }
+                obs.commandHandedOver(CommandKind.UnitOfWork, attempts, System.nanoTime() - started)
             }
         }
     }

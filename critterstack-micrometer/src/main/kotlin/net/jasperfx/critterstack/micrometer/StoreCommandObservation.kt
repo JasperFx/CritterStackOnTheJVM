@@ -10,10 +10,10 @@ import java.sql.SQLException
 
 /** Whose transaction a command ran in, as far as a [net.jasperfx.weasel.StoreObserver] can tell. */
 enum class TransactionMode {
-    /** The store took a connection and committed it: owned (A) and Spring-started (B) transactions. */
+    /** The store committed it: owned (A) and Spring-started (B) transactions, and one a session holds until its save. */
     OWNED,
 
-    /** The transaction outlives the command: a joined one (C), a caller's connection, or one a session holds. */
+    /** The transaction outlives the command, and somebody else ends it: a joined one (C) or a caller's connection. */
     JOINED,
 }
 
@@ -41,6 +41,10 @@ class StoreCommandContext internal constructor(
 
     /** True once the command committed. */
     var committed: Boolean = false
+        internal set
+
+    /** True once the command returned in a transaction somebody else has yet to end. */
+    var handedOver: Boolean = false
         internal set
 
     /** True once the writes of the last attempt were all sent and accepted. */
@@ -111,7 +115,7 @@ internal object StoreCommandConvention : ObservationConvention<StoreCommandConte
         return when {
             context.committed -> "committed"
             failed != null -> outcome(failed)
-            context.flushed && context.transactionMode == TransactionMode.JOINED -> "flushed"
+            context.handedOver -> "handed_over"
             else -> NONE
         }
     }

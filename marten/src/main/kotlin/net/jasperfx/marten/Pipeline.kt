@@ -327,14 +327,18 @@ class CommandPipeline private constructor(b: Builder) {
                 if (obs !== StoreObserver.NONE) {
                     // Owned: returning means committed. Otherwise the caller commits later, or rolls back.
                     if (owns) obs.committed(CommandKind.Command, current, System.nanoTime() - started)
-                    else tx.afterCommit(ctx) { obs.committed(CommandKind.Command, current, System.nanoTime() - started) }
+                    else {
+                        tx.afterCommit(ctx) { obs.committed(CommandKind.Command, current, System.nanoTime() - started) }
+                        obs.commandHandedOver(CommandKind.Command, current, System.nanoTime() - started)
+                    }
                 }
                 return result
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 val o = classify(e, ctx)
                 ctx.lastOutcome = o
                 obs.attemptFailed(CommandKind.Command, attempt, o, e)
-                if (!shouldRerun(o, e, ctx, attempt)) {
+                // An Error is reported like any failure and never re-run, whatever caused it
+                if (e !is Exception || !shouldRerun(o, e, ctx, attempt)) {
                     finished.run()
                     obs.commandFailed(CommandKind.Command, attempt, o, e)
                     throw e

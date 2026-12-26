@@ -11,6 +11,7 @@ import net.jasperfx.projections.Handles
 import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.projections.SingleStreamProjection
 import net.jasperfx.weasel.CallerOwnedTransaction
+import net.jasperfx.weasel.testing.Db
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -101,29 +102,56 @@ class MicrometerStoreTests : OneOffConfigurationsContext("micrometer_store") {
     }
 
     @Test
-    fun a_repeatable_read_save_is_observed_up_to_its_flush() {
+    fun a_repeatable_read_save_is_observed_up_to_its_commit() {
         ready()
+        Db.exec("create table micrometer_store.at_commit (id int unique deferrable initially deferred); insert into micrometer_store.at_commit values (1)")
         store.lightweightSession(SessionOptions.builder().isolationLevel(IsolationLevel.REPEATABLE_READ).build()).use {
             it.store(ObservedOrder())
             it.saveChanges()
+            it.queueSqlCommand("insert into micrometer_store.at_commit values (?)", 1)
+            assertThrows(Exception::class.java) { it.saveChanges() }
         }
-        assertEquals(mapOf("unit_of_work/joined/flushed/1/none" to 1L), recorded.commands())
+        assertEquals(listOf("committed", "deterministic"), recorded.stopped.map { it.getLowCardinalityKeyValue("command.outcome")!!.value })
+        assertTrue(recorded.commands().keys.all { it.startsWith("unit_of_work/owned/") }, recorded.commands().toString())
+        assertEquals(0, recorded.active())
     }
 
     @Test
-    fun a_command_in_the_callers_transaction_is_counted_by_its_flush_only() {
+    fun a_handler_that_throws_an_error_leaves_no_observation_open() {
+        ready()
+        assertThrows(AssertionError::class.java) {
+            CommandPipeline(store).execute(1, SessionHandler<Int, Unit> { _, _ -> throw AssertionError("not an Exception") })
+        }
+        assertEquals(mapOf("command/owned/deterministic/1/AssertionError" to 1L), recorded.commands())
+        assertEquals(0, recorded.active())
+    }
+
+    @Test
+    fun a_fetch_for_writing_records_the_events_it_replayed() {
+        ready()
+        val stream = UUID.randomUUID()
+        session.events.startStream(stream, MeteredStarted("a"), MeteredStepped(1), MeteredStepped(2))
+        session.saveChanges()
+        session.events.fetchForWriting(ObservedCount::class.java, stream)
+        val summary = recorded.meters.get(MicrometerStoreObserver.EVENTS_REPLAYED).tags("fetch.plan", "Live", "aggregate.type", ObservedCount::class.java.name).summary()
+        assertEquals(3.0, summary.totalAmount())
+        assertEquals(1, summary.count())
+    }
+
+    @Test
+    fun a_command_in_the_callers_transaction_is_observed_up_to_its_return() {
         ready()
         val pipeline = CommandPipeline(store)
         dataSource().connection.use { connection ->
             val transaction = CallerOwnedTransaction(connection)
             pipeline.execute(1, SessionHandler<Int, Unit> { _, inner -> inner.store(ObservedOrder()) }, transaction)
             pipeline.execute(1, SessionHandler<Int, Unit> { _, _ -> }, transaction)
+            assertEquals(mapOf("command/joined/handed_over/1/none" to 2L), recorded.commands())
             transaction.commit()
         }
-        assertTrue(recorded.started.isEmpty())
         session.store(ObservedOrder())
         session.saveChanges()
-        assertEquals(mapOf("unit_of_work/owned/committed/1/none" to 1L), recorded.commands())
+        assertEquals(mapOf("command/joined/handed_over/1/none" to 2L, "unit_of_work/owned/committed/1/none" to 1L), recorded.commands())
     }
 
     @ParameterizedTest

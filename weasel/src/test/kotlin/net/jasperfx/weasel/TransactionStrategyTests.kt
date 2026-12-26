@@ -40,6 +40,7 @@ class TransactionStrategyTests {
         override fun attemptFailed(kind: CommandKind, attempt: Int, outcome: Outcome, failure: Throwable) { lines.add("failed $attempt $outcome") }
         override fun committed(kind: CommandKind, attempts: Int, elapsedNanos: Long) { lines.add("committed $attempts"); assertTrue(elapsedNanos > 0) }
         override fun commandFailed(kind: CommandKind, attempts: Int, outcome: Outcome, failure: Throwable) { lines.add("gave up $attempts $outcome") }
+        override fun commandHandedOver(kind: CommandKind, attempts: Int, elapsedNanos: Long) { lines.add("handed over $attempts"); assertTrue(elapsedNanos > 0) }
     }
 
     /** Delegates to owned transactions and counts what the executors asked of it. */
@@ -168,7 +169,7 @@ class TransactionStrategyTests {
             exec.execute(UnitOfWork().add(insert(id)), listOf(participant))
             assertEquals(0, rows(id), "never committed by the library")
             assertEquals(0, afterCommits)
-            assertEquals(listOf("started UnitOfWork", "Execute 1", "flushed 1/1"), observer.lines)
+            assertEquals(listOf("started UnitOfWork", "Execute 1", "flushed 1/1", "handed over 1"), observer.lines)
             tx.commit()
             assertEquals(1, rows(id)); assertEquals(1, afterCommits)
             assertEquals("committed 1", observer.lines.last())
@@ -177,6 +178,7 @@ class TransactionStrategyTests {
             exec.execute(UnitOfWork().add(insert(gone)), listOf(participant))
             tx.rollback()
             assertEquals(0, rows(gone)); assertEquals(1, afterCommits)
+            assertEquals("handed over 1", observer.lines.last(), "and nothing says committed")
         }
     }
 

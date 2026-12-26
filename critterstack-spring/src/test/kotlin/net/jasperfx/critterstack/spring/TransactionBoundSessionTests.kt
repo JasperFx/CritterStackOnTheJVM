@@ -18,6 +18,9 @@ import net.jasperfx.marten.sessions.JoinedSession
 import net.jasperfx.marten.test.TestDatabase
 import net.jasperfx.marten.test.TestSchemas
 import net.jasperfx.marten.test.WireCounter
+import net.jasperfx.weasel.CommandKind
+import net.jasperfx.weasel.Outcome
+import net.jasperfx.weasel.StoreObserver
 import net.jasperfx.weasel.testing.Db
 import net.jasperfx.weasel.testing.Results
 import net.jasperfx.events.EventEnvelope
@@ -130,6 +133,39 @@ class TransactionBoundSessionTests {
             override fun beforeCommit(readOnly: Boolean) = before()
             override fun afterCommit() = after()
         })
+
+    // ---- what the store's observer hears (#15) ----
+
+    /** Every save in the transaction is handed over, the one at its end included; `committed` is the transaction's. */
+    @Test
+    fun a_flush_is_handed_over_to_the_transaction_and_committed_with_it() {
+        val lines = ArrayList<String>()
+        val observer = object : StoreObserver {
+            override fun commandStarted(kind: CommandKind) { lines.add("started") }
+            override fun commandHandedOver(kind: CommandKind, attempts: Int, elapsedNanos: Long) { lines.add("handed over") }
+            override fun committed(kind: CommandKind, attempts: Int, elapsedNanos: Long) { lines.add("committed") }
+            override fun commandFailed(kind: CommandKind, attempts: Int, outcome: Outcome, failure: Throwable) { lines.add("failed") }
+        }
+        StoreOptions.builder(ds).databaseSchemaName(SCHEMA).observer(observer)
+            .resilience { it.writeRetryRules(WriteRetryRuleSet.MARTEN_PARITY) }
+            .registerDocumentType(BoundOrder::class.java).buildStore().use { observed ->
+                val bound = TransactionBoundSession(observed)
+                svc.inTransaction {
+                    bound.store(BoundOrder())
+                    bound.saveChanges()
+                    bound.store(BoundOrder())
+                    lines.add("returning")
+                }
+                assertEquals(listOf("started", "handed over", "returning", "started", "handed over", "committed", "committed"), lines)
+                lines.clear()
+                val order = BoundOrder()
+                assertThrows(IllegalStateException::class.java) {
+                    svc.inTransaction { bound.store(order); bound.saveChanges(); error("the caller gives up") }
+                }
+                assertEquals(listOf("started", "handed over"), lines)
+                assertEquals(0, orders(order.id))
+            }
+    }
 
     // ---- one flush, and the round trips ----
 

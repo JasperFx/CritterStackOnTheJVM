@@ -2,7 +2,9 @@ package net.jasperfx.critterstack.micrometer
 
 import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.DistributionSummary
+import io.micrometer.core.instrument.Meter
 import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.composite.CompositeMeterRegistry
 import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationRegistry
 import net.jasperfx.marten.StoreOptions
@@ -19,6 +21,7 @@ import net.jasperfx.weasel.StoreObserver
  *   through Micrometer's meter handler and a span through its tracing handler, whichever the registry has. A failed
  *   attempt that is re-run is an event of it.
  * - [FLUSH_OPERATIONS] and [FLUSH_ROUND_TRIPS] for each flush, in any transaction.
+ * - [EVENTS_REPLAYED], Marten's histogram, for each fetch for writing, with Marten's two tags and no other.
  * - A counter for each of the observer's callbacks about something that went wrong outside a command.
  *
  * **The observation opens no scope.** It is the child of whatever is current when the command starts, and nothing
@@ -42,6 +45,10 @@ class MicrometerStoreObserver private constructor(
     private val flushesOfUnitsOfWork = Flushes(CommandKind.UnitOfWork)
     private val flushesOfCommands = Flushes(CommandKind.Command)
 
+    private val eventsReplayedByFetches: Meter.MeterProvider<DistributionSummary> =
+        DistributionSummary.builder(EVENTS_REPLAYED).baseUnit("events")
+            .description("Events read back and folded into the aggregate by a single fetchForWriting call").withRegistry(meters)
+
     override fun forStore(storeName: String): StoreObserver =
         if (storeName == this.storeName) this else MicrometerStoreObserver(observations, meters, storeName)
 
@@ -51,14 +58,7 @@ class MicrometerStoreObserver private constructor(
     }
 
     override fun phaseStarted(phase: Phase, attempt: Int) {
-        var command = running.get() ?: return
-        if (phase != Phase.Execute) {
-            // Only a strategy that owns its transaction reports these, so a joined command above it has returned
-            while (command.mode == TransactionMode.JOINED) {
-                command = command.outer ?: return finished(command)
-                running.set(command)
-            }
-        }
+        val command = running.get() ?: return
         when (phase) {
             Phase.Acquire -> {
                 command.mode = TransactionMode.OWNED
@@ -66,9 +66,7 @@ class MicrometerStoreObserver private constructor(
             }
             Phase.Execute -> if (command.mode == null) {
                 command.mode = TransactionMode.JOINED
-                // A joined command that writes nothing has no last callback (it returns, and the caller may roll back),
-                // so it is not observed; a session's save always flushes or fails.
-                if (command.kind == CommandKind.UnitOfWork) start(command)
+                start(command)
             }
             Phase.AfterCommit -> command.afterCommit = true
             else -> {}
@@ -87,8 +85,6 @@ class MicrometerStoreObserver private constructor(
             it.roundTrips = pages
             it.outcome = null // an earlier attempt's
         }
-        // The commit is somebody else's and may never come: the command's own work ends here
-        if (command.mode == TransactionMode.JOINED) stop(command)
     }
 
     override fun attemptFailed(kind: CommandKind, attempt: Int, outcome: Outcome, failure: Throwable) {
@@ -126,6 +122,21 @@ class MicrometerStoreObserver private constructor(
         stop(command)
     }
 
+    /** The commit is somebody else's and may never come: the command's own work, and its observation, end here. */
+    override fun commandHandedOver(kind: CommandKind, attempts: Int, elapsedNanos: Long) {
+        val command = running.get() ?: return
+        if (command.kind != kind) return
+        command.context?.handedOver = true
+        stop(command)
+    }
+
+    override fun fetchedForWriting(aggregateType: Class<*>, plan: String, eventsReplayed: Int) {
+        // A composite with no registry in it drops every value: Spring Boot's, until an exporter is there
+        if (meters is CompositeMeterRegistry && meters.registries.isEmpty()) return
+        eventsReplayedByFetches.withTags("aggregate.type", aggregateType.canonicalName ?: aggregateType.name, "fetch.plan", plan)
+            .record(eventsReplayed.toDouble())
+    }
+
     override fun sequencePrefetchFailed(sequenceName: String, failure: Throwable) =
         counter(HILO_PREFETCH_FAILURES, "failures", "Background reservations of a HiLo block that failed", "sequence.name", sequenceName).increment()
 
@@ -150,13 +161,9 @@ class MicrometerStoreObserver private constructor(
     }
 
     private fun stop(command: Running) {
-        finished(command)
-        command.observation?.stop()
-    }
-
-    private fun finished(command: Running) {
         val outer = command.outer
         if (outer == null) running.remove() else running.set(outer)
+        command.observation?.stop()
     }
 
     override fun toString(): String = "MicrometerStoreObserver($storeName)"
@@ -192,6 +199,8 @@ class MicrometerStoreObserver private constructor(
         const val FLUSH_OPERATIONS: String = "marten.flush.operations"
         /** How many round trips one flush took: 1 unless the unit of work was paged. */
         const val FLUSH_ROUND_TRIPS: String = "marten.flush.round_trips"
+        /** Marten's name: how many events one fetch for writing replayed ([StoreObserver.fetchedForWriting]). */
+        const val EVENTS_REPLAYED: String = "marten.fetch_for_writing.events_replayed"
         /** [StoreObserver.sequencePrefetchFailed]. */
         const val HILO_PREFETCH_FAILURES: String = "marten.hilo.prefetch_failures"
         /** [StoreObserver.eventAppendFunctionReplaced]. */
