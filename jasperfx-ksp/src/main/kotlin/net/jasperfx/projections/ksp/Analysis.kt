@@ -274,8 +274,16 @@ internal class Analyzer(private val resolver: Resolver, private val logger: KSPL
         return out
     }
 
+    // The type arguments are part of it: apply(EventEnvelope<V1.Created>) and apply(EventEnvelope<V2.Created>) are two
+    // handlers (Marten's Bug_4178), and a derived override of one shadows only that one.
     private fun signature(fn: KSFunctionDeclaration) =
-        fn.simpleName.asString() + fn.parameters.joinToString(",", "(", ")") { it.type.resolve().declaration.qualifiedName?.asString() ?: "?" }
+        fn.simpleName.asString() + fn.parameters.joinToString(",", "(", ")") { signatureOf(it.type.resolve()) }
+
+    private fun signatureOf(type: KSType): String {
+        val name = type.declaration.qualifiedName?.asString() ?: "?"
+        if (type.arguments.isEmpty()) return name
+        return name + type.arguments.joinToString(",", "<", ">") { argument -> argument.type?.resolve()?.let(::signatureOf) ?: "*" }
+    }
 
     /** Classifies parameters and return type. Null: not a handler. A public, handler-named, unusable method is an error. */
     private fun analyzeMethod(fn: KSFunctionDeclaration, aggregate: KSClassDeclaration, owner: Owner, inherited: Boolean): Handler? {

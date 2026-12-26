@@ -62,6 +62,31 @@ class JvmConventionTests {
         assertEquals("[]", r.scenario())
     }
 
+    // ---- Two handlers on the wrapper of two event types that share a simple name ----
+
+    // Marten: Bug_4178_nested_versioned_events_dispatch_to_wrong_projection_apply_overload
+    // .classic_naming_dispatches_v1_and_v2_to_separate_apply_overloads, for the generator: the two overloads take
+    // EventEnvelope<V1.Created> and EventEnvelope<V2.Created>, and each is a handler of its own
+    @Test
+    fun two_apply_overloads_on_the_wrapper_of_two_event_types_are_two_handlers() {
+        val r = Harness.run(kotlin("""
+            package t
+            import net.jasperfx.projections.*
+            import net.jasperfx.events.*
+            import java.util.UUID
+            class V1 { data class Created(val name: String) }
+            class V2 { data class Created(val name: String, val email: String) }
+            class Customer { var id: UUID? = null; var v1 = 0; var v2 = 0
+                @JvmName("applyV1") fun apply(e: EventEnvelope<V1.Created>) { v1++ }
+                @JvmName("applyV2") fun apply(e: EventEnvelope<V2.Created>) { v2++ } }
+            fun scenario(): String { val ev = Evolvers.forAggregate(Customer::class.java)
+                val c = fold(ev, V1.Created("a"), V2.Created("b", "c"), V2.Created("d", "e"))!!
+                return "" + c.v1 + "|" + c.v2 + "|" + ev.handledEventTypes().map { it.name.substringAfterLast('.') }.sorted().joinToString(",") }
+        """))
+        assertTrue(r.ok, r.messages)
+        assertEquals("1|2|V1\$Created,V2\$Created", r.scenario())
+    }
+
     // ---- Q5: a bad signature fails the build, naming the method ----
 
     private fun bad(member: String, extra: String = "") = Harness.run(kotlin("""
