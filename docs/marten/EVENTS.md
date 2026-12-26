@@ -1581,6 +1581,8 @@ try (DocumentSession session = store.lightweightSession("acme")) {
   (`DefaultTenantUsageDisabledException`) unless its options say `allowAnyTenant`.
 - **A store with single tenancy refuses no tenant.** The tenant is written to `tenant_id` and names nothing: the same
   id under two tenants is one stream, which every session reads, as in Marten.
+  A decision over [tags](DCB.md#a-decision-on-the-events-of-a-tag) is the exception to "names nothing": two sessions that
+  name different tenants of such a store both commit over one boundary, on both runtimes (JasperFx/marten#6485).
 - **A tenant costs no round trip:** each call takes what it takes with single tenancy, and a save for several tenants is
   one composite and its commit (`a_tenant_costs_no_round_trip`).
 - **A save refused for one of several tenants names the kind of the refusal and the stream.** A second start is
