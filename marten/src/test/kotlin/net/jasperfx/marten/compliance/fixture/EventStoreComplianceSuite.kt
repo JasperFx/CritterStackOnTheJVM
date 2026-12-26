@@ -9,6 +9,7 @@ import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
+import net.jasperfx.marten.EventStoreOptions
 import net.jasperfx.marten.StoreOptions
 import net.jasperfx.marten.compliance.AccountOpened
 import net.jasperfx.marten.compliance.AppendLedgerCredited
@@ -77,6 +78,38 @@ import net.jasperfx.marten.compliance.DrinkOrdered
 import net.jasperfx.marten.compliance.StringComplianceTab
 import net.jasperfx.marten.compliance.TabClosed
 import net.jasperfx.marten.compliance.TabOpened
+import net.jasperfx.marten.compliance.AssignmentSubmitted
+import net.jasperfx.marten.compliance.CourseId
+import net.jasperfx.marten.compliance.DepotId
+import net.jasperfx.marten.compliance.HelpdeskTicket
+import net.jasperfx.marten.compliance.ManifestId
+import net.jasperfx.marten.compliance.RosterAnnouncement
+import net.jasperfx.marten.compliance.RosterCourseId
+import net.jasperfx.marten.compliance.RosterNoteAdded
+import net.jasperfx.marten.compliance.RosterSeatReserved
+import net.jasperfx.marten.compliance.RosterStudentFlagged
+import net.jasperfx.marten.compliance.RosterStudentId
+import net.jasperfx.marten.compliance.RosterTermId
+import net.jasperfx.marten.compliance.RosterUpdated
+import net.jasperfx.marten.compliance.RosterWingAssigned
+import net.jasperfx.marten.compliance.RouteCode
+import net.jasperfx.marten.compliance.RuleInvoiceEvent
+import net.jasperfx.marten.compliance.RuleInvoiceId
+import net.jasperfx.marten.compliance.RuleInvoiceRaised
+import net.jasperfx.marten.compliance.RuleLineId
+import net.jasperfx.marten.compliance.RuleLineInvoiced
+import net.jasperfx.marten.compliance.RuleUnrelatedThingHappened
+import net.jasperfx.marten.compliance.ShipperCode
+import net.jasperfx.marten.compliance.StudentCourseEnrollment
+import net.jasperfx.marten.compliance.StudentDropped
+import net.jasperfx.marten.compliance.StudentEnrolled
+import net.jasperfx.marten.compliance.StudentGraded
+import net.jasperfx.marten.compliance.StudentId
+import net.jasperfx.marten.compliance.TicketRaised
+import net.jasperfx.marten.compliance.TicketTriaged
+import net.jasperfx.marten.compliance.ToteDelivered
+import net.jasperfx.marten.compliance.ToteNoted
+import net.jasperfx.marten.compliance.ToteScanned
 import net.jasperfx.marten.compliance.conventionEventTypes
 import net.jasperfx.marten.events.TestRows
 import net.jasperfx.events.EventAppendMode
@@ -84,6 +117,7 @@ import net.jasperfx.marten.test.StoreContext
 import net.jasperfx.marten.test.StoreFixture
 import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.projections.SnapshotLifecycle
+import java.util.UUID
 
 /**
  * Base class of the event compliance suites: JasperFx.Events.ComplianceTests' `EventStoreComplianceSuite`
@@ -98,9 +132,10 @@ import net.jasperfx.projections.SnapshotLifecycle
  */
 abstract class EventStoreComplianceSuite<F : StoreFixture> protected constructor(fixtureType: Class<F>) : StoreContext<F>(fixtureType) {
     private var used: StoreFixture? = null
+    private var built: DocumentStore? = null
 
-    /** The store of the configuration the fact last asked for ([use]), or the suite's own. */
-    override val store: DocumentStore get() = (used ?: fixture).store
+    /** The store of the configuration the fact last asked for ([use], [useStoreOf]), or the suite's own. */
+    override val store: DocumentStore get() = built ?: (used ?: fixture).store
 
     override fun beforeTest() = clean(fixture.store)
 
@@ -113,6 +148,16 @@ abstract class EventStoreComplianceSuite<F : StoreFixture> protected constructor
         val onAxis = onAxis(configuration)
         used = onAxis
         clean(onAxis.store)
+    }
+
+    /**
+     * C#'s `ConfigureAsync(config => { baseConfiguration(config); … })`: the fact works on a store of its own, with the
+     * settings of [configuration]'s store and [events] after them. The store is closed after the fact.
+     */
+    protected fun useStoreOf(configuration: StoreFixture, events: (EventStoreOptions.Builder) -> Unit) {
+        val own = resources.add(onAxis(configuration).store.options.toBuilder().events { events(it) }.buildStore())
+        built = own
+        clean(own)
     }
 
     /**
@@ -132,6 +177,14 @@ abstract class EventStoreComplianceSuite<F : StoreFixture> protected constructor
      * under the `Quick` append mode, where the append function stamps its events with the server's `now()`.
      */
     protected val supportsEventTimestampOverrides: Boolean get() = store.options.events.appendMode != EventAppendMode.QUICK
+
+    /** C#'s `AppendTaggedEventAsync`: [data] with [tags], appended to [streamId] and saved. */
+    protected fun appendTaggedEvent(session: DocumentSession, streamId: UUID, data: Any, vararg tags: Any) {
+        val event = session.events.buildEvent(data)
+        event.withTags(tags.asList())
+        session.events.append(streamId, event)
+        session.saveChanges()
+    }
 
     /** C#'s `OpenSession()`: a lightweight session on the default tenant. Closed after the fact unless the fact closes it. */
     protected fun openSession(): DocumentSession = resources.add(store.lightweightSession())
@@ -228,6 +281,109 @@ class ComplianceEventTypeMappingStringFixture : StoreFixture("compliance_event_t
 class ComplianceEventTypeMappingAliasedFixture : StoreFixture("compliance_event_type_mapping_aliased") {
     override fun configure(options: StoreOptions.Builder) {
         options.events { it.mapEventType(TypeMappingV2.CargoRelabelled::class.java, TypeMappingV2.CargoRelabelled.STORED_NAME) }
+    }
+}
+
+/** `EventTagReadCompliance`'s configuration, in the schema `compliance_event_tag_reads`: two tag types with no aggregate. */
+open class ComplianceEventTagReadsFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_event_tag_reads")
+
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(listOf(ToteScanned::class.java, ToteDelivered::class.java, ToteNoted::class.java))
+            it.registerTagType(DepotId::class.java, "depot")
+            it.registerTagType(RouteCode::class.java, "route")
+        }
+    }
+}
+
+/** The same with conjoined event tenancy, in `compliance_event_tag_reads_conjoined`. */
+class ComplianceEventTagReadsConjoinedFixture : ComplianceEventTagReadsFixture("compliance_event_tag_reads_conjoined") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { it.tenancyStyle(TenancyStyle.CONJOINED) }
+    }
+}
+
+/**
+ * `DcbTagAttributeCompliance`'s configuration, in the schema `compliance_dcb_tag_attribute`. `@DcbTag` registers no tag
+ * type by itself. `RosterSectionMoved` is left out on purpose: its tag type is the unregistered one the refusal facts
+ * need, and the store would find it on a known event type (jasperfx#1451).
+ */
+class ComplianceDcbTagAttributeFixture : StoreFixture("compliance_dcb_tag_attribute") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(
+                listOf(
+                    RosterUpdated::class.java, RosterNoteAdded::class.java, RosterSeatReserved::class.java,
+                    RosterStudentFlagged::class.java, RosterAnnouncement::class.java,
+                ),
+            )
+            it.registerTagType(RosterStudentId::class.java, "roster_student")
+            it.registerTagType(RosterCourseId::class.java, "roster_course")
+            it.registerTagType(RosterTermId::class.java, "roster_term")
+        }
+    }
+}
+
+/** jasperfx#1451: an event type with a `@DcbTag` member whose type nothing registers, in `compliance_dcb_tag_discovered`. */
+class ComplianceDcbTagDiscoveredFixture : StoreFixture("compliance_dcb_tag_discovered") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.autoDiscoverTagTypes(true).addEventType(RosterWingAssigned::class.java) }
+    }
+}
+
+/** `DcbTagRuleCompliance`'s base configuration, its event and tag types without a rule, in `compliance_dcb_tag_rule_types`. */
+open class ComplianceDcbTagRuleTypesFixture protected constructor(schemaName: String) : StoreFixture(schemaName) {
+    constructor() : this("compliance_dcb_tag_rule_types")
+
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(listOf(RuleInvoiceRaised::class.java, RuleLineInvoiced::class.java, RuleUnrelatedThingHappened::class.java))
+            it.registerTagType(RuleInvoiceId::class.java, "rule_invoice")
+            it.registerTagType(RuleLineId::class.java, "rule_line")
+        }
+    }
+}
+
+/**
+ * `DcbTagRuleCompliance`'s configuration, in the schema `compliance_dcb_tag_rules`: one rule per tag type. The first is
+ * declared on the interface, so it reaches every event that belongs to an invoice without naming them one by one.
+ */
+class ComplianceDcbTagRulesFixture : ComplianceDcbTagRuleTypesFixture("compliance_dcb_tag_rules") {
+    override fun configure(options: StoreOptions.Builder) {
+        super.configure(options)
+        options.events { events ->
+            events.tagWith(RuleInvoiceEvent::class.java) { RuleInvoiceId(it.invoice) }
+            events.tagWith(RuleLineInvoiced::class.java) { RuleLineId(it.line) }
+        }
+    }
+}
+
+/**
+ * `DcbTagQueryAndConsistencyCompliance`'s configuration, in the schema `compliance_dcb`: each tag type has a table of
+ * its own and the aggregate it bounds. C#'s `LiveAggregation<StudentCourseEnrollment>()` needs no call here.
+ */
+class ComplianceDcbFixture : StoreFixture("compliance_dcb") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events {
+            it.addEventTypes(
+                listOf(StudentEnrolled::class.java, AssignmentSubmitted::class.java, StudentDropped::class.java, StudentGraded::class.java),
+            )
+            it.registerTagType(StudentId::class.java, "student") { tag -> tag.forAggregate(StudentCourseEnrollment::class.java) }
+            it.registerTagType(CourseId::class.java, "course") { tag -> tag.forAggregate(StudentCourseEnrollment::class.java) }
+        }
+    }
+}
+
+/**
+ * jasperfx#1349: a projection keyed by a strong-typed identifier, and no `registerTagType` for it. Its own schema,
+ * `compliance_dcb_discovered`, because a discovered tag type is a tag table.
+ */
+class ComplianceDcbDiscoveredFixture : StoreFixture("compliance_dcb_discovered") {
+    override fun configure(options: StoreOptions.Builder) {
+        options.events { it.autoDiscoverTagTypes(true).addEventTypes(listOf(TicketRaised::class.java, TicketTriaged::class.java)) }
+        options.projections { it.snapshot(HelpdeskTicket::class.java, SnapshotLifecycle.INLINE) }
     }
 }
 
@@ -376,8 +532,8 @@ class ComplianceStreamReadsFixture : StoreFixture("compliance_stream_reads") {
 /**
  * `EventQueryCompliance`'s configuration, in the schema `compliance_event_query`: the correlation id, the causation
  * id and the user name are written (C#'s `EnableCorrelationTracking` and `EnableUserNameTracking`, as Marten's
- * fixture reads them), since a store answers a metadata filter only for a column it writes. The tag types of the
- * C# configuration join with the tags.
+ * fixture reads them), since a store answers a metadata filter only for a column it writes. The table
+ * suffixes of the two tag types are not their class names, so that the facts can tell the two spellings apart.
  */
 class ComplianceEventQueryFixture : StoreFixture("compliance_event_query") {
     override fun configure(options: StoreOptions.Builder) {
@@ -386,6 +542,8 @@ class ComplianceEventQueryFixture : StoreFixture("compliance_event_query") {
             it.correlationIdEnabled(true)
             it.causationIdEnabled(true)
             it.userNameEnabled(true)
+            it.registerTagType(ManifestId::class.java, "manifest")
+            it.registerTagType(ShipperCode::class.java, "shipper")
         }
     }
 }

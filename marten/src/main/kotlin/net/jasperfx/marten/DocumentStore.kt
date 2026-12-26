@@ -5,6 +5,7 @@ import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.events.EventStorage
 import net.jasperfx.marten.events.StoreEventRegistry
+import net.jasperfx.marten.events.DeleteStream
 import net.jasperfx.marten.events.TombstoneWriter
 import net.jasperfx.marten.events.schema.EventTables
 import net.jasperfx.marten.sessions.AggregateWriteCaching
@@ -507,16 +508,16 @@ class StoreCleaner internal constructor(
     }
 
     /**
-     * One statement per tenant, a chain of data-modifying CTEs as Marten's `DeleteStreamOperation` writes it, all in
-     * one round trip and one transaction. Under conjoined tenancy with no tenant given, the stream is deleted in
+     * One statement per tenant, or two on a store with event tag types, each a chain of data-modifying CTEs as Marten's
+     * `DeleteStreamOperation` writes it ([DeleteStream]), all in one round trip and one transaction. Under conjoined tenancy with no tenant given, the stream is deleted in
      * every tenant that has one with this id.
      */
     private fun deleteStream(tenantId: String?, appendStreamId: (CommandBuilder) -> Unit) {
         database.ensureStorage(EventEnvelope::class.java)
         val schema = Identifier.of(options.events.databaseSchemaName)
         val streams = EventTables.name(schema, EventTables.STREAMS)
-        val events = EventTables.name(schema, EventTables.EVENTS)
         val conjoined = options.events.tenancyStyle == TenancyStyle.CONJOINED
+        val delete = DeleteStream(schema, conjoined, database.tagTypes, appendStreamId)
         inTransaction { conn ->
             val tenants: List<String> = when {
                 !conjoined -> listOf(options.maybeCorrectTenantId(tenantId))
@@ -527,12 +528,7 @@ class StoreCleaner internal constructor(
             val builder = CommandBuilder()
             for ((index, tenant) in tenants.withIndex()) {
                 if (index > 0) builder.startNewCommand()
-                builder.append("with doomed_events as (delete from ").appendIdentifier(events).append(" where stream_id = ")
-                appendStreamId(builder)
-                if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenant)
-                builder.append(") delete from ").appendIdentifier(streams).append(" where id = ")
-                appendStreamId(builder)
-                if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenant)
+                delete.appendTo(builder, tenant)
             }
             conn.prepareStatement(builder.compose(null)).use { ps ->
                 ps.queryTimeout = StartupChecks.queryTimeoutSeconds(options)
