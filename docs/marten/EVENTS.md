@@ -1720,7 +1720,8 @@ What both runtimes need, for one stream to be shared:
     stream row, the next difference; the JVM leaves nothing).
   - **The cost** is a reader of the events in sequence order waiting at the hole: a .NET async daemon on the same
     database skips it after its `StaleSequenceThreshold` (JasperFx `DaemonSettings`, 3 seconds by default), so it
-    lags about that long after each such save *(inferred from the setting, not measured)*. Nothing else differs:
+    lags about that long after each such save (measured, #54: a median of 3.6 s against 0.6 s with no gap, and
+    longer while an older transaction that wrote is still open). Nothing else differs:
     Marten reads the stream untouched and its next append is one past the gap (measured, the same test).
   - **Closing it is a node of its own,** `tombstones-unknown-sequences`: reading the answers through pgJDBC's
     `QueryExecutor` with a result handler of weasel's, which is called with each statement's rows before the
