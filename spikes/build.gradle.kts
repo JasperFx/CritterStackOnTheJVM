@@ -16,6 +16,15 @@ repositories {
 
 kotlin { jvmToolchain(25) }
 
+// The sequence experiment (#54) runs a real session's unit of work through other executors, so it reads what is internal
+// to marten and weasel. Only this module, which nobody depends on, may.
+val storeClasses = configurations.compileClasspath.map { classpath ->
+    classpath.incoming.artifactView {
+        componentFilter { it is ProjectComponentIdentifier && (it.projectPath == ":marten" || it.projectPath == ":weasel") }
+    }.files
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach { friendPaths.from(storeClasses) }
+
 dependencies {
     implementation(project(":marten"))
 
@@ -24,6 +33,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0") // what a cancelled coroutine does (#52)
+    testImplementation("org.springframework:spring-jdbc:7.1.1") // its DataSource proxies, for what unwraps (#54)
 
     jmh(testFixtures(project(":marten"))) // the EndToEnd benchmark runs on the store of the pipeline's tests (PipelineStore)
     // Comparators for the retry-overhead benchmark only (never on the library's own path).
@@ -37,6 +47,12 @@ dependencies {
     jmh("org.jctools:jctools-core:4.0.7")
     jmh("com.lmax:disruptor:4.0.0")
     jmh("io.projectreactor:reactor-core:3.9.1")
+}
+
+// -PpgjdbcAtRuntime=42.7.4 runs the tests on another driver than they were compiled against (#54): what a change of
+// pgJDBC's internal classes does to code built on them
+(project.findProperty("pgjdbcAtRuntime") as String?)?.let { version ->
+    configurations.testRuntimeClasspath { resolutionStrategy.force("org.postgresql:postgresql:$version") }
 }
 
 tasks.test {

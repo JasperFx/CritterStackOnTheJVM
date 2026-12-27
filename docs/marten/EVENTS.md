@@ -1725,6 +1725,8 @@ What both runtimes need, for one stream to be shared:
   - **Closing it is a node of its own,** `tombstones-unknown-sequences`: reading the answers through pgJDBC's
     `QueryExecutor` with a result handler of weasel's, which is called with each statement's rows before the
     error.
+    What each way of closing it knows, needs and risks is measured in
+    [spike 6](../spikes/06-unknown-sequences/FINDINGS.md) (#54); nothing of it is built.
   - **The same on both** *(inferred for Marten, from its source)*: an append the function refuses inside its loop
     (two plain appends that could not see each other, 23505 on the stream-and-version key) has drawn a number
     neither runtime reads, and a save that succeeded inside a transaction somebody else then rolls back leaves
