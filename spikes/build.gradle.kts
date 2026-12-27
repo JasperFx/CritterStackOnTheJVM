@@ -24,6 +24,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0") // what a cancelled coroutine does (#52)
+    testImplementation("tools.jackson.core:jackson-databind") // the answers of the .NET daemon (#53); marten's own version
 
     jmh(testFixtures(project(":marten"))) // the EndToEnd benchmark runs on the store of the pipeline's tests (PipelineStore)
     // Comparators for the retry-overhead benchmark only (never on the library's own path).
@@ -38,6 +39,13 @@ dependencies {
     jmh("com.lmax:disruptor:4.0.0")
     jmh("io.projectreactor:reactor-core:3.9.1")
 }
+
+// The daemon's prototype (#53) is written against marten's internal storage seams, as the daemon itself will be, and
+// marten does not change for it: the Kotlin compiler treats marten as a friend of this module's sources.
+val martenClasses = configurations.compileClasspath.map { classpath ->
+    classpath.incoming.artifactView { componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":marten" } }.files
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach { friendPaths.from(martenClasses) }
 
 tasks.test {
     useJUnitPlatform()
@@ -61,4 +69,12 @@ jmh {
     (project.findProperty("jmh.profilers") as String?)?.let { profilers.set(it.split("|")) }
     (project.findProperty("jmh.jvmArgsAppend") as String?)?.let { jvmArgsAppend.set(it.split(" ")) }
     (project.findProperty("jmh.resultsFile") as String?)?.let { resultsFile.set(project.file(it)) }
+}
+
+// Marten's daemon and the prototype's on the same events (#53). Never beside a gate or another measurement
+tasks.register<JavaExec>("daemonThroughput") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "net.jasperfx.spikes.daemon.DaemonThroughput"
+    workingDir = rootProject.projectDir
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
 }
