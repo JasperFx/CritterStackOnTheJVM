@@ -3,15 +3,20 @@
 Issue [#54](https://github.com/JasperFx/CritterStackOnTheJVM/issues/54). A save the server refuses behind its append has
 drawn sequence numbers and rolled its events back. Marten fills those numbers with tombstones. The JVM store does not
 know them, because pgJDBC drops the answers of a round trip that failed, so it leaves a gap and tells the store's
-observer (`docs/marten/EVENTS.md`, "Tombstones"). This spike asks what it takes to know them. **Nothing is built:**
-all code is in `spikes`.
+observer. This spike asks what it takes to know them. Its code is in `spikes`, and it describes the store as it was
+before the decision below was built.
 
 **Date:** 2026-12-26 and 2026-12-27. PostgreSQL 18.7 and 15, pgJDBC 42.7.15, HikariCP, Java 25.0.5.1, Marten 10.7.0 and JasperFx 3.38.1
 (read; the daemon was run). **Legend.** Everything is **measured** unless it is marked *(inferred)* or *(read)*, from source.
 
 **The machine of the timings:** Apple M5 Max, 18 cores, on 2026-12-27, PostgreSQL in Docker on it. It was not idle (below).
 
-**The owner's decision:** open; the question is on the issue.
+**The owner's decision (2026-12-27):** build the result handler, for the saves in which a statement stands behind the first
+append and for no other; keep the gap and the observer's call where a connection does not unwrap; leave the numbers of an
+attempt a replay replaced unfilled, as Marten does, and tell the observer; and propose to pgJDBC that it keep the answers
+itself. **Built** in `weasel` (`AnswerKeeper`) and `marten` (`SequenceAnswers`): `docs/marten/EVENTS.md`, "A refusal behind
+the append", has the rule and what still leaves a gap. The store's handler was written anew; the one measured here
+is the study.
 
 ## Where a gap is left today
 

@@ -341,12 +341,13 @@ store writes a tombstone, as Marten does (`EventGraph.TryCreateTombstoneBatch`, 
   (`Marten.Events.Operations.Tombstone, Marten`). The `-infinity` timestamp is read as .NET reads it,
   0001-01-01T00:00Z. A .NET process that has had no failed save reads a JVM-written tombstone stream as
   `JasperFx.Events.Tombstone` events, and the JVM Marten's (`EventTombstoneInteropTests`).
-- **Which failed saves.** The ones whose append answer was read before the failure: an insert of a stored id, an
-  update of a missing document, a version or revision check (all decided by the affected-row count), a queued
-  operation that refuses its own answer, the refusal of an untyped append by a store that asks every stream for
-  its type, a failure on a later page of a paged save, a failed `COMMIT`, a participant. The events keep the
-  numbers afterwards, as in Marten; the session's next save clears them before it sends anything, so no number is
-  written twice.
+- **Which failed saves.** Every one that read the answer of the statement that drew its numbers, whatever failed
+  behind it: an insert of a stored id, an update of a missing document, a version or revision check (all decided by
+  the affected-row count), a queued operation that refuses its own answer, the refusal of an untyped append by a store
+  that asks every stream for its type, a failure on a later page of a paged save, a failed `COMMIT`, a participant,
+  **and a later statement of the same round trip that the server refuses** (#54, [below](#a-refusal-behind-the-append)).
+  The events keep the numbers afterwards, as in Marten; the session's next save clears them before it sends anything,
+  so no number is written twice.
 - **In the background, never awaited** (marten#5688). The failed save's caller gets its exception at once. The
   write runs on a virtual thread of its own (`marten-tombstones`), on a connection and in a transaction of its
   own: the tombstone stream's row and all the tombstones in one composite, one round trip. A save that failed
@@ -366,13 +367,52 @@ store writes a tombstone, as Marten does (`EventGraph.TryCreateTombstoneBatch`, 
 - **The cleaners wait too.** `deleteAllEventData()`, `completelyRemoveAll()` and `deleteAllDocuments()` wait for
   the writes in flight before they empty the tables and restart the sequence, so no tombstone lands on a number
   about to be handed out again (Marten's first two; the third because the JVM's empties the event tables as well).
-- **Never a guessed number.** A save the server refuses in a statement behind its append leaves the session
-  without the numbers, and they stay unfilled:
-  [the one difference from Marten here](#where-the-jvm-differs-from-marten-1070). The observer is told
+- **Never a guessed number.** A number the save never read stays unfilled, and the observer is told
   (`StoreObserver.eventSequencesUnfilled(events, sqlState)`): how many events of the save may have drawn a number,
   and the SQLSTATE, never data. A refusal by the append function itself that comes ahead of its draws (another
   version than expected, an archived stream, a start of a stored stream) tells nothing for that stream or the ones
-  behind it, because nothing was drawn.
+  behind it, because nothing was drawn. [What still leaves a gap](#what-still-leaves-a-gap) is listed below.
+
+#### A refusal behind the append
+
+Another stream's append refused by the function, a start of a stored stream, a unique index, a foreign key, queued SQL,
+a deadlock, a statement that runs out of time: the server has answered the append by then and refuses a statement behind
+it. pgJDBC hands over no answer of a round trip that failed (`PreparedStatement.execute()` throws and drops the results
+it had), so the store of #43 did not know the numbers and left a gap. **The owner's decision on #54 (2026-12-27): keep the
+answers through a result handler of weasel's own, and only where a statement stands behind the save's first append.** The
+measurements behind it are [spike 6](../spikes/06-unknown-sequences/FINDINGS.md).
+
+- **The rule** (`SequenceAnswers`): a page takes the handler when a statement stands behind its first one that draws
+  sequence numbers, which is a call of `mt_quick_append_events` or, for a start under the `Quick` mode, the insert of an
+  event. A save that appends to one stream and writes nothing else never does: it is sent as it was, with the same
+  messages and the same bytes (measured against the commit before: 353 bytes for one event and 1,298 for ten).
+  **A later page does not matter:** a page's answers are read before the next page is sent, so what fails there finds the
+  numbers known.
+- **The handler** (`AnswerKeeper` in `weasel`, not an API) calls pgJDBC's own `QueryExecutor` with the driver's statement
+  cache, and gives it a handler that keeps each answer as it arrives. The bytes sent are the same as the ordinary path's
+  for every kind of value and every setting of the driver it is used under (`AnswerKeeperTests` compares them), and so are
+  the command timeout, the server-prepared statements, the answers each operation reads and the exception the caller sees.
+- **When it cannot, the save takes the ordinary path,** decided before anything is sent: a connection that does not
+  unwrap to pgJDBC's (HikariCP's and Spring's proxies do), a driver whose internal classes are not the ones weasel was
+  built against (any `LinkageError`), `binaryTransfer` forced or a negative `prepareThreshold`, a value of a type the
+  store does not bind itself. A connection that does not unwrap, or a driver that does not link, is remembered for the
+  store. Such a save works as before; only a refusal behind its append leaves the gap.
+- **A tool that watches JDBC statements does not see such a page.** A wrapper in the style of p6spy or datasource-proxy
+  that does unwrap reports the statements prepared through it, and this one is not. Use the store's own reports, which
+  cover every page: `StoreObserver.executing(sql)` and the store's SQL log. The server's log and `pg_stat_statements`
+  see no difference.
+
+#### What still leaves a gap
+
+- A connection or a driver the handler cannot be used on (above).
+- **An attempt the retry rules replaced.** A save that fails on one attempt and succeeds on the next leaves the first
+  attempt's numbers unfilled, as Marten does *(read, for Marten)*. The observer is told, once for each such attempt, when
+  the save has ended.
+- **An append refused inside its own statement after it drew:** two plain appends that could not see each other, 23505 on
+  the stream-and-version key. The number is in no answer, on either runtime.
+- A connection that died before the answers arrived.
+- A save that succeeded inside a transaction somebody else then rolls back: neither runtime knows of it, and no observer
+  is told.
 
 ## Appends that name a version or a lock
 
@@ -1718,47 +1758,20 @@ What both runtimes need, for one stream to be shared:
   `"<FullName>, <Assembly>"`. The column names the writer's own type, so the two cannot be one value
   ([the event model](../core/EVENT_MODEL.md)); both runtimes read an event by its alias. Measured: Marten reads the
   JVM's events, and the JVM Marten's.
-- **A save the server refuses behind its append leaves a gap in `seq_id`** (#43, the lead's answer on the node).
-  After a save with events that failed, Marten 10.7.0 writes, apart from the caller's transaction, a tombstone
-  event for every event of the failed save that had been given a sequence number. The JVM writes the same rows
-  for every number it knows ([tombstones](#tombstones)), and **knows fewer than Marten:**
-  - **Marten reads each statement's answer as it arrives** (Npgsql), so the append function's answer is on the
-    events before the error of a later statement surfaces. Measured (`EventTombstoneInteropTests`, the console's
-    step `append-then-refused-sql`): an append of two events and, in the same save, queued SQL that divides by
-    zero (`Marten.Exceptions.MartenCommandException`, 22012) leaves two tombstones and no gap, for Guid ids and
-    string keys; and (`EventSliceMartenRowsTests`, the step `append-then-fail`) the same for an insert of a stored
-    id, which is a plain `insert` the server refuses on Marten.
-  - **pgJDBC hands over no answer of a round trip that failed.** When the server refuses a statement behind the
-    append on the same page, the driver's `execute()` throws and drops the results of the statements before it,
-    so the events keep sequence 0. That is: another stream's append refused by the function after an earlier
-    stream drew, a unique index, a foreign key, queued SQL (each held by a test of `EventUnfilledSequenceTests`),
-    and a deadlock, a serialization failure or a statement timeout *(inferred, the same path)*. The store writes
-    **no tombstone for a number it does not know**: a guessed one could make a healthy concurrent append fail on
-    the `mt_events` key. The numbers stay unfilled, and `StoreObserver.eventSequencesUnfilled(events, sqlState)`
-    is told.
-  - **A start under the `Quick` mode is the same case.** Its inserts hand their sequences back one by one
-    (marten#5454), which Marten reads as they arrive. Measured on Marten (`EventQuickAppendInteropTests`, the
-    console's step `start-then-fail`): a start of two events followed in the same save by SQL the server refuses
-    (22012), and a start beside a start of a stored stream (23505 on `mt_streams`), each leave two tombstones and
-    no gap. On the JVM each leaves its two numbers unfilled and the observer told (`EventQuickAppendTests`); a
-    start whose answers the session read, refused by an operation of its own afterwards, is filled as Marten
-    fills it. A start of a stored stream alone draws nothing on either (Marten leaves its empty tombstone
-    stream row, the next difference; the JVM leaves nothing).
-  - **The cost** is a reader of the events in sequence order waiting at the hole: a .NET async daemon on the same
-    database skips it after its `StaleSequenceThreshold` (JasperFx `DaemonSettings`, 3 seconds by default), so it
+- **On a connection that does not unwrap to pgJDBC's, a save the server refuses behind its append leaves a gap in
+  `seq_id`** (#43, #54). Marten reads each statement's answer as it arrives (Npgsql), so the numbers are on the events
+  before a later statement's error surfaces, and it fills them. The JVM does the same on the driver's own connections, a
+  pool's and Spring's included, for each kind of refusal and under both append modes: `RefusedSaveInteropTests` runs the
+  same refused saves on both runtimes, and the tombstones, the tombstone stream's row, the tags and the version rows of
+  the tags are the same. Behind a wrapper that hides the driver's connection it cannot
+  ([A refusal behind the append](#a-refusal-behind-the-append)): the store writes **no tombstone for a number it does not
+  know**, because a guessed one could make a healthy concurrent append fail on the `mt_events` key, and tells its
+  observer.
+  - **The cost of a gap** is a reader of the events in sequence order waiting at the hole: a .NET async daemon on the
+    same database skips it after its `StaleSequenceThreshold` (JasperFx `DaemonSettings`, 3 seconds by default), so it
     lags about that long after each such save (measured, #54: a median of 3.6 s against 0.6 s with no gap, and
     longer while an older transaction that wrote is still open). Nothing else differs:
-    Marten reads the stream untouched and its next append is one past the gap (measured, the same test).
-  - **Closing it is a node of its own,** `tombstones-unknown-sequences`: reading the answers through pgJDBC's
-    `QueryExecutor` with a result handler of weasel's, which is called with each statement's rows before the
-    error.
-    What each way of closing it knows, needs and risks is measured in
-    [spike 6](../spikes/06-unknown-sequences/FINDINGS.md) (#54); nothing of it is built.
-  - **The same on both** *(inferred for Marten, from its source)*: an append the function refuses inside its loop
-    (two plain appends that could not see each other, 23505 on the stream-and-version key) has drawn a number
-    neither runtime reads, and a save that succeeded inside a transaction somebody else then rolls back leaves
-    numbers nobody knows of. A save that fails on one attempt and succeeds on the next leaves the first
-    attempt's numbers unfilled.
+    Marten reads the stream untouched and its next append is one past the gap (measured, `EventTombstoneInteropTests`).
 - **No tombstone stream with nothing in it.** When a failed save drew no sequence (a start of a stream that is
   stored, refused by the function ahead of its `nextval`, or under the `Quick` mode by the streams' key ahead of
   the events' inserts), Marten 10.7.0 still writes its tombstone stream's row, at version 0 with no type and no
@@ -2207,7 +2220,7 @@ Metadata, event type names and the indexes on the event tables (#43's third push
 | `Bugs/Appending/Bug_2289_tombstone_events_violate_seq_id_uniqueness.cs` | 1 of 1; where the C# reads the first raw event by LINQ, the rows are read | - |
 | `Bugs/EventTypes/Bug_3874_able_to_read_archived_and_tombstone_from_older_names.cs` | `write_then_read_tombstone`, also by a store that never wrote one | `write_then_read_archived`: the archiving node; `reproduction`: the daemon's |
 | `Bugs/Bug_5688_cancelled_save_leaves_transaction_open.cs` | `failed_save_on_a_caller_owned_transaction_does_not_wait_on_itself`, through the command pipeline on a caller-owned transaction | the three on a cancelled save: a JVM save takes no cancellation token |
-| (the JVM's own, #43) | `EventTombstoneTests`: the tombstone's row and its stream's against Marten's measured ones, no metadata on a tombstone, the alias under the full style, no number filled twice, no tombstone stream for a save that succeeds, a tombstone stream per store. `EventTombstoneBackgroundTests` (`events_tombstones_background`): the close waiting for a write in flight and interrupting one that is stuck, a closed store, the four attempts, the observer, the cleaners waiting, the failed saves of many threads. `EventUnfilledSequenceTests` (`events_unfilled_sequences`): the gap held for each kind of refusal by the server, and what tells the observer nothing | - |
+| (the JVM's own, #43) | `EventTombstoneTests`: the tombstone's row and its stream's against Marten's measured ones, no metadata on a tombstone, the alias under the full style, no number filled twice, no tombstone stream for a save that succeeds, a tombstone stream per store. `EventTombstoneBackgroundTests` (`events_tombstones_background`): the close waiting for a write in flight and interrupting one that is stuck, a closed store, the four attempts, the observer, the cleaners waiting, the failed saves of many threads. `EventRefusedSequenceTests` (`events_refused_sequences`, #54): the tombstones for each kind of refusal by the server behind an append. `EventUnfilledSequenceTests` (`events_unfilled_sequences`): the same refusals on a connection that does not unwrap, with the gap and the observer told, and what tells the observer nothing. `EventSequenceSafetyTests` (`events_sequence_safety`, #54): which pages take the handler, and that no tombstone lands on a number the store was not told: savers side by side, replaced attempts, a commit nobody heard of, a backend that dies. Each also under `Quick` | - |
 | (issue #1) | `EventInjectionRegressionTests`: a stream key on every call that takes one, an event type name, a header name and every metadata value, a tenant id, each with hostile text, stored and read back unchanged with the tables intact | - |
 
 The `Quick` append mode and the exclusive lock (#43), in `EventQuickAppendTests.kt` (schemas `events_quick_append`,
@@ -2219,7 +2232,7 @@ The `Quick` append mode and the exclusive lock (#43), in `EventQuickAppendTests.
 | `QuickAppend/quick_append_end_to_end.cs` | the two named in the table above | - |
 | `Bugs/AppendConcurrency/Bug_5454_per_event_route_sequence_gap.cs` | the `quick` row of both theories | above |
 | `EventGraphTests.cs` | `switch_to_quick` | above |
-| (the JVM's own) | the function's form under `Quick` and under the exclusive lock; a start as the stream's row and an insert per event, counted in the composite's text; an append and an append that starts its stream as one call of the function; the lock statement ahead of a start and an append in one save; a start's and an append's timestamps, from the clock and from the application; the metadata columns of a start; a start of a stored stream that draws nothing; a start the server refuses and a collision behind another start, each leaving its sequences unfilled and the observer told; the events of a failed start drawing new sequences at the next save; the mode changed and changed back over rows, with the assert's note; an append behind a key-share lock under each lock; the lock turned on and off | - |
+| (the JVM's own) | the function's form under `Quick` and under the exclusive lock; a start as the stream's row and an insert per event, counted in the composite's text; an append and an append that starts its stream as one call of the function; the lock statement ahead of a start and an append in one save; a start's and an append's timestamps, from the clock and from the application; the metadata columns of a start; a start of a stored stream that draws nothing; a start the server refuses and a collision behind another start, each with its sequences filled (#54); the events of a failed start drawing new sequences at the next save; the mode changed and changed back over rows, with the assert's note; an append behind a key-share lock under each lock; the lock turned on and off | - |
 
 The reads (#44), in `EventStreamReadTests.kt` (schema `events_stream_reads`, and `events_stream_reads_quick` for
 its `Quick` leaf; the wire counts are `EventStreamReadRoundTripTests`, in `events_read_round_trips`):
@@ -2332,7 +2345,7 @@ each theory; four are `daemon-core`'s), `FetchLatestCompliance` 12 of 17 (#48; f
 - `:marten:test --tests '*EventAppendTests*'`: the event statements ahead of the document's in one composite and one
   request; one lock statement for a save of several streams; the row a start writes; a refused save leaving both
   tables exactly as they were, for both stream identities, and keeping the session's streams; a save that failed
-  behind its append leaving no row and a gap in the sequence, with what the session knows of the numbers.
+  behind its append leaving no row of its own and a tombstone at each number it drew.
 - `:marten:test --tests '*EventAppendTests*'` also: a before-save listener that appends to a stream of the save,
   starts a stream or appends through a handle is refused, with nothing written and the save's work kept for the
   next save; a document it stores is saved; after the save the session appends as before.
@@ -2433,21 +2446,32 @@ each theory; four are `daemon-core`'s), `FetchLatestCompliance` 12 of 17 (#48; f
   save whose numbers are known; the write waiting behind a caller-owned transaction and landing after its
   rollback, with the failed save returning in under two seconds; the close returning only once a held write is
   stored, and within twice the command timeout when the write is stuck; the four attempts counted at the data
-  source; and, for each kind of refusal by the server, the two numbers drawn and held by no row, with the
-  observer told the count and the SQLSTATE.
+  source; and, for each kind of refusal by the server on a connection that does not unwrap, the two numbers drawn
+  and held by no row, with the observer told the count and the SQLSTATE.
+- `:weasel:test --tests '*AnswerKeeperTests*'` (#54): the bytes sent by the handler and by the ordinary path compared for
+  every kind of value under twelve settings of the driver, and for each shape of page; the answers handed to the
+  operations; each case that takes the ordinary path, with the page sent once; the command timeout, and a cancel that
+  arrives late.
+- `:marten:test --tests '*RefusedSequence*' --tests '*UnfilledSequence*' --tests '*SequenceSafety*'` (#54): each kind of
+  refusal with its numbers filled, and with the gap where the connection does not unwrap; the rule, by save and by page;
+  and that every number drawn by savers side by side is a live event's, a tombstone's or told to the observer.
+- `:interop:test --tests '*RefusedSaveInteropTests*'` (#54): five kinds of refusal under both append modes, with two
+  tags on each event: the same exception, the same tombstones, tags and version rows from either runtime, no gap from
+  either, and a .NET process that has had no failed save reading the JVM's tombstones and appending behind them
+  (`build/spike-results/refused-saves-interop.md`).
 - `:interop:test --tests '*EventTombstoneInteropTests*'`: the tombstone rows of both runtimes compared as JSON of
   every column, under five configurations (Guid ids, string keys, the full naming style, every metadata column for
   both identities); a .NET process with no failed save reading the JVM's tombstone stream as
   `JasperFx.Events.Tombstone`, and a JVM store that wrote none reading Marten's; each appending past the other's;
-  and the save the server refuses behind its append on both, with Marten's two tombstones beside the JVM's gap
+  and the save the server refuses behind its append on both: two tombstones from each, and the JVM's gap on a
+  connection that does not unwrap
   (`build/spike-results/event-tombstones-interop.md`).
 - `:marten:test --tests '*EventQuickAppend*' --tests '*EventExclusiveLockOption*' --tests '*Quick*'` (#43's
   `Quick` push): the function's parameters and body under each mode and each lock, read from the catalog; the
   statements of a `Quick` start counted in the composite's text, with one round trip for a start and appends
   together; the timestamps of a start and of an append against the store's clock, the application's value and
   the server's time, on sessions in another time zone too; a start of a stored stream leaving the sequence where
-  it was; the two refusals by the server behind a start, with the numbers drawn, no row holding them and the
-  observer told; the mode and the lock changed over rows, every column compared before and after; an append
+  it was; the two refusals by the server behind a start, with a tombstone at each number drawn; the mode and the lock changed over rows, every column compared before and after; an append
   behind a key-share lock stored at once under the default lock and timing out under the exclusive one; and the
   classes Marten runs per append mode, under `Quick` and with the exclusive lock.
 - `:interop:test --tests '*EventQuickAppendInteropTests*'`: the schema both ways on eight shapes with the

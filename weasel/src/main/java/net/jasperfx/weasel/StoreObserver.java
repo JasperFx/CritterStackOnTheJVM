@@ -114,14 +114,16 @@ public interface StoreObserver {
     default void tombstoneWriteFailed(int tombstones, Throwable failure) { }
 
     /**
-     * A save with events failed, and the store never read the sequence numbers its events drew (#43): the database
-     * refused a statement behind the append in the same round trip, and the driver hands over no answer of a round
-     * trip that failed. The save is rolled back and its sequence numbers are not, so up to {@code events} numbers
-     * of the event sequence stay unfilled; no tombstone is written for a number the store does not know. A reader
-     * of the events in sequence order (an async daemon) steps over such a hole once it has waited for it. Called
-     * once per failed save, on the thread that saved, before the save's exception reaches its caller.
-     * {@code events} is how many events of the save may have drawn a number, and {@code sqlState} the SQLSTATE the
-     * database or the driver gave, or null when it gave none: nothing bound from an event.
+     * Sequence numbers a save drew for its events stay unfilled: no event holds them and no tombstone will (#43, #54).
+     * The save, or one attempt at it, was rolled back, and its numbers were not. That is so in two cases. The store
+     * never read the numbers: the database refused a statement behind the append on a connection that does not unwrap
+     * to the driver's, or the append itself after it had drawn, or the connection was lost. Or the retry rules replaced
+     * the attempt, and a later one stored the events under other numbers. A reader of the events in sequence order (an
+     * async daemon) steps over such a hole once it has waited for it. Called on the thread that saved, once for the
+     * save's failure, before its exception reaches the caller, and once for each attempt that was replaced, when the
+     * save has ended either way; so a save that was stored may call it. {@code events} is how many events may have
+     * drawn a number, never fewer than are unfilled, and {@code sqlState} the SQLSTATE the database or the driver
+     * gave, or null when it gave none: nothing bound from an event.
      */
     default void eventSequencesUnfilled(int events, String sqlState) { }
 }

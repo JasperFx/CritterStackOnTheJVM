@@ -237,6 +237,7 @@ class TenantScriptInteropTests {
                         error = if (e.javaClass == IllegalStateException::class.java) "InvalidOperationException" else e.javaClass.simpleName
                     }
                 }
+                if (error != null) store.awaitPendingTombstones()
                 Answer(call.name, result, error, roundTrips.takeIf { error == null && call.name !in SESSIONS })
             }.also { session.close() }
         }

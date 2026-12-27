@@ -36,14 +36,14 @@ class SchemaParityTests {
     fun shapes(): List<String> = InteropShapes.parity
 
     /**
-     * The shapes weasel can write again from what it read. Not the eight with indexes over expressions (#42: the
-     * computed indexes, the duplicated fields' and the search indexes): weasel prints an index it read from the
+     * The shapes weasel can write again from what it read. Not the ten with indexes over expressions (#42: the
+     * computed indexes, the duplicated fields' and the search indexes; #54: the refused saves'): weasel prints an index it read from the
      * catalog in its comparison form, the parentheses around an expression gone, and PostgreSQL takes
      * `data ->> 'Name'` as an index column only inside parentheses. The store's own objects for those shapes are
      * created and checked by the two tests after this one.
      */
     fun shapesWeaselWritesAgain(): List<String> =
-        InteropShapes.parity - setOf(InteropShapes.INDEXES, InteropShapes.INDEXES_STRING_ENUMS) - InteropShapes.duplicated.toSet() - InteropShapes.search.toSet()
+        InteropShapes.parity - setOf(InteropShapes.INDEXES, InteropShapes.INDEXES_STRING_ENUMS) - InteropShapes.duplicated.toSet() - InteropShapes.search.toSet() - RefusedSaveShapes.names.toSet()
 
     // ---------------------------------------------------------------- .NET creates, weasel diffs
 

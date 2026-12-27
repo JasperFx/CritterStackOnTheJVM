@@ -287,6 +287,7 @@ class FetchScriptInteropTests {
                         error = if (e is IllegalStateException && e.javaClass == IllegalStateException::class.java) "InvalidOperationException" else e.javaClass.simpleName
                     }
                 }
+                if (error != null) store.awaitPendingTombstones()
                 Answer(call.name, versions, aggregates, error, roundTrips.takeIf { error == null && call.name != "other" })
             }.also { session.close() }
         }
