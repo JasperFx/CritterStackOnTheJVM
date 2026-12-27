@@ -11,6 +11,8 @@ java { toolchain { languageVersion.set(JavaLanguageVersion.of(25)) } }
 configurations.all { exclude(group = "org.slf4j", module = "slf4j-nop") }
 
 val boot = "org.springframework.boot:spring-boot-dependencies:4.2.1"
+@Suppress("UNCHECKED_CAST")
+val modulith = "org.springframework.modulith:spring-modulith-bom:${(rootProject.extra["modulithVersions"] as List<String>).first()}"
 
 dependencies {
     api(project(":marten"))
@@ -28,6 +30,9 @@ dependencies {
     compileOnly("org.springframework.boot:spring-boot-health")
     compileOnly("org.springframework.boot:spring-boot-actuator-autoconfigure")
     compileOnly(project(":critterstack-spring-modulith"))
+    compileOnly(platform(modulith))
+    compileOnly("org.springframework.modulith:spring-modulith-events-core")
+    compileOnly("org.springframework.modulith:spring-modulith-events-jdbc")
 
     annotationProcessor(platform(boot))
     annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
@@ -40,6 +45,9 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-flyway")
     testImplementation("org.flywaydb:flyway-database-postgresql")
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    // open-in-view, which Boot has in a servlet application only. Not Boot's web starter, which would make the tests' other applications web ones.
+    testImplementation("org.springframework:spring-webmvc")
+    testImplementation("jakarta.servlet:jakarta.servlet-api")
     testImplementation("org.springframework.boot:spring-boot-starter-actuator")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

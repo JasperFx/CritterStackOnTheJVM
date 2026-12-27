@@ -158,6 +158,24 @@ internal class TestRows(private val dataSource: () -> DataSource, private val sc
         dataSource().connection.use { connection -> connection.createStatement().use { it.execute(sql.toString()) } }
     }
 
+    /** `drop index <name>` and `drop sequence <name>`: an object of the store's taken away behind its back. */
+    fun dropIndex(name: String) = drop("index", name)
+    fun dropSequence(name: String) = drop("sequence", name)
+
+    private fun drop(kind: String, name: String) {
+        val sql = SqlText().append("drop ").appendFragment(kind).append(' ').appendIdentifier(table(name))
+        dataSource().connection.use { connection -> connection.createStatement().use { it.execute(sql.toString()) } }
+    }
+
+    /** Where a sequence of the test's schema starts, or null when there is none of that name. */
+    fun sequenceStart(name: String): Long? = dataSource().connection.use { connection ->
+        connection.prepareStatement("select start_value from pg_sequences where schemaname = ? and sequencename = ?").use { statement ->
+            statement.setString(1, schemaName())
+            statement.setString(2, name)
+            statement.executeQuery().use { rs -> if (rs.next()) rs.getLong(1) else null }
+        }
+    }
+
     /** How many rows [table] has. */
     fun count(table: String): Long = select("count(*)", table)[0][0] as Long
 

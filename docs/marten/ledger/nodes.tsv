@@ -11,7 +11,7 @@ aggregation-live-inline	-	storage-event-append,snapshot-documents	Aggregation: l
 fetch-for-writing	-	aggregation-live-inline	FetchForWriting, FetchForExclusiveWriting and FetchLatest
 event-conjoined-tenancy	-	event-append-complete,event-reads,aggregation-live-inline	Conjoined tenancy for events
 events-green	-	event-append-complete,event-reads,aggregation-live-inline,fetch-for-writing,event-conjoined-tenancy	Event store milestone green locally
-dcb-core	-	events-green	DCB core: tag types, tag tables, append conditions, boundary fetches and tag queries
+dcb-core	51	events-green	DCB core: tag types, tag tables, append conditions, boundary fetches and tag queries
 documents-core	36	snapshot-documents,dcb-core	Documents: mapping, storage functions, identity, store, load and delete
 documents-versioning-metadata	-	documents-core	Documents: revisions, optimistic concurrency, soft delete, metadata, hierarchies, tenancy
 query-dsl-spike	28	-	Spike: the query DSL, from Kotlin and from Java

@@ -323,7 +323,8 @@ internal class WritingFetch<T : Any>(
 
     /**
      * The handle, once the batch has run. **The one place a fetch for writing is answered,** whichever call it came
-     * from: an observer that is told of fetches is told here.
+     * from, so the store's observer is told here, where Marten calls `RecordEventsReplayed`: past the check of the
+     * expected version and before the events are applied.
      */
     fun complete(): EventStream<T> {
         val stored = version!!.value ?: 0L
@@ -334,6 +335,8 @@ internal class WritingFetch<T : Any>(
         val aggregate: T?
         val starting: Long
         if (inline != null) {
+            // Marten's 0, always: the snapshot is at the stream's version, loaded or cached
+            core.store.options.observer.fetchedForWriting(type, INLINE_PLAN, 0)
             // an instance held by now was not loaded by this fetch, and how current it is nobody has checked
             if (inline.isHeld) baseline = AggregateWriteBaseline.uncached()
             aggregate = inline.complete(if (baseline.version() == stored) baseline.aggregate() else null)
@@ -342,6 +345,7 @@ internal class WritingFetch<T : Any>(
         } else {
             val delta = after?.value
             val read = delta?.events ?: replayed?.value ?: emptyList()
+            core.store.options.observer.fetchedForWriting(type, LIVE_PLAN, read.size)
             val from = if (delta != null && delta.floor == baseline.version()) baseline.aggregate() else null
             aggregate = storage.aggregate(type, identity, read, session.projectionSession, from)
             // Marten's completeStream: an append that committed between the two statements is in the events
@@ -355,6 +359,12 @@ internal class WritingFetch<T : Any>(
         val handle = SessionEventStream(events, action, aggregate)
         if (inline == null && core.store.options.events.useIdentityMapForAggregates) fetches.remember(type, identity, handle)
         return handle
+    }
+
+    private companion object {
+        /** Marten's `OpenTelemetryOptions.LivePlan` and `InlinePlan`: how a fetch built its aggregate. */
+        const val LIVE_PLAN = "Live"
+        const val INLINE_PLAN = "Inline"
     }
 }
 

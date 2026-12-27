@@ -2,6 +2,7 @@ package net.jasperfx.marten.events.schema
 
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.TenancyStyle
+import net.jasperfx.events.tags.TagTypeRegistration
 import net.jasperfx.marten.EventStoreOptions
 import net.jasperfx.marten.storage.DeadLetterEventFeature
 import net.jasperfx.marten.storage.SqlHoles
@@ -34,7 +35,7 @@ internal object EventFunctions {
     const val MARK_PROGRESSION_WITH_SKIP: String = "mt_mark_progression_with_skip"
 
     /** Marten's `QuickAppendEventFunction`. */
-    fun quickAppend(schema: Identifier, events: EventStoreOptions): Function {
+    fun quickAppend(schema: Identifier, events: EventStoreOptions, tagTypes: List<TagTypeRegistration>): Function {
         val conjoined = events.tenancyStyle == TenancyStyle.CONJOINED
         val metadata = events.metadata
         val columns = StringBuilder()
@@ -66,6 +67,20 @@ internal object EventFunctions {
             parameters.append(", timestamps timestamp with time zone[]")
             types.append(", timestamp with time zone[]")
         }
+        // the first tag of each type on each event, one array per tag type in the order of registration
+        val tagParameters = StringBuilder()
+        val tagInserts = StringBuilder()
+        for (tag in tagTypes) {
+            val parameter = EventTagTables.parameterName(tag).sql
+            val table = EventTagTables.tableName(schema, tag).sql
+            val type = EventTagTables.columnType(tag)
+            tagParameters.append(", ").append(parameter).append(" varchar[]")
+            types.append(", varchar[]")
+            tagInserts.append("\n\t\tIF ").append(parameter).append("[index] IS NOT NULL THEN\n\t\t\tINSERT INTO ").append(table)
+                .append(if (conjoined) " (value, tenant_id, seq_id) VALUES (" else " (value, seq_id) VALUES (")
+                .append(parameter).append("[index]::").append(type).append(if (conjoined) ", tenantid, seq" else ", seq")
+                .append(") ON CONFLICT DO NOTHING;\n\t\tEND IF;")
+        }
         types.append(", bigint")
 
         val holes = SqlHoles()
@@ -82,9 +97,11 @@ internal object EventFunctions {
             .code("streamLock", if (events.useExclusiveLockOnConcurrentAppends) "for update" else "for no key update")
             .code("streamsWhere", if (conjoined) "id = stream AND tenant_id = tenantid" else "id = stream")
             .code("sequencePickPerEvent", "        seq := nextval($sequence);") // sql-gate: the sequence's name, escaped as a literal by SqlHoles.nameLiteral
-            // Not ported yet: per-tenant sequences, strict stream identity, DCB tags
+            // Not ported yet: per-tenant sequences, strict stream identity
             .code("sequenceDecl", "").code("sequenceResolveUpFront", "").code("identityClaim", "")
-            .code("tagParameters", "").code("tagInserts", "").code("tagColumn", "").code("tagValue", "")
+            .code("tagParameters", tagParameters.toString()).code("tagInserts", tagInserts.toString())
+            // the hstore tag storage's two, which the JVM store does not have
+            .code("tagColumn", "").code("tagValue", "")
         val body = SqlResources.render(SqlResources.load(QUICK_APPEND), holes)
         val identifier = DbObjectName(schema, Identifier.of(QUICK_APPEND))
         return Function(identifier, body, listOf(SystemFunction.dropStatement(identifier, types.toString())))
@@ -109,6 +126,8 @@ internal object EventFunctions {
  * Marten's order. The daemon's tables and the progression functions are always created, as in Marten, so two stores
  * over one schema never disagree about them (marten#5309, #5765), whether or not this store runs a daemon.
  *
+ * The tables of the event tags ([EventTagTables], #51) come last.
+ *
  * What the projections bring ([net.jasperfx.marten.events.ProjectionSchemaSource], #50) comes after the append function, in the order the
  * projections were registered, whatever their lifecycle.
  *
@@ -116,7 +135,7 @@ internal object EventFunctions {
  * `OWNED BY mt_events.seq_id`, which a store on the JVM never did.
  */
 internal class EventStoreFeature(
-    schema: Identifier, events: EventStoreOptions, projections: List<SchemaObject>, migrator: Migrator,
+    schema: Identifier, events: EventStoreOptions, tagTypes: List<TagTypeRegistration>, projections: List<SchemaObject>, migrator: Migrator,
 ) : FeatureSchemaBase("eventstore", migrator) {
     private val all: List<SchemaObject> = listOf(
         ignoring(events, EventTables.streams(schema, events)),
@@ -132,12 +151,12 @@ internal class EventStoreFeature(
         SystemFunction.of(schema, EventFunctions.MARK_PROGRESSION, "varchar, bigint"),
         EventFunctions.archiveStream(schema, events, unarchive = false),
         EventFunctions.archiveStream(schema, events, unarchive = true),
-        EventFunctions.quickAppend(schema, events),
+        EventFunctions.quickAppend(schema, events, tagTypes),
     ) + projections + listOf(
         EventTables.highWaterSkips(schema),
         EventTables.lateEvents(schema),
         SystemFunction.of(schema, EventFunctions.MARK_PROGRESSION_WITH_SKIP, "varchar, bigint, bigint"),
-    )
+    ) + EventTagTables.schemaObjects(schema, events, tagTypes)
 
     override fun schemaObjects(): Iterable<SchemaObject> = all
 

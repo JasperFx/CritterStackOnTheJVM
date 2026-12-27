@@ -1,5 +1,7 @@
 package net.jasperfx.critterstack.spring
 
+import net.jasperfx.critterstack.spring.testing.BeforeSave
+import net.jasperfx.marten.DocumentSessionListener
 import com.sun.management.OperatingSystemMXBean
 import com.sun.management.ThreadMXBean
 import net.jasperfx.marten.CommandPipeline
@@ -39,18 +41,19 @@ class JpaCostPerCommandTests {
 
     private val opts = PipelineOptions.builder().stateFromSnapshot(true).build() // constant-size load: the snapshot, not a growing stream
 
+    private fun entityWriter(ctx: ConfigurableApplicationContext): DocumentSessionListener {
+        val em = JpaCtx.entityManager(ctx)
+        return BeforeSave { s -> UUID.randomUUID().let { em.persist(AppEntry(it, s, it.toString())) } }
+    }
+
     private inner class Variant(val name: String, val syncs: Int, ctx: ConfigurableApplicationContext, manager: PlatformTransactionManager?, entity: Boolean = false) {
-        private val pipeline = PipelineStore.pipeline(ctx.getBean(DataSource::class.java), opts)
+        private val pipeline = PipelineStore.pipeline(ctx.getBean(DataSource::class.java), opts, if (entity) listOf(entityWriter(ctx)) else emptyList())
         private val stream = UUID.randomUUID().also { PipelineStore.pipeline(direct, opts).handle(Accounts, Accounts.Open(it)) }
         private var amount = 1L
         val bytes = ArrayList<Double>()
 
         init {
             if (manager != null) pipeline.transactions = SpringStartedTransactions(manager, ctx.getBean(DataSource::class.java))
-            if (entity) {
-                val em = JpaCtx.entityManager(ctx)
-                pipeline.eventSink = CommandPipeline.EventSink { s, _, _, _ -> UUID.randomUUID().let { em.persist(AppEntry(it, s, it.toString())) } }
-            }
         }
 
         fun run(times: Int = 1) = repeat(times) { pipeline.handle(Accounts, Accounts.Deposit(stream, amount++)) }

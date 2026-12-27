@@ -1,5 +1,6 @@
 package net.jasperfx.marten
 
+import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.StreamAction
 import net.jasperfx.marten.events.EventStoreOperations
 import net.jasperfx.marten.events.QueryEventStore
@@ -472,6 +473,17 @@ interface DocumentSession : DocumentOperations, DocumentSessionOperations {
 interface ChangeSet : DocumentChangeSet {
     /** The streams started or appended to, with their events: Marten's `GetStreams()`. */
     fun streams(): List<StreamAction>
+
+    /**
+     * The events of every stream, each with its metadata: Marten's `GetEvents()`. These are the instances the save
+     * writes, so one that is kept has the version and the sequence the server gave it once the save has run; before
+     * that a version nobody knows yet is 0, as in JasperFx (see `docs/marten/EVENTS.md`).
+     *
+     * An event a decider handed to the command pipeline as JSON is read here into the class registered under its type
+     * name. A name no class has fails with [net.jasperfx.events.UnknownEventTypeException]. What is stored stays the
+     * decider's own JSON.
+     */
+    fun events(): List<EventEnvelope<*>>
 
     /** Every operation of the unit of work, in the order it was written. */
     fun operations(): List<StorageOperation>

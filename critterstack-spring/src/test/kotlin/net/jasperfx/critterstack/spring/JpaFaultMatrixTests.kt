@@ -1,5 +1,7 @@
 package net.jasperfx.critterstack.spring
 
+import net.jasperfx.critterstack.spring.testing.BeforeSave
+import net.jasperfx.marten.DocumentSessionListener
 import eu.rekawek.toxiproxy.model.ToxicDirection
 import jakarta.persistence.EntityManager
 import net.jasperfx.critterstack.spring.testing.FaultMatrix
@@ -59,10 +61,10 @@ class JpaFaultMatrixTests {
         var write: (EntityManager, UUID) -> Unit = ::insert
         var attempts = 0
 
-        override fun sink(ctx: ApplicationContext): CommandPipeline.EventSink {
+        override fun sessionListener(ctx: ApplicationContext): DocumentSessionListener {
             val em = JpaCtx.entityManager(ctx)
             attempts = 0
-            return CommandPipeline.EventSink { stream, _, _, _ -> attempts++; write(em, stream) }
+            return BeforeSave { stream -> attempts++; write(em, stream) }
         }
 
         override fun publications(stream: UUID): Long = Db.scalarLong("select count(*) from spring_jpa.app_entry where stream_id = ?", stream)

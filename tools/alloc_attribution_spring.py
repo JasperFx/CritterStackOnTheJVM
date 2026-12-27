@@ -2,7 +2,8 @@
 """Attribute a whole-JVM async-profiler alloc profile to the command path: only stacks that pass through
 CommandPipeline.handle, split by the outermost interesting frame below it. Usage: alloc_attribution_spring.py file"""
 import sys, collections
-buckets = [("SpringEventSink.publish", "Modulith: publishEvent (multicaster, serialization, publication insert)"),
+buckets = [("PublishIncomingEventsBeforeCommit.beforeSaveChanges", "Modulith: publishEvent (multicaster, serialization, publication insert)"),
+           ("SpringEventSink.publish", "Modulith: publishEvent (the same, in the profile kept from spike 2)"),
            ("JdbcEventPublicationRepository", "Modulith: JDBC repository"),
            ("getTransaction", "Spring: begin (getTransaction)"),
            ("AbstractPlatformTransactionManager.commit", "Spring: commit (synchronizations, doCommit)"),

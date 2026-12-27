@@ -3,6 +3,8 @@ package net.jasperfx.marten.events
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamState
+import net.jasperfx.events.tags.EventBoundary
+import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.BatchQueryPlan
 import net.jasperfx.marten.BatchResult
 import net.jasperfx.marten.QueryBatch
@@ -93,7 +95,27 @@ interface BatchEvents {
     fun <T : Any> fetchLatest(aggregateType: Class<T>, id: UUID): BatchResult<T?>
     fun <T : Any> fetchLatest(aggregateType: Class<T>, streamKey: String): BatchResult<T?>
     fun <T : Any> fetchLatest(aggregateType: Class<T>, streamId: Any): BatchResult<T?>
+
+    /** The events that carry the tags asked for: [QueryEventStore.queryByTags], one statement of the batch. Marten's `QueryByTags`. */
+    fun queryByTags(query: EventTagQuery): BatchResult<List<EventEnvelope<*>>>
+    fun queryByTags(query: EventTagQuery, includeTags: Boolean): BatchResult<List<EventEnvelope<*>>>
+
+    /** The aggregate of the events that carry the tags asked for: [QueryEventStore.aggregateByTags]. Marten's `AggregateByTags`. */
+    fun <T : Any> aggregateByTags(aggregateType: Class<T>, query: EventTagQuery): BatchResult<T?>
+
+    /**
+     * The events that carry the tags asked for, their aggregate and a way to append to them:
+     * [EventStoreOperations.fetchForWritingByTags] in the batch's round trip. Marten's `FetchForWritingByTags<T>`. The
+     * session must be a document session, and its save checks the boundary.
+     */
+    fun <T : Any> fetchForWritingByTags(aggregateType: Class<T>, query: EventTagQuery): BatchResult<EventBoundary<T>>
+
+    /** Whether an event carries the tags asked for: [QueryEventStore.eventsExist]. Marten's `EventsExist`. */
+    fun eventsExist(query: EventTagQuery): BatchResult<Boolean>
 }
+
+/** `batch.events.aggregateByTags<CourseCapacity>(EventTagQuery.forTag(course))`. */
+inline fun <reified T : Any> BatchEvents.aggregateByTags(query: EventTagQuery): BatchResult<T?> = aggregateByTags(T::class.java, query)
 
 /** `batch.events.fetchForWriting<Trip>(id)`, by a `UUID`, a string key or the aggregate's strong-typed id. */
 inline fun <reified T : Any> BatchEvents.fetchForWriting(streamId: Any): BatchResult<EventStream<T>> = fetchForWriting(T::class.java, streamId)
@@ -161,3 +183,7 @@ class FetchStreamPlan @JvmOverloads constructor(
 
     override fun fetch(batch: QueryBatch): BatchResult<List<EventEnvelope<*>>> = batch.events.fetchStream(streamId, version, timestamp, fromVersion)
 }
+
+/** `batch.events.fetchForWritingByTags<CourseSeats>(EventTagQuery.forTag(course))`. */
+inline fun <reified T : Any> BatchEvents.fetchForWritingByTags(query: EventTagQuery): BatchResult<EventBoundary<T>> =
+    fetchForWritingByTags(T::class.java, query)

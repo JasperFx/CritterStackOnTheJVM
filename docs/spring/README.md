@@ -1,7 +1,8 @@
 # The store in a Spring application
 
-Two layers: `critterstack-spring-boot-starter` for a Spring Boot 4 application (#12), and under it `critterstack-spring`,
-which needs only the Spring Framework and has mode C's `DocumentSession` (#11). The transaction modes themselves are
+Two layers: `critterstack-spring-boot-starter` for a Spring Boot 4 application (#12), with
+`critterstack-spring-boot-starter-modulith` in its place where the events go to Spring Modulith (#13), and under them
+`critterstack-spring`, which needs only the Spring Framework and has mode C's `DocumentSession` (#11). The transaction modes themselves are
 spike 2's: `docs/spikes/02-transaction-ownership/FINDINGS.md`.
 
 ## The Spring Boot starter
@@ -26,8 +27,8 @@ PostgreSQL that Testcontainers starts (`@ServiceConnection`).
 | Bean | When | |
 |---|---|---|
 | `DocumentStore` | there is one `DataSource` (or a primary one), or a `critterstack.datasource.url`; and no `DocumentStore` of the application's | takes the application's `StoreObserver` and `CorrelationSource` beans, where there is one of each. Closed with the context, before the pool |
-| `CommandPipeline` | there is one store, whoever built it; no `CommandPipeline` of the application's | runs in the configured transaction mode, with the application's `CommandPipeline.EventSink` bean if there is one |
-| `DocumentSession` | the mode is `joined`, and the application has none | the session of the current transaction, below |
+| `CommandPipeline` | there is one store, whoever built it; no `CommandPipeline` of the application's | runs in the configured transaction mode, with the application's `DocumentSessionListener` beans on its sessions |
+| `DocumentSession` | the mode is `joined`, and the application has none | the session of the current transaction, below, with the same listeners |
 | `CritterStackSchemaInitializer` | there is one store | applies the schema at startup, below |
 | the health contributor `critterstack` | Actuator's health is on the classpath; off with `management.health.critterstack.enabled=false` | one round trip: the server answers. It does not look at the schema |
 | the endpoint `critterstack` | Actuator is on the classpath and the endpoint is exposed | how the store is configured. Read-only; it sends nothing to the database, and never shows the connection's URL or user |
@@ -80,15 +81,21 @@ The startup fails, with what to change, when
 - the mode is opt-in and there is no transaction manager, several with none named, or one of another `DataSource`;
 - the mode is opt-in and the store has a connection pool of its own;
 - the mode is `owned` and there is a Spring Modulith event sink, whose publications would not be part of the store's
-  transaction (spike 2 Q4).
+  transaction (spike 2 Q4). [Spring Modulith](#spring-modulith) has refusals of its own.
 
 A transaction manager that does not say which `DataSource` it manages passes the startup, and is checked at each command.
 
-**In a JPA application** Boot's transaction manager is a `JpaTransactionManager`, and both opt-in modes work with it. In a web
-application set `spring.jpa.open-in-view=false` with `spring-started`: with it on, a connection that dies is not replaced, and
-the retries all meet the dead one (`docs/spikes/02-transaction-ownership/JPA_FINDINGS.md`). **Open:** whether
-`spring-started` is offered to JPA applications is the owner's decision and has not been made. Until it is, the starter
-accepts it, and may later refuse it or warn about `open-in-view`.
+**In a JPA application** Boot's transaction manager is a `JpaTransactionManager`, and both opt-in modes work with it
+(measured in `docs/spikes/02-transaction-ownership/JPA_FINDINGS.md`):
+
+- `owned` when entities and events need not commit together;
+- `spring-started` when a command's handler also writes entities: one connection and one transaction, and the command is
+  still retried;
+- `joined` when existing `@Transactional` services add documents or events. Nothing is retried.
+
+In a web application set `spring.jpa.open-in-view=false` with `spring-started`. With it on, which is Boot's default, a web
+request keeps one connection for all of a command's attempts, so when that connection dies every retry meets the dead one:
+the caller waits for all of them and gets the failure, with nothing stored. The starter logs a warning at startup.
 
 ### The schema at startup
 
@@ -110,9 +117,168 @@ spring.datasource.hikari.data-source-properties.options=-c idle_in_transaction_s
 
 ### Not there yet
 
-- Spring Modulith's own starter (#13) and named stores (#21).
+- Named stores (#21).
 - Lifecycle components. The store has nothing to start today; `close()` stops its background work. The daemon will be a
   `SmartLifecycle` in a phase below the web server's.
+
+## Spring Modulith
+
+One dependency, `net.jasperfx:critterstack-spring-boot-starter-modulith`: the starter above, with Spring Modulith and its
+JDBC event publication registry. Set the transaction mode, and the events the application appends reach module listeners:
+
+```properties
+critterstack.transactions.mode=spring-started
+```
+
+```java
+@ApplicationModuleListener
+void on(OrderPlaced event) { … }
+
+@ApplicationModuleListener
+void on(EventEnvelope<OrderPlaced> event) { … } // with its stream, version, tenant and the rest of its metadata
+```
+
+`EventEnvelope<T>` (`net.jasperfx.events`) is JasperFx's `IEvent<T>`. A listener names either, as a Wolverine handler does.
+
+Modulith's rows commit with the events or not at all: a save that is refused, run again or rolled back leaves no
+publication. After the commit Modulith runs the listener on another thread in a transaction of its own, and keeps the
+publication until it returns. An event nobody listens to costs no row.
+
+`critterstack-spring-boot-sample-modulith` is an application of two modules on this starter alone, tested in both modes.
+
+### What is published
+
+**Every save that belongs to a Spring transaction** (the owner's decision on #13, 2026-12-26):
+
+| Published | Not published |
+|---|---|
+| `CommandPipeline.execute(…)` and `handle(…)`, in the modes `spring-started` and `joined` | a session the application opens from the `DocumentStore`: its transaction is its own |
+| the injected `DocumentSession` of the mode `joined`, `forTenant(…)` and an explicit `saveChanges()` included | what a bulk insert, a rebuild or another process writes |
+
+- **An event is published once, by the save that writes it,** however it was appended: a start, an append of any kind,
+  or a stream fetched for writing.
+- **Events appended during a save are not published, because there are none:** the store refuses an append from an inline
+  projection or from a session listener ([EVENTS.md](../marten/EVENTS.md)).
+- **A decider's events** (`handle`) are JSON under a type name. They are published as the class registered under that
+  name, and what is stored stays the decider's JSON. A name no class has is refused with `UnknownEventTypeException`:
+  register the class with `events.addEventType(…)`. Without this integration a decider needs no class.
+- **A listener of a family:** Java's generics are invariant, so take `EventEnvelope<? extends OrderEvent>`. The event
+  alone needs no such thing: `on(OrderEvent event)`.
+- **A catch-all hears both:** `on(Object event)` is told of the event and of its envelope.
+
+### What an envelope knows, and when
+
+A module listener runs after the commit and reads everything, the version and the sequence included. A listener that is
+told sooner (`@EventListener`, or `BEFORE_COMMIT`) is told before the save is sent:
+
+| | `version()` before the save |
+|---|---|
+| a start, `appendExpectingVersion`, `appendOptimistic`, `appendExclusive`, a fetch for writing, `handle` | known |
+| a plain `append` | **0, which in JasperFx says "not known yet"**: the server gives the version. It is no version, and never a guess |
+
+`sequence()` is always the server's, so it is 0 there.
+
+The publication holds what was known, and leaves out what was not. **An envelope read back from its publication**, for a
+resubmission, asks the store for what is missing the first time a listener calls `version()` or `sequence()`: one round
+trip on a connection of its own, at most once for each envelope, with or without a transaction. It is not read with the
+publication, because Modulith also reads publications nobody is told of: to filter them, and to log the unfinished ones
+when the application closes.
+
+### Listeners that take part in the save
+
+- **An exception of a synchronous listener fails the save, and the transaction with it,** also when the caller catches it:
+  publications of that save may be in the transaction already. So does any other save that failed.
+- **`BEFORE_COMMIT` in the mode `joined`:** such a listener hears of an explicit `saveChanges()`, and not of the events the
+  session flushes at the end. The flush is itself such a callback, and Spring asks for them once, before the first runs.
+  `AFTER_COMMIT`, which `@ApplicationModuleListener` is, hears of all.
+- **A savepoint rolled back after an explicit `saveChanges()`** takes back the events and Modulith's rows. Spring still
+  tells the `AFTER_COMMIT` listeners when the outer transaction commits, as it does for any event published in a nested
+  transaction. Save after the nested part instead.
+
+### More than one outbox
+
+Publishing is a `DocumentSessionListener`, Marten's `IDocumentSessionListener`: `PublishIncomingEventsBeforeCommit`, named
+for the listener Wolverine adds to Marten's sessions. The starter puts **every `DocumentSessionListener` bean**, in its
+`@Order`, on the sessions of its `CommandPipeline` and on the injected `DocumentSession`. So a second outbox is a second bean:
+
+```java
+@Bean DocumentSessionListener shippingOutbox() {
+    return new DocumentSessionListener() {
+        @Override public void beforeSaveChanges(DocumentSession session) {
+            for (EventEnvelope<?> event : session.getPendingChanges().events()) { … } // Marten's GetEvents()
+        }
+    };
+}
+```
+
+What it queues with `session.queueOperation(…)` rides the save's composite, with no round trip more.
+
+- These listeners are not on the store. One the application also adds in a `StoreOptionsCustomizer` runs twice.
+- A listener takes its session from the call. It cannot have the `DocumentSession` injected, which is built with it.
+- To publish nothing to Modulith, exclude `CritterStackModulithAutoConfiguration`.
+
+### The round trips
+
+The store writes Modulith's publications in the composite of the save, so publishing adds no round trip, whatever the
+number of events and listeners: a transaction of the injected session is two, the save (with the `BEGIN`) and the `COMMIT`,
+and so is an `execute` that reads nothing. Without the fold-in Modulith sends each insert by itself.
+Counted on the wire for `handle`, which reads the stream first, with two listeners:
+
+| Events in the command | Fold-in on (the default) | `critterstack.modulith.fold-in=false` |
+|---|---|---|
+| 1 | 3 | 5 |
+| 5 | 3 | 13 |
+
+A composite holds at most 255 statements, a publication is one of them, and each further page is a round trip more.
+
+The row is the one Modulith's own insert writes, column by column (`PublicationFoldInTests`). Only the publications of the
+event being published by the store are folded in. Modulith writes the others itself, as before: those of the
+application's own events, and those a synchronous listener causes. Finding, completing and resubmitting publications are
+Modulith's own code.
+
+### The beans
+
+| Bean | When | |
+|---|---|---|
+| `PublishIncomingEventsBeforeCommit` | the application has none | the session listener that publishes. The application's own is used in its place, without the fold-in unless it is given the `PublicationFoldIn` |
+| `EventSerializer` | the application has none; it replaces Modulith's default | the store's JSON for publications, with the context's `JacksonModule` beans added. The modules change nothing the store itself writes |
+| `PublicationFoldIn` | Modulith's JDBC registry is there, and `critterstack.modulith.fold-in` is not `false` | put in front of Modulith's repository bean, which stays the only one |
+
+The serializer writes **every** publication, those of the application's own events included, in the store's format: with
+`EnumStorage.AS_STRING` not set, an enum is a number. It reads the rows Modulith's default serializer left, except a
+`java.time.Duration` (`PT1H30M` there, `01:30:00` here). An application that has incomplete publications with one either
+completes them before it moves to this starter, or declares an `EventSerializer` bean of its own that reads them.
+
+**A listener of `EventEnvelope` needs this serializer.** Modulith's default cannot write one, and with it the publication
+fails, and the save too. An envelope's `java.time` metadata, headers and data are written by the store's rules; its tags are
+not written.
+
+### What is refused at startup
+
+| | What to do |
+|---|---|
+| the mode `owned`, the default | set `spring-started` or `joined` |
+| Modulith's registry for MongoDB or Neo4j, or its JDBC registry on another `DataSource` than the store's: its rows would not be in the store's transaction | use the JDBC registry on the store's `DataSource`. To accept it, declare the `PublishIncomingEventsBeforeCommit` bean yourself |
+| `spring.modulith.events.jdbc.use-legacy-structure=true` with the fold-in on | move to Modulith's current table, or turn the fold-in off |
+| a `spring.modulith.events.jdbc.schema` that is not one name, with the fold-in on | give one name, in double quotes when it is not all lower case, or turn the fold-in off |
+
+Modulith's **JPA registry** is accepted. It writes its own rows, in the store's transaction, with no fold-in. Where
+Hibernate creates its table, `serialized_event` is a `varchar(255)`, too short for most envelopes: make it `text`. Modulith
+2.2's events do not start without some registry.
+
+### The table
+
+`event_publication` is Modulith's. The store neither creates, migrates nor checks it. Modulith creates it, unless
+`spring.modulith.events.jdbc.schema-initialization.enabled=false`, and then a migration of the application's does. The order at startup is
+Flyway, Modulith's initializer, the store's schema, then the beans that use the database. Name its schema
+(`spring.modulith.events.jdbc.schema`); Modulith's initializer needs two connections of the pool at once.
+
+### Supported versions
+
+Spring Modulith 2.2, the line of Spring Boot 4.2. The insert is a copy of Modulith's, so each supported minor is compared
+with it: `./gradlew modulithCompatibilityTest` runs the tests of the integration on each version in `modulithVersions`
+(root `build.gradle.kts`, one line for each), and is part of `localGate`. `-PmodulithVersion=…` tries one that is not in the list.
+There is no check of Modulith's version at run time.
 
 ## One `DocumentSession` for the current transaction (mode C)
 

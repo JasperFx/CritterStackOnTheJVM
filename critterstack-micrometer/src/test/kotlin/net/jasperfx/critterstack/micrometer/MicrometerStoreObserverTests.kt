@@ -86,24 +86,33 @@ class MicrometerStoreObserverTests {
     }
 
     @Test
-    fun a_save_in_a_transaction_that_outlives_it_ends_with_its_flush() {
+    fun a_save_in_a_transaction_that_outlives_it_ends_when_it_is_handed_over() {
         observer.commandStarted(UnitOfWork)
         observer.phaseStarted(Phase.Execute, 1)
         observer.flushed(UnitOfWork, 2, 300)
+        assertEquals(1, recorded.active())
+        observer.commandHandedOver(UnitOfWork, 1, 1)
 
-        assertEquals(mapOf("unit_of_work/joined/flushed/1/none" to 1L), recorded.commands())
+        assertEquals(mapOf("unit_of_work/joined/handed_over/1/none" to 1L), recorded.commands())
+        assertEquals(300, recorded.stopped.single().operations)
         observer.committed(UnitOfWork, 1, 1) // whenever the transaction's owner commits
         assertEquals(1, recorded.stopped.size)
     }
 
     @Test
-    fun a_joined_command_is_not_observed_and_its_flush_is_counted() {
+    fun a_joined_command_is_observed_whether_it_wrote_or_not() {
         observer.commandStarted(Command)
         observer.phaseStarted(Phase.Execute, 1)
         observer.flushed(Command, 1, 2)
+        observer.commandHandedOver(Command, 1, 1)
+        observer.commandStarted(Command)
+        observer.phaseStarted(Phase.Execute, 1)
+        observer.commandHandedOver(Command, 1, 1)
+        observer.committed(Command, 1, 1)
         observer.committed(Command, 1, 1)
 
-        assertTrue(recorded.started.isEmpty())
+        assertEquals(mapOf("command/joined/handed_over/1/none" to 2L), recorded.commands())
+        assertEquals(0, recorded.active())
         val summary = recorded.meters.get(MicrometerStoreObserver.FLUSH_OPERATIONS).tag("command.kind", "command").summary()
         assertEquals(1, summary.count())
         assertEquals(2.0, summary.totalAmount())
@@ -113,20 +122,23 @@ class MicrometerStoreObserverTests {
     fun a_joined_command_inside_an_owned_one_leaves_the_outer_ones_observation_alone() {
         observer.commandStarted(Command)
         owned(1)
-        // it writes nothing, so nothing says that it returned; then one that fails and is caught by the handler
+        // one that returns and whose owner commits; then one that fails and is caught by the handler
         observer.commandStarted(Command)
         observer.phaseStarted(Phase.Execute, 1)
+        observer.commandHandedOver(Command, 1, 1)
         observer.committed(Command, 1, 1)
-        assertTrue(recorded.stopped.isEmpty())
+        assertEquals(listOf(TransactionMode.JOINED), recorded.stopped.map { it.transactionMode })
 
         observer.commandStarted(Command)
         observer.phaseStarted(Phase.Execute, 1)
         observer.attemptFailed(Command, 1, Outcome.Deterministic, IllegalStateException())
         observer.commandFailed(Command, 1, Outcome.Deterministic, IllegalStateException())
-        assertTrue(recorded.stopped.isEmpty())
+        assertEquals(2, recorded.stopped.size)
 
         commit(Command, 1)
-        assertEquals(mapOf("command/owned/committed/1/none" to 1L), recorded.commands())
+        assertEquals(
+            mapOf("command/joined/handed_over/1/none" to 1L, "command/joined/deterministic/1/IllegalStateException" to 1L, "command/owned/committed/1/none" to 1L),
+            recorded.commands())
         assertEquals(0, recorded.active())
     }
 
@@ -181,6 +193,26 @@ class MicrometerStoreObserverTests {
         assertEquals(1, summary.count())
         assertSame(billing, billing.forStore("Billing"))
     }
+
+    /** Marten's name, unit and two tags, the type as `FullNameInCode` writes it. */
+    @Test
+    fun the_events_a_fetch_for_writing_replayed_are_martens_histogram() {
+        observer.fetchedForWriting(Counted::class.java, "Live", 3)
+        observer.forStore("Billing").fetchedForWriting(Counted::class.java, "Live", 4)
+        observer.fetchedForWriting(Counted::class.java, "Inline", 0)
+
+        val live = recorded.meters.get("marten.fetch_for_writing.events_replayed").tag("fetch.plan", "Live").summary()
+        assertEquals(2, live.count())
+        assertEquals(7.0, live.totalAmount())
+        assertEquals("events", live.id.baseUnit)
+        assertEquals(mapOf("aggregate.type" to "net.jasperfx.critterstack.micrometer.MicrometerStoreObserverTests.Counted", "fetch.plan" to "Live"),
+            live.id.tags.associate { it.key to it.value })
+        val inline = recorded.meters.get(MicrometerStoreObserver.EVENTS_REPLAYED).tag("fetch.plan", "Inline").summary()
+        assertEquals(1, inline.count())
+        assertEquals(0.0, inline.totalAmount())
+    }
+
+    private class Counted
 
     @Test
     fun the_failures_outside_a_command_are_counters() {

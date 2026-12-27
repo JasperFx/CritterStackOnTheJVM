@@ -22,18 +22,29 @@ object Lanes {
     /** [shared], or in a lane a directory of the lane's own under it: two JVMs must not write one file. */
     fun directory(shared: File): File = if (running) File(shared, Db.database) else shared
 
+    /** This JVM's lane of [named] on the server at [port], held until the JVM ends. */
     internal fun claim(named: String, port: Int): String {
-        claim = DriverManager.getConnection("jdbc:postgresql://localhost:$port/postgres", "postgres", "postgres")
-        val database = generateSequence(1) { it + 1 }.map { "${named}_lane_$it" }.first(::locked)
+        claim = connect(port)
+        return claim(named, claim)
+    }
+
+    internal fun connect(port: Int): Connection = DriverManager.getConnection("jdbc:postgresql://localhost:$port/postgres", "postgres", "postgres")
+
+    /**
+     * The first lane of [named] that nobody holds, locked by [connection] and made new. The one place that drops a lane:
+     * only ever `<named>_lane_<n>`, and only under its lock (`LaneDatabaseTests`).
+     */
+    internal fun claim(named: String, connection: Connection): String {
+        val database = generateSequence(1) { it + 1 }.map { "${named}_lane_$it" }.first { locked(it, connection) }
         val name = Identifier.of(database).sql
-        claim.createStatement().use {
+        connection.createStatement().use {
             it.execute("drop database if exists $name with (force)") // sql-gate: an Identifier's quoted form
             it.execute("create database $name") // sql-gate: an Identifier's quoted form
         }
         return database
     }
 
-    private fun locked(database: String): Boolean = claim.prepareStatement("select pg_try_advisory_lock(hashtext(?))").use { ps ->
+    private fun locked(database: String, connection: Connection): Boolean = connection.prepareStatement("select pg_try_advisory_lock(hashtext(?))").use { ps ->
         ps.setString(1, database)
         ps.executeQuery().use { rs -> rs.next(); rs.getBoolean(1) }
     }

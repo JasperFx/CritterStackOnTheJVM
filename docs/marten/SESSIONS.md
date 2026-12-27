@@ -272,6 +272,14 @@ the store's 5 second timeout): **121 B per command, about 60 B per round trip**,
 
 - Store-wide: `StoreOptions.Builder.listener(...)`. Per session: `SessionOptions.Builder.listener(...)`, or
   `session.listeners.add(...)` while it is open. The store's run first, each group in the order it was added.
+- **What a save is about to write** is `session.pendingChanges`: the operations, the streams and `events()`, every event
+  with its metadata (Marten's `GetEvents()`), and an `afterCommit` gets the same of what was written. An outbox reads its
+  messages there (#13, [the Spring starter](../spring/README.md)). The events are the objects the save writes, so one
+  that is kept has its version and sequence once the save has run. A decider's events, which are JSON, are read as the
+  class registered under their name, or refused with `UnknownEventTypeException`; the JSON is what is stored.
+- **A `beforeSaveChanges` exception fails the save.** Where the transaction outlives the save (a joined one, or a pipeline
+  command's), it does not commit afterwards, whatever the caller does with the exception. The same holds for a save that
+  fails in the database (#13).
 - An `afterCommit` exception reaches the caller of `saveChanges()`; the commit stands and the unit of work is clean.
 - A tenant session's save calls the listeners with the session it came from.
 - **JasperFx's store-agnostic listeners** (`net.jasperfx.documents`): `DocumentCommitListener` (`afterCommit`) and
@@ -289,6 +297,20 @@ There is no logger on a session and no `IMartenLogger`: `StoreObserver` (#10) is
 logging. The composite SQL of every save and read is written at debug level, as SQL text with its `?` placeholders
 and **never a bound value**, to the JDK's `System.Logger` named `net.jasperfx.marten.sql`. There is no hook for
 mapping exceptions.
+
+**The order of the observer's callbacks** (`StoreObserverOrderTests`, #15): a save and a pipeline command alike start
+with `commandStarted` and end in exactly one of
+
+- `committed`: its own transaction committed;
+- `commandHandedOver`: it returned in a transaction somebody else has yet to end (a joined one, or a caller's
+  connection), whether or not it wrote anything; `committed` follows if the owner commits;
+- `commandFailed`, after an `attemptFailed` for the last attempt. That includes a handler that throws an `Error`
+  (rethrown as it was, never re-run) and a save the server refuses at the `COMMIT` (a deferred constraint).
+
+A session that holds its transaction (a held level, an exclusive fetch or append) commits it in its save, so that
+save is reported as one at read committed is, without `Phase.Begin`: the transaction began before it.
+`fetchedForWriting` is outside that order: one call per stream fetched for writing, with the plan (`Live`, `Inline`) and the
+number of events read.
 
 ## Correlation
 
@@ -315,9 +337,8 @@ observer, the composite cache, and the store's own schema. Every attempt of a co
 3. loads the stream's version and state through the session's batch: one composite, one round trip. The version
    is the event store's own version statement, and the state the decider's snapshot or a fold of the stream's
    stored event bodies ([Events](EVENTS.md), #8);
-4. decides, queues the append (one `mt_quick_append_events` call through the session's event store, with the
-   loaded version as its expected version) and the inline snapshot on the session, hands the session to the `EventSink`
-   (`publish(stream, events, firstVersion, session)`), which may queue more with `queueOperation`;
+4. decides, and queues the append (one `mt_quick_append_events` call through the session's event store, with the
+   loaded version as its expected version) and the inline snapshot on the session;
 5. calls `saveChanges()`: the events prepared with the session's metadata, the before-save listeners, one
    composite, one round trip. So what a before-save listener sets on the session (a user name, a header) is not on
    the command's events, as in Marten (measured, [Events](EVENTS.md)); a `SessionHandler` sets them before it

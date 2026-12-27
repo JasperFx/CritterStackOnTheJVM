@@ -74,8 +74,8 @@ internal class FlatTables(private val options: StoreOptions, private val seriali
 
     /**
      * A function is named after its table and the event type's simple name, as Marten names it, so two event types can
-     * have one name. Marten 10.7.0 then replaces the first function with the second and writes the first event type
-     * with the second one's mapping, with no error (JasperFx/marten#6468); this store refuses the pair, by the owner's decision.
+     * have one name. Marten 10.7.0 then lets one function replace the other and writes both event types with the
+     * mapping that is left, with no error (JasperFx/marten#6468); this store refuses the pair, by the owner's decision.
      */
     private fun assertOneFunctionPerEventType() {
         val taken = HashMap<String, Class<*>>()

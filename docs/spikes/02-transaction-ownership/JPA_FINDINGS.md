@@ -33,8 +33,8 @@ What JPA changes is which failures are re-run. Two cases lost a retry mode A has
 - **Open-in-view is on**, which is Boot's default in a web application. A connection that dies is never replaced: all 12
   attempts get the same dead one, and the caller waits about 3.6 s for the failure.
 
-**Recommendation: offer mode B to JPA applications, now that `status.flush()` is in it, and document open-in-view.** The
-decision is the owner's. Mode C could not be offered to them as it was, and #11 fixed that: see
+**Decided by the owner (2026-12-26): mode B is offered to JPA applications,** now that `status.flush()` is in it, and the
+Spring Boot starter warns at startup when open-in-view is on. Mode C could not be offered to them as it was, and #11 fixed that: see
 [Found on the way](#found-on-the-way-mode-c-loses-its-rollback-only-mark).
 
 ## The nine faults

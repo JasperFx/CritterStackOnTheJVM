@@ -183,6 +183,8 @@ class PlainJavaPipelineTests {
         final AtomicInteger started = new AtomicInteger();
         final AtomicInteger committed = new AtomicInteger();
         final AtomicInteger flushes = new AtomicInteger();
+        final AtomicInteger handedOver = new AtomicInteger();
+        final List<String> fetched = new ArrayList<>();
         final List<Outcome> failedAttempts = new ArrayList<>();
         final List<Outcome> gaveUp = new ArrayList<>();
 
@@ -191,6 +193,8 @@ class PlainJavaPipelineTests {
         @Override public void attemptFailed(CommandKind kind, int attempt, Outcome outcome, Throwable failure) { failedAttempts.add(outcome); }
         @Override public void committed(CommandKind kind, int attempts, long elapsedNanos) { committed.incrementAndGet(); }
         @Override public void commandFailed(CommandKind kind, int attempts, Outcome outcome, Throwable failure) { gaveUp.add(outcome); }
+        @Override public void commandHandedOver(CommandKind kind, int attempts, long elapsedNanos) { handedOver.incrementAndGet(); }
+        @Override public void fetchedForWriting(Class<?> aggregateType, String plan, int eventsReplayed) { fetched.add(plan + " " + eventsReplayed); }
     }
 
     private static long events(UUID stream) throws SQLException {
@@ -274,6 +278,7 @@ class PlainJavaPipelineTests {
             pipeline.handle(new Accounts(), new Deposit(stream, 3), tx);
             assertEquals(0, events(stream), "the caller has not committed");
             assertEquals(0, counts.committed.get());
+            assertEquals(2, counts.handedOver.get(), "both returned in a transaction that is still open");
             tx.commit();
         }
         assertEquals(2, events(stream));

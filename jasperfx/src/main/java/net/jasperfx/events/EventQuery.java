@@ -5,10 +5,13 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
+import net.jasperfx.events.tags.EventTagQuery;
 
 /**
  * A query over the events of every stream, by a criteria object: JasperFx's {@code EventQuery}. Every filter is
@@ -26,7 +29,9 @@ import java.util.StringJoiner;
  * {@link #assertFiltersAreSupported(Set)} and the query fails by the filter's name, because results that ignored it
  * would read as filtered (jasperfx#737).
  *
- * <p>JasperFx's tag filters ({@code TagConditions}, {@code TagValues}, {@code IncludeTags}) join with the tags.
+ * <p>Tags are filtered by in one of two ways, never both: {@link #tagConditions()}, tags the caller holds as values,
+ * any of which selects an event; or {@link #tagValues()}, names and texts, all of which an event has to match.
+ * {@link #includeTags()} is no filter: it asks for the tags of the events on the page.
  */
 public final class EventQuery {
     /** JasperFx's default page size. */
@@ -47,6 +52,9 @@ public final class EventQuery {
     private final Instant timestampTo;
     private final Long sequenceFloor;
     private final Long sequenceCeiling;
+    private final EventTagQuery tagConditions;
+    private final Map<String, String> tagValues;
+    private final boolean includeTags;
 
     private EventQuery(Builder b) {
         this.eventTypeName = b.eventTypeName;
@@ -62,6 +70,9 @@ public final class EventQuery {
         this.timestampTo = b.timestampTo;
         this.sequenceFloor = b.sequenceFloor;
         this.sequenceCeiling = b.sequenceCeiling;
+        this.tagConditions = b.tagConditions == null ? null : b.tagConditions.copy();
+        this.tagValues = Collections.unmodifiableMap(new LinkedHashMap<>(b.tagValues));
+        this.includeTags = b.includeTags;
     }
 
     /** A query with no filter: every event, the first page of {@value #DEFAULT_PAGE_SIZE}. */
@@ -89,6 +100,9 @@ public final class EventQuery {
         b.timestampTo = timestampTo;
         b.sequenceFloor = sequenceFloor;
         b.sequenceCeiling = sequenceCeiling;
+        b.tagConditions = tagConditions;
+        b.tagValues.putAll(tagValues);
+        b.includeTags = includeTags;
         return b;
     }
 
@@ -158,6 +172,34 @@ public final class EventQuery {
     }
 
     /**
+     * The tags an event is selected by, or null for no filter: an event that meets any of the conditions. The value
+     * of a tag is compared as the value it is. A copy: changing it does not change this query.
+     */
+    public EventTagQuery tagConditions() {
+        return tagConditions == null ? null : tagConditions.copy();
+    }
+
+    /**
+     * Tag names and the text of the value an event has to carry for each; empty for no filter. For a caller that has
+     * text and not the tag types.
+     *
+     * <p>A name is a tag type's simple name or its table suffix, in any case; a name no tag type of the store has is
+     * refused with an {@code IllegalArgumentException}, because an empty page would read as "no such event". A value is
+     * compared with the text of the stored one, whatever the case of either.
+     */
+    public Map<String, String> tagValues() {
+        return tagValues;
+    }
+
+    /**
+     * Whether every event of the page is to carry all of its tags ({@link EventEnvelope#tags()}), and an empty list when
+     * it has none. When false, the tags of the events are not read, and {@code tags()} is null.
+     */
+    public boolean includeTags() {
+        return includeTags;
+    }
+
+    /**
      * The event type names of the filter as one list: {@link #eventTypeName()} first, then
      * {@link #eventTypeNames()}, each name once. Empty when neither is given. JasperFx's
      * {@code CombinedEventTypeNames}.
@@ -187,17 +229,34 @@ public final class EventQuery {
         if (timestampTo != null) filters.add(EventQueryFilter.TIMESTAMP_TO);
         if (sequenceFloor != null) filters.add(EventQueryFilter.SEQUENCE_FLOOR);
         if (sequenceCeiling != null) filters.add(EventQueryFilter.SEQUENCE_CEILING);
+        if (tagConditions != null) filters.add(EventQueryFilter.TAG_CONDITIONS);
+        if (!tagValues.isEmpty()) filters.add(EventQueryFilter.TAG_VALUES);
         return Collections.unmodifiableSet(filters);
     }
 
     /**
-     * Fail when this query supplies a filter that is not among {@code supportedFilters}: JasperFx's
-     * {@code AssertFiltersAreSupported}. The message names each such filter.
+     * Fail when this query names its tags both ways: JasperFx's {@code AssertIsWellFormed}.
      *
+     * @throws IllegalArgumentException when both {@link #tagConditions()} and {@link #tagValues()} are supplied
+     */
+    public void assertIsWellFormed() {
+        if (tagConditions != null && !tagValues.isEmpty()) {
+            throw new IllegalArgumentException("EventQuery.tagConditions and EventQuery.tagValues are alternative spellings of the tag "
+                + "filter, conditions of which an event meets any and names and values of which it matches all, and cannot be "
+                + "combined. Supply one or the other.");
+        }
+    }
+
+    /**
+     * Fail when this query supplies a filter that is not among {@code supportedFilters}: JasperFx's
+     * {@code AssertFiltersAreSupported}. The message names each such filter. {@link #assertIsWellFormed()} comes first.
+     *
+     * @throws IllegalArgumentException when the query is not well formed
      * @throws UnsupportedOperationException naming the filters the store does not honor
      */
     public void assertFiltersAreSupported(Set<EventQueryFilter> supportedFilters) {
         Objects.requireNonNull(supportedFilters, "supportedFilters");
+        assertIsWellFormed();
         StringJoiner names = new StringJoiner(", ");
         boolean unsupported = false;
         for (EventQueryFilter filter : specifiedFilters()) {
@@ -228,6 +287,9 @@ public final class EventQuery {
         private Instant timestampTo;
         private Long sequenceFloor;
         private Long sequenceCeiling;
+        private EventTagQuery tagConditions;
+        private final Map<String, String> tagValues = new LinkedHashMap<>();
+        private boolean includeTags;
 
         private Builder() {
         }
@@ -301,6 +363,31 @@ public final class EventQuery {
 
         public Builder sequenceCeiling(Long sequenceCeiling) {
             this.sequenceCeiling = sequenceCeiling;
+            return this;
+        }
+
+        /** Only events that meet a condition of {@code tagConditions}; null for no filter. Not with {@link #tagValue}. */
+        public Builder tagConditions(EventTagQuery tagConditions) {
+            this.tagConditions = tagConditions;
+            return this;
+        }
+
+        /** Only events that carry a tag called {@code tagName} whose value reads {@code value}. Not with {@link #tagConditions}. */
+        public Builder tagValue(String tagName, String value) {
+            tagValues.put(Objects.requireNonNull(tagName, "tagName"), Objects.requireNonNull(value, "value"));
+            return this;
+        }
+
+        /** Replaces the names and values. */
+        public Builder tagValues(Map<String, String> tagValues) {
+            this.tagValues.clear();
+            tagValues.forEach(this::tagValue);
+            return this;
+        }
+
+        /** Read the tags of the events on the page too. */
+        public Builder includeTags(boolean includeTags) {
+            this.includeTags = includeTags;
             return this;
         }
 

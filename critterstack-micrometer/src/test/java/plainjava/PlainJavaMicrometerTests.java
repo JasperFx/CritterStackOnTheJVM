@@ -48,7 +48,7 @@ class PlainJavaMicrometerTests {
             session.saveChanges();
         }
 
-        assertEquals(2.0, meters.get(EventAppendMetrics.EVENT_APPEND).tag("event.type", "parcel_sent").counter().count());
+        assertEquals(2.0, meters.get(EventAppendMetrics.EVENT_APPEND).tags("event.type", "parcel_sent", "tenant.id", "*DEFAULT*").counter().count());
         assertEquals(1, meters.get(MicrometerStoreObserver.COMMAND).tag("command.outcome", "committed").timer().count());
     }
 }

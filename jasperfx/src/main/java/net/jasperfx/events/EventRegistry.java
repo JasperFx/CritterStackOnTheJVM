@@ -1,13 +1,26 @@
 package net.jasperfx.events;
 
+import net.jasperfx.events.tags.DcbTagMembers;
+import net.jasperfx.events.tags.EventTagRule;
+import net.jasperfx.events.tags.TagTypeRegistration;
+import net.jasperfx.events.tags.TagValueCodec;
 import net.jasperfx.internal.ClassLookup;
 import net.jasperfx.internal.KeyLookup;
+import net.jasperfx.projections.AggregateProjection;
+import net.jasperfx.projections.EventFilterable;
+import net.jasperfx.projections.ProjectionWrapping;
 
 import java.time.Clock;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -21,6 +34,8 @@ import java.util.function.Supplier;
  *       later registration expires the misses (the generation stamp, #1043).</li>
  *   <li>Aggregate aliases: {@link #aggregateAliasFor} through the {@link #aliasFor} seam, each store keeping its own
  *       persisted naming.</li>
+ *   <li>Tag types and tag rules, for Dynamic Consistency Boundaries: {@link #registerTagType}, {@link #tagWith}, and
+ *       {@link #applyEventTags}, the one place an event gets the tags its own data names.</li>
  * </ul>
  */
 public class EventRegistry {
@@ -38,11 +53,31 @@ public class EventRegistry {
     private final AtomicLong eventTypeGeneration = new AtomicLong();
     private final net.jasperfx.events.upcasting.UpcastingRegistry upcasters = new net.jasperfx.events.upcasting.UpcastingRegistry();
 
+    // The registered event types in the order they were registered, which the lookup above does not keep
+    private final CopyOnWriteArrayList<Class<?>> eventTypeOrder = new CopyOnWriteArrayList<>();
+
+    // The ordered snapshot, and the same registrations by type; written together under the lock, read without it
+    private final Object tagTypeLock = new Object();
+    private volatile List<TagTypeRegistration> tagTypes = List.of();
+    private final ClassLookup<TagTypeRegistration> tagTypesByType = new ClassLookup<>();
+    private final CopyOnWriteArrayList<EventTagRule> tagRules = new CopyOnWriteArrayList<>();
+    private volatile boolean autoDiscoverTagTypes;
+    private final boolean refusesUnregisteredTagTypes;
+
     private volatile StreamIdentity streamIdentity = StreamIdentity.AS_GUID;
     private volatile EventAppendMode appendMode = EventAppendMode.RICH;
     private volatile EventNamingStyle namingStyle = EventNamingStyle.CLASSIC_TYPE_NAME;
     private volatile Clock clock = Clock.systemUTC();
     private volatile Supplier<java.util.UUID> streamIdGenerator = SequentialGuid::nextPostgresOrder;
+
+    public EventRegistry() {
+        this(true);
+    }
+
+    /** False only for a registry with no store behind it, where nothing could register a tag type or drop a tag. */
+    EventRegistry(boolean refusesUnregisteredTagTypes) {
+        this.refusesUnregisteredTagTypes = refusesUnregisteredTagTypes;
+    }
 
     /**
      * The upcasts registered for this store's stored events, by the stored event type name each takes
@@ -69,11 +104,13 @@ public class EventRegistry {
 
     // ------------------------------------------------------------------ event types
 
-    /** Wrap event data in an {@link Event} stamped with its type's alias and class name. */
+    /** Wrap event data in an {@link Event} stamped with its type's alias and class name, and with the tags its data names. */
     public Event<?> buildEvent(Object eventData) {
         Objects.requireNonNull(eventData, "eventData");
         assertEventData(eventData);
-        return eventMappingFor(eventData.getClass()).wrap(eventData);
+        var event = eventMappingFor(eventData.getClass()).wrap(eventData);
+        applyEventTags(event);
+        return event;
     }
 
     /**
@@ -117,6 +154,7 @@ public class EventRegistry {
         var winner = eventTypes.putIfAbsent(eventType, built);
         if (winner != null) return (EventMapping<T>) winner;
 
+        eventTypeOrder.add(eventType);
         eventTypesByAlias.putIfAbsent(built.alias(), built);
         registerJavaTypeNames(built);
         return built;
@@ -264,6 +302,279 @@ public class EventRegistry {
         if (type.getCanonicalName() != null) eventTypeByJavaName.put(type.getCanonicalName(), type);
         // After the seeding, so that a reader that sees the new generation also sees the names
         eventTypeGeneration.incrementAndGet();
+    }
+
+    // ------------------------------------------------------------------ tag types
+
+    /** The registered tag types in registration order: a snapshot that a later registration never changes. */
+    public List<TagTypeRegistration> tagTypes() { return tagTypes; }
+
+    /** The registration of a tag type, or null when it was never registered. */
+    public TagTypeRegistration findTagType(Class<?> tagType) { return tagTypesByType.get(tagType); }
+
+    /** Registers a strong-typed identifier as a tag type; {@link #defaultTagTableSuffixFor} names its table. */
+    public TagTypeRegistration registerTagType(Class<?> tagType) {
+        return registerTagType(tagType, null);
+    }
+
+    /**
+     * Registers a strong-typed identifier as a tag type. The first registration of a tag type wins and is what comes
+     * back.
+     *
+     * @param tableSuffix names the tag's table, or null for the default
+     * @throws IllegalArgumentException when the type wraps no single value, or the suffix is blank
+     */
+    public TagTypeRegistration registerTagType(Class<?> tagType, String tableSuffix) {
+        Objects.requireNonNull(tagType, "tagType");
+        assertUsableTableSuffix(tableSuffix);
+        var existing = findTagType(tagType);
+        if (existing != null) return existing;
+        return addTagType(TagTypeRegistration.create(tagType, tableSuffix != null ? tableSuffix : defaultTagTableSuffixFor(tagType)));
+    }
+
+    /** As {@link #registerTagType(Class, Class, Function, String)} with the default suffix. */
+    public <TAG, V> TagTypeRegistration registerTagType(Class<TAG> tagType, Class<V> valueType, Function<? super TAG, ? extends V> unwrapper) {
+        return registerTagType(tagType, valueType, unwrapper, null);
+    }
+
+    /**
+     * Registers a tag type of any shape, with an explicit read of its value.
+     *
+     * @throws IllegalStateException when the tag type is registered already with another type of value
+     */
+    public <TAG, V> TagTypeRegistration registerTagType(Class<TAG> tagType, Class<V> valueType,
+                                                        Function<? super TAG, ? extends V> unwrapper, String tableSuffix) {
+        Objects.requireNonNull(tagType, "tagType");
+        Objects.requireNonNull(unwrapper, "unwrapper");
+        assertUsableTableSuffix(tableSuffix);
+        var wanted = TagTypeRegistration.fromUnwrapper(tagType, valueType, unwrapper,
+            tableSuffix != null ? tableSuffix : defaultTagTableSuffixFor(tagType));
+        var registration = addTagType(wanted);
+        // Another type of value is a conflict and not a repeat: keeping the first would leave this read unused
+        if (registration.simpleType() != wanted.simpleType()) {
+            throw new IllegalStateException("The tag type " + tagType.getName() + " is already registered with the inner type "
+                + registration.simpleType().getName() + ", so it cannot be registered again with " + wanted.simpleType().getName() + ".");
+        }
+        return registration;
+    }
+
+    /** Adds a registration built elsewhere. The first registration of a tag type wins and is what comes back. */
+    protected TagTypeRegistration addTagType(TagTypeRegistration registration) {
+        synchronized (tagTypeLock) {
+            var existing = tagTypesByType.putIfAbsent(registration.tagType(), registration);
+            if (existing != null) return existing;
+            var added = new ArrayList<>(tagTypes);
+            added.add(registration);
+            tagTypes = List.copyOf(added);
+            return registration;
+        }
+    }
+
+    /** The suffix of a tag type registered without one. It names a persisted table, so it is the store's to decide. */
+    protected String defaultTagTableSuffixFor(Class<?> tagType) {
+        return TagTypeRegistration.defaultTableSuffix(tagType);
+    }
+
+    private static void assertUsableTableSuffix(String tableSuffix) {
+        if (tableSuffix != null && tableSuffix.isBlank()) {
+            throw new IllegalArgumentException("An empty tag table suffix would name a table every tag type registered that way would share. "
+                + "Pass a suffix, or null for the tag type's own name.");
+        }
+    }
+
+    /** What keeps a tag type declared a stream identity from being one in this store, as messages; empty when nothing does. */
+    public List<String> validateStreamIdentityTags() {
+        var problems = new ArrayList<String>();
+        for (var registration : tagTypes) {
+            if (!registration.isStreamIdentity()) continue;
+            if (streamIdentity == StreamIdentity.AS_STRING || registration.simpleType() == java.util.UUID.class) continue;
+            problems.add("The tag type " + registration.tagType().getName() + " is declared a stream identity, but it wraps "
+                + registration.simpleType().getName() + " and this store's streams are keyed by UUID. Only a UUID tag can be a stream "
+                + "identity here: use StreamIdentity.AS_STRING, or keep it a plain tag.");
+        }
+        return problems;
+    }
+
+    /**
+     * Whether {@link #discoverTagTypesFrom} registers the tag types it can find. False here; each store has its own
+     * default, because a tag type is a table.
+     */
+    public boolean autoDiscoverTagTypes() { return autoDiscoverTagTypes; }
+    public void autoDiscoverTagTypes(boolean value) { this.autoDiscoverTagTypes = value; }
+
+    /**
+     * Registers the tag types a store can find by itself, when {@link #autoDiscoverTagTypes} is on: the strong-typed
+     * identity of each aggregate projection, for its aggregate, and then the type of each {@link DcbTag} member of the
+     * event types of the projections and of the registry. A registered tag type is left as it is. A store calls this
+     * once its projections are known and before it builds its schema.
+     *
+     * @param projections the store's projections; anything that is no aggregate projection has only its event types read
+     * @param warnings told of a tag type that was passed over and why; what is simply no tag type is not worth a word
+     * @return the tag types this call registered
+     */
+    public List<TagTypeRegistration> discoverTagTypesFrom(Iterable<?> projections, BiConsumer<String, Throwable> warnings) {
+        Objects.requireNonNull(projections, "projections");
+        if (!autoDiscoverTagTypes) return List.of();
+
+        var discovered = new ArrayList<TagTypeRegistration>();
+        var eventTypesToRead = new LinkedHashSet<Class<?>>();
+        for (var given : projections) {
+            var projection = given instanceof ProjectionWrapping wrapping ? wrapping.innerProjection() : given;
+            if (projection instanceof AggregateProjection aggregate) {
+                discoverIdentity(aggregate, warnings, discovered);
+                eventTypesToRead.addAll(aggregate.allEventTypes());
+            }
+            if (projection instanceof EventFilterable filterable) eventTypesToRead.addAll(filterable.includedEventTypes());
+        }
+        eventTypesToRead.addAll(knownEventTypes());
+        for (var eventType : eventTypesToRead) discoverMemberTypes(eventType, warnings, discovered);
+        return List.copyOf(discovered);
+    }
+
+    /** The event types this registry knows, in the order they were registered. */
+    protected List<Class<?>> knownEventTypes() { return List.copyOf(eventTypeOrder); }
+
+    private void discoverIdentity(AggregateProjection projection, BiConsumer<String, Throwable> warnings, List<TagTypeRegistration> discovered) {
+        var identityType = projection.identityType();
+        if (identityType == null || TagValueCodec.isSupportedValueType(identityType) || findTagType(identityType) != null) return;
+
+        TagTypeRegistration registration;
+        try {
+            registration = TagTypeRegistration.create(identityType, defaultTagTableSuffixFor(identityType));
+        } catch (IllegalArgumentException e) {
+            return; // an identity that is no strong-typed identifier is the ordinary case
+        }
+        if (!TagValueCodec.isSupportedValueType(registration.simpleType())) {
+            warnings.accept("Not registering " + identityType.getName() + ", the identity of the aggregate " + projection.aggregateType().getName()
+                + ", as an event tag type: it wraps a " + registration.simpleType().getName() + ", and a tag value must be one of "
+                + TagValueCodec.supportedTypeNames(), null);
+            return;
+        }
+        registration.forAggregate(projection.aggregateType());
+        if (addTagType(registration) == registration) discovered.add(registration);
+    }
+
+    private void discoverMemberTypes(Class<?> eventType, BiConsumer<String, Throwable> warnings, List<TagTypeRegistration> discovered) {
+        List<DcbTagMembers.DcbTagMember> members;
+        try {
+            members = DcbTagMembers.of(eventType);
+        } catch (IllegalStateException e) {
+            // Refused when the event is built; it is not this pass's to throw
+            warnings.accept("Unable to read the @DcbTag members of event type " + eventType.getName() + " to discover their tag types", e);
+            return;
+        }
+        for (var member : members) {
+            var tagType = member.tagType();
+            // A raw value is never a tag of its own
+            if (TagValueCodec.isSupportedValueType(tagType) || findTagType(tagType) != null) continue;
+            try {
+                var registration = TagTypeRegistration.create(tagType, defaultTagTableSuffixFor(tagType));
+                if (!TagValueCodec.isSupportedValueType(registration.simpleType())) {
+                    warnings.accept("Not registering " + tagType.getName() + ", the tag type of @DcbTag member " + member + ", as an event tag type: it wraps a "
+                        + registration.simpleType().getName() + ", and a tag value must be one of " + TagValueCodec.supportedTypeNames(), null);
+                    continue;
+                }
+                if (addTagType(registration) == registration) discovered.add(registration);
+            } catch (IllegalArgumentException e) {
+                warnings.accept("Unable to automatically register " + tagType.getName() + ", the tag type of @DcbTag member " + member
+                    + ", as an event tag type. Register it explicitly with " + TagTypeRegistration.registrationLine(tagType, null, null), e);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ tags from an event's own data
+
+    /**
+     * Derives a tag from the data of every event of a type, of the classes that extend it or of those that implement
+     * it. Return null to leave an event untagged. A tag type already on the event is left alone.
+     */
+    public <E> void tagWith(Class<E> eventType, Function<? super E, ?> rule) {
+        addTagRule(EventTagRule.forEvents(eventType, null, rule));
+    }
+
+    /** As {@link #tagWith(Class, Function)}, and says which type of tag the rule produces, so that it can be listed. */
+    public <E, TAG> void tagWith(Class<E> eventType, Class<TAG> tagType, Function<? super E, ? extends TAG> rule) {
+        addTagRule(EventTagRule.forEvents(eventType, Objects.requireNonNull(tagType, "tagType"), rule));
+    }
+
+    /** Derives every tag of every event from one rule. Return null or nothing for an event with no tags. */
+    public void tagEventsBy(Function<Object, ? extends Iterable<?>> tagger) {
+        addTagRule(EventTagRule.storeWide(tagger));
+    }
+
+    protected final void addTagRule(EventTagRule rule) { tagRules.add(rule); }
+
+    /** The tag rules in registration order. */
+    public List<EventTagRule> tagRules() { return List.copyOf(tagRules); }
+
+    /** The tag types the rules that say so add to an event type, in registration order, each once. */
+    public List<Class<?>> tagTypesFromRules(Class<?> eventType) {
+        var types = new LinkedHashSet<Class<?>>();
+        for (var rule : tagRules) {
+            if (rule.tagType() != null && rule.eventType() != null && rule.eventType().isAssignableFrom(eventType)) types.add(rule.tagType());
+        }
+        return List.copyOf(types);
+    }
+
+    /**
+     * Adds every tag an event's own data names, and refuses a tag the store could not store. In order, each source
+     * leaving alone a tag type that is on the event already: the tags on the event, its {@link DcbTag} members, and the
+     * tag rules in registration order. Applying it again adds nothing.
+     *
+     * @throws IllegalStateException when a tag, or a {@link DcbTag} member, is of a type that is not registered
+     */
+    public void applyEventTags(Event<?> event) {
+        var data = event.data();
+        var existing = event.tags();
+        if (existing != null && refusesUnregisteredTagTypes) {
+            for (var tag : existing) {
+                if (findTagType(tag.tagType()) == null) {
+                    throw new IllegalStateException("An event of type " + data.getClass().getName() + " is tagged with " + tag.tagType().getName()
+                        + ", which is not a registered tag type. A tag the store does not know cannot be stored or queried, so the tag would be "
+                        + "silently dropped on write. Register it when configuring the store:\n\n    "
+                        + TagTypeRegistration.registrationLine(tag.tagType(), null, null));
+                }
+            }
+        }
+
+        var members = DcbTagMembers.of(data.getClass());
+        if (!members.isEmpty()) {
+            // Two members of one tag type both add their value: only the tags from before the members win
+            var before = existing == null ? List.<EventTag>of() : List.copyOf(existing);
+            for (var member : members) {
+                if (refusesUnregisteredTagTypes && findTagType(member.tagType()) == null) throw unregisteredMember(member);
+                var value = member.read(data);
+                if (value == null || hasTagType(before, member.tagType())) continue;
+                var tag = new EventTag(member.tagType(), value);
+                if (event.tags() == null || !event.tags().contains(tag)) event.addTag(tag);
+            }
+        }
+
+        for (var rule : tagRules) {
+            for (var tag : rule.resolve(data)) {
+                if (hasTagType(event.tags(), tag.getClass())) continue;
+                if (refusesUnregisteredTagTypes && findTagType(tag.getClass()) == null) {
+                    throw new IllegalStateException("The tag rule for '" + rule.description() + "' produced a tag of type '" + tag.getClass().getName()
+                        + "', which is not a registered tag type. A tag the store does not know cannot be stored or queried, so this would "
+                        + "silently write nothing. Call registerTagType(" + tag.getClass().getSimpleName() + ".class) when configuring the store.");
+                }
+                event.addTag(new EventTag(tag.getClass(), tag));
+            }
+        }
+    }
+
+    private static IllegalStateException unregisteredMember(DcbTagMembers.DcbTagMember member) {
+        return new IllegalStateException("@DcbTag on " + member.declaringType().getName() + "." + member.memberName() + " names the tag type "
+            + member.tagType().getName() + ", which is not a registered tag type. A tag the store does not know cannot be stored or queried, so "
+            + "this would silently write nothing. A @DcbTag member's type is only registered for you when autoDiscoverTagTypes is on and the event "
+            + "type was known to the store when it was built (registered with addEventType, or handled by a registered projection); otherwise "
+            + "register it when configuring the store:\n\n    " + TagTypeRegistration.registrationLine(member.tagType(), null, null));
+    }
+
+    private static boolean hasTagType(List<EventTag> tags, Class<?> tagType) {
+        if (tags == null) return false;
+        for (var tag : tags) if (tag.tagType() == tagType) return true;
+        return false;
     }
 
     // ------------------------------------------------------------------ aggregate aliases

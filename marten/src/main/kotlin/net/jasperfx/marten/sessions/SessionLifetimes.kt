@@ -11,6 +11,9 @@ import net.jasperfx.weasel.BatchedQuery
 import net.jasperfx.weasel.CallerOwnedTransaction
 import net.jasperfx.weasel.CommandBuilder
 import net.jasperfx.weasel.CommandKind
+import net.jasperfx.weasel.ConnectionWork
+import net.jasperfx.weasel.Phase
+import net.jasperfx.weasel.RetryPolicy
 import net.jasperfx.weasel.RowCursor
 import net.jasperfx.weasel.TransactionStrategy
 import net.jasperfx.weasel.UnitOfWork
@@ -30,6 +33,13 @@ internal interface SessionLifetime {
 
     /** Write [unitOfWork] and, where the lifetime owns the transaction, commit it. Throws when nothing was committed. */
     fun commit(unitOfWork: UnitOfWork)
+
+    /**
+     * A save failed in a before-save listener, or in [commit]. A transaction that outlives the save must not commit
+     * after that, whatever its owner does with the exception: a listener may have handed work to the transaction
+     * itself (a publication, a callback for its commit) that the save it belongs to did not follow.
+     */
+    fun saveFailed(e: Throwable) {}
 
     /** Run [action] once the transaction [commit] wrote into has really committed. */
     fun afterCommit(action: Runnable)
@@ -201,7 +211,9 @@ internal class HeldTransactionLifetime(
     private val timeoutMillis: Long,
 ) : SessionLifetime {
     private var connection: Connection? = null
-    private val executor = BatchExecutor(store.ownedTransactions, store.writePolicy).also {
+
+    /** The store's rules for what a failure means, and one attempt. */
+    private val executor = BatchExecutor(HeldTransaction(), RetryPolicy(maxAttempts = 1, rules = store.writePolicy.rules)).also {
         it.observer = store.options.observer
         it.commandTimeoutMillis = timeoutMillis
         it.sqlLogger = store.sqlLogger
@@ -238,15 +250,45 @@ internal class HeldTransactionLifetime(
     override fun executeRead(batch: BatchedQuery) = batch.executeOn(connection())
 
     override fun commit(unitOfWork: UnitOfWork) {
-        val transaction = CallerOwnedTransaction(connection())
+        unitOfWork.build()
         try {
-            executor.executeOn(transaction, unitOfWork)
-            transaction.commit()
+            // nothing to send is no command, and still ends the transaction
+            if (unitOfWork.pageCount == 0) connection().commit() else executor.execute(unitOfWork)
         } catch (e: Throwable) {
             release(e)
             throw e
         }
         release(null)
+    }
+
+    /**
+     * The session's own transaction as the executor's: a save writes into it and commits it, so the observer hears
+     * a save that ends here, committed or refused at the COMMIT, as it hears one at read committed (#15).
+     * [Phase.Acquire] is immediate when the session holds its connection already. Rolling back and giving the
+     * connection back are [release]'s.
+     */
+    private inner class HeldTransaction : TransactionStrategy {
+        override fun ownsTransaction(): Boolean = true
+
+        override fun <R> inTransaction(ctx: AttemptContext, attempt: Int, work: ConnectionWork<R>): R {
+            val observer = ctx.observer
+            ctx.phase = Phase.Acquire
+            observer.phaseStarted(Phase.Acquire, attempt)
+            val transaction = CallerOwnedTransaction(connection())
+            val result = transaction.inTransaction(ctx, attempt, work)
+            // reported before the phase moves, as OwnedTransactions does
+            observer.phaseStarted(Phase.Commit, attempt)
+            ctx.phase = Phase.Commit
+            transaction.commit()
+            ctx.phase = Phase.AfterCommit
+            observer.phaseStarted(Phase.AfterCommit, attempt)
+            return result
+        }
+
+        override fun <R> read(attempt: Int, work: ConnectionWork<R>): R = work.run(connection())
+
+        override fun afterCommit(ctx: AttemptContext, action: Runnable): Unit =
+            throw UnsupportedOperationException("a session runs its after-commit work once its save returned")
     }
 
     override fun afterCommit(action: Runnable) = action.run()
@@ -303,6 +345,12 @@ internal class BoundLifetime(
     private val timeoutMillis: Long,
     private val kind: CommandKind,
 ) : SessionLifetime {
+    /** The first save that failed in the attempt: the pipeline does not commit it, whatever the handler did with the exception. */
+    var failure: Throwable? = null
+        private set
+
+    override fun saveFailed(e: Throwable) { if (failure == null) failure = e }
+
     override fun newBatch(): BatchedQuery {
         val batch = BatchedQuery(store.ownedTransactions, store.readPolicy, store.compositeCache)
         batch.commandTimeoutMillis = timeoutMillis
@@ -385,14 +433,11 @@ internal class JoinedLifetime(
             it.sqlLogger = store.sqlLogger
             executor = it
         }
-        try {
-            ex.execute(unitOfWork)
-        } catch (e: Throwable) {
-            if (failure == null) failure = e
-            throw e
-        }
+        ex.execute(unitOfWork)
         saves++
     }
+
+    override fun saveFailed(e: Throwable) { if (failure == null) failure = e }
 
     override fun afterCommit(action: Runnable) = strategy.afterCommit(context, action)
 

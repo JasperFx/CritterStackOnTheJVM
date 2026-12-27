@@ -13,6 +13,12 @@ object Accounts : Decider<Accounts.Command, Accounts.State> {
     data class Deposit(override val stream: UUID, val amount: Long) : Command
     data class Withdraw(override val stream: UUID, val amount: Long) : Command
 
+    /** The classes of the events, for whoever is told of them: the decider itself reads and writes JSON. */
+    class Opened
+    data class Deposited(val amount: Long)
+    data class Withdrawn(val amount: Long)
+    @JvmField val EVENT_TYPES: List<Class<*>> = listOf(Opened::class.java, Deposited::class.java, Withdrawn::class.java)
+
     data class State(val opened: Boolean = false, val balance: Long = 0, val events: Int = 0)
 
     class InsufficientFunds(msg: String) : DomainException(msg)

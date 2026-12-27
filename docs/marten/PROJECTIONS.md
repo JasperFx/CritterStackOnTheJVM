@@ -119,7 +119,7 @@ each. The writes are in the composite that appends the events, behind them.
 3.38.1 drops an event from a slice that already holds one of the same id. After a fan-out before the grouping, or a
 second fan-out, that loses children: of the children 1, 1, 2 of one event Marten stores `[1]` and the JVM `[1, 1, 2]`
 (measured, `ProjectionInteropTests`; `a_fan_out_keeps_every_child_where_JasperFx_can_lose_some` pins the JVM's). The
-rule is in one place, `EventSlice` in `jasperfx`. **The owner has not confirmed this difference.**
+rule is in one place, `EventSlice` in `jasperfx`. The owner's decision (2026-12-26): "Keep every child".
 
 ## Event projections
 
@@ -214,10 +214,11 @@ holds the weasel table itself.
   JasperFx/marten#6468). The JVM's function for such a table therefore has another text than Marten's, and each
   runtime's migration replaces the other's: share a table under a lower-case name.
 - **Two event types that would share a function are refused** when the store is built. The function's name has the event
-  type's simple name, so `sales.OrderPlaced` and `web.OrderPlaced` in one table collide. Marten 10.7.0 replaces the
-  first function with the second and writes the first event with the second one's mapping, with no error (measured,
-  [JasperFx/marten#6468](https://github.com/JasperFx/marten/issues/6468)). The owner's decision (2026-12-26): "do not recreate the Marten bug". The refusal
-  names both types and the function; give one class another name, or a table of its own.
+  type's simple name, so `sales.OrderPlaced` and `web.OrderPlaced` in one table collide. Marten 10.7.0 lets one
+  function replace the other and writes both events with the mapping that is left, with no error; which one is left
+  differs from process to process (measured, [JasperFx/marten#6468](https://github.com/JasperFx/marten/issues/6468)).
+  The owner's decision (2026-12-26): "do not recreate the Marten bug". The refusal names both types and the function;
+  give one class another name, or a table of its own.
 - **The statements are built with the store.** Marten builds them while it lists its schema objects: under
   `AutoCreate.None`, in a process where nothing has listed them, every save with an event of the projection fails
   (measured, JasperFx/marten#6468).
@@ -274,7 +275,7 @@ is the eighteenth.
 ## Where the JVM differs from Marten 10.7.0
 
 1. **Appending from an inline projection is refused**, where Marten loses the event.
-2. **Fan-out keeps every child** (jasperfx#1521).
+2. **Fan-out keeps every child** (jasperfx#1521), by the owner's decision.
 3. **No conventional methods on a multi-stream projection or an event projection:** `evolve`, `apply` or handlers.
 4. **A projection is registered on the builder**, and a built store's graph is fixed.
 5. **Snapshots registered next to one another share one read.**

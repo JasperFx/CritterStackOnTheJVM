@@ -18,6 +18,8 @@ import net.jasperfx.events.TenancyStyle
 import net.jasperfx.events.ArchivedStreamException
 import net.jasperfx.events.EventDeserializationFailureException
 import net.jasperfx.events.UnknownEventTypeException
+import net.jasperfx.events.tags.DcbTagMembers
+import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.internal.ClassLookup
 import net.jasperfx.marten.EventMetadataOptions
 import net.jasperfx.marten.EventStoreOptions
@@ -40,6 +42,7 @@ import net.jasperfx.weasel.CommandException
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
 import net.jasperfx.weasel.PgArrays
+import net.jasperfx.weasel.PooledStringArray
 import net.jasperfx.weasel.QueryHandler
 import net.jasperfx.weasel.SqlStates
 import net.jasperfx.weasel.StatementResult
@@ -61,57 +64,6 @@ import java.util.UUID
 internal interface EventOperation
 
 /**
- * The store's event registry: Marten's `EventGraph` as JasperFx's `EventRegistry` sees it. The append mode is the
- * store's: Marten's default, `QuickWithServerTimestamps`, where the timestamps come from the store's clock, or
- * `Quick`.
- */
-internal class StoreEventRegistry(
-    options: EventStoreOptions,
-    private val streamIdTypes: Set<Class<*>>,
-    private val aggregateTypes: () -> Collection<Class<*>>,
-) : EventRegistry() {
-    init {
-        streamIdentity(options.streamIdentity)
-        appendMode(options.appendMode)
-        clock(options.clock)
-        // Marten names a type where it is added: each registered type under the style of its own call
-        for (type in options.eventTypes) {
-            namingStyle(options.eventTypeNamingStyles[type] ?: options.namingStyle)
-            addEventType(type)
-        }
-        namingStyle(options.namingStyle)
-        for ((type, alias) in options.eventTypeAliases) mapEventType(type, alias)
-    }
-
-    /** Marten's `EventGraph.BuildEvent`: an event the application wrapped itself keeps its own id, time and metadata. */
-    override fun buildEvent(eventData: Any): Event<*> {
-        assertNotAStreamId(if (eventData is Event<*>) eventData.data() else eventData)
-        if (eventData !is Event<*>) return super.buildEvent(eventData)
-        eventData.data()?.let { assertEventData(it) }
-        val mapping = eventMappingFor(eventData.eventType())
-        eventData.eventTypeName(mapping.eventTypeName())
-        eventData.javaTypeName(mapping.javaTypeName())
-        return eventData
-    }
-
-    /** A value of a declared stream id type is never an event: it is the id, in the place of an event. */
-    private fun assertNotAStreamId(data: Any?) {
-        if (data == null || data.javaClass !in streamIdTypes) return
-        throw IllegalArgumentException(
-            "A ${data.javaClass.typeName} cannot be appended as an event: it is a stream id type of this store " +
-                "(events.streamIdType). The stream id comes first in the call, and the events follow it.",
-        )
-    }
-
-    /** Marten's `EventGraph.AliasFor`: the class's short name as a table alias (`InteropTrip` is `interop_trip`). */
-    override fun aliasFor(aggregateType: Class<*>): String = EventTypeNames.toTableAlias(aggregateType.simpleName)
-
-    /** Marten's `EventGraph.FindAggregateType`: the registered aggregate type of that alias, whatever its case. */
-    override fun findAggregateType(aggregateTypeName: String): Class<*>? =
-        aggregateTypes().firstOrNull { aggregateTypeName.equals(aggregateAliasFor(it), ignoreCase = true) }
-}
-
-/**
  * The event store of one `DocumentStore`: its registry, the names of its schema objects, and what a session writes
  * and reads with them (#8). One per store, with no state beyond lookups that are written once per type.
  *
@@ -124,31 +76,10 @@ internal class EventStorage(
     private val options: StoreOptions,
     val serializer: StoreSerializer,
     private val database: MartenDatabase,
+    val registry: StoreEventRegistry,
 ) {
     val settings: EventStoreOptions = options.events
     val isGuid: Boolean = settings.streamIdentity == StreamIdentity.AS_GUID
-
-    // The declared stream id types (events.streamIdType), each with the read that unwraps it by the document id
-    // rule. Checked and fixed when the store is built.
-    private val streamIdTypes: Map<Class<*>, (Any) -> Any?> = declaredStreamIdTypes()
-
-    val registry: StoreEventRegistry = StoreEventRegistry(settings, streamIdTypes.keys) { options.projections.aggregateTypes }
-
-    init {
-        // JasperFx's AssertValidity: the events a projection says it reads are event types of the store, so an event
-        // it wrote in another process is read as its class
-        for (source in options.projections.all()) {
-            if (source !is EventFilterable) continue
-            for (type in source.includedEventTypes()) {
-                // an interface or an abstract class a handler takes is no event's class; a sealed one names them
-                if (!type.isSealed && (type.isInterface || java.lang.reflect.Modifier.isAbstract(type.modifiers))) continue
-                registry.addEventType(type)
-            }
-        }
-        for (type in streamIdTypes.keys) require(!registry.isEventTypeRegistered(type)) {
-            "${type.name} is declared as a stream id type (events.streamIdType) and registered as an event type: it is one or the other"
-        }
-    }
 
     val conjoined: Boolean = settings.tenancyStyle == TenancyStyle.CONJOINED
 
@@ -187,6 +118,11 @@ internal class EventStorage(
 
     // The member a live aggregate's version is written to, by aggregate type; NO_MEMBER for a type with none.
     private val versions = ClassLookup<DocumentMember>()
+
+    val dcbConflictScope: DcbConflictScope = settings.dcbConflictScope
+
+    /** What a save writes for the tags of its events (#51), or null for a store with no tag type. */
+    val tags: EventTagStorage? = registry.tagTypes().takeIf { it.isNotEmpty() }?.let { EventTagStorage(this, schema, it) }
 
     /** The event tables and functions exist before the first statement that uses them: Marten's `EnsureStorageExists(typeof(IEvent))`. */
     fun ensureStorage() = database.ensureStorage(EventEnvelope::class.java)
@@ -233,7 +169,7 @@ internal class EventStorage(
     private fun streamIdOf(streamId: Any, reading: Boolean): Any {
         if (streamId is UUID || streamId is String) return streamId
         val type = streamId.javaClass
-        val unwrap = streamIdTypes[type] ?: throw IllegalArgumentException(
+        val unwrap = registry.streamIdTypes[type] ?: throw IllegalArgumentException(
             if (reading) {
                 "A ${type.typeName} was given where the stream id is expected. A stream is read by its UUID or its String key, " +
                     "or by a value of a declared stream id type. If ${type.typeName} is the type of a stream id, declare it " +
@@ -245,28 +181,6 @@ internal class EventStorage(
             },
         )
         return unwrap(streamId) ?: throw IllegalArgumentException("The ${type.typeName} given as the stream id wraps null")
-    }
-
-    /** Each declared stream id type with its unwrapping read; a type that cannot name this store's streams is refused. */
-    private fun declaredStreamIdTypes(): Map<Class<*>, (Any) -> Any?> {
-        val declared = LinkedHashMap<Class<*>, (Any) -> Any?>()
-        for (type in settings.streamIdTypes) {
-            val (kind, unwrap) = DocumentIdentity.wrapperOf(type) ?: throw IllegalArgumentException(
-                "${type.name} cannot be a stream id type (events.streamIdType): a stream id type wraps exactly one UUID or one " +
-                    "String (a record with one component, or a class with one field)",
-            )
-            if (isGuid) require(kind == IdColumnType.UUID) {
-                "${type.name} cannot be a stream id type of this event store, which names its streams by a UUID " +
-                    "(events.streamIdentity = AS_GUID): what it wraps is a ${kind.sqlType} column's value. Declare a type that wraps a UUID, or set " +
-                    "events.streamIdentity to AS_STRING"
-            } else require(kind == IdColumnType.STRING) {
-                "${type.name} cannot be a stream id type of this event store, which names its streams by a string " +
-                    "(events.streamIdentity = AS_STRING): what it wraps is a ${kind.sqlType} column's value. Declare a type that wraps a String, or set " +
-                    "events.streamIdentity to AS_GUID"
-            }
-            declared[type] = unwrap
-        }
-        return java.util.Collections.unmodifiableMap(declared)
     }
 
     /** Marten's `assertStreamTypeDeclared`: under `useMandatoryStreamTypeDeclaration` a start names its stream type. */
@@ -282,12 +196,15 @@ internal class EventStorage(
      * `QuickEventAppender.registerOperationsForStreams`. A start under the `Quick` mode is the stream's row and
      * then one insert per event, each returning its sequence; everything else is one call of the function.
      */
-    fun addAppendOperations(stream: StreamAction, unitOfWork: UnitOfWork) {
+    fun addAppendOperations(stream: StreamAction, unitOfWork: UnitOfWork, tagWrites: EventTagWrites?) {
         if (startsInsertTheStream && stream.actionType() == StreamActionType.START) {
             unitOfWork.add(InsertStream(this, stream))
             for (event in stream.events()) unitOfWork.add(InsertEvent(this, stream, event))
+            tagWrites?.add(stream, null)
         } else {
-            unitOfWork.add(AppendEvents(this, stream, unitOfWork))
+            val append = AppendEvents(this, stream, unitOfWork)
+            unitOfWork.add(append)
+            tagWrites?.add(stream, append)
         }
     }
 
@@ -373,6 +290,46 @@ internal class EventStorage(
         if (!metadata.causationIdEnabled) filters.remove(EventQueryFilter.CAUSATION_ID)
         if (!metadata.userNameEnabled) filters.remove(EventQueryFilter.USER_NAME)
         Collections.unmodifiableSet(filters)
+    }
+
+    /** The registered tag type, or a refusal that says how to register it. */
+    fun tagTypeOf(tagType: Class<*>): EventTagType = tags?.ordinalOf(tagType)?.takeIf { it >= 0 }?.let { tags.types[it] }
+        ?: throw IllegalStateException(
+            "Tag type ${tagType.name} is not registered. Call events.registerTagType(${tagType.simpleName}.class) first.")
+
+    /** The events a tag query selects: Marten's `QueryByTagsAsync`. */
+    fun eventsByTags(query: EventTagQuery, tenantId: String, includeTags: Boolean): QueryHandler<List<Event<*>>> =
+        EventsByTags(this, TagConditions(this, query), tenantId, includeTags)
+
+    /** Whether a tag query selects an event: Marten's `EventsExistAsync`. */
+    fun eventsExist(query: EventTagQuery, tenantId: String): QueryHandler<Boolean> = TaggedEventsExist(this, TagConditions(this, query), tenantId)
+
+    /** The where clause of every read by tags, over `mt_events as d`: archived and skipped events are left out. */
+    fun appendTaggedEvents(builder: CommandBuilder, conditions: TagConditions, tenantId: String): CommandBuilder {
+        conditions.appendTo(builder, "d", tenantId)
+        if (conjoined) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
+        return builder.append(" and d.is_archived = FALSE and d.is_skipped = FALSE")
+    }
+
+    /** [appendTaggedEvents] of a boundary: only the events its aggregate reads. The fetch selects them, and a save may count them again. */
+    fun appendBoundaryEvents(builder: CommandBuilder, boundary: BoundaryRead): CommandBuilder {
+        appendTaggedEvents(builder, boundary.conditions, boundary.tenantId)
+        val names = boundary.eventTypeNames ?: return builder
+        return builder.append(" and d.type = any(").appendParameter(names).append("::varchar[])")
+    }
+
+    /** What `fetchForWritingByTags` is about to read for an aggregate of [type]: Marten's `FetchForWritingByTagsHandler`. */
+    fun boundary(type: Class<*>, query: EventTagQuery, tenantId: String): BoundaryRead =
+        BoundaryRead(TagConditions(this, query), tenantId, eventTypeNamesReadBy(type))
+
+    /**
+     * The names under which the events an aggregate of [type] handles are stored, or null when it handles every event
+     * or one it knows by a base class or an interface alone: Marten's `resolveAggregatorEventTypeNames`.
+     */
+    private fun eventTypeNamesReadBy(type: Class<*>): Array<String?>? {
+        val handled = evolverFor(type).handledEventTypes()
+        if (handled.isEmpty() || handled.any { it == Any::class.java || it.isInterface || Modifier.isAbstract(it.modifiers) }) return null
+        return handled.map { registry.eventMappingFor(it).eventTypeName() }.distinct().toTypedArray()
     }
 
     /** One page of the events [query] matches, with the number it matches: Marten's `QueryEventsAsync`. */
@@ -501,8 +458,33 @@ internal class EventStorage(
         return event
     }
 
+    /**
+     * [event], whose body is JSON the command pipeline appended, with the tags its data names (#51). The data is read
+     * only for a type that can have some: a registered one with a `@DcbTag` member, or any registered one of a store with tag rules.
+     */
+    fun tagSerialized(event: Event<*>): Event<*> {
+        if (tags == null) return event
+        val mapping = registry.eventMappingForAlias(event.eventTypeName()) ?: return event
+        if (DcbTagMembers.of(mapping.eventType()).isEmpty() && registry.tagRules().isEmpty()) return event
+        val typed = mapping.wrap(serializer.fromJson((event.data() as SerializedEventBody).json, mapping.eventType()))
+        registry.applyEventTags(typed)
+        typed.tags()?.forEach { event.addTag(it) }
+        return event
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun readHeaders(json: String): Map<String, Any?> = serializer.fromJson(json, LinkedHashMap::class.java) as Map<String, Any?>
+
+    /**
+     * [event] with its data: an event that came as JSON ([SerializedEventBody]) gets the object of the class its type
+     * name is registered for, in place, so that whoever holds the event sees what the save does to it.
+     */
+    fun withData(event: Event<*>): Event<*> {
+        val body = event.data() as? SerializedEventBody ?: return event
+        val mapping = registry.eventMappingForAlias(event.eventTypeName()) ?: throw UnknownEventTypeException(event.eventTypeName())
+        @Suppress("UNCHECKED_CAST")
+        return (event as Event<Any>).data(serializer.fromJson(body.json, mapping.eventType()))
+    }
 
     // ---- aggregating ----
 
@@ -521,6 +503,20 @@ internal class EventStorage(
         var snapshot: T? = state
         for (event in events) snapshot = evolver.evolve(snapshot, id, session, event)
         if (snapshot != null) stamp(type, snapshot, identity, events[events.size - 1].version())
+        return snapshot
+    }
+
+    /**
+     * [events] of any number of streams applied in order to a new aggregate of [type], or null for no events:
+     * Marten's `AggregateByTagsAsync`. There is no one stream, so no id is handed to the evolver or written to the
+     * aggregate; its version member gets the last event's version, as in JasperFx.
+     */
+    fun <T : Any> aggregateTagged(type: Class<T>, events: List<Event<*>>, session: ProjectionSession): T? {
+        if (events.isEmpty()) return null
+        val evolver = evolverFor(type)
+        var snapshot: T? = null
+        for (event in events) snapshot = evolver.evolve(snapshot, null, session, event)
+        if (snapshot != null) stampVersion(type, snapshot, events[events.size - 1].version())
         return snapshot
     }
 
@@ -625,7 +621,7 @@ internal class EventStorage(
  * for a start and for an append alike in the default append mode.
  *
  *     mt_quick_append_events(stream, stream_type, tenantid, event_ids, event_types, dotnet_types, bodies, bdatas,
- *         [causation_ids, correlation_ids, headers, user_names,] timestamps, expected_version) returns bigint[]
+ *         [causation_ids, correlation_ids, headers, user_names,] timestamps, [tag_…_values,] expected_version) returns bigint[]
  *
  * - `stream_type` is the aggregate's alias, or null when the stream was given no aggregate type;
  * - `dotnet_types` holds each event's Java class name: .NET reads an event by its alias, and the JVM falls back to
@@ -656,8 +652,17 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
     private val correlationIds = if (storage.metadata.correlationIdEnabled) unitOfWork.rentals.rentStrings(count) else null
     private val headers = if (storage.metadata.headersEnabled) unitOfWork.rentals.rentStrings(count) else null
     private val userNames = if (storage.metadata.userNameEnabled) unitOfWork.rentals.rentStrings(count) else null
+    // the first tag of each type of each event, by tag type in the order of the function's parameters (#51); filled by
+    // [EventTagWrites] once the save's inline projections have run
+    internal val tagValues: Array<PooledStringArray>? =
+        storage.tags?.let { tags -> Array(tags.types.size) { unitOfWork.rentals.rentStrings(count).also { values -> for (i in 0 until count) values[i] = null } } }
     private val decoded = LongArray(count + 1)
     private var read = false
+
+    // the command pipeline's events come as JSON already, and that JSON is what is stored: kept now, because a
+    // listener that asks for the events gets the data in its place ([EventStorage.withData])
+    private val serialized: Array<String?>? =
+        if (count > 0 && stream.events()[0].data() is SerializedEventBody) Array(count) { (stream.events()[it].data() as? SerializedEventBody)?.json } else null
 
     private fun readEvents() {
         val events = stream.events()
@@ -666,9 +671,7 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
             ids[i] = event.id()
             types[i] = event.eventTypeName()
             javaTypes[i] = event.javaTypeName()
-            val data = event.data()
-            // the command pipeline's events come as JSON already; everything else is written by the store's serializer
-            bodies[i] = if (data is SerializedEventBody) data.json else storage.serializer.toJson(data)
+            bodies[i] = serialized?.get(i) ?: storage.serializer.toJson(event.data())
             timestamps?.set(i, storage.timestampText(event.timestamp()))
             causationIds?.set(i, event.causationId())
             correlationIds?.set(i, event.correlationId())
@@ -697,6 +700,15 @@ internal class AppendEvents(private val storage: EventStorage, val stream: Strea
         if (userNames != null) builder.appendParameter(userNames).append("::varchar[], ")
         // under the Quick mode the function takes no timestamps and stamps each event with now()
         if (timestamps != null) builder.appendParameter(timestamps).append("::timestamptz[], ")
+        if (tagValues != null) {
+            // Every tag parameter is a varchar[], and each store orders them as it registered its tag types: named, so
+            // that a function of another order takes the right values, and one of other tag types takes none
+            val tags = storage.tags!!.types
+            for (i in tagValues.indices) {
+                builder.appendIdentifier(tags[i].parameter).append(" => ").appendParameter(tagValues[i]).append("::varchar[], ")
+            }
+            builder.append("expected_version => ")
+        }
         val expected = stream.expectedVersionOnServer()
         if (expected == null) builder.append("null::bigint") else builder.appendParameter(expected)
         builder.append(')')
@@ -864,7 +876,8 @@ internal class InsertStream(private val storage: EventStorage, val stream: Strea
  * Npgsql cuts it. A start is the one write under `Quick` that the server does not stamp, as in Marten.
  */
 internal class InsertEvent(private val storage: EventStorage, val stream: StreamAction, private val event: Event<*>) : StorageOperation, EventOperation {
-    // read when the statement is first written, as [AppendEvents] reads its events
+    // read when the statement is first written, as [AppendEvents] reads its events; JSON that came as such is kept
+    private val serialized: String? = (event.data() as? SerializedEventBody)?.json
     private var body: String? = null
     private var timestamp: String? = null
     private var headers: String? = null
@@ -872,7 +885,7 @@ internal class InsertEvent(private val storage: EventStorage, val stream: Stream
     private fun readEvent(): String {
         timestamp = storage.timestampText(event.timestamp())
         headers = if (storage.metadata.headersEnabled) event.headers()?.let(storage.serializer::toJson) else null
-        return event.data().let { if (it is SerializedEventBody) it.json else storage.serializer.toJson(it) }.also { body = it }
+        return (serialized ?: storage.serializer.toJson(event.data())).also { body = it }
     }
 
     override val returnsRows get() = true
@@ -1042,6 +1055,9 @@ internal class EventQueryRead(
     private val streamId: UUID? = query.streamId()?.let(GuidText::tryParse)
     private val timestampFrom = query.timestampFrom()?.let(storage::timestampBound)
     private val timestampTo = query.timestampTo()?.let(storage::timestampBound)
+    private val tagConditions: TagConditions? = query.tagConditions()?.let { TagConditions(storage, it) }
+    private val tagTexts: TagTexts? = query.tagValues().takeIf { it.isNotEmpty() }?.let { TagTexts(storage, it) }
+    private val tagColumns: EventTagColumns? = if (query.includeTags()) EventTagColumns(storage) else null
     private var total = 0L
 
     /** The stream filter names a stream of the other identity: no event of this store is in such a stream. */
@@ -1056,7 +1072,9 @@ internal class EventQueryRead(
         builder.append("select count(*) as number from ").appendIdentifier(storage.eventsTable).append(" as d")
         appendWhere(builder)
         builder.startNewCommand()
-        storage.appendEventSelect(builder)
+        storage.appendEventColumns(builder.append("select "))
+        tagColumns?.appendTo(builder)
+        builder.append(" from ").appendIdentifier(storage.eventsTable).append(" as d")
         appendWhere(builder)
         // a long, where Marten's offset is an int that wraps
         builder.append(" order by d.seq_id OFFSET ").appendParameter((pageNumber - 1).toLong() * query.pageSize())
@@ -1086,6 +1104,10 @@ internal class EventQueryRead(
         }
         builder.append("d.is_archived = FALSE")
         if (storage.conjoined && query.tenantId() == null) builder.append(" and d.tenant_id = ").appendParameter(tenantId)
+        // the tags of the tenant whose events these are
+        val tagTenant = query.tenantId() ?: tenantId
+        if (tagConditions != null) tagConditions.appendTo(builder.append(" and "), "d", tagTenant)
+        tagTexts?.appendTo(builder, tagTenant)
     }
 
     override fun handle(rs: ResultSet, index: Int): PagedEvents? {
@@ -1095,7 +1117,7 @@ internal class EventQueryRead(
         }
 
         val events = ArrayList<EventEnvelope<*>>()
-        while (rs.next()) events.add(storage.readEvent(rs))
+        while (rs.next()) events.add(storage.readEvent(rs).also { tagColumns?.read(rs, it) })
         return PagedEvents(events, total, pageNumber, query.pageSize())
     }
 }

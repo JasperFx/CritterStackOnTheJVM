@@ -8,7 +8,9 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
+import org.springframework.boot.test.context.runner.AbstractApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration;
 
 import java.util.UUID;
@@ -42,8 +44,15 @@ final class BootTests {
      * them (it reads their conditions from the metadata the annotation processor wrote), and a runner always would.
      */
     static ApplicationContextRunner withoutActuator(String schema) {
+        return configured(new ApplicationContextRunner(), schema);
+    }
+
+    /** The same as a servlet application, without a server. */
+    static WebApplicationContextRunner webApplication(String schema) { return configured(new WebApplicationContextRunner(), schema); }
+
+    private static <R extends AbstractApplicationContextRunner<R, ?, ?>> R configured(R runner, String schema) {
         dropSchema(schema);
-        return new ApplicationContextRunner()
+        return runner
             .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
                 DataSourceTransactionManagerAutoConfiguration.class, TransactionAutoConfiguration.class, CritterStackAutoConfiguration.class))
             .withPropertyValues(properties(schema));

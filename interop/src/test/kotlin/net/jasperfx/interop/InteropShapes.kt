@@ -168,7 +168,7 @@ object InteropShapes {
         listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
             INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS + search + EVENT_SLICE_LIVE + EVENT_SLICE_LIVE_STRING +
             EVENT_SLICE + EVENT_SLICE_STRING + EventOptionShapes.INDEXES + AGGREGATION_EDGES + AggregationInteropShapes.names +
-            ProjectionInteropShapes.names + FlatTableShapes.names + EventOptionShapes.TENANTS
+            ProjectionInteropShapes.names + FlatTableShapes.names + EventOptionShapes.TENANTS + TagShapes.names
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix
@@ -241,9 +241,11 @@ object JvmStoreSchema {
                     // #46: the aggregates of AggregationEdgeFixtures.cs, as AggregationEdgeShapes.Configure
                     InteropShapes.AGGREGATION_EDGES -> AggregationEdgeShapes.configure(options)
                     // #46: the aggregates both runtimes fold over one another's streams, as AggregationInteropShapes in the console
-                    in AggregationInteropShapes.names, AggregationInteropShapes.GUIDS_DISCOVERED_TAGS -> AggregationInteropShapes.configure(shape, options)
+                    in AggregationInteropShapes.names -> AggregationInteropShapes.configure(shape, options)
                     // #50: inline projections beyond a single stream, as ProjectionInteropShapes in the console
                     in ProjectionInteropShapes.names -> ProjectionInteropShapes.configure(shape, options)
+                    // #51: tag types and their tables, as TagShapes in the console
+                    in TagShapes.names -> TagShapes.configure(shape, options)
                     // #50: inline flat tables, as FlatTableShapes in the console
                     in FlatTableShapes.names -> FlatTableShapes.configure(shape, options)
                     // #43: event metadata in each combination, the indexes on the event tables, the event type names
@@ -287,7 +289,7 @@ object JvmStoreSchema {
                     // set where the shape's documents are, above: the event types, and the stream identity of the keyed shape
                     InteropShapes.EVENT_SLICE_LIVE, InteropShapes.EVENT_SLICE_LIVE_STRING,
                     InteropShapes.EVENT_SLICE, InteropShapes.EVENT_SLICE_STRING, InteropShapes.AGGREGATION_EDGES, in AggregationInteropShapes.names,
-                    AggregationInteropShapes.GUIDS_DISCOVERED_TAGS, in ProjectionInteropShapes.names, in FlatTableShapes.names,
+                    in ProjectionInteropShapes.names, in FlatTableShapes.names, in TagShapes.names,
                     in EventOptionShapes.names -> {}
                     InteropShapes.METADATA -> events.enableAllMetadata()
                     InteropShapes.STRING_STREAMS -> events.streamIdentity(StreamIdentity.AS_STRING)

@@ -862,9 +862,9 @@ class InlineMultiStreamProjectionTests : OneOffConfigurationsContext("projection
     /**
      * JasperFx/jasperfx#1521: every child of a fanned-out event is applied. JasperFx 3.38.1 starts `ApplyFanOutRules`
      * with `Distinct()` over events that are equal by data type and id, and every child has its parent's id, so
-     * after a fan-out before grouping the three movements of one journey become the first of them. The owner has not
-     * confirmed the difference. It is in one place, `EventSlice.applyFanOutRules` (a slice holds an event once by
-     * being the same object), and this test and `FanOutTests` in `jasperfx` hold it.
+     * after a fan-out before grouping the three movements of one journey become the first of them. The owner
+     * decided to keep every child (2026-12-26). It is in one place, `EventSlice.applyFanOutRules` (a slice holds an
+     * event once by being the same object), and this test and `FanOutTests` in `jasperfx` hold it.
      */
     @ParameterizedTest
     @EnumSource(FanoutMode::class)

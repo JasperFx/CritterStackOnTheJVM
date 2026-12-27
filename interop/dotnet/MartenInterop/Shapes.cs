@@ -205,8 +205,6 @@ public static class Shapes
             AggregationInteropShapes.Keys),
         new("aggregation-interop-string-quick", "aggregation-interop-string with Events.AppendMode = Quick.",
             o => { AggregationInteropShapes.Keys(o); o.Events.AppendMode = EventAppendMode.Quick; }),
-        new("aggregation-interop-discovered-tags", "aggregation-interop with Events.AutoDiscoverTagTypes left on, Marten's default.",
-            AggregationInteropShapes.GuidsWithDiscoveredTags),
 
         // #50: inline projections beyond a single stream, for both stream identities, and two projections the
         // harness records what Marten does with, in a shape of the console only: one that appends events, which the
@@ -228,6 +226,9 @@ public static class Shapes
 
         // Event metadata in each combination, the indexes on the event tables and the event type names (#43)
         .. EventOptionShapes.All(),
+
+        // Tagged events, their tag tables and their boundaries (#51)
+        .. TagShapes.All(),
     ];
 
     /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>

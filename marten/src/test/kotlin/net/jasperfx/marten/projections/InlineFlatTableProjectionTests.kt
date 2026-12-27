@@ -744,7 +744,7 @@ class FlatTableProjectionRegressionTests : FlatTableContext("projections_flat_re
         assertEquals(emptyList<Any>(), FlatRows.all(schemaName, "extra_column"))
     }
 
-    /** Marten 10.7.0 gives both one function and writes the first event with the second mapping (JasperFx/marten#6468, `FlatTableInteropTests`). */
+    /** Marten 10.7.0 gives both one function and writes both events with one mapping (JasperFx/marten#6468, `FlatTableInteropTests`). */
     @Test
     fun two_event_types_of_one_simple_name_are_refused_when_the_store_is_built() {
         val refused = assertThrows(InvalidProjectionException::class.java) { store(SameSimpleNames()) }

@@ -23,7 +23,7 @@ import javax.sql.DataSource
  * Spike 2 Q2 + Q4's harness: spike 1's fault injections through mode A (owned), mode B (pipeline-started Spring
  * transaction) and mode C (joined). Each fault fires on attempt 1 only. Shared by `critterstack-spring`'s
  * FaultMatrixTests (Q2, no Modulith) and `critterstack-spring-modulith`'s ModulithFaultMatrixTests (Q4), which
- * passes [modulith] for its event sink and its publication and listener counts.
+ * passes [modulith] for its session listener and its publication and listener counts.
  *
  * [main] and [tiny] (a pool of 1, for exhaustion) are Spring contexts with a DataSource, a PlatformTransactionManager
  * and a [JoinedService]; [direct] is a DataSource outside Spring.
@@ -34,9 +34,9 @@ class FaultMatrix(
     private val direct: DataSource,
     private val modulith: Modulith? = null,
 ) {
-    /** What the Modulith rows add: the event sink, and the publication rows and listener deliveries for a stream. */
+    /** What the Modulith rows add: the session listener, and the publication rows and listener deliveries for a stream. */
     interface Modulith {
-        fun sink(ctx: ApplicationContext): CommandPipeline.EventSink
+        fun sessionListener(ctx: ApplicationContext): DocumentSessionListener
         fun publications(stream: UUID): Long
         fun received(ctx: ApplicationContext, stream: UUID): Long
     }
@@ -102,7 +102,8 @@ class FaultMatrix(
         val ds = ctx.getBean(DataSource::class.java)
         val stream = UUID.randomUUID()
         PipelineStore.pipeline(direct).handle(Accounts, Accounts.Open(stream))
-        val p = PipelineStore.pipeline(ds, PipelineOptions.builder().isolation(fault.iso).build())
+        val listeners = if (withModulith) listOf(checkNotNull(modulith) { "this matrix has no Modulith" }.sessionListener(ctx)) else emptyList()
+        val p = PipelineStore.pipeline(ds, PipelineOptions.builder().isolation(fault.iso).build(), listeners)
         var firstFailure = "–"; var firstOutcome = "–"
         // The fault hooks and the failure record, through the StoreObserver (#10). Mode C reports no Acquire or Commit
         // phase (the caller owns both), as before; its commit fault is a Spring synchronization below.
@@ -120,7 +121,6 @@ class FaultMatrix(
             })
             fault.beforeAppend(attempt, conn, stream)
         }
-        if (withModulith) p.eventSink = checkNotNull(modulith) { "this matrix has no Modulith" }.sink(ctx)
         when (mode) {
             "A" -> {}
             "B" -> p.transactions = SpringStartedTransactions(ctx.getBean(PlatformTransactionManager::class.java), ds, fault.iso)

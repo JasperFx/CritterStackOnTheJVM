@@ -5,27 +5,34 @@ import net.jasperfx.critterstack.spring.JoinedTransactions;
 import net.jasperfx.critterstack.spring.SpringStartedTransactions;
 import net.jasperfx.critterstack.spring.TransactionBoundSession;
 import net.jasperfx.critterstack.spring.boot.BootTests.Order;
-import net.jasperfx.critterstack.spring.modulith.SpringEventSink;
+import net.jasperfx.critterstack.spring.modulith.PublishIncomingEventsBeforeCommit;
 import net.jasperfx.marten.CommandPipeline;
 import net.jasperfx.marten.DocumentSession;
 import net.jasperfx.weasel.AmbientTransactionException;
 import net.jasperfx.weasel.testing.Db;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.orm.jpa.JpaTransactionManager;
+import org.springframework.orm.jpa.support.OpenEntityManagerInViewFilter;
+import org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -111,6 +118,39 @@ class TransactionModeTests {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void mode_b_warns_of_open_in_view_in_a_jpa_application(CapturedOutput output) {
+        String warning = "Set spring.jpa.open-in-view=false.";
+        WebApplicationContextRunner web = BootTests.webApplication("boot_open_in_view").withConfiguration(AutoConfigurations.of(HibernateJpaAutoConfiguration.class));
+
+        // nothing to warn of: open-in-view off, a mode that runs nothing again, and no web layer
+        web.withPropertyValues(MODE + "spring-started", "spring.jpa.open-in-view=false").run(context -> assertThat(context).hasNotFailed());
+        web.withPropertyValues(MODE + "joined").run(context -> assertThat(context).hasNotFailed().hasSingleBean(OpenEntityManagerInViewInterceptor.class));
+        web.run(context -> assertThat(context).hasNotFailed().hasSingleBean(OpenEntityManagerInViewInterceptor.class));
+        BootTests.application("boot_open_in_view").withConfiguration(AutoConfigurations.of(HibernateJpaAutoConfiguration.class))
+            .withPropertyValues(MODE + "spring-started").run(context -> assertThat(context).hasNotFailed());
+        assertThat(output).doesNotContain(warning);
+
+        // Boot's default, and the command runs all the same
+        web.withPropertyValues(MODE + "spring-started").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(storeThrough(context.getBean(CommandPipeline.class), Order.of("web"))).isTrue();
+        });
+        assertThat(output.toString().split(Pattern.quote(warning), -1)).as("one warning").hasSize(2);
+        assertThat(output).contains("WARN").contains("critterstack.transactions.mode is 'spring-started'");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void mode_b_warns_of_an_open_in_view_filter_of_the_applications_own(CapturedOutput output) {
+        BootTests.webApplication("boot_open_in_view").withConfiguration(AutoConfigurations.of(HibernateJpaAutoConfiguration.class))
+            .withBean(OpenEntityManagerInViewFilter.class).withPropertyValues(MODE + "spring-started").run(context -> {
+                assertThat(context).hasNotFailed().doesNotHaveBean(OpenEntityManagerInViewInterceptor.class);
+                assertThat(output).contains("Set spring.jpa.open-in-view=false.");
+            });
+    }
+
+    @Test
     void a_transaction_manager_of_another_data_source_is_refused() {
         for (String mode : new String[] { "spring-started", "joined" }) {
             BootTests.application("boot_other_manager").withUserConfiguration(ManagerOfAnotherDataSource.class).withPropertyValues(MODE + mode)
@@ -144,11 +184,12 @@ class TransactionModeTests {
     }
 
     @Test
-    void a_modulith_sink_is_refused_in_mode_a_only() {
-        ApplicationContextRunner sink = BootTests.application("boot_sink").withUserConfiguration(ModulithSink.class);
-        sink.run(context -> refused(context, "Spring Modulith event sink", "critterstack.transactions.mode=spring-started"));
+    void publishing_to_modulith_is_refused_in_mode_a_only() {
+        ApplicationContextRunner publishing = BootTests.application("boot_publishing").withUserConfiguration(ModulithListener.class);
+        publishing.run(context -> refused(context, "publishes the store's events to Spring Modulith", "critterstack.transactions.mode=spring-started"));
         for (String mode : new String[] { "spring-started", "joined" }) {
-            sink.withPropertyValues(MODE + mode).run(context -> assertThat(context.getBean(CommandPipeline.class).eventSink).isSameAs(context.getBean(SpringEventSink.class)));
+            publishing.withPropertyValues(MODE + mode).run(context -> assertThat(context.getBean(CommandPipeline.class).sessionOptions.getListeners())
+                .containsExactly(context.getBean(PublishIncomingEventsBeforeCommit.class)));
         }
     }
 
@@ -175,7 +216,7 @@ class TransactionModeTests {
     }
 
     @Configuration(proxyBeanMethods = false)
-    static class ModulithSink {
-        @Bean SpringEventSink sink(ApplicationEventPublisher publisher) { return new SpringEventSink(publisher, false); }
+    static class ModulithListener {
+        @Bean PublishIncomingEventsBeforeCommit events(ApplicationEventPublisher publisher) { return new PublishIncomingEventsBeforeCommit(publisher); }
     }
 }

@@ -22,7 +22,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ExtendWith(OutputCaptureExtension.class)
 class FailureAnalysisTests {
     @Configuration(proxyBeanMethods = false)
-    @EnableAutoConfiguration(exclude = { FlywayAutoConfiguration.class, HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class })
+    @EnableAutoConfiguration(exclude = { FlywayAutoConfiguration.class, HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class,
+        CritterStackModulithAutoConfiguration.class }) // its sink is refused in the mode owned: critterstack-spring-boot-starter-modulith has its tests
     static class Application { }
 
     @Component

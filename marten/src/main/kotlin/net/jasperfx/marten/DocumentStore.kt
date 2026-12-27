@@ -1,9 +1,14 @@
 package net.jasperfx.marten
 
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.events.tags.TagValuePage
+import net.jasperfx.events.tags.TagValueQuery
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.events.EventStorage
+import net.jasperfx.marten.events.TagValueListing
+import net.jasperfx.marten.events.StoreEventRegistry
+import net.jasperfx.marten.events.DeleteStream
 import net.jasperfx.marten.events.TombstoneWriter
 import net.jasperfx.marten.events.schema.EventTables
 import net.jasperfx.marten.sessions.AggregateWriteCaching
@@ -61,13 +66,16 @@ class DocumentStore private constructor(
      */
     val serializer: StoreSerializer = StoreSerializer(options.serialization)
 
-    internal val database = MartenDatabase(options, serializer)
+    /** The event types and the tag types this store knows. Built first: the schema follows from the tag types. */
+    private val eventRegistry = StoreEventRegistry(options)
+
+    internal val database = MartenDatabase(options, serializer, eventRegistry.tagTypes())
 
     /** The schema: apply, assert, migrate, export. Marten's `store.Storage`. */
     val storage: StoreStorage = StoreStorage(database)
 
     /** Cleaning and diagnostics. Marten's `store.Advanced`. */
-    val advanced: AdvancedOperations = AdvancedOperations(database, { aggregateWriteCaching.forgetEverything() }) { documents }
+    val advanced: AdvancedOperations = AdvancedOperations(database, { aggregateWriteCaching.forgetEverything() }, { events }) { documents }
 
     val storeName: String get() = options.storeName
 
@@ -83,7 +91,7 @@ class DocumentStore private constructor(
     internal val documents = DocumentStorageRegistry(database, serializer)
 
     /** The store's event side (#8): its registry, and what a session appends and reads with. */
-    internal val events = EventStorage(options, serializer, database)
+    internal val events = EventStorage(options, serializer, database, eventRegistry)
 
     /** The aggregates kept between sessions for `fetchForWriting` (#48), for the types that opted in. */
     internal val aggregateWriteCaching = AggregateWriteCaching(options)
@@ -314,6 +322,7 @@ class EventStoreStatistics(
 class AdvancedOperations internal constructor(
     private val database: MartenDatabase,
     rowsRemoved: () -> Unit,
+    private val events: () -> EventStorage,
     private val documents: () -> DocumentStorageRegistry,
 ) {
     /** Deleting data and schema objects. Marten's `store.Advanced.Clean`. */
@@ -349,6 +358,20 @@ class AdvancedOperations internal constructor(
         } catch (e: SQLException) {
             if (e.sqlState == UNDEFINED_TABLE) EventStoreStatistics(0, 0, 0) else throw e
         }
+    }
+
+    /**
+     * The values of one tag type (#51), a page at a time and in order, each with how many events carry it and the
+     * first and the last of their sequences: Marten's `IEventDatabase.FetchTagValuesAsync`, for a screen that lists
+     * them. One round trip on a connection of its own. Archived events do not count. The query's tenant narrows the
+     * listing under conjoined tenancy and names nothing otherwise.
+     *
+     * A tag type the store does not have is an [IllegalArgumentException]; a store whose event tables are not there
+     * has no values.
+     */
+    fun fetchTagValues(query: TagValueQuery): TagValuePage {
+        query.assertIsWellFormed()
+        return TagValueListing(events(), query).read(database, StartupChecks.queryTimeoutSeconds(database.options))
     }
 
     /**
@@ -503,16 +526,16 @@ class StoreCleaner internal constructor(
     }
 
     /**
-     * One statement per tenant, a chain of data-modifying CTEs as Marten's `DeleteStreamOperation` writes it, all in
-     * one round trip and one transaction. Under conjoined tenancy with no tenant given, the stream is deleted in
+     * One statement per tenant, or two on a store with event tag types, each a chain of data-modifying CTEs as Marten's
+     * `DeleteStreamOperation` writes it ([DeleteStream]), all in one round trip and one transaction. Under conjoined tenancy with no tenant given, the stream is deleted in
      * every tenant that has one with this id.
      */
     private fun deleteStream(tenantId: String?, appendStreamId: (CommandBuilder) -> Unit) {
         database.ensureStorage(EventEnvelope::class.java)
         val schema = Identifier.of(options.events.databaseSchemaName)
         val streams = EventTables.name(schema, EventTables.STREAMS)
-        val events = EventTables.name(schema, EventTables.EVENTS)
         val conjoined = options.events.tenancyStyle == TenancyStyle.CONJOINED
+        val delete = DeleteStream(schema, conjoined, database.tagTypes, appendStreamId)
         inTransaction { conn ->
             val tenants: List<String> = when {
                 !conjoined -> listOf(options.maybeCorrectTenantId(tenantId))
@@ -523,12 +546,7 @@ class StoreCleaner internal constructor(
             val builder = CommandBuilder()
             for ((index, tenant) in tenants.withIndex()) {
                 if (index > 0) builder.startNewCommand()
-                builder.append("with doomed_events as (delete from ").appendIdentifier(events).append(" where stream_id = ")
-                appendStreamId(builder)
-                if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenant)
-                builder.append(") delete from ").appendIdentifier(streams).append(" where id = ")
-                appendStreamId(builder)
-                if (conjoined) builder.append(" and tenant_id = ").appendParameter(tenant)
+                delete.appendTo(builder, tenant)
             }
             conn.prepareStatement(builder.compose(null)).use { ps ->
                 ps.queryTimeout = StartupChecks.queryTimeoutSeconds(options)

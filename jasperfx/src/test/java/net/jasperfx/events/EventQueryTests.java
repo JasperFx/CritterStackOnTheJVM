@@ -1,11 +1,14 @@
 package net.jasperfx.events;
 
+import net.jasperfx.events.tags.EventTagQuery;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,11 +22,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * implemented. The behavioral half (does it actually filter) is the shared compliance suite,
  * {@code EventQueryCompliance}.
  *
- * <p>Not ported: the facts on the two tag spellings (they join with the tags), and the two JSON round trips,
- * since {@code jasperfx} has no serializer of its own.
+ * <p>Not ported: the two JSON round trips, since {@code jasperfx} has no serializer of its own.
  */
 class EventQueryTests {
     private static final Set<EventQueryFilter> NONE = Set.of();
+
+    private record QueryManifest(String value) {}
+
+    private static EventTagQuery byManifest() { return EventTagQuery.forTag(new QueryManifest("m-1")); }
+
+    private static Set<EventQueryFilter> allBut(EventQueryFilter filter) {
+        Set<EventQueryFilter> filters = EnumSet.copyOf(EventQueryFilter.all());
+        filters.remove(filter);
+        return filters;
+    }
 
     @Test
     void specified_filters_is_none_on_an_empty_query() {
@@ -54,12 +66,14 @@ class EventQueryTests {
         assertEquals(Set.of(EventQueryFilter.TIMESTAMP_TO), EventQuery.builder().timestampTo(Instant.now()).build().specifiedFilters());
         assertEquals(Set.of(EventQueryFilter.SEQUENCE_FLOOR), EventQuery.builder().sequenceFloor(1L).build().specifiedFilters());
         assertEquals(Set.of(EventQueryFilter.SEQUENCE_CEILING), EventQuery.builder().sequenceCeiling(100L).build().specifiedFilters());
+        assertEquals(Set.of(EventQueryFilter.TAG_CONDITIONS), EventQuery.builder().tagConditions(byManifest()).build().specifiedFilters());
+        assertEquals(Set.of(EventQueryFilter.TAG_VALUES), EventQuery.builder().tagValue("manifest", "m-1").build().specifiedFilters());
     }
 
-    /** C#'s {@code a_fully_loaded_query_specifies_all_but_one_tag_spelling}, with no tag spelling to leave out. */
+    /** Every filter at once, in each of its two tag spellings: the two are exclusive, so no query specifies them all. */
     @Test
-    void a_fully_loaded_query_specifies_all() {
-        EventQuery loaded = EventQuery.builder()
+    void a_fully_loaded_query_specifies_all_but_one_tag_spelling() {
+        Supplier<EventQuery.Builder> loaded = () -> EventQuery.builder()
             .eventTypeName("a")
             .eventTypeNames("b")
             .streamId("s")
@@ -70,13 +84,54 @@ class EventQueryTests {
             .timestampFrom(Instant.now().minusSeconds(86_400))
             .timestampTo(Instant.now())
             .sequenceFloor(1L)
-            .sequenceCeiling(100L)
-            .build();
+            .sequenceCeiling(100L);
 
-        assertEquals(EventQueryFilter.all(), loaded.specifiedFilters());
+        EventQuery rich = loaded.get().tagConditions(byManifest()).build();
+        assertEquals(allBut(EventQueryFilter.TAG_VALUES), rich.specifiedFilters());
 
-        // A fully implemented store declares all and takes it.
-        assertDoesNotThrow(() -> loaded.assertFiltersAreSupported(EventQueryFilter.all()));
+        EventQuery lossy = loaded.get().tagValue("manifest", "m-1").build();
+        assertEquals(allBut(EventQueryFilter.TAG_CONDITIONS), lossy.specifiedFilters());
+
+        // A fully implemented store declares all and takes either.
+        assertDoesNotThrow(() -> rich.assertFiltersAreSupported(EventQueryFilter.all()));
+        assertDoesNotThrow(() -> lossy.assertFiltersAreSupported(EventQueryFilter.all()));
+    }
+
+    /** C#'s {@code an_empty_tag_values_dictionary_is_no_filter}. */
+    @Test
+    void an_empty_tag_values_dictionary_is_no_filter() {
+        assertEquals(NONE, EventQuery.builder().tagValues(Map.of()).build().specifiedFilters());
+    }
+
+    @Test
+    void the_two_tag_spellings_cannot_be_combined() {
+        EventQuery query = EventQuery.builder().tagConditions(byManifest()).tagValue("manifest", "m-1").build();
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, query::assertIsWellFormed);
+        assertTrue(ex.getMessage().contains("EventQuery.tagConditions"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("EventQuery.tagValues"), ex.getMessage());
+
+        // The guard rail every store calls refuses it too, ahead of what the store supports.
+        assertThrows(IllegalArgumentException.class, () -> query.assertFiltersAreSupported(EventQueryFilter.all()));
+        assertThrows(IllegalArgumentException.class, () -> query.assertFiltersAreSupported(EventQueryFilter.baseline()));
+    }
+
+    @Test
+    void either_tag_spelling_alone_is_well_formed() {
+        assertDoesNotThrow(EventQuery.builder().tagConditions(byManifest()).build()::assertIsWellFormed);
+        assertDoesNotThrow(EventQuery.builder().tagValue("manifest", "m-1").build()::assertIsWellFormed);
+        assertDoesNotThrow(EventQuery.all()::assertIsWellFormed);
+    }
+
+    @Test
+    void a_store_without_the_lossy_tag_form_refuses_it_by_name() {
+        EventQuery query = EventQuery.builder().streamId("s").tagValue("manifest", "m-1").build();
+
+        UnsupportedOperationException ex = assertThrows(UnsupportedOperationException.class,
+            () -> query.assertFiltersAreSupported(allBut(EventQueryFilter.TAG_VALUES)));
+
+        assertTrue(ex.getMessage().contains("EventQuery.tagValues"), ex.getMessage());
+        assertFalse(ex.getMessage().contains("EventQuery.streamId"), ex.getMessage());
     }
 
     @Test
@@ -88,6 +143,7 @@ class EventQueryTests {
 
         assertEquals(EnumSet.of(EventQueryFilter.TIMESTAMP_FROM, EventQueryFilter.TIMESTAMP_TO), EventQueryFilter.timestampWindow());
         assertEquals(EnumSet.of(EventQueryFilter.SEQUENCE_FLOOR, EventQueryFilter.SEQUENCE_CEILING), EventQueryFilter.sequenceWindow());
+        assertEquals(EnumSet.of(EventQueryFilter.TAG_CONDITIONS, EventQueryFilter.TAG_VALUES), EventQueryFilter.tags());
         assertEquals(EnumSet.allOf(EventQueryFilter.class), EventQueryFilter.all());
     }
 
@@ -100,14 +156,15 @@ class EventQueryTests {
 
     @Test
     void throws_not_supported_naming_exactly_the_unsupported_fields() {
-        EventQuery query = EventQuery.builder().streamId("s").timestampFrom(Instant.now()).sequenceCeiling(9L).build();
+        EventQuery query = EventQuery.builder().streamId("s").timestampFrom(Instant.now()).sequenceCeiling(9L).tagConditions(byManifest()).build();
 
-        // A store still on the pre-737 surface: the stream is fine, the two windows are not.
+        // A store still on the pre-737 surface: the stream is fine, the two windows and the tags are not.
         UnsupportedOperationException ex = assertThrows(UnsupportedOperationException.class,
             () -> query.assertFiltersAreSupported(EventQueryFilter.baseline()));
 
         assertTrue(ex.getMessage().contains("EventQuery.timestampFrom"), ex.getMessage());
         assertTrue(ex.getMessage().contains("EventQuery.sequenceCeiling"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("EventQuery.tagConditions"), ex.getMessage());
         assertFalse(ex.getMessage().contains("EventQuery.streamId"), ex.getMessage());
     }
 
@@ -146,7 +203,8 @@ class EventQueryTests {
 
     @Test
     void a_query_is_immutable_and_its_builder_copies_it() {
-        EventQuery first = EventQuery.builder().streamId("s").eventTypeNames("a").sequenceFloor(3L).pageSize(10).build();
+        EventQuery first = EventQuery.builder().streamId("s").eventTypeNames("a").sequenceFloor(3L).pageSize(10).tagValue("manifest", "m-1")
+            .includeTags(true).build();
         EventQuery second = first.toBuilder().eventTypeNames("b", "c").pageNumber(2).build();
 
         assertEquals(List.of("a"), first.eventTypeNames());
@@ -156,6 +214,9 @@ class EventQueryTests {
         assertEquals(3L, second.sequenceFloor());
         assertEquals(10, second.pageSize());
         assertEquals(2, second.pageNumber());
+        assertEquals(Map.of("manifest", "m-1"), second.tagValues());
+        assertTrue(second.includeTags());
+        assertThrows(UnsupportedOperationException.class, () -> first.tagValues().put("x", "y"));
         assertThrows(UnsupportedOperationException.class, () -> first.eventTypeNames().add("x"));
         assertThrows(UnsupportedOperationException.class, () -> first.specifiedFilters().add(EventQueryFilter.TENANT_ID));
     }

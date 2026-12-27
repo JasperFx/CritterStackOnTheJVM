@@ -2,6 +2,8 @@ package net.jasperfx.marten
 
 import net.jasperfx.events.EventAppendMode
 import net.jasperfx.events.StreamIdentity
+import net.jasperfx.events.tags.TagTypeRegistration
+import net.jasperfx.marten.events.schema.EventTagTables
 import net.jasperfx.marten.events.schema.EventFunctions
 import net.jasperfx.weasel.DbObjectName
 import net.jasperfx.weasel.Identifier
@@ -32,9 +34,8 @@ internal object StartupCheckMessages {
      * What the store knows about an `mt_quick_append_events` it found in another form than its own, for the message
      * of a failed assert; null when the function is missing or one of the forms found is the store's own.
      */
-    fun otherForm(findings: StartupChecks.Findings, options: StoreOptions): String? {
+    fun otherForm(findings: StartupChecks.Findings, options: StoreOptions, expected: QuickAppendSignature): String? {
         if (findings.quickAppendForms.isEmpty()) return null
-        val expected = QuickAppendSignature.expected(options.events)
         if (findings.quickAppendForms.any { expected.matches(it) }) return null
 
         val found = findings.quickAppendForms.first()
@@ -57,9 +58,9 @@ internal object StartupCheckMessages {
      * store's own; null when the migration did not replace the function, or replaced one with the store's own
      * parameters (a body that differed).
      */
-    fun replacedForms(migration: SchemaMigration, options: StoreOptions): String? {
+    fun replacedForms(migration: SchemaMigration, options: StoreOptions, own: QuickAppendSignature): String? {
         val function = DbObjectName(Identifier.of(options.events.databaseSchemaName), Identifier.of(EventFunctions.QUICK_APPEND))
-        val expected = QuickAppendSignature.expected(options.events).arguments
+        val expected = own.arguments
         for (delta in migration.deltas) {
             if (delta !is FunctionDelta || delta.expected.identifier != function) continue
             val actual = delta.actual ?: return null
@@ -95,7 +96,8 @@ internal object StartupCheckMessages {
  * The parameters of `mt_quick_append_events` as `pg_get_function_identity_arguments` prints them, for a store's event
  * settings, and what a different list says about the .NET store that created it. The harness (#24) measured which of
  * Marten 10's settings change this function: the append mode (no `timestamps` parameter in Rich or Quick mode),
- * `EnableBigIntEvents` (`expected_version integer`, returning `integer[]`) and the four `MetadataConfig` flags.
+ * `EnableBigIntEvents` (`expected_version integer`, returning `integer[]`), the four `MetadataConfig` flags and the
+ * event tag types, one `tag_<suffix>_values` parameter each in the order they were registered (#51).
  */
 internal class QuickAppendSignature(val arguments: String, val result: String) {
     fun matches(form: StartupChecks.QuickAppendForm): Boolean = form.arguments == arguments && form.result == result
@@ -133,12 +135,20 @@ internal class QuickAppendSignature(val arguments: String, val result: String) {
             lines += "Events.StreamIdentity = StreamIdentity." + (if (events.streamIdentity == StreamIdentity.AS_GUID) "AsGuid" else "AsString") +
                 " (the function found takes stream " + streamType + ")"
         }
-        val unknown = parameters.keys.filter { it !in KNOWN_PARAMETERS }
+        val foundTags = tagParametersOf(parameters)
+        val ownTags = tagParametersOf(parse(arguments))
+        if (foundTags != ownTags) {
+            lines += "Events.RegisterTagType: the same event tag types in the same order (this store has " + describeTags(ownTags) +
+                ", the function found " + describeTags(foundTags) + "). A strong-typed aggregate id and the type of a [DcbTag] member are " +
+                "tag types by themselves unless Events.AutoDiscoverTagTypes is off, in the order each store finds them, so name every " +
+                "tag type in both stores"
+        }
+        val unknown = parameters.keys.filter { it !in KNOWN_PARAMETERS && it !in foundTags }
         if (unknown.isNotEmpty()) {
-            lines += "parameters this store does not send: " + unknown.joinToString(", ") + " (DCB tag types, per-tenant " +
+            lines += "parameters this store does not send: " + unknown.joinToString(", ") + " (hstore tag storage, per-tenant " +
                 "partitioning and strict stream identity are not supported on the JVM yet)"
         }
-        if (lines.isEmpty()) lines += "the event settings that shape mt_quick_append_events (append mode, EnableBigIntEvents, MetadataConfig)"
+        if (lines.isEmpty()) lines += "the event settings that shape mt_quick_append_events (append mode, EnableBigIntEvents, MetadataConfig, tag types)"
         return lines
     }
 
@@ -148,7 +158,13 @@ internal class QuickAppendSignature(val arguments: String, val result: String) {
             "causation_ids", "correlation_ids", "headers", "user_names", "timestamps", "expected_version",
         )
 
-        fun expected(events: EventStoreOptions): QuickAppendSignature {
+        /** The `tag_<suffix>_values` parameters, as the catalog prints them, in order. */
+        private fun tagParametersOf(parameters: Map<String, String>): List<String> =
+            parameters.keys.filter { it.trim('"').let { name -> name.startsWith("tag_") && name.endsWith("_values") } }
+
+        private fun describeTags(parameters: List<String>): String = if (parameters.isEmpty()) "none" else parameters.joinToString(", ")
+
+        fun expected(events: EventStoreOptions, tagTypes: List<TagTypeRegistration> = emptyList()): QuickAppendSignature {
             val arguments = StringBuilder("stream ")
                 .append(if (events.streamIdentity == StreamIdentity.AS_GUID) "uuid" else "character varying")
                 .append(", stream_type character varying, tenantid character varying, event_ids uuid[], ")
@@ -159,6 +175,7 @@ internal class QuickAppendSignature(val arguments: String, val result: String) {
             if (metadata.headersEnabled) arguments.append(", headers jsonb[]")
             if (metadata.userNameEnabled) arguments.append(", user_names character varying[]")
             if (events.appendMode == EventAppendMode.QUICK_WITH_SERVER_TIMESTAMPS) arguments.append(", timestamps timestamp with time zone[]")
+            for (tag in tagTypes) arguments.append(", ").append(EventTagTables.parameterName(tag).sql).append(" character varying[]")
             arguments.append(", expected_version bigint")
             return QuickAppendSignature(arguments.toString(), "bigint[]")
         }

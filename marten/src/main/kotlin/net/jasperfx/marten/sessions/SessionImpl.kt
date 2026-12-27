@@ -1,13 +1,18 @@
 package net.jasperfx.marten.sessions
 
+import net.jasperfx.marten.events.WriteTagVersions
+import net.jasperfx.marten.events.PendingBoundaries
 import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.documents.PatchExpression
+import net.jasperfx.events.DcbConcurrencyException
 import net.jasperfx.events.Event
 import net.jasperfx.events.EventEnvelope
 import net.jasperfx.events.EventStream
 import net.jasperfx.events.StreamLockedException
 import net.jasperfx.events.StreamAction
 import net.jasperfx.events.StreamState
+import net.jasperfx.events.tags.EventBoundary
+import net.jasperfx.events.tags.EventTagQuery
 import net.jasperfx.marten.events.BatchEvents
 import net.jasperfx.marten.events.EventStoreOperations
 import net.jasperfx.marten.BatchQueryPlan
@@ -108,11 +113,18 @@ internal class Capture<T>(private val inner: QueryHandler<T>) : QueryHandler<T> 
 }
 
 /** A snapshot of a unit of work: what is pending, or what was just committed. */
-internal class ChangeSetSnapshot(operations: List<StorageOperation>, streams: List<StreamAction>) : PendingChanges {
+internal class ChangeSetSnapshot(operations: List<StorageOperation>, streams: List<StreamAction>, private val store: DocumentStore) : PendingChanges {
     private val all: List<StorageOperation> = ArrayList(operations)
     private val actions: List<StreamAction> = Collections.unmodifiableList(ArrayList(streams))
 
     override fun streams(): List<StreamAction> = actions
+
+    override fun events(): List<EventEnvelope<*>> {
+        if (actions.isEmpty()) return emptyList()
+        val events = ArrayList<EventEnvelope<*>>()
+        for (action in actions) for (event in action.events()) events.add(store.events.withData(event))
+        return Collections.unmodifiableList(events)
+    }
 
     override fun operations(): List<StorageOperation> =
         Collections.unmodifiableList(all.map { if (it is DocumentOperation) it.inner else it })
@@ -240,7 +252,10 @@ internal class SessionCore(
 
     fun pendingOperations(): List<StorageOperation> = unitOfWorkField?.operations ?: emptyList()
 
-    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear(); projected = null; aggregateWrites?.discard() }
+    fun discardPendingWork() { unitOfWorkField?.reset(); streams?.clear(); projected = null; aggregateWrites?.discard(); boundaries?.ejected() }
+
+    /** The boundaries this session read by their tags (#51), for the save that appends to check; null while it read none. */
+    var boundaries: PendingBoundaries? = null
 
     /** What this session owes the aggregate write cache (#48); null while no type it fetched for writing opted in. */
     var aggregateWrites: AggregateWrites? = null
@@ -252,6 +267,32 @@ internal class SessionCore(
     fun publishAggregateWrites() {
         val writes = aggregateWrites ?: return
         if (lifetime.transactionIsOpen) writes.discard() else writes.flush()
+    }
+
+    /** A save that wrote nothing: what was fetched goes to the cache, and the unit of work a boundary was read for is over. */
+    fun nothingToSave() {
+        boundaries?.clear()
+        publishAggregateWrites()
+    }
+
+    /**
+     * [failure] of a save, and for a boundary that lost, where it moved: Marten reads it once the save's transaction is
+     * over, on a connection of its own. In a transaction somebody else ends, that is the read of the transaction
+     * itself, which nothing has aborted. A read that fails hides nothing: the conflict is then told without it.
+     */
+    fun describe(failure: Throwable, unitOfWork: UnitOfWork): Throwable {
+        if (failure !is DcbConcurrencyException) return failure
+        val conflict = unitOfWork.operations.firstNotNullOfOrNull { (it as? WriteTagVersions)?.conflict() } ?: return failure
+        if (!conflict.isKnown) return failure
+        return try {
+            val batch = lifetime.newBatch()
+            batch.enlist(conflict)
+            if (lifetime.transactionIsOpen) lifetime.executeRead(batch) else batch.execute()
+            conflict.describe()
+        } catch (e: Exception) {
+            failure.addSuppressed(e)
+            failure
+        }
     }
 
     fun assertOpen() = check(!closed) { "This session is closed" }
@@ -365,7 +406,7 @@ internal open class SessionImpl(
 
     final override val concurrencyChecks: ConcurrencyChecks get() = core.options.concurrencyChecks
     final override val listeners: MutableList<DocumentSessionListener> get() = core.listeners
-    final override val pendingChanges: PendingChanges get() = ChangeSetSnapshot(core.pendingOperations(), core.pendingStreams())
+    final override val pendingChanges: PendingChanges get() = ChangeSetSnapshot(core.pendingOperations(), core.pendingStreams(), core.store)
 
     /** The event store on this session (#8): Marten's `session.Events`. A query session's writes are refused at the call. */
     final override val events: EventStoreOperations by lazy(LazyThreadSafetyMode.NONE) { SessionEvents(this) }
@@ -862,7 +903,7 @@ internal open class SessionImpl(
      */
     final override fun saveChanges() {
         assertWritable()
-        if (!core.hasPendingWork) return core.publishAggregateWrites()
+        if (!core.hasPendingWork) return core.nothingToSave()
         val writes = core.aggregateWrites
         if (writes == null) return save()
         try {
@@ -873,7 +914,12 @@ internal open class SessionImpl(
         }
     }
 
-    private fun save() {
+    /**
+     * What a save does before it builds its composite: the streams become statements, the operations are sorted and
+     * the before-save listeners are told. Returns whether the save has events. The command pipeline's batch replay,
+     * which sends the composite itself, calls it too.
+     */
+    internal fun prepareSave(): Boolean {
         val session = root
         val listeners = core.listeners
         val unitOfWork = core.unitOfWork
@@ -890,19 +936,30 @@ internal open class SessionImpl(
         } catch (e: Throwable) {
             // the streams stay pending, and their statements are built again at the next save
             if (events) SessionEvents.unqueue(core, unitOfWork)
+            core.lifetime.saveFailed(e)
             throw e
         } finally {
             core.eventsPrepared = false
         }
+        return events
+    }
+
+    private fun save() {
+        val session = root
+        val listeners = core.listeners
+        val unitOfWork = core.unitOfWork
+        val events = prepareSave()
         // a patch nobody added an action to has no statement to write: it is left out, and the rest is saved (marten#6361)
         unitOfWork.removeIf { it is DocumentPatch<*> && it.isEmpty }
-        if (!core.hasPendingWork) return core.publishAggregateWrites()
+        if (!core.hasPendingWork) return core.nothingToSave()
         unitOfWork.build()
         core.requestCount += unitOfWork.pageCount
         try {
             core.lifetime.commit(unitOfWork)
-        } catch (e: Throwable) {
+        } catch (thrown: Throwable) {
+            val e = core.describe(thrown, unitOfWork)
             unitOfWork.rewind()
+            core.lifetime.saveFailed(e)
             if (events) {
                 // Marten's tryApplyTombstoneEventsAsync (#43): the sequence numbers this save is known to have
                 // drawn are filled by tombstones, written in the background and never waited for here; the ones
@@ -917,6 +974,7 @@ internal open class SessionImpl(
         val writes = core.aggregateWrites
         val written = if (writes != null && events) ArrayList(core.streams!!) else emptyList()
         core.streams?.clear()
+        core.boundaries?.clear()
         core.forgetProjected()
         if (core.hasAfterCommitWork) {
             core.hasAfterCommitWork = false
@@ -932,7 +990,7 @@ internal open class SessionImpl(
             unitOfWork.reset()
             return
         }
-        val committed = ChangeSetSnapshot(unitOfWork.operations, streams)
+        val committed = ChangeSetSnapshot(unitOfWork.operations, streams, core.store)
         unitOfWork.reset()
         val after = ArrayList(listeners)
         core.lifetime.afterCommit { for (i in after.indices) after[i].afterCommit(session, committed) }
@@ -1232,6 +1290,35 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
             else -> fetchStream(id as String, version, timestamp, fromVersion)
         }
 
+    // ---- reads by tags (#51) ----
+
+    override fun queryByTags(query: EventTagQuery): BatchResult<List<EventEnvelope<*>>> = queryByTags(query, false)
+
+    override fun queryByTags(query: EventTagQuery, includeTags: Boolean): BatchResult<List<EventEnvelope<*>>> {
+        assertPending()
+        return eventItem<List<EventEnvelope<*>>, List<Event<*>>>(eventStorage.eventsByTags(query, session.tenantId, includeTags), emptyList())
+    }
+
+    override fun <T : Any> aggregateByTags(aggregateType: Class<T>, query: EventTagQuery): BatchResult<T?> {
+        assertPending()
+        val capture = Capture(eventStorage.eventsByTags(query, session.tenantId, false))
+        val result = BatchResult<T?>()
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) {
+                eventStorage.ensureStorage()
+                batch.enlist(capture)
+            }
+            override fun complete() =
+                result.complete(eventStorage.aggregateTagged(aggregateType, capture.value ?: emptyList(), session.projectionSession))
+        })
+        return result
+    }
+
+    override fun eventsExist(query: EventTagQuery): BatchResult<Boolean> {
+        assertPending()
+        return eventItem<Boolean, Boolean>(eventStorage.eventsExist(query, session.tenantId), false)
+    }
+
     // ---- the fetches (#48), each answered where the session's own call is: see Fetches ----
 
     private val fetches: Fetches get() = (session.events as SessionEvents).fetches
@@ -1263,6 +1350,17 @@ internal class QueryBatchImpl(private val session: SessionImpl) : QueryBatch, Ba
         writing(aggregateType, streamKey, null, true)
     override fun <T : Any> fetchForExclusiveWriting(aggregateType: Class<T>, streamId: Any): BatchResult<EventStream<T>> =
         writing(aggregateType, streamId, null, true)
+
+    override fun <T : Any> fetchForWritingByTags(aggregateType: Class<T>, query: EventTagQuery): BatchResult<EventBoundary<T>> {
+        assertPending()
+        val fetch = BoundaryFetch(session, session.events as SessionEvents, aggregateType, query)
+        val result = BatchResult<EventBoundary<T>>()
+        items.add(object : Item() {
+            override fun enlist(batch: BatchedQuery) = fetch.enlist(batch)
+            override fun complete() = result.complete(fetch.complete())
+        })
+        return result
+    }
 
     override fun <T : Any> fetchLatest(aggregateType: Class<T>, id: UUID): BatchResult<T?> = fetchLatest(aggregateType, id as Any)
     override fun <T : Any> fetchLatest(aggregateType: Class<T>, streamKey: String): BatchResult<T?> = fetchLatest(aggregateType, streamKey as Any)

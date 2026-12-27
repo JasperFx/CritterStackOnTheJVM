@@ -1,7 +1,9 @@
 package net.jasperfx.critterstack.spring
 
+import net.jasperfx.critterstack.spring.testing.BeforeSave
 import net.jasperfx.critterstack.spring.testing.FaultMatrix
 import net.jasperfx.critterstack.spring.testing.JoinedService
+import net.jasperfx.marten.PipelineOptions
 import net.jasperfx.marten.CommandPipeline
 import net.jasperfx.marten.SessionHandler
 import net.jasperfx.marten.testing.Accounts
@@ -58,12 +60,11 @@ class JpaModeRulesTests {
         val em = JpaCtx.entityManager(jpa)
         val stream = newStream()
         var storePid = -1; var jpaPid = -2
-        val p = PipelineStore.pipeline(ds)
-        p.transactions = SpringStartedTransactions(jpa.getBean(PlatformTransactionManager::class.java), ds)
-        p.eventSink = CommandPipeline.EventSink { s, _, _, _ ->
+        val p = PipelineStore.pipeline(ds, PipelineOptions.DEFAULTS, listOf(BeforeSave { s ->
             em.persist(AppEntry(UUID.randomUUID(), s, "shared-$s"))
             jpaPid = (em.createNativeQuery("select pg_backend_pid()").singleResult as Number).toInt()
-        }
+        }))
+        p.transactions = SpringStartedTransactions(jpa.getBean(PlatformTransactionManager::class.java), ds)
         p.beforeAppend = CommandPipeline.AttemptHook { _, conn -> storePid = conn.unwrap(PGConnection::class.java).backendPID }
         p.handle(Accounts, Accounts.Deposit(stream, 1))
         assertEquals(storePid, jpaPid)
@@ -115,18 +116,17 @@ class JpaModeRulesTests {
         val em = JpaCtx.entityManager(jpa)
         val stream = newStream(); val entry = UUID.randomUUID()
         Db.exec("insert into spring_jpa.app_entry (id, stream_id, code, touched, version) values (?, ?, ?, 0, 0)", entry, stream, "flushed-$stream")
-        val p = PipelineStore.pipeline(ds)
+        var attempts = 0
+        val p = PipelineStore.pipeline(ds, PipelineOptions.DEFAULTS, listOf(BeforeSave {
+            val pid = (em.createNativeQuery("select pg_backend_pid()").singleResult as Number).toInt()
+            if (++attempts == 1) AppEntry.beforeUpdate.set { Db.exec("select pg_terminate_backend(?)", pid); Thread.sleep(100) }
+            em.find(AppEntry::class.java, entry).touched += 1
+        }))
         p.transactions = SpringStartedTransactions(jpa.getBean(PlatformTransactionManager::class.java), ds)
         val seen = ArrayList<String>()
         p.observer = object : StoreObserver {
             override fun phaseStarted(phase: Phase, attempt: Int) { if (phase == Phase.Commit) seen += "commit $attempt" }
             override fun attemptFailed(kind: CommandKind, attempt: Int, outcome: Outcome, failure: Throwable) { seen += "attempt $attempt failed: $outcome" }
-        }
-        var attempts = 0
-        p.eventSink = CommandPipeline.EventSink { _, _, _, _ ->
-            val pid = (em.createNativeQuery("select pg_backend_pid()").singleResult as Number).toInt()
-            if (++attempts == 1) AppEntry.beforeUpdate.set { Db.exec("select pg_terminate_backend(?)", pid); Thread.sleep(100) }
-            em.find(AppEntry::class.java, entry).touched += 1
         }
         val result = try { p.handle(Accounts, Accounts.Deposit(stream, 1)) } finally { AppEntry.beforeUpdate.set(null) }
         assertEquals(2, result.attempts)
