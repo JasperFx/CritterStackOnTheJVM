@@ -229,6 +229,7 @@ public static class Shapes
 
         // Tagged events, their tag tables and their boundaries (#51)
         .. TagShapes.All(),
+        .. RefusedSaveShapes.All(),
     ];
 
     /// <summary>The member-type matrix's event and document (#31), registered by the serializer shapes only.</summary>

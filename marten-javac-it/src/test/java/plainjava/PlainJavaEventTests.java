@@ -1597,14 +1597,15 @@ class PlainJavaEventTests {
             assertEquals(Arrays.asList(2L, 3L), action.events().stream().map(EventEnvelope::sequence).collect(Collectors.toList()));
         }
         try (DocumentSession session = failing.lightweightSession()) {
-            // the server refuses this one, so no answer of it is read: the numbers stay unfilled, and the observer is told
-            session.getEvents().append(id, new RideExtended(3));
+            // the server refuses this one behind the append, whose answer is kept: its number is filled too
+            StreamAction action = session.getEvents().append(id, new RideExtended(3));
             session.queueSqlCommand("select 1 / 0");
             assertThrows(RuntimeException.class, session::saveChanges);
+            assertEquals(List.of(4L), action.events().stream().map(EventEnvelope::sequence).collect(Collectors.toList()));
         }
-        // the close waits for the tombstones of the first failed save
+        // the close waits for the tombstones of both failed saves
         failing.close();
-        assertEquals(List.of("unfilled: 1 22012"), observer.told);
+        assertEquals(List.of(), observer.told);
 
         UUID tombstoneStream;
         try (Connection conn = dataSource().getConnection();
@@ -1624,7 +1625,7 @@ class PlainJavaEventTests {
         DocumentStore reading = StoreOptions.builder(dataSource()).databaseSchemaName("plain_java_events_tombstones").buildStore();
         try (QuerySession session = reading.querySession()) {
             List<EventEnvelope<?>> tombstones = session.getEvents().fetchStream(tombstoneStream);
-            assertEquals(Arrays.asList(2L, 3L), tombstones.stream().map(EventEnvelope::sequence).collect(Collectors.toList()));
+            assertEquals(Arrays.asList(2L, 3L, 4L), tombstones.stream().map(EventEnvelope::sequence).collect(Collectors.toList()));
             for (EventEnvelope<?> tombstone : tombstones) assertEquals(new Tombstone(), tombstone.data());
             assertEquals(Arrays.asList(1L), versions(session.getEvents().fetchStream(id)));
         } finally {

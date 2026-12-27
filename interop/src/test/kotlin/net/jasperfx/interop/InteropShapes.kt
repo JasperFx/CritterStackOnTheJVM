@@ -168,7 +168,7 @@ object InteropShapes {
         listOf(DEFAULT, METADATA, STRING_STREAMS, CONJOINED, STRING_STREAMS_CONJOINED, STRING_CONJOINED_METADATA, EVENT_INDEXES, NUMERIC_IDS,
             INDEXES, INDEXES_STRING_ENUMS) + duplicated + FOREIGN_KEYS + search + EVENT_SLICE_LIVE + EVENT_SLICE_LIVE_STRING +
             EVENT_SLICE + EVENT_SLICE_STRING + EventOptionShapes.INDEXES + AGGREGATION_EDGES + AggregationInteropShapes.names +
-            ProjectionInteropShapes.names + FlatTableShapes.names + EventOptionShapes.TENANTS + TagShapes.names
+            ProjectionInteropShapes.names + FlatTableShapes.names + EventOptionShapes.TENANTS + TagShapes.names + RefusedSaveShapes.names
 
     /** The schema a shape lives in. Every harness schema starts with `interop_`, and the harness owns them all. */
     fun schemaFor(shape: String, suffix: String = ""): String = "interop_" + shape.replace('-', '_') + suffix
@@ -246,6 +246,8 @@ object JvmStoreSchema {
                     in ProjectionInteropShapes.names -> ProjectionInteropShapes.configure(shape, options)
                     // #51: tag types and their tables, as TagShapes in the console
                     in TagShapes.names -> TagShapes.configure(shape, options)
+                    // #54: refused saves, as RefusedSaveShapes in the console
+                    in RefusedSaveShapes.names -> RefusedSaveShapes.configure(shape, options)
                     // #50: inline flat tables, as FlatTableShapes in the console
                     in FlatTableShapes.names -> FlatTableShapes.configure(shape, options)
                     // #43: event metadata in each combination, the indexes on the event tables, the event type names
@@ -289,7 +291,7 @@ object JvmStoreSchema {
                     // set where the shape's documents are, above: the event types, and the stream identity of the keyed shape
                     InteropShapes.EVENT_SLICE_LIVE, InteropShapes.EVENT_SLICE_LIVE_STRING,
                     InteropShapes.EVENT_SLICE, InteropShapes.EVENT_SLICE_STRING, InteropShapes.AGGREGATION_EDGES, in AggregationInteropShapes.names,
-                    in ProjectionInteropShapes.names, in FlatTableShapes.names, in TagShapes.names,
+                    in ProjectionInteropShapes.names, in FlatTableShapes.names, in TagShapes.names, in RefusedSaveShapes.names,
                     in EventOptionShapes.names -> {}
                     InteropShapes.METADATA -> events.enableAllMetadata()
                     InteropShapes.STRING_STREAMS -> events.streamIdentity(StreamIdentity.AS_STRING)

@@ -609,8 +609,9 @@ class EventAppendTests : OneOffConfigurationsContext("events_append") {
         assertEquals(1L, streamVersion(taken))
     }
 
-    // The lead's condition on leaving out Marten's tombstone stream row: a failed save with events leaves the two
-    // tables exactly as they were, for both stream identities.
+    // The lead's condition on leaving out Marten's tombstone stream row: a failed save that drew no sequence leaves the
+    // two tables exactly as they were, for both stream identities. One that drew some adds their tombstones (#54), and
+    // changes nothing that was there.
 
     @Test
     fun a_failed_save_with_events_leaves_the_streams_and_the_events_exactly_as_they_were() = aFailedSaveLeavesNothing(keyed = false)
@@ -640,6 +641,16 @@ class EventAppendTests : OneOffConfigurationsContext("events_append") {
         assertEquals(2, before.first.size)
         assertEquals(3, before.second.size)
 
+        // refused ahead of everything that draws a sequence
+        store.lightweightSession().use { session ->
+            session.start(taken, BEvent())
+            session.start(newStream(), AEvent(), BEvent())
+            session.store(QuestNote(text = "with the refused save"))
+            assertThrows(ExistingStreamIdCollisionException::class.java) { session.saveChanges() }
+        }
+        assertTrue(store.tombstones.awaitPending())
+        assertEquals(before, tables(), "no stream row and no event row was added, changed or left behind")
+
         store.lightweightSession().use { session ->
             // statements that would have been written, ahead of the one that is refused
             session.appendTo(other, CEvent())
@@ -649,24 +660,29 @@ class EventAppendTests : OneOffConfigurationsContext("events_append") {
             assertThrows(ExistingStreamIdCollisionException::class.java) { session.saveChanges() }
         }
 
-        assertEquals(before, tables(), "no stream row and no event row was added, changed or left behind")
+        assertTrue(store.tombstones.awaitPending())
+        val after = tables()
+        assertTrue(after.first.containsAll(before.first) && after.second.containsAll(before.second), "no row that was there has changed")
+        assertEquals(1, after.first.size - before.first.size, "the tombstone stream's row, and no other")
+        assertEquals(listOf<Any?>("tombstone", "tombstone", "tombstone"), rows.select("type", "mt_events", "where seq_id > 3").map { it[0] }, "a tombstone at each number it drew")
+        assertEquals(6, after.second.size)
         assertEquals(1L, rows.count("mt_doc_questnote"), "and the document went with them")
     }
 
     /**
      * The other failed save: the append ran, so `mt_quick_append_events` drew the events' sequences, and a later
      * statement of the same composite failed. The rollback leaves no row of the save, but a sequence is not rolled
-     * back. Whether the session knows the numbers depends on how the later statement failed:
+     * back. The session knows the numbers however the later statement failed, and tombstones fill them (#43,
+     * `EventTombstoneTests`):
      *
      * - one the store refuses on reading its answer (an insert of a stored id, by the affected-row count) comes
-     *   after the append's answer was read, so the events carry their sequences, and tombstones fill them (#43,
-     *   `EventTombstoneTests`);
+     *   after the append's answer was read;
      * - one the server refuses (here a start of a stored stream, the function's `MT003`) fails the whole round
-     *   trip, and the driver hands over no answer of the statements before it: the numbers are not known, and
-     *   they stay unfilled. Marten 10.7.0 knows them there too and fills them (`EventSliceMartenRowsTests`).
+     *   trip, and the store keeps the answers in front of it (#54, `EventRefusedSequenceTests`), as Marten 10.7.0
+     *   knows them there too (`EventSliceMartenRowsTests`).
      */
     @Test
-    fun a_save_that_fails_behind_its_append_leaves_no_row_of_its_own_and_fills_the_sequences_it_knows() {
+    fun a_save_that_fails_behind_its_append_leaves_no_row_of_its_own_and_fills_its_sequences() {
         fun lastSequence(): Long = rows.select("coalesce(max(seq_id), 0)", "mt_events")[0][0] as Long
         fun tombstones(): List<Any?> = rows.select("seq_id", "mt_events", "where type = ? order by seq_id", "tombstone").map { it[0] }
         val streamId = UUID.randomUUID()
@@ -690,18 +706,18 @@ class EventAppendTests : OneOffConfigurationsContext("events_append") {
         assertEquals(listOf<Any?>(before + 1, before + 2), tombstones(), "tombstones hold the two numbers, and no event of the failed save is stored")
         assertEquals(2L, rows.select("count(*)", "mt_events", "where stream_id = ?", streamId)[0][0])
 
-        // refused by the server, in a statement behind the append: no answer of the round trip reaches the session.
+        // refused by the server, in a statement behind the append, whose answer is kept.
         // The start is of the very stream the append is to: the error is the start's, though both name the stream
         store.lightweightSession().use { session ->
             val action = session.events.append(streamId, CEvent(), CEvent())
             session.events.startStream(streamId, AEvent())
             val ex = assertThrows(ExistingStreamIdCollisionException::class.java) { session.saveChanges() }
             assertEquals(streamId, ex.id())
-            assertEquals(listOf(0L, 0L), action.events().map { it.sequence() }, "the sequences the function drew never reached the session")
+            assertEquals(listOf(before + 3, before + 4), action.events().map { it.sequence() })
         }
         assertTrue(store.tombstones.awaitPending())
         assertEquals(2L, streamVersion(streamId))
-        assertEquals(before + 2, lastSequence(), "nothing was written for the numbers nobody knows")
+        assertEquals((before + 1..before + 4).toList<Any?>(), tombstones())
 
         store.lightweightSession().use { session ->
             session.events.append(streamId, CEvent())

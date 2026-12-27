@@ -400,13 +400,12 @@ class EventQuickAppendInteropTests {
 
     /**
      * A start under `Quick` is the stream's row and an insert per event, each handing its sequence back, so on
-     * Marten a start that fails behind them is filled like any other failed save (measured: marten#5454). On the
-     * JVM the rule of the default mode holds: tombstones for the numbers the session read, and none for a round
-     * trip the server refused, whose answers the driver hands over none of.
+     * Marten a start that fails behind them is filled like any other failed save (measured: marten#5454). So it is on
+     * the JVM, whether the session read every answer or the server refused the round trip (#54).
      */
     @ParameterizedTest(name = "{0}")
     @MethodSource("failedStarts")
-    fun `a quick start that fails is filled by marten and by the jvm where it read the numbers and left as a gap where the server refused`(c: Config) {
+    fun `a quick start that fails is filled by marten and by the jvm`(c: Config) {
         val stored = c.newStream()
         val startSteps = """"events":[{"kind":"started","rider":"ann"},{"kind":"leg","km":5}]"""
 
@@ -447,14 +446,14 @@ class EventQuickAppendInteropTests {
         assertEquals(Tombstone.DOTNET_TYPE_NAME, DotnetHarness.json.readTree(rest.single())["mt_dotnet_type"].asString())
         assertEquals(listOf(10L, 10L, 10L), sequence(c))
 
-        // ---- the JVM, where the server refused the round trip: the numbers are drawn and nothing holds them
+        // ---- the JVM, where the server refused the round trip: the same
         store.lightweightSession().use { session ->
             val stream = c.newStream()
             val action = if (c.keyed) session.events.startStream(stream, TripStarted("ann", 1), TripLeg(5))
             else session.events.startStream(UUID.fromString(stream), TripStarted("ann", 1), TripLeg(5))
             session.queueSqlCommand("select 1 / 0")
             assertThrows(CommandException::class.java) { session.saveChanges() }
-            assertEquals(listOf(0L, 0L), action.events().map { it.sequence() }, "no answer of the round trip reached the session")
+            assertEquals(listOf(11L, 12L), action.events().map { it.sequence() })
         }
         store.lightweightSession().use { session ->
             val stream = c.newStream()
@@ -469,8 +468,10 @@ class EventQuickAppendInteropTests {
         }
         store.close()
         store = c.open()
-        assertEquals(listOf(2 to "22012", 2 to "23505"), c.unfilled.told.toList(), "the observer is told of both")
-        assertEquals(listOf(14L, 10L, 10L), sequence(c), "the JVM: 11 to 14 were drawn, and no row holds them")
+        assertEquals(emptyList<Pair<Int, String?>>(), c.unfilled.told.toList(), "nothing is unfilled")
+        assertEquals(listOf(14L, 14L, 14L), sequence(c), "the JVM: tombstones hold 11 to 14")
+        val refused = tombstoneRows(c, listOf(11L, 12L, 13L, 14L))
+        assertEquals(List(4) { rest.single() }, refused.map { it[2] }, "the same row as Marten's")
         assertEquals(EventAppendMode.QUICK, store.options.events.appendMode)
 
         // ---- a start of a stored stream alone draws nothing, on both
@@ -480,9 +481,9 @@ class EventQuickAppendInteropTests {
             if (c.keyed) session.events.startStream(jvmStored, TripLeg(1)) else session.events.startStream(UUID.fromString(jvmStored), TripLeg(1))
             assertThrows(ExistingStreamIdCollisionException::class.java) { session.saveChanges() }
         }
-        assertEquals(listOf(14L, 10L, 10L), sequence(c), "a collision alone draws no sequence on either runtime")
+        assertEquals(listOf(14L, 14L, 14L), sequence(c), "a collision alone draws no sequence on either runtime")
 
-        // ---- Marten's next start is one past the gap
+        // ---- Marten's next start is behind the tombstones
         val next = c.dotnet("""{"op":"start","stream":${c.quoted(c.newStream())},"aggregate":"none",$startSteps}""").single()
         assertEquals(listOf(15L, 16L), next["events"].items().map { it["sequence"].asLong() })
         Results.line(file, "")
@@ -490,7 +491,7 @@ class EventQuickAppendInteropTests {
         Results.line(file, "")
         Results.line(file, "- Marten ${DotnetHarness.martenVersion}: a start the server refuses behind it (`${marten[1]["error"].asString()}`, 22012) and a start beside a start " +
             "of a stored stream (`${marten[2]["error"].asString()}`) each leave two tombstones at the sequences the inserts returned: $martenSequences.")
-        Results.line(file, "- the JVM: a start whose answers the session read is filled the same way ($known, the same row in every other column); the two " +
-            "starts the server refused leave 11 to 14 unfilled, the observer told ${c.unfilled.told.toList()}; Marten's next start took 15 and 16.")
+        Results.line(file, "- the JVM: a start whose answers the session read is filled the same way ($known, the same row in every other column), and so " +
+            "are the two starts the server refused (11 to 14); Marten's next start took 15 and 16.")
     }
 }

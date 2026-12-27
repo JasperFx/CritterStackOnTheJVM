@@ -5,6 +5,8 @@ import net.jasperfx.marten.DocumentSession
 import net.jasperfx.marten.DocumentStore
 import net.jasperfx.marten.testing.TestDataSource
 import net.jasperfx.weasel.CommandException
+import net.jasperfx.weasel.StoreObserver
+import net.jasperfx.weasel.testing.OpaqueConnections
 import net.jasperfx.weasel.testing.Results
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -23,8 +25,9 @@ import java.util.UUID
 /**
  * Tombstones both ways against released .NET Marten (#43), on schemas .NET created: the tombstones of a failed save
  * either runtime wrote are the same rows, each runtime reads the other's tombstone stream as tombstones, and each
- * appends and reads past them. Then the one difference, on schemas of its own: a save the server refuses behind its
- * append is filled by Marten and left as a gap by the JVM.
+ * appends and reads past them. Then, on schemas of its own, a save the server refuses behind its append: Marten fills it,
+ * and so does the JVM (#54, `RefusedSaveInteropTests` for every kind of refusal), but on a connection that does not
+ * unwrap to the driver's, where it leaves a gap.
  *
  * Marten's failed save is an append followed, in the same batch, by queued SQL the server refuses (the console's
  * step `append-then-refused-sql`): Npgsql hands over the append's answer before the error, so Marten knows the
@@ -213,14 +216,15 @@ class EventTombstoneInteropTests {
     }
 
     /**
-     * The difference (#43, the lead's answer on the node): a save the server refuses behind its append. Marten reads
-     * the append's answer before the error and fills the sequences with tombstones. pgJDBC hands over no answer of a
-     * round trip that failed, so the JVM does not know the numbers, writes no tombstone for a guessed one and leaves
-     * the gap; its observer is told. The node `tombstones-unknown-sequences` closes it.
+     * What is left of the difference (#43, #54): a save the server refuses behind its append, on a connection that does
+     * not unwrap to pgJDBC's. Marten reads the append's answer before the error and fills the sequences with tombstones,
+     * and the JVM does the same on the driver's own connections. Behind such a wrapper the driver hands over no answer
+     * of a round trip that failed, so the JVM does not know the numbers, writes no tombstone for a guessed one and
+     * leaves the gap; its observer is told.
      */
     @ParameterizedTest(name = "{0}")
     @MethodSource("gapConfigs")
-    fun `a save the server refuses behind its append is filled by marten and left as a gap by the jvm`(config: Config) {
+    fun `a save the server refuses behind its append is filled by both and left as a gap by the jvm on a connection that does not unwrap`(config: Config) {
         val martenStream = config.newStream()
         val jvmStream = config.newStream()
         fun sequence() = config.rows("select (select last_value from mt_events_sequence), coalesce(max(seq_id), 0), count(*) from mt_events").single().map { it!!.toLong() }
@@ -234,8 +238,26 @@ class EventTombstoneInteropTests {
         assertEquals(listOf(4L, 4L, 4L), afterMarten, "Marten: the two events, two tombstones, and nothing unfilled")
         assertEquals("2", config.rows("select count(*) from mt_events where type = ?", config.alias).single()[0])
 
-        // ---- and on the JVM: the two numbers are drawn, and nothing holds them
+        // ---- the JVM, on the driver's connections: the same
         config.store().use { store ->
+            val filled = config.newStream()
+            jvmStart(store, config, filled)
+            store.lightweightSession().use { session ->
+                val action = appendTo(session, config, filled, TripLeg(7), TripLeg(8))
+                session.queueSqlCommand("select 1 / 0")
+                assertThrows(CommandException::class.java) { session.saveChanges() }
+                assertEquals(listOf(7L, 8L), action.events().map { it.sequence() })
+            }
+        }
+        assertEquals(listOf(8L, 8L, 8L), sequence(), "the JVM: the two events, two tombstones, and nothing unfilled")
+
+        // ---- and on connections that do not unwrap: the two numbers are drawn, and nothing holds them
+        val told = ArrayList<Pair<Int, String?>>()
+        JvmStoreSchema.storeFor(config.shape, config.schema, OpaqueConnections(TestDataSource())) {
+            it.observer(object : StoreObserver {
+                override fun eventSequencesUnfilled(events: Int, sqlState: String?) { told.add(events to sqlState) }
+            })
+        }.use { store ->
             jvmStart(store, config, jvmStream)
             store.lightweightSession().use { session ->
                 val action = appendTo(session, config, jvmStream, TripLeg(7), TripLeg(8))
@@ -245,8 +267,9 @@ class EventTombstoneInteropTests {
             }
         }
         val afterJvm = sequence()
-        assertEquals(listOf(8L, 6L, 6L), afterJvm, "the JVM: the function drew 7 and 8, and no row holds them")
-        assertEquals("2", config.rows("select count(*) from mt_events where type = ?", config.alias).single()[0], "no tombstone for a number nobody read")
+        assertEquals(listOf(12L, 10L, 10L), afterJvm, "the JVM: the function drew 11 and 12, and no row holds them")
+        assertEquals("4", config.rows("select count(*) from mt_events where type = ?", config.alias).single()[0], "no tombstone for a number nobody read")
+        assertEquals(listOf<Pair<Int, String?>>(2 to "22012"), told)
 
         // ---- Marten reads the stream untouched, and its next append is one past the gap
         val read = config.dotnet(
@@ -258,14 +281,14 @@ class EventTombstoneInteropTests {
         assertTrue(read[1]["ok"].asBoolean(), "${read[1]}")
         val appended = read[2]["events"].items().last()
         assertEquals(3L, appended["version"].asLong())
-        assertEquals(9L, appended["sequence"].asLong(), "one past the gap")
-        assertEquals(listOf("7", "8"), config.rows(
+        assertEquals(13L, appended["sequence"].asLong(), "one past the gap")
+        assertEquals(listOf("11", "12"), config.rows(
             "select g::text from generate_series(1, (select max(seq_id) from mt_events)) g where not exists (select 1 from mt_events e where e.seq_id = g) order by g",
         ).map { it[0] }, "the gap stays")
         Results.line(file, "")
         Results.line(file, "## A save the server refuses behind its append, `${config.shape}`")
         Results.line(file, "")
         Results.line(file, "- Marten ${DotnetHarness.martenVersion}: `${marten[1]["error"].asString()}` (SQLSTATE 22012); last_value, max(seq_id), count(*) = $afterMarten: two tombstones, no gap.")
-        Results.line(file, "- the JVM: last_value, max(seq_id), count(*) = $afterJvm: seq_id 7 and 8 are held by no row, and Marten's next append took 9.")
+        Results.line(file, "- the JVM: two tombstones at 7 and 8, no gap; on a connection that does not unwrap, last_value, max(seq_id), count(*) = $afterJvm: seq_id 11 and 12 are held by no row, and Marten's next append took 13.")
     }
 }

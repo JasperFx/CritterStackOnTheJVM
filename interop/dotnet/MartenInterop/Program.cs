@@ -118,6 +118,7 @@ public static partial class Program
                 "projection-calls" => await ProjectionCalls(options),
                 "flat-table-calls" => await FlatTableCalls(options),
                 "tag-calls" => await TagCalls(options),
+                "refused-saves" => await RefusedSaves(options),
                 "snapshot-before-events" => await SnapshotBeforeEvents(options),
                 "listener-metadata" => await ListenerMetadata(options),
                 "serialize-matrix" => SerializeMatrix(options),

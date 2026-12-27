@@ -462,10 +462,7 @@ class EventQuickAppendTests : OneOffConfigurationsContext("events_quick_append")
     }
 
     @Test
-    fun a_refusal_by_the_server_behind_a_start_leaves_its_sequences_unfilled_and_tells_the_observer() {
-        // Where the JVM differs from Marten 10.7.0, as under the default mode: the server refuses a statement behind
-        // the start in the same round trip, the driver hands over no answer of that round trip, and the store
-        // writes no tombstone for a number it never read. Marten reads each answer as it arrives and fills them.
+    fun a_refusal_by_the_server_behind_a_start_has_its_sequences_filled() {
         val store = configure()
         store.lightweightSession().use { session ->
             session.events.startStream(UUID.randomUUID(), AEvent(), BEvent())
@@ -477,19 +474,19 @@ class EventQuickAppendTests : OneOffConfigurationsContext("events_quick_append")
             val action = session.events.startStream(refused, AEvent(), BEvent())
             session.queueSqlCommand("select 1 / 0")
             assertThrows(CommandException::class.java) { session.saveChanges() }
-            assertEquals(listOf(0L, 0L), action.events().map { it.sequence() }, "no answer of the round trip reached the session")
+            assertEquals(listOf(3L, 4L), action.events().map { it.sequence() }, "each insert's answer was kept (#54)")
         }
 
         assertTrue(store.tombstones.awaitPending())
-        assertEquals(listOf(2 to "22012"), reports.unfilled.toList())
+        assertTrue(reports.unfilled.isEmpty())
         assertEquals(4L, lastValue(), "the two inserts drew their sequences")
-        assertEquals(2L, lastSequence(), "and no row holds them")
-        assertEquals(0L, tombstoneCount())
+        assertEquals(4L, lastSequence(), "and tombstones hold them")
+        assertEquals(2L, tombstoneCount())
         assertNull(rows.streamRow(refused), "the start was rolled back")
     }
 
     @Test
-    fun a_collision_behind_another_start_leaves_the_earlier_starts_sequences_unfilled() {
+    fun a_collision_behind_another_start_has_the_earlier_starts_sequences_filled() {
         val store = configure()
         val stored = UUID.randomUUID()
         store.lightweightSession().use { session ->
@@ -508,9 +505,10 @@ class EventQuickAppendTests : OneOffConfigurationsContext("events_quick_append")
         assertTrue(store.tombstones.awaitPending())
         // the stream that is stored was refused by the streams' key before it drew anything; the start ahead of it
         // had drawn two
-        assertEquals(listOf(2 to "23505"), reports.unfilled.toList())
+        assertTrue(reports.unfilled.isEmpty())
         assertEquals(4L, lastValue())
-        assertEquals(2L, lastSequence())
+        assertEquals(4L, lastSequence())
+        assertEquals(2L, tombstoneCount())
         assertNull(rows.streamRow(fresh))
     }
 

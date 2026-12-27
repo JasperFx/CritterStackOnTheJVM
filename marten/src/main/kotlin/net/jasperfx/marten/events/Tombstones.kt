@@ -26,12 +26,12 @@ import java.sql.SQLException
  * the row Marten 10.7.0 writes.
  *
  * - **Only numbers the session knows, never a guessed one.** An event carries its sequence when the save read the
- *   append function's answer, so the save failed on reading a later answer, on a later page, at the commit or in a
- *   participant. A save the server refused on a later statement of the same round trip never read the answer (the
- *   driver hands over no result of a round trip that failed): its events carry no sequence, nothing is written for
- *   them, and the numbers stay unfilled. The store's observer is told how many (`eventSequencesUnfilled`). With no
- *   number known nothing is written at all, the tombstone stream's row included. Marten 10.7.0 knows the numbers
- *   there too, and fills them; closing that difference is the node `tombstones-unknown-sequences`.
+ *   answer of the statement that drew it. That is so whatever failed behind it: reading a later answer, a later page,
+ *   the commit, a participant, and a later statement of the same round trip, whose answers [SequenceAnswers] keeps
+ *   where the driver would drop them (#54). A number the save never read stays unfilled, and the store's observer is
+ *   told (`eventSequencesUnfilled`): on a connection that does not unwrap to pgJDBC's, of an append the server
+ *   refused after it had drawn, and of an attempt the retry rules replaced. With no number known nothing is written
+ *   at all, the tombstone stream's row included.
  * - **In the background, never awaited.** The write runs on a virtual thread of its own, on a connection of its
  *   own, in a transaction of its own: the failed save's caller gets its exception at once, and a save that failed
  *   inside a transaction somebody else still holds does not wait on that transaction (marten#5688). The store
@@ -49,14 +49,16 @@ internal class TombstoneWriter(private val store: DocumentStore) {
     /**
      * Marten's `tryApplyTombstoneEventsAsync`, for a save that failed with [failure]: queue a tombstone for every
      * sequence the events of [streams] carry, and tell the observer of the ones that may have been drawn and were
-     * never read. The events keep the numbers, as in Marten, until the session saves again: a save clears them
-     * before it sends anything (`SessionEvents.queue`), so no number is written a second time. Never throws.
+     * never read. [replaced] are the attempts at the save before its last one, when there were any. The events keep the
+     * numbers, as in Marten, until the session saves again: a save clears them before it sends anything
+     * (`SessionEvents.queue`), so no number is written a second time. Never throws.
      */
-    fun enqueueFor(tenantId: String, streams: List<StreamAction>, failure: Throwable) {
+    fun enqueueFor(tenantId: String, streams: List<StreamAction>, failure: Throwable, replaced: ReplacedAttempts? = null) {
         try {
+            val unread = unreadBy(streams, failure)
+            replaced?.restore(streams)
             var known = 0
-            var unknown = 0
-            for (stream in streams) for (event in stream.events()) if (event.sequence() != 0L) known++ else unknown++
+            for (stream in streams) for (event in stream.events()) if (event.sequence() != 0L) known++
             // Marten: "don't even try to save a tombstone if you don't know the sequence"
             if (known > 0) {
                 val sequences = LongArray(known)
@@ -67,7 +69,8 @@ internal class TombstoneWriter(private val store: DocumentStore) {
                 }
                 enqueue(tenantId, sequences)
             }
-            if (unknown > 0) reportUnfilled(streams, failure)
+            replaced?.tell()
+            tellUnfilled(unread, sqlStateOf(failure))
         } catch (e: Exception) {
             // The save's own failure is the one its caller is to see
             failed(0, e)
@@ -75,18 +78,19 @@ internal class TombstoneWriter(private val store: DocumentStore) {
     }
 
     /**
-     * The events of a failed save that carry no sequence: tell the observer how many numbers they may have drawn.
+     * How many of the events that carry no sequence may have drawn one in the attempt that failed with [failure].
      *
-     * Only a failure of the database counts (a `SQLException` among the causes): a save the store refused by itself
-     * sent nothing, or read every answer. And the append function refuses a version that does not match, an archived
-     * stream and a start of a stored stream before it draws anything, and the server runs no statement behind one
-     * it refused: so when [failure] names the stream it was refused for, only the events of the streams ahead of it
-     * count, and of that stream too unless the function refused it before its loop.
+     * Only a failure of the database counts (a `SQLException` among the causes, or a driver that turned out to lack a
+     * method once it had sent the page): a save the store refused by itself sent nothing, or read every answer. And
+     * the append function refuses a version that does not match, an archived stream and a start of a stored stream
+     * before it draws anything, and the server runs no statement behind one it refused: so when [failure] names the
+     * stream it was refused for, only the events of the streams ahead of it count, and of that stream too unless the
+     * function refused it before its loop.
      */
-    private fun reportUnfilled(streams: List<StreamAction>, failure: Throwable) {
-        val error = sqlErrorOf(failure) ?: return
+    fun unreadBy(streams: List<StreamAction>, failure: Throwable): Int {
+        if (sqlErrorOf(failure) == null && failure !== store.sequenceAnswers.unlinkedBy) return 0
         val refused = refusedStream(streams, failure)
-        val state = error.sqlState
+        val state = sqlStateOf(failure)
         val drewNothing = failure is ExistingStreamIdCollisionException ||
             state == AppendEvents.VERSION_MISMATCH || state == AppendEvents.STREAM_ARCHIVED
         var events = 0
@@ -94,13 +98,20 @@ internal class TombstoneWriter(private val store: DocumentStore) {
             if (stream !== refused || !drewNothing) for (event in stream.events()) if (event.sequence() == 0L) events++
             if (stream === refused) break
         }
+        return events
+    }
+
+    /** Tell the observer of [events] numbers nothing fills, when there are any. */
+    fun tellUnfilled(events: Int, sqlState: String?) {
         if (events == 0) return
         try {
-            store.options.observer.eventSequencesUnfilled(events, state)
+            store.options.observer.eventSequencesUnfilled(events, sqlState)
         } catch (_: Exception) {
             // An observer must never turn a handled failure into an unhandled one
         }
     }
+
+    fun sqlStateOf(failure: Throwable): String? = sqlErrorOf(failure)?.sqlState
 
     /** The stream of [streams] the append function refused, when [failure] is one of its refusals; null when it names none. */
     private fun refusedStream(streams: List<StreamAction>, failure: Throwable): StreamAction? {

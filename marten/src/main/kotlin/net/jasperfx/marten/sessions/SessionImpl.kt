@@ -1,5 +1,6 @@
 package net.jasperfx.marten.sessions
 
+import net.jasperfx.marten.events.ReplacedAttempts
 import net.jasperfx.marten.events.WriteTagVersions
 import net.jasperfx.marten.events.PendingBoundaries
 import net.jasperfx.projections.ProjectionSession
@@ -51,6 +52,7 @@ import java.sql.Types
 import java.time.Instant
 import java.util.Collections
 import java.util.UUID
+import java.util.function.Consumer
 import java.util.stream.Stream
 
 /** How a pending document write is reported in a [ChangeSet]. */
@@ -228,7 +230,22 @@ internal class SessionCore(
 
     /** The session's unit of work, created at the first write: a session that only reads never has one. */
     val unitOfWork: UnitOfWork
-        get() = unitOfWorkField ?: UnitOfWork(cache = store.compositeCache).also { unitOfWorkField = it }
+        get() = unitOfWorkField ?: UnitOfWork(cache = store.compositeCache).also {
+            unitOfWorkField = it
+            it.onAttemptReplaced = Consumer { failure -> attemptReplaced(failure) }
+        }
+
+    /** The attempts at the current save the store's retry rules replaced (#54); null while there were none. */
+    private var replacedAttempts: ReplacedAttempts? = null
+
+    private fun attemptReplaced(failure: Throwable) {
+        if (streams.isNullOrEmpty()) return
+        val attempts = replacedAttempts ?: ReplacedAttempts(store.tombstones).also { replacedAttempts = it }
+        attempts.replaced(pendingStreams(), failure)
+    }
+
+    /** The replaced attempts of the save that has just ended, which its successor knows nothing of. */
+    fun takeReplacedAttempts(): ReplacedAttempts? = replacedAttempts?.also { replacedAttempts = null }
 
     /** The streams this session writes at its next save (#8), in the order they were started or appended to: Marten's `WorkTracker.Streams`. */
     var streams: ArrayList<PendingStream>? = null
@@ -964,12 +981,14 @@ internal open class SessionImpl(
                 // Marten's tryApplyTombstoneEventsAsync (#43): the sequence numbers this save is known to have
                 // drawn are filled by tombstones, written in the background and never waited for here; the ones
                 // it may have drawn and never read are told to the observer
-                core.store.tombstones.enqueueFor(session.tenantId, core.pendingStreams(), e)
+                core.store.tombstones.enqueueFor(session.tenantId, core.pendingStreams(), e, core.takeReplacedAttempts())
                 // the streams stay pending, and their statements are built again at the next save
                 SessionEvents.unqueue(core, unitOfWork)
             }
             throw e
         }
+        // the save is stored, and the numbers of the attempts it took before that are not (#54)
+        core.takeReplacedAttempts()?.saved()
         val streams = if (events) core.pendingStreams() else emptyList()
         val writes = core.aggregateWrites
         val written = if (writes != null && events) ArrayList(core.streams!!) else emptyList()

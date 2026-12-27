@@ -43,6 +43,12 @@ class OperationPage internal constructor(@JvmField val builder: CommandBuilder) 
     val statementCount: Int get() = builder.statementCount
     val operationCount: Int get() = operations.size
 
+    /** The operation at [k], in the order they were written. */
+    fun operation(k: Int): StorageOperation = operations[k]
+
+    /** The last statement operation [k] wrote. */
+    fun lastStatementOf(k: Int): Int = lastStatement[k]
+
     internal fun add(op: StorageOperation) {
         if (operations.size == lastStatement.size) lastStatement = lastStatement.copyOf(lastStatement.size * 2)
         lastStatement[operations.size] = builder.statementCount - 1
@@ -75,6 +81,13 @@ class UnitOfWork(val paging: PagingOptions = PagingOptions(), val cache: Composi
     /** Reused per attempt, cleared at the start of each one (#5585). A thrown aggregate copies it. */
     /** Failures collected across pages by [BatchExecutor.executePage]; public because marten's pipeline drives pages itself. */
     val failures = ArrayList<Throwable>(4)
+
+    /**
+     * Told each time the retry rules replace an attempt that had begun to send its pages, with that attempt's failure,
+     * before the next one starts (#54). The attempt was rolled back; what the operations learned from its answers is
+     * still where they put it. Null for nobody. [reset] leaves it alone.
+     */
+    @JvmField var onAttemptReplaced: java.util.function.Consumer<Throwable>? = null
 
     /** Allocates a view; use [pageCount] and [page] on hot paths. */
     val pages: List<OperationPage> get() = pagePool.subList(0, pageCount)
@@ -228,6 +241,9 @@ class BatchExecutor(
     /** Where each composite's SQL is written at debug level, without its bound values; null for nowhere. */
     @JvmField var sqlLogger: System.Logger? = null
 
+    /** Keeps the answers ahead of a refused statement, for the pages it wants (#54); null for no page. */
+    @JvmField var answerKeeper: AnswerKeeper? = null
+
     /** For tests: how many attempts the last [execute] made, and how it classified the last failure. */
     val lastAttempts: Int get() = ctx.attempts
     val lastOutcome: Outcome? get() = ctx.lastOutcome
@@ -269,8 +285,18 @@ class BatchExecutor(
         obs.commandStarted(CommandKind.UnitOfWork)
         currentUow = uow
         currentParticipants = participants
+        var replaced: Exception? = null
         try {
-            p.runWrite(ctx) { attempt -> tx.inTransaction(ctx, attempt, attemptWork) }
+            p.runWrite(ctx) { attempt ->
+                if (attempt > 1 && ctx.sentWrites) uow.onAttemptReplaced?.accept(replaced!!)
+                ctx.sentWrites = false
+                try {
+                    tx.inTransaction(ctx, attempt, attemptWork)
+                } catch (e: Exception) {
+                    replaced = e
+                    throw e
+                }
+            }
         } catch (e: Throwable) {
             obs.commandFailed(CommandKind.UnitOfWork, ctx.attempts, ctx.lastOutcome ?: Outcome.Unknown, e)
             throw e
@@ -326,6 +352,8 @@ class BatchExecutor(
         observer.executing(page.sql)
         val log = sqlLogger
         if (log != null && log.isLoggable(System.Logger.Level.DEBUG)) log.log(System.Logger.Level.DEBUG, page.sql)
+        val keeper = answerKeeper
+        if (keeper != null && keeper.wants(page) && keeper.execute(conn, page, failures, commandTimeoutMillis)) return
         conn.prepareStatement(page.sql).use { ps ->
             CommandTimeouts.apply(ps, commandTimeoutMillis)
             page.builder.bind(ps)
