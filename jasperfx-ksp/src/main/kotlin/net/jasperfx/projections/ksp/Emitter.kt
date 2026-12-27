@@ -4,6 +4,7 @@ import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.Modifier
 
 /**
@@ -127,7 +128,7 @@ internal class Emitter(private val logger: KSPLogger) {
         // 4. an explicit evolve takes everything else; otherwise the snapshot is unchanged.
         // One that names an event type is handed the events of that type only (#55).
         if (c.explicitEvolve != null) {
-            evolveDataType(c)?.let { out.appendLine("        if (data !is $it) return snapshot") }
+            evolveDataType(c)?.let { out.appendLine("        if (data !is ${it.qualifiedName!!.asString()}) return snapshot") }
             if (construct == NONE) {
                 out.appendLine("        if (snapshot == null) return null")
                 out.appendLine("        return ${evolveCall(c, "snapshot")}")
@@ -186,9 +187,9 @@ internal class Emitter(private val logger: KSPLogger) {
                 val alsoEvolve = c.explicitEvolve != null && (evolveTypes == null || evolveTypes.any { isAssignable(apply.eventDecl, it) })
                 if (apply.returnsUnit) {
                     out.appendLine("                ${call(c, apply, "s")}")
-                    out.appendLine("                return ${if (alsoEvolve) evolveCall(c, "s") else "s"}")
+                    out.appendLine("                return ${if (alsoEvolve) evolveAfter(c, apply, "s") else "s"}")
                 } else {
-                    if (alsoEvolve) out.appendLine("                val next: $agg = ${call(c, apply, "s")}\n                return ${evolveCall(c, "next")}")
+                    if (alsoEvolve) out.appendLine("                val next: $agg = ${call(c, apply, "s")}\n                return ${evolveAfter(c, apply, "next")}")
                     else out.appendLine("                return ${call(c, apply, "s")}")
                 }
             }
@@ -239,10 +240,21 @@ internal class Emitter(private val logger: KSPLogger) {
     }
 
     /** The event type an own evolve takes; null when it takes the wrapper alone, or any event. */
-    private fun evolveDataType(c: Candidate): String? = c.explicitEvolve!!.parameters
-        .map { it.type.resolve().declaration.qualifiedName!!.asString() }
-        .firstOrNull { it != Names.ENVELOPE && it != Names.SESSION }
-        ?.takeUnless { it == "kotlin.Any" || it == "java.lang.Object" }
+    private fun evolveDataType(c: Candidate): KSClassDeclaration? = c.explicitEvolve!!.parameters
+        .map { p -> generateSequence(p.type.resolve().declaration) { (it as? KSTypeAlias)?.type?.resolve()?.declaration }.last() }
+        .firstOrNull { it.qualifiedName!!.asString().let { n -> n != Names.ENVELOPE && n != Names.SESSION } }
+        ?.takeUnless { it.qualifiedName!!.asString().let { n -> n == "kotlin.Any" || n == "java.lang.Object" } } as? KSClassDeclaration
+
+    /**
+     * The own evolve after an inherited [apply] left [aggregate]. An event of the arm that may be none of the evolve's
+     * type (an open type, which its event set does not say) is asked first (#55).
+     */
+    private fun evolveAfter(c: Candidate, apply: Handler, aggregate: String): String {
+        val type = evolveDataType(c)
+        val call = evolveCall(c, aggregate)
+        return if (type == null || isAssignable(apply.eventDecl, type)) call
+        else "if (data is ${type.qualifiedName!!.asString()}) $call else $aggregate"
+    }
 
     private fun evolveCall(c: Candidate, receiver: String): String {
         val fn = c.explicitEvolve!!

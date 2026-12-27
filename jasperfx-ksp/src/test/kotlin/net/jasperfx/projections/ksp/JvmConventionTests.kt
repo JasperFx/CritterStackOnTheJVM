@@ -116,6 +116,14 @@ class JvmConventionTests {
     }
 
     @Test
+    fun an_own_evolve_of_a_typealias_ignores_an_event_outside_what_it_stands_for() {
+        assertEquals("7", foreignEvents(
+            """typealias Cargo = CargoEvent
+               class Ship { var id: UUID? = null; var tons = 0; fun evolve(e: Cargo) { tons += (e as Loaded).tons } }""",
+            """return "" + fold(Evolvers.forAggregate(Ship::class.java), Noted(), Loaded(3), Noted(), Loaded(4))!!.tons"""))
+    }
+
+    @Test
     fun an_own_evolve_with_an_event_type_ignores_an_event_without_data() {
         assertEquals("a|null", foreignEvents(
             "class Ship { var id: UUID? = null; val ports = ArrayList<String>(); fun evolve(e: ShipEvent) { ports += (e as Departed).port } }",
@@ -132,6 +140,31 @@ class JvmConventionTests {
         assertEquals("apply:a,evolve:Departed,apply:noted,evolve:Arrived", foreignEvents(
             "class Ship : Base() { var id: UUID? = null; fun evolve(e: ShipEvent) { log += \"evolve:\" + e::class.simpleName } }",
             """return fold(Evolvers.forAggregate(Ship::class.java), Departed("a"), Noted(), Arrived("b"))!!.log.joinToString(",")"""))
+    }
+
+    /** With an open type the processor cannot tell that the event of the inherited `apply` is never one, so the generated code asks. */
+    @Test
+    fun an_own_evolve_of_an_open_interface_is_not_called_after_an_inherited_apply_of_an_event_outside_it() {
+        assertEquals("evolve:Loaded,apply:noted,evolve:Loaded", foreignEvents(
+            "class Ship : Base() { var id: UUID? = null; fun evolve(e: CargoEvent) { log += \"evolve:\" + e::class.simpleName } }",
+            """return fold(Evolvers.forAggregate(Ship::class.java), Loaded(1), Noted(), Loaded(2))!!.log.joinToString(",")"""))
+        assertEquals("evolve:Loaded,apply:noted,evolve:Loaded", foreignEvents(
+            "class Ship : Base() { var id: UUID? = null; suspend fun evolve(e: CargoEvent) { kotlinx.coroutines.yield(); log += \"evolve:\" + e::class.simpleName } }",
+            """return foldAsync(Evolvers.generatedFor(Ship::class.java, null) as SuspendEvolver<Ship>, null, Loaded(1), Noted(), Loaded(2))!!.log.joinToString(",")"""))
+    }
+
+    /** The inherited `apply` returns a new aggregate: that one comes out, not the one it was handed. An event that is both reaches both. */
+    @Test
+    fun the_aggregate_an_inherited_apply_returns_is_kept_when_the_own_evolve_is_not_called() {
+        for (suspend in listOf("", "suspend ")) assertEquals("noted;noted,both;evolved", foreignEvents(
+            """class Both : CargoEvent
+               abstract class Returning { var id: UUID? = null; var log = ""
+                   fun apply(e: Noted): Ship = Ship(log + "noted"); fun apply(e: Both): Ship = Ship(log + ",both") }
+               class Ship(text: String = "") : Returning() { init { log = text }
+                   ${suspend}fun evolve(e: CargoEvent): Ship = Ship(log + ";evolved") }""",
+            (if (suspend.isEmpty()) "fun go(vararg e: Any) = fold(Evolvers.forAggregate(Ship::class.java), *e)!!.log\n"
+             else "fun go(vararg e: Any) = foldAsync(Evolvers.generatedFor(Ship::class.java, null) as SuspendEvolver<Ship>, null, *e)!!.log\n") +
+                """return go(Noted()) + ";" + go(Noted(), Both())"""))
     }
 
     @Test

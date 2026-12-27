@@ -1066,8 +1066,8 @@ other events too:
 - **Conventional methods** ignore an event that none of them names.
 - **A type's own `evolve`** (Kotlin, through the KSP processor) follows the same rule by its parameter:
   `evolve(e: TripEvent)`, plain or `suspend`, is handed the events that are a `TripEvent`, and one that takes `Any` or
-  the `EventEnvelope<*>` every event. One case is open: where an `apply` inherited from a base class handles an event
-  outside an *open* `TripEvent`, the `evolve` is called after it and fails with `ClassCastException`.
+  the `EventEnvelope<*>` every event. After an `apply` inherited from a base class it is called for an event that is a
+  `TripEvent` too; for another, the aggregate is what the `apply` left.
 
 ### Which method an event reaches
 
