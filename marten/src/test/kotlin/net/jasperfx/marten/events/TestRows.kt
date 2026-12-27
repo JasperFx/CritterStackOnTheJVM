@@ -28,6 +28,30 @@ internal class FailingOperation(private var times: Int = Int.MAX_VALUE) : Storag
 }
 
 /**
+ * A statement the server refuses with 40P01, as it refuses the victim of a deadlock, the first [times] times it runs in
+ * the test's schema, on whatever connection: the save is rolled back and attempted again. A sequence counts, because a
+ * rollback does not undo it. [create] makes both objects.
+ */
+internal class DeadlockVictim(private val rows: TestRows, private val times: Int) : StorageOperation {
+    override val returnsRows get() = true
+
+    override fun configureCommand(builder: CommandBuilder) {
+        builder.append("select ").appendIdentifier(rows.table("refuse")).append('(').appendParameter(rows.table("refusals").toString()).append("::regclass, ")
+            .appendParameter(times).append(')')
+    }
+
+    override fun postprocess(result: StatementResult, failures: MutableList<Throwable>) {}
+
+    companion object {
+        fun create(rows: TestRows) {
+            rows.runDefinition(SqlText().append("create sequence ").appendIdentifier(rows.table("refusals")).toString())
+            rows.runDefinition(SqlText().append("create function ").appendIdentifier(rows.table("refuse"))
+                .append("(counter regclass, times integer) returns integer language plpgsql as \$\$ begin if nextval(counter) <= times then raise exception 'refused' using errcode = '40P01'; end if; return 1; end \$\$").toString())
+        }
+    }
+}
+
+/**
  * Rows of a test's schema read and changed with plain JDBC, for the tests of `session.events`.
  *
  * It is a file of its own because of the injection gate (#1), which reads every `append(...)` in a file that builds

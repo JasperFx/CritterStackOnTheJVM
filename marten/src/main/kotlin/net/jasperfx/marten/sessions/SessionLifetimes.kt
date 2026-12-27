@@ -145,6 +145,7 @@ internal class AutoClosingLifetime(private val store: DocumentStore, private val
         val ex = executor ?: BatchExecutor(store.ownedTransactions, store.writePolicy).also {
             it.observer = store.options.observer
             it.commandTimeoutMillis = timeoutMillis
+            it.answerKeeper = store.sequenceAnswers
             it.sqlLogger = store.sqlLogger
             executor = it
         }
@@ -216,6 +217,7 @@ internal class HeldTransactionLifetime(
     private val executor = BatchExecutor(HeldTransaction(), RetryPolicy(maxAttempts = 1, rules = store.writePolicy.rules)).also {
         it.observer = store.options.observer
         it.commandTimeoutMillis = timeoutMillis
+        it.answerKeeper = store.sequenceAnswers
         it.sqlLogger = store.sqlLogger
     }
 
@@ -430,6 +432,7 @@ internal class JoinedLifetime(
         val ex = executor ?: BatchExecutor(strategy, store.writePolicy).also {
             it.observer = store.options.observer
             it.commandTimeoutMillis = timeoutMillis
+            it.answerKeeper = store.sequenceAnswers
             it.sqlLogger = store.sqlLogger
             executor = it
         }

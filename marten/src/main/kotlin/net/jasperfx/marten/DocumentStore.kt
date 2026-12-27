@@ -6,6 +6,7 @@ import net.jasperfx.events.tags.TagValueQuery
 import net.jasperfx.events.StreamIdentity
 import net.jasperfx.events.TenancyStyle
 import net.jasperfx.marten.events.EventStorage
+import net.jasperfx.marten.events.SequenceAnswers
 import net.jasperfx.marten.events.TagValueListing
 import net.jasperfx.marten.events.StoreEventRegistry
 import net.jasperfx.marten.events.DeleteStream
@@ -103,8 +104,11 @@ class DocumentStore private constructor(
     /** The tombstones of the saves that failed after drawing sequence numbers (#43), written in the background. */
     internal val tombstones = TombstoneWriter(this)
 
+    /** Keeps the sequence numbers a save read before the server refused one of its later statements (#54). */
+    internal val sequenceAnswers = SequenceAnswers()
+
     /** Used only for `executePage`, which keeps no state (#18), by the sessions that run inside another transaction. */
-    internal val pageExecutor = BatchExecutor(ownedTransactions, writePolicy)
+    internal val pageExecutor = BatchExecutor(ownedTransactions, writePolicy).also { it.answerKeeper = sequenceAnswers }
 
     /**
      * Where every composite this store's sessions send is written at debug level, as SQL text with its `?`

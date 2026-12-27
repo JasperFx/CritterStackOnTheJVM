@@ -201,6 +201,24 @@ class CommandBuilder(initialParameters: Int = 32, initialSql: Int = 512) {
         }
     }
 
+    /** [bind] for the [AnswerKeeper]; false when a value is one it does not send, and then nothing was. */
+    internal fun bindTo(parameters: DriverParameters): Boolean {
+        val t = types; val l = longs; val r = refs
+        for (i in 0 until totalParameterCount) {
+            val idx = i + 1
+            when (t[i]) {
+                T_LONG -> parameters.long(idx, l[i])
+                T_INT -> parameters.int(idx, l[i].toInt())
+                T_BOOL -> parameters.boolean(idx, l[i] != 0L)
+                T_UUID -> parameters.uuid(idx, r[i] as UUID)
+                T_STRING -> parameters.string(idx, r[i] as String)
+                T_OBJECT -> if (!parameters.any(idx, r[i]!!)) return false
+                T_NULL -> if (!parameters.nothing(idx, l[i].toInt())) return false
+            }
+        }
+        return true
+    }
+
     /**
      * Bind into pgJDBC's internal `ParameterList`, for the internal-API executor (Q1/Q2 reshape option). Same values,
      * same OIDs the PreparedStatement path sends.
