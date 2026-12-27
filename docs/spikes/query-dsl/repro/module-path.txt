@@ -1,0 +1,3 @@
+module app { requires qlib; }  ->  writeReplace by reflection: UNREADABLE (InaccessibleObjectException) ; through ObjectOutputStream: app/Main$Doc#getNumber
+module app { requires qlib; opens app to qlib; }  ->  writeReplace by reflection: app/Main$Doc#getNumber ; through ObjectOutputStream: app/Main$Doc#getNumber
+class path  ->  writeReplace by reflection: app/Main$Doc#getNumber ; through ObjectOutputStream: app/Main$Doc#getNumber
