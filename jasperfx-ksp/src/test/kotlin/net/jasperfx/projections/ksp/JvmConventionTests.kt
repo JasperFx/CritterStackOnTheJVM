@@ -156,15 +156,17 @@ class JvmConventionTests {
     /** The inherited `apply` returns a new aggregate: that one comes out, not the one it was handed. An event that is both reaches both. */
     @Test
     fun the_aggregate_an_inherited_apply_returns_is_kept_when_the_own_evolve_is_not_called() {
-        for (suspend in listOf("", "suspend ")) assertEquals("noted;noted,both;evolved", foreignEvents(
-            """class Both : CargoEvent
+        val ship = """class Both : CargoEvent
                abstract class Returning { var id: UUID? = null; var log = ""
                    fun apply(e: Noted): Ship = Ship(log + "noted"); fun apply(e: Both): Ship = Ship(log + ",both") }
                class Ship(text: String = "") : Returning() { init { log = text }
-                   ${suspend}fun evolve(e: CargoEvent): Ship = Ship(log + ";evolved") }""",
-            (if (suspend.isEmpty()) "fun go(vararg e: Any) = fold(Evolvers.forAggregate(Ship::class.java), *e)!!.log\n"
-             else "fun go(vararg e: Any) = foldAsync(Evolvers.generatedFor(Ship::class.java, null) as SuspendEvolver<Ship>, null, *e)!!.log\n") +
-                """return go(Noted()) + ";" + go(Noted(), Both())"""))
+                   fun evolve(e: CargoEvent): Ship = Ship(log + ";evolved") }"""
+        assertEquals("noted|noted,both;evolved", foreignEvents(ship,
+            """val ev = Evolvers.forAggregate(Ship::class.java)
+               return fold(ev, Noted())!!.log + "|" + fold(ev, Noted(), Both())!!.log"""))
+        assertEquals("noted|noted,both;evolved", foreignEvents(ship.replace("fun evolve", "suspend fun evolve"),
+            """val ev = Evolvers.generatedFor(Ship::class.java, null) as SuspendEvolver<Ship>
+               return foldAsync(ev, null, Noted())!!.log + "|" + foldAsync(ev, null, Noted(), Both())!!.log"""))
     }
 
     @Test
