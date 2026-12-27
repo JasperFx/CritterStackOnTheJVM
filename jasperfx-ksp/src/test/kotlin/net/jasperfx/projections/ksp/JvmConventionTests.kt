@@ -62,6 +62,89 @@ class JvmConventionTests {
         assertEquals("[]", r.scenario())
     }
 
+    // ---- #55: an own evolve with an event type is handed the events of that type only ----
+
+    /** [ship] is the aggregate `Ship`. `Noted` is in neither event hierarchy; `withoutData` is an envelope with none. */
+    private fun foreignEvents(ship: String, scenario: String): String {
+        val r = Harness.run(kotlin("""
+            package t
+            import net.jasperfx.projections.*
+            import net.jasperfx.events.*
+            import java.util.UUID
+            sealed interface ShipEvent
+            data class Departed(val port: String) : ShipEvent
+            data class Arrived(val port: String) : ShipEvent
+            interface CargoEvent
+            data class Loaded(val tons: Int) : CargoEvent
+            class Noted
+            class WithoutData(val inner: EventEnvelope<*>) : java.lang.reflect.InvocationHandler {
+                override fun invoke(proxy: Any, method: java.lang.reflect.Method, args: Array<out Any?>?): Any? =
+                    if (method.name == "data") null else method.invoke(inner, *(args ?: emptyArray()))
+            }
+            val withoutData = java.lang.reflect.Proxy.newProxyInstance(EventEnvelope::class.java.classLoader, arrayOf(EventEnvelope::class.java),
+                WithoutData(EventEnvelope.of(Noted(), 1L, 1L, ID))) as EventEnvelope<*>
+            abstract class Base { val log = ArrayList<String>(); fun apply(e: Departed) { log += "apply:" + e.port }; fun apply(e: Noted) { log += "apply:noted" } }
+            $ship
+            fun scenario(): String { $scenario }
+        """))
+        assertTrue(r.ok, r.messages)
+        return r.scenario()
+    }
+
+    @Test
+    fun an_own_evolve_of_a_sealed_type_ignores_an_event_outside_it() {
+        assertEquals("a,b|null", foreignEvents(
+            "class Ship { var id: UUID? = null; val ports = ArrayList<String>(); fun evolve(e: ShipEvent) { ports += when (e) { is Departed -> e.port; is Arrived -> e.port } } }",
+            """val ev = Evolvers.forAggregate(Ship::class.java)
+               return fold(ev, Noted(), Departed("a"), Noted(), Arrived("b"), Noted())!!.ports.joinToString(",") + "|" + fold(ev, Noted())"""))
+    }
+
+    @Test
+    fun an_own_suspend_evolve_of_a_sealed_type_ignores_an_event_outside_it() {
+        assertEquals("a,b|null", foreignEvents(
+            "class Ship { var id: UUID? = null; val ports = ArrayList<String>(); suspend fun evolve(e: ShipEvent) { kotlinx.coroutines.yield(); ports += when (e) { is Departed -> e.port; is Arrived -> e.port } } }",
+            """val ev = Evolvers.generatedFor(Ship::class.java, null) as SuspendEvolver<Ship>
+               return foldAsync(ev, null, Noted(), Departed("a"), Noted(), Arrived("b"), Noted())!!.ports.joinToString(",") + "|" + foldAsync(ev, null, Noted())"""))
+    }
+
+    @Test
+    fun an_own_evolve_of_an_open_interface_ignores_an_event_outside_it() {
+        assertEquals("7|null", foreignEvents(
+            "data class Ship(val id: UUID? = null, val tons: Int = 0) { fun evolve(e: CargoEvent): Ship = copy(tons = tons + (e as Loaded).tons) }",
+            """val ev = Evolvers.forAggregate(Ship::class.java)
+               return "" + fold(ev, Noted(), Loaded(3), Noted(), Loaded(4), Noted())!!.tons + "|" + fold(ev, Noted())"""))
+    }
+
+    @Test
+    fun an_own_evolve_with_an_event_type_ignores_an_event_without_data() {
+        assertEquals("a|null", foreignEvents(
+            "class Ship { var id: UUID? = null; val ports = ArrayList<String>(); fun evolve(e: ShipEvent) { ports += (e as Departed).port } }",
+            """val ev = Evolvers.forAggregate(Ship::class.java)
+               return ev.evolve(fold(ev, Departed("a")), ID, withoutData)!!.ports.joinToString(",") + "|" + ev.evolve(null, ID, withoutData)"""))
+        assertEquals("a|null", foreignEvents(
+            "class Ship { var id: UUID? = null; val ports = ArrayList<String>(); suspend fun evolve(e: ShipEvent) { ports += (e as Departed).port } }",
+            """val ev = Evolvers.generatedFor(Ship::class.java, null) as SuspendEvolver<Ship>
+               return kotlinx.coroutines.runBlocking { ev.evolve(foldAsync(ev, null, Departed("a")), ID, null, withoutData)!!.ports.joinToString(",") + "|" + ev.evolve(null, ID, null, withoutData) }"""))
+    }
+
+    @Test
+    fun an_own_evolve_beside_inherited_handlers_sees_the_events_of_its_type_as_before() {
+        assertEquals("apply:a,evolve:Departed,apply:noted,evolve:Arrived", foreignEvents(
+            "class Ship : Base() { var id: UUID? = null; fun evolve(e: ShipEvent) { log += \"evolve:\" + e::class.simpleName } }",
+            """return fold(Evolvers.forAggregate(Ship::class.java), Departed("a"), Noted(), Arrived("b"))!!.log.joinToString(",")"""))
+    }
+
+    @Test
+    fun an_own_evolve_of_any_event_or_of_the_wrapper_is_handed_every_event_as_before() {
+        assertEquals("3", foreignEvents(
+            "class Ship { var id: UUID? = null; var n = 0; fun evolve(e: Any) { n++ } }",
+            """return "" + fold(Evolvers.forAggregate(Ship::class.java), Noted(), Departed("a"), Noted())!!.n"""))
+        assertEquals("4", foreignEvents(
+            "class Ship { var id: UUID? = null; var n = 0; fun evolve(e: EventEnvelope<*>) { n++ } }",
+            """val ev = Evolvers.forAggregate(Ship::class.java)
+               return "" + ev.evolve(fold(ev, Noted(), Departed("a"), Noted()), ID, withoutData)!!.n"""))
+    }
+
     // ---- Two handlers on the wrapper of two event types that share a simple name ----
 
     // Marten: Bug_4178_nested_versioned_events_dispatch_to_wrong_projection_apply_overload

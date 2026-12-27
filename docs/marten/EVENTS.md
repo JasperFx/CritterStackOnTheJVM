@@ -1063,9 +1063,11 @@ other events too:
   an open `E` the store cannot tell the event types beforehand, so the snapshot is read and written again as it was.
 - **`@Handles` takes nothing out of a stream.** It says which event types concern the projection, and an `evolve` over
   `Object` with it is handed every event of a stream that concerns it.
-- **Conventional methods** ignore an event that none of them names. A type's own `evolve(e: TripEvent)`, which the KSP
-  processor calls, still fails with `ClassCastException` on another event; one that takes `Any` or the
-  `EventEnvelope<*>` is handed every event.
+- **Conventional methods** ignore an event that none of them names.
+- **A type's own `evolve`** (Kotlin, through the KSP processor) follows the same rule by its parameter:
+  `evolve(e: TripEvent)`, plain or `suspend`, is handed the events that are a `TripEvent`, and one that takes `Any` or
+  the `EventEnvelope<*>` every event. One case is open: where an `apply` inherited from a base class handles an event
+  outside an *open* `TripEvent`, the `evolve` is called after it and fails with `ClassCastException`.
 
 ### Which method an event reaches
 

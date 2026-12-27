@@ -7,6 +7,7 @@ import net.jasperfx.marten.test.OneOffConfigurationsContext
 import net.jasperfx.projections.ProjectionLifecycle
 import net.jasperfx.projections.ProjectionSession
 import net.jasperfx.projections.SingleStreamProjection
+import net.jasperfx.projections.SnapshotLifecycle
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -113,6 +114,39 @@ class ConventionalTypedTrip {
 
     fun apply(event: TypedTripStarted) { city = event.city }
     fun apply(event: TypedTripLeg) { miles += event.miles }
+}
+
+/** A type with an `evolve` of its own, which the KSP processor calls. */
+class SelfEvolvingTrip {
+    var id: UUID = UUID(0L, 0L)
+    var version: Long = 0
+    var city: String = ""
+    var miles: Int = 0
+
+    fun evolve(event: TypedTripEvent) {
+        when (event) {
+            is TypedTripStarted -> city = event.city
+            is TypedTripLeg -> miles += event.miles
+            is TypedTripEnded -> {}
+        }
+    }
+}
+
+/** The same, and asynchronous. */
+class SelfEvolvingAsyncTrip {
+    var id: UUID = UUID(0L, 0L)
+    var version: Long = 0
+    var city: String = ""
+    var miles: Int = 0
+
+    @Suppress("RedundantSuspendModifier")
+    suspend fun evolve(event: TypedTripEvent) {
+        when (event) {
+            is TypedTripStarted -> city = event.city
+            is TypedTripLeg -> miles += event.miles
+            is TypedTripEnded -> {}
+        }
+    }
 }
 
 /** Where the event that is not a [TypedTripEvent] stands in a stream of four. */
@@ -288,5 +322,25 @@ class TypedProjectionTests : OneOffConfigurationsContext("events_typed_projectio
         assertEquals("Austin", trip.city)
         assertEquals(12, trip.miles)
         assertEquals(4L, trip.version)
+    }
+
+    @ParameterizedTest
+    @EnumSource(ForeignEvent::class)
+    fun a_type_with_an_evolve_of_its_own(foreign: ForeignEvent) {
+        storeOptions {
+            it.projections { p -> p.snapshot(SelfEvolvingTrip::class.java, SnapshotLifecycle.INLINE).snapshot(SelfEvolvingAsyncTrip::class.java, SnapshotLifecycle.INLINE) }
+        }
+        val streamId = start(*foreign.events)
+
+        for (trip in listOf(session.events.aggregateStream<SelfEvolvingTrip>(streamId)!!, stored(SelfEvolvingTrip::class.java, streamId)!!)) {
+            assertEquals("Austin", trip.city)
+            assertEquals(12, trip.miles)
+            assertEquals(4L, trip.version)
+        }
+        for (trip in listOf(session.events.aggregateStream<SelfEvolvingAsyncTrip>(streamId)!!, stored(SelfEvolvingAsyncTrip::class.java, streamId)!!)) {
+            assertEquals("Austin", trip.city)
+            assertEquals(12, trip.miles)
+            assertEquals(4L, trip.version)
+        }
     }
 }

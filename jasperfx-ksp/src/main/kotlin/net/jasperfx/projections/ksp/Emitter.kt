@@ -125,7 +125,9 @@ internal class Emitter(private val logger: KSPLogger) {
             }
         }
         // 4. an explicit evolve takes everything else; otherwise the snapshot is unchanged.
+        // One that names an event type is handed the events of that type only (#55).
         if (c.explicitEvolve != null) {
+            evolveDataType(c)?.let { out.appendLine("        if (data !is $it) return snapshot") }
             if (construct == NONE) {
                 out.appendLine("        if (snapshot == null) return null")
                 out.appendLine("        return ${evolveCall(c, "snapshot")}")
@@ -235,6 +237,12 @@ internal class Emitter(private val logger: KSPLogger) {
         }
         return if (h.returnsStage) "$target.await()" else target
     }
+
+    /** The event type an own evolve takes; null when it takes the wrapper alone, or any event. */
+    private fun evolveDataType(c: Candidate): String? = c.explicitEvolve!!.parameters
+        .map { it.type.resolve().declaration.qualifiedName!!.asString() }
+        .firstOrNull { it != Names.ENVELOPE && it != Names.SESSION }
+        ?.takeUnless { it == "kotlin.Any" || it == "java.lang.Object" }
 
     private fun evolveCall(c: Candidate, receiver: String): String {
         val fn = c.explicitEvolve!!
