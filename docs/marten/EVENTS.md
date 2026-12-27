@@ -1043,6 +1043,30 @@ public class RideAuditProjection extends SingleStreamProjection<RideAudit, UUID,
 - **Marten's `ApplyMetadata(aggregate, lastEvent)` has no twin:** `evolve` is handed every event in its wrapper,
   so the aggregate ends with the last event's metadata. Marten's `using_apply_metadata` tests are ported that way.
 
+### Which events a typed projection is handed
+
+The third type argument of `SingleStreamProjection<S, ID, E>` is the events' common base type (#55). A stream may hold
+other events too:
+
+| `E` | What `evolve` or `evolveAsync` is handed |
+|---|---|
+| a class or an interface, sealed or open | the events that are an `E`, and no other |
+| `Object` / `Any` | every event, as Marten's `Evolve(snapshot, id, IEvent)` is |
+| a type variable, where a generic base class stands between the projection and `SingleStreamProjection` | every event: the store reads `E` only from the class that extends `SingleStreamProjection`. A body behind such a class that reads `event.data()` as its own event type fails with `ClassCastException` on another; take `Object` there and test the type |
+
+- **An event that is not an `E` leaves the aggregate as it was,** as an event that an `evolve` over `Object` ignores
+  does. That holds for a live aggregation (within bounds, to the last known aggregate and by tags), a fetch for
+  writing and an inline snapshot.
+- **It counts for every version.** The aggregate's version is that of the last event of the stream, or of the save for
+  an inline snapshot, whether or not that event was handed over.
+- **A save whose events are all outside a sealed `E`, or outside `@Handles`, does not touch the inline snapshot.** With
+  an open `E` the store cannot tell the event types beforehand, so the snapshot is read and written again as it was.
+- **`@Handles` takes nothing out of a stream.** It says which event types concern the projection, and an `evolve` over
+  `Object` with it is handed every event of a stream that concerns it.
+- **Conventional methods** ignore an event that none of them names. A type's own `evolve(e: TripEvent)`, which the KSP
+  processor calls, still fails with `ClassCastException` on another event; one that takes `Any` or the
+  `EventEnvelope<*>` is handed every event.
+
 ### Which method an event reaches
 
 With conventional methods an event may fit several: a `create` and an `apply`, or handlers of a class and of its

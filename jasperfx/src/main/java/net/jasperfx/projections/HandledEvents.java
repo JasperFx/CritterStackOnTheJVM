@@ -1,7 +1,7 @@
 package net.jasperfx.projections;
 
-import java.lang.reflect.ParameterizedType;
-import java.lang.reflect.Type;
+import net.jasperfx.internal.EventBaseType;
+
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -19,7 +19,7 @@ public final class HandledEvents {
     private HandledEvents() {}
 
     public static Set<Class<?>> of(Class<?> projectionType) {
-        Class<?> base = eventBaseType(projectionType);
+        Class<?> base = EventBaseType.declaredBy(projectionType);
         if (base != null && base.isSealed()) {
             Set<Class<?>> out = new LinkedHashSet<>();
             collectLeaves(base, out);
@@ -36,19 +36,5 @@ public final class HandledEvents {
         } else if (!c.isInterface() && !java.lang.reflect.Modifier.isAbstract(c.getModifiers())) {
             out.add(c);
         }
-    }
-
-    /** The third type argument E of SingleStreamProjection, walking up the hierarchy. */
-    static Class<?> eventBaseType(Class<?> type) {
-        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
-            Type sup = c.getGenericSuperclass();
-            if (sup instanceof ParameterizedType pt && pt.getRawType() == SingleStreamProjection.class) {
-                Type e = pt.getActualTypeArguments()[2];
-                if (e instanceof Class<?> ec) return ec;
-                if (e instanceof ParameterizedType ep && ep.getRawType() instanceof Class<?> raw) return raw;
-                return null;
-            }
-        }
-        return null;
     }
 }

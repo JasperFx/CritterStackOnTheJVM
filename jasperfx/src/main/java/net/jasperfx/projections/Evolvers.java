@@ -1,6 +1,7 @@
 package net.jasperfx.projections;
 
 import net.jasperfx.events.EventEnvelope;
+import net.jasperfx.internal.EventBaseType;
 
 import java.util.Set;
 
@@ -33,7 +34,7 @@ public final class Evolvers {
         Class<?> type = projection.getClass();
         Evolver<?> g = generatedOrNull(type, projection);
         if (g != null) return (Evolver<S>) g;
-        if (projection instanceof SingleStreamProjection p) return new Explicit<>(p, HandledEvents.of(type));
+        if (projection instanceof SingleStreamProjection p) return new Explicit<>(p, HandledEvents.of(type), EventBaseType.of(type));
         throw new IllegalArgumentException(type.getName() + " has neither conventional methods (no generated "
                 + type.getName() + "Evolver; is the KSP processor applied?) nor an evolve override");
     }
@@ -78,19 +79,22 @@ public final class Evolvers {
         }
     }
 
-    /** Adapts a hand-written evolve. */
+    /** Adapts a hand-written evolve. An event that is not one of its base type is skipped: the snapshot stays as it was. */
     static final class Explicit<S, ID> implements Evolver<S> {
         private final SingleStreamProjection<S, ID, Object> projection;
         private final Set<Class<?>> handled;
+        private final EventBaseType baseType;
 
-        Explicit(SingleStreamProjection<S, ID, Object> projection, Set<Class<?>> handled) {
+        Explicit(SingleStreamProjection<S, ID, Object> projection, Set<Class<?>> handled, EventBaseType baseType) {
             this.projection = projection;
             this.handled = handled;
+            this.baseType = baseType;
         }
 
         @Override
         @SuppressWarnings("unchecked")
         public S evolve(S snapshot, Object id, EventEnvelope<?> event) {
+            if (!baseType.includes(event)) return snapshot;
             return projection.evolve(snapshot, (ID) id, (EventEnvelope<Object>) event);
         }
 

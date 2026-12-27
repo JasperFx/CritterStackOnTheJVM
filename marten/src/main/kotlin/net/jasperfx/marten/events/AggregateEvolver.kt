@@ -1,6 +1,7 @@
 package net.jasperfx.marten.events
 
 import net.jasperfx.events.EventEnvelope
+import net.jasperfx.internal.EventBaseType
 import net.jasperfx.projections.AsyncEvolver
 import net.jasperfx.projections.Evolver
 import net.jasperfx.projections.Evolvers
@@ -42,13 +43,14 @@ internal abstract class AggregateEvolver<T : Any> {
         override fun handledEventTypes(): Set<Class<*>> = evolver.handledEventTypes()
     }
 
-    /** A projection written by hand that overrides `evolveAsync`. */
+    /** A projection written by hand that overrides `evolveAsync`. Like an explicit `evolve`, it is handed the events of its base type only (#55). */
     private class ExplicitAsynchronous<T : Any>(
         private val projection: SingleStreamProjection<T, Any?, Any?>,
         private val handled: Set<Class<*>>,
+        private val baseType: EventBaseType,
     ) : AggregateEvolver<T>() {
         override fun evolve(snapshot: T?, id: Any?, session: ProjectionSession, event: EventEnvelope<*>): T? =
-            finish(projection.evolveAsync(snapshot, id, session, event))
+            if (baseType.includes(event)) finish(projection.evolveAsync(snapshot, id, session, event)) else snapshot
         override fun handledEventTypes(): Set<Class<*>> = handled
     }
 
@@ -66,7 +68,7 @@ internal abstract class AggregateEvolver<T : Any> {
             val generated = Evolvers.generatedFor(projection.javaClass, projection)
             if (generated is AsyncEvolver<*>) return Asynchronous(generated as AsyncEvolver<T>)
             if (generated == null && overridesEvolveAsync(projection.javaClass)) {
-                return ExplicitAsynchronous(projection as SingleStreamProjection<T, Any?, Any?>, HandledEvents.of(projection.javaClass))
+                return ExplicitAsynchronous(projection as SingleStreamProjection<T, Any?, Any?>, HandledEvents.of(projection.javaClass), EventBaseType.of(projection.javaClass))
             }
             return Synchronous(Evolvers.forProjection(projection))
         }
