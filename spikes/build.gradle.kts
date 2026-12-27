@@ -16,6 +16,15 @@ repositories {
 
 kotlin { jvmToolchain(25) }
 
+// The sequence experiment (#54) runs a real session's unit of work through other executors, so it reads what is internal
+// to marten and weasel. Only this module, which nobody depends on, may.
+val storeClasses = configurations.compileClasspath.map { classpath ->
+    classpath.incoming.artifactView {
+        componentFilter { it is ProjectComponentIdentifier && (it.projectPath == ":marten" || it.projectPath == ":weasel") }
+    }.files
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach { friendPaths.from(storeClasses) }
+
 dependencies {
     implementation(project(":marten"))
 
@@ -25,6 +34,7 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0") // what a cancelled coroutine does (#52)
     testImplementation("tools.jackson.core:jackson-databind") // the answers of the .NET daemon (#53); marten's own version
+    testImplementation("org.springframework:spring-jdbc:7.1.1") // its DataSource proxies, for what unwraps (#54)
 
     jmh(testFixtures(project(":marten"))) // the EndToEnd benchmark runs on the store of the pipeline's tests (PipelineStore)
     // Comparators for the retry-overhead benchmark only (never on the library's own path).
@@ -46,6 +56,12 @@ val martenClasses = configurations.compileClasspath.map { classpath ->
     classpath.incoming.artifactView { componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":marten" } }.files
 }
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach { friendPaths.from(martenClasses) }
+
+// -PpgjdbcAtRuntime=42.7.4 runs the tests on another driver than they were compiled against (#54): what a change of
+// pgJDBC's internal classes does to code built on them
+(project.findProperty("pgjdbcAtRuntime") as String?)?.let { version ->
+    configurations.testRuntimeClasspath { resolutionStrategy.force("org.postgresql:postgresql:$version") }
+}
 
 tasks.test {
     useJUnitPlatform()
