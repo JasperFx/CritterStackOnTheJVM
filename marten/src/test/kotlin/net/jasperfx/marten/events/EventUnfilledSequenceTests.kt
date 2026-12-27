@@ -241,6 +241,27 @@ abstract class UnfilledSequences internal constructor(schema: String, mode: Even
         assertEquals(0L, rows.select("count(*)", "mt_streams", "where version = 0")[0][0], "and no tombstone stream")
         assertEquals(0, store.sequenceAnswers.handled)
     }
+
+    /** The same events, refused once on reading their answers and then by the server. */
+    @Test
+    fun the_numbers_of_the_save_before_are_not_taken_for_the_ones_nobody_read() {
+        val store = configure()
+        store.lightweightSession().use { session ->
+            val action = session.events.startStream(UUID.randomUUID(), AEvent(), BEvent())
+            session.queueOperation(FailingOperation(times = 1))
+            assertThrows(ArithmeticException::class.java) { session.saveChanges() }
+            assertEquals(listOf(1L, 2L), action.events().map { it.sequence() })
+            assertTrue(store.tombstones.awaitPending())
+
+            session.queueSqlCommand("select 1 / 0")
+            assertThrows(CommandException::class.java) { session.saveChanges() }
+            assertEquals(listOf(0L, 0L), action.events().map { it.sequence() })
+        }
+        assertTrue(store.tombstones.awaitPending())
+        assertEquals(4L, lastValue(), "the second save drew two more")
+        assertEquals(listOf(1L, 2L), tombstones(), "and nothing was written for them")
+        assertEquals(listOf<Pair<Int, String?>>(2 to "22012"), reports.unfilled.toList())
+    }
 }
 
 /** On the driver's connections, in the default append mode: a tombstone at each number. */

@@ -464,13 +464,13 @@ abstract class EventTombstoneTestsBase(schema: String, mode: EventAppendMode) : 
             assertTrue(store.tombstones.awaitPending())
             assertEquals(2L, tombstoneCount())
 
-            // the server refuses this save, so no answer of it is read: the numbers it drew are not known, and the
-            // ones of the save before are not taken for them
+            // the server refuses this save behind its append: the two numbers it drew are filled (#54), and the ones of
+            // the save before are not taken for them
             session.queueSqlCommand("select 1 / 0")
             assertThrows(Exception::class.java) { session.saveChanges() }
-            assertEquals(listOf(0L, 0L), action.events().map { it.sequence() })
+            assertEquals(listOf(3L, 4L), action.events().map { it.sequence() })
             assertTrue(store.tombstones.awaitPending())
-            assertEquals(2L, tombstoneCount(), "nothing was queued for the save whose numbers nobody knows")
+            assertEquals(4L, tombstoneCount())
 
             session.ejectAllPendingChanges()
             session.events.startStream(SimpleAggregate::class.java, streamId, AEvent(), BEvent())
@@ -479,8 +479,8 @@ abstract class EventTombstoneTestsBase(schema: String, mode: EventAppendMode) : 
 
         assertTrue(store.tombstones.awaitPending())
         assertEquals(2L, rows.streamVersion(streamId))
-        // 1 and 2 are tombstones, 3 and 4 are the hole of the save the server refused, 5 and 6 are the events
-        assertEquals(listOf(listOf<Any?>(1L, "tombstone"), listOf(2L, "tombstone"), listOf(5L, "a_event"), listOf(6L, "b_event")),
+        // 1 and 2 are the first save's tombstones, 3 and 4 the second's, 5 and 6 are the events
+        assertEquals((1L..4L).map { listOf<Any?>(it, "tombstone") } + listOf(listOf<Any?>(5L, "a_event"), listOf<Any?>(6L, "b_event")),
             rows.select("seq_id, type", "mt_events", "order by seq_id"))
     }
 

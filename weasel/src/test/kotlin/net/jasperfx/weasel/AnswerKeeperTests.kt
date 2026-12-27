@@ -3,8 +3,9 @@ package net.jasperfx.weasel
 import net.jasperfx.weasel.testing.Db
 import net.jasperfx.weasel.testing.RawStatement
 import net.jasperfx.weasel.testing.SentBytes
+import net.jasperfx.weasel.testing.closedPortals
 import net.jasperfx.weasel.testing.messageTypes
-import net.jasperfx.weasel.testing.withoutClosedStatements
+import net.jasperfx.weasel.testing.withoutCloses
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -105,7 +106,7 @@ class AnswerKeeperTests {
                 if (round % 2 == 0) connection.commit() else connection.rollback()
                 answer
             }
-            return Ran(answers, withoutClosedStatements(sent.take()))
+            return Ran(answers, withoutCloses(sent.take()))
         }
 
         override fun close() { connection.close(); sent.close() }
@@ -255,6 +256,39 @@ class AnswerKeeperTests {
     @Test
     fun every_shape_of_page_sends_the_same_bytes_and_gives_the_same_answers_and_failures() {
         underEverySetting { both -> shapes.map { (name, work) -> { both.compare(name, work = work) } } }
+    }
+
+    /**
+     * With a fetch size every statement has a portal of its own. The driver closes one when its statement is done, and
+     * leaves the portal of a refused statement to the garbage collector, whichever way the page was sent.
+     */
+    @Test
+    fun as_many_portals_are_closed_as_the_statement_closes() {
+        fun closed(keeper: AnswerKeeper?, work: (Connection, BatchExecutor) -> Any?): Int {
+            val sent = SentBytes("portals-${UUID.randomUUID()}")
+            return Db.connect(extra = mapOf("defaultRowFetchSize" to "2") + sent.properties()).use { c ->
+                c.autoCommit = false
+                sent.reset() // the message that opens a connection has no type
+                val executor = executor(keeper)
+                repeat(3) { try { work(c, executor) } catch (_: Exception) { }; c.rollback() }
+                var closed = 0
+                val until = System.nanoTime() + 10_000_000_000
+                do { // until the collector finds no more
+                    repeat(3) { System.gc(); Thread.sleep(20) }
+                    c.createStatement().use { it.fetchSize = 0; it.execute("select 1") } // with no portal of its own
+                    val more = closedPortals(sent.take())
+                    closed += more
+                } while (more > 0 && System.nanoTime() < until)
+                closed
+            }.also { sent.close() }
+        }
+        var most = 0
+        for ((name, work) in shapes) {
+            val ordinary = closed(null, work)
+            assertEquals(ordinary, closed(KeepsAll(), work), name)
+            most = maxOf(most, ordinary)
+        }
+        assertTrue(most >= 2100, "700 statements three times, so portals were counted: $most")
     }
 
     @Test

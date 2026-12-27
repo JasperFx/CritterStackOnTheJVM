@@ -53,12 +53,25 @@ private inline fun forEachMessage(sent: ByteArray, action: (type: Char, from: In
 fun messageTypes(sent: ByteArray): String = buildString { forEachMessage(sent) { type, _, _ -> append(type) } }
 
 /**
- * [sent] without the messages that close a named statement. The driver sends those with whatever it sends next once the
- * garbage collector has found the statement unused, so when they appear says nothing about the work compared.
+ * [sent] without the messages that close a named statement or a portal. The driver sends those with whatever it sends
+ * next, and for a statement nobody uses any longer and the portal of a refused one that is once the garbage collector has
+ * found it, so where they stand says nothing about the work compared. [closedPortals] counts them. A Sync right behind
+ * them is theirs too: the driver puts it between a close and a simple query, `BEGIN` say.
  */
-fun withoutClosedStatements(sent: ByteArray): ByteArray = ByteArrayOutputStream(sent.size).also { kept ->
-    forEachMessage(sent) { type, from, to -> if (type != 'C' || sent[from + 5].toInt().toChar() != 'S') kept.write(sent, from, to - from) }
+fun withoutCloses(sent: ByteArray): ByteArray = ByteArrayOutputStream(sent.size).also { kept ->
+    var closing = false
+    forEachMessage(sent) { type, from, to ->
+        if (type != 'C' && !(closing && type == 'S')) kept.write(sent, from, to - from)
+        closing = type == 'C'
+    }
 }.toByteArray()
+
+/** How many messages of [sent] close a portal. */
+fun closedPortals(sent: ByteArray): Int {
+    var closed = 0
+    forEachMessage(sent) { type, from, _ -> if (type == 'C' && sent[from + 5].toInt().toChar() == 'P') closed++ }
+    return closed
+}
 
 /** Made by the driver, by name. */
 class RecordingSocketFactory(private val name: String) : SocketFactory() {
